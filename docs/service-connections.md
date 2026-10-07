@@ -9,7 +9,7 @@ Review date: 2026-10-07 UTC. Credential values are deliberately excluded.
 | PostgreSQL | Replit-managed `DATABASE_URL` | Present. Do not request or replace it manually. |
 | Sessions | `SESSION_SECRET` | Present. Keep stable across deployments. |
 | Backup recovery | `MIGRATION_BACKUP_PASSPHRASE` | Present; only needed for archive recovery, not ordinary app runtime. |
-| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Missing. Request securely, preferably using the existing source Google Cloud project. |
+| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Added securely. Live autocomplete and place-details checks passed. Driving distance failed: Google returned `REQUEST_DENIED` because Distance Matrix Legacy is not enabled for this project. |
 | Claude primary provider | Managed `AI_INTEGRATIONS_ANTHROPIC_API_KEY` plus `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Both missing. Enable Replit-managed Anthropic; do not substitute a personal API key or invent a proxy URL. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
 | Gmail | Replit `google-mail` connection | Existing authorization attached. The app's read-only connection check passed. No mail was sent; migration mode still blocks delivery. Sender-alias verification and a separately approved send test remain outstanding. |
@@ -71,6 +71,14 @@ assistant tool access, not a runtime credential for the website.
   patterns were found in the inspected app source.
 
 ### Verification after adding the key
+
+Live development checks on 2026-10-07 passed for autocomplete and place details
+(address components and coordinates) using Palacio de Bellas Artes, Mexico City.
+The quote estimate endpoint was checked without a quote ID or session ID and no
+quote was created. Driving distance to Museo Nacional de Antropología failed with
+Google's legacy-API-not-enabled error; the response explicitly reported
+`distanceSource: "fallback"` and 20 km, not a verified route distance.
+Storage-proximity checks and published-environment checks remain outstanding.
 
 Use non-personal public sample locations to check autocomplete, select a result,
 retrieve address components/coordinates, validate storage proximity, and calculate

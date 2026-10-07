@@ -77,13 +77,16 @@ decision is required.
 
 ### 2. Essential services are not ready
 
-Maps/Places and managed AI credentials are absent. Address search and the AI
-inventory assistant cannot be certified as functional. Gmail, WhatsApp, CRM, and
-live payments were not reauthorized or tested.
+Managed AI credentials are absent; the AI inventory assistant cannot be certified
+as functional. Real driving distance remains blocked. WhatsApp, CRM, and live
+payments were not reauthorized or tested.
 
 **Subsequent connection review:** the existing Gmail authorization has now been
 attached and the app's read-only connection check passed; sending remains blocked.
-Maps/Places and both managed LLM providers are still unconfigured. See
+The Google key was subsequently added securely and live autocomplete/place-details
+checks passed. Distance Matrix returned `REQUEST_DENIED` because the legacy API is
+not enabled for the supplied project; the estimate endpoint used its 20 km fallback.
+Both managed LLM providers are still unconfigured. See
 `docs/service-connections.md` for the complete inventory, Google Legacy API
 compatibility concern, and the 17 passing LLM unit checks.
 

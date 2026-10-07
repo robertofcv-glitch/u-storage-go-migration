@@ -3,7 +3,7 @@
 ## Imported workspace: safe development startup
 
 - Latest readiness audit: `docs/publish-readiness.md`. Build and compiled startup pass, but live publication is not yet approved; see the permission/workflow tests, service setup, and sensitive-logging blockers there.
-- Connection inventory: `docs/service-connections.md`. Gmail has been attached and passed a read-only app connectivity check; delivery remains blocked. Maps and managed Anthropic/OpenAI setup are still pending.
+- Connection inventory: `docs/service-connections.md`. Gmail passed a read-only connectivity check; delivery remains blocked. Google Places autocomplete/details passed live checks, but Distance Matrix Legacy is not enabled for the supplied project. Managed Anthropic/OpenAI setup remains pending.
 
 - Run with the **Run** button / **Start application** workflow (`npm run dev`). Express and Vite share port 5000.
 - Dependencies are installed with the existing npm lockfile. `npm run build` passes. `npm run check` currently reports existing imported TypeScript errors; these need a separate cleanup.
@@ -11,7 +11,7 @@
 - PostgreSQL connections use the standard `pg` driver, compatible with both this workspace's local PostgreSQL and the original remote PostgreSQL service.
 - Keep `MIGRATION_MODE=true` in shared environment configuration. It skips startup seeding and CRM/collection-expiry workers, blocks Stripe API routes, and prevents email, WhatsApp, and CRM delivery. Do not disable it before a coordinated cutover review.
 - Original assets, brand sources, documentation, and QR exports have been recovered from the authenticated supporting archive. Decrypted backups stay in ignored `.migration-private/`; private production configuration and historical agent/task files were not extracted.
-- Salesforce, managed AI providers, and Google Maps/Places have not been reconnected/configured here. AI inventory, address suggestions, and live outbound-service checks require their corresponding services. Request secrets securely and prefer available Replit integrations; never invent credentials.
+- Salesforce and managed AI providers have not been reconnected/configured here. Google Places is configured; real driving distance still requires an eligible Legacy API project or a verified Routes API migration. Request secrets securely and prefer available Replit integrations; never invent credentials.
 - Existing email/password accounts were preserved. Authentication remains enabled; no new admin account or replacement password was created.
 - Deployment still deliberately runs the safety gate. This is a development setup, **not** a completed production migration. Keep the original site/domain untouched. Follow `START_HERE.md` for final synchronization, role/service testing, publishing, and domain cutover.
 
