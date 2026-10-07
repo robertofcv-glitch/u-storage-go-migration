@@ -36,3 +36,12 @@ This app is in an organization workspace.
 **How to apply:** Include the organization's native AI access policy in activation
 checks. Organization membership alone does not establish the plan, admin role,
 or whether the access switch is currently enabled.
+
+Workspace/provider permission switches do not establish app-level provisioning.
+
+**Why:** The user's settings screenshot showed workspace access, OpenAI, and
+Anthropic enabled, while the restarted application's real upload endpoint still
+reported missing managed configuration.
+
+**How to apply:** Check permissions and app credential presence separately.
+Do not repeatedly tell the user to enable switches already shown as enabled.
