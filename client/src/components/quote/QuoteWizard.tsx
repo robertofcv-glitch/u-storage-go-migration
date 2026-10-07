@@ -174,6 +174,9 @@ export function QuoteWizard({
   
   const [inventoryItems, setInventoryItems] = useState<Array<{id: string; name: string; room: string; category: string; quantity: number}>>([]);
   const [estimatedCost, setEstimatedCost] = useState<{low: number; high: number; currency: string} | null>(null);
+  const [drivingRoute, setDrivingRoute] = useState<{ distanceKm: number; durationMinutes: number } | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeCalculating, setRouteCalculating] = useState(false);
   const [truckRecommendation, setTruckRecommendation] = useState<{
     totalWeightKg: number;
     totalVolumeM3?: number;
@@ -449,6 +452,17 @@ export function QuoteWizard({
     mode: "onSubmit"
   });
 
+  useEffect(() => {
+    const subscription = form.watch((_values, { name }) => {
+      if (name === "fromAddress" || name === "toAddress") {
+        setDrivingRoute(null);
+        setEstimatedCost(null);
+        setRouteError(null);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
+
   // Reservation dates are defaults, not locks: the customer can edit them in
   // the normal date step. Keep the exchange claim attached to every save.
   useEffect(() => {
@@ -688,6 +702,7 @@ export function QuoteWizard({
   };
 
   const nextStep = async () => {
+    if (routeCalculating) return;
     let validatedSelection = eligibilitySelection;
     // Validate based on current step type
     if (currentStepType === 'details') {
@@ -792,7 +807,10 @@ export function QuoteWizard({
       if (!isValid) return;
       
       // Recalculate estimate based on current inventory before moving to next step
-      if (inventoryItems.length > 0) {
+      if (inventoryItems.length > 0 || (form.getValues('fromAddress') && form.getValues('toAddress'))) {
+        setRouteCalculating(true);
+        setRouteError(null);
+        setDrivingRoute(null);
         try {
           const calcRes = await fetch('/api/quotes/calculate-estimate', {
             method: 'POST',
@@ -808,17 +826,30 @@ export function QuoteWizard({
               toAddress: form.getValues('toAddress')
             })
           });
-          if (calcRes.ok) {
-            const calcData = await calcRes.json();
-            if (calcData.estimatedCost) {
-              setEstimatedCost(calcData.estimatedCost);
-            }
-            if (calcData.truckRecommendation) {
-              setTruckRecommendation(calcData.truckRecommendation);
-            }
+          const calcData = await calcRes.json();
+          if (!calcRes.ok || calcData.distanceSource !== 'google_maps' ||
+              typeof calcData.durationMinutes !== 'number' || typeof calcData.distanceKm !== 'number') {
+            setEstimatedCost(null);
+            setRouteError(isSpanish
+              ? "No pudimos verificar la distancia y el tiempo de manejo. Revisa las direcciones e intenta de nuevo; no usaremos una distancia estimada."
+              : "We couldn't verify driving distance and time. Check the addresses and try again; we won't use a default distance.");
+            return;
+          }
+          setDrivingRoute({ distanceKm: calcData.distanceKm, durationMinutes: calcData.durationMinutes });
+          if (calcData.estimatedCost) {
+            setEstimatedCost(calcData.estimatedCost);
+          }
+          if (calcData.truckRecommendation) {
+            setTruckRecommendation(calcData.truckRecommendation);
           }
         } catch (err) {
-          console.error('Error calculating estimate:', err);
+          setEstimatedCost(null);
+          setRouteError(isSpanish
+            ? "No pudimos conectar con el servicio de rutas. Intenta de nuevo."
+            : "We couldn't connect to the routing service. Please try again.");
+          return;
+        } finally {
+          setRouteCalculating(false);
         }
       }
       
@@ -890,6 +921,15 @@ export function QuoteWizard({
   const prevStep = () => setStep(s => s - 1);
 
   const handleStepClick = (targetStep: number, stepLabel: string) => {
+    if (routeCalculating) return;
+    const inventoryStep = stepOrder.indexOf('inventory') + 1;
+    if (targetStep > inventoryStep && (!drivingRoute || routeError)) {
+      setStep(inventoryStep);
+      setShowStepWarning(isSpanish
+        ? "Verifica el trayecto desde el paso de inventario antes de continuar."
+        : "Verify the driving route from the inventory step before continuing.");
+      return;
+    }
     if (targetStep <= highestVisitedStep) {
       setStep(targetStep);
       setShowStepWarning(null);
@@ -2141,6 +2181,19 @@ export function QuoteWizard({
                       style={{ backgroundColor: `${primaryColor}10`, borderColor: `${primaryColor}30` }}
                     >
                       <h3 className="text-xl font-bold" style={{ color: primaryColor }}>{t('quote.preliminary.title')}</h3>
+                      {drivingRoute && (
+                        <div className="text-sm text-slate-600" data-testid="driving-route-summary">
+                          <p className="font-medium">
+                            {drivingRoute.distanceKm.toLocaleString()} km · {drivingRoute.durationMinutes} min
+                            {" — "}{isSpanish ? "trayecto en auto" : "driving route"}
+                          </p>
+                          <p className="mt-1 text-xs">
+                            {isSpanish
+                              ? "Google Maps · Tiempo estimado con el tráfico actual; no incluye carga y descarga ni predice el tráfico del día de la mudanza."
+                              : "Google Maps · Estimated time with current traffic; excludes loading/unloading and does not predict traffic on moving day."}
+                          </p>
+                        </div>
+                      )}
                       {estimatedCost ? (
                         <>
                           <div className="text-4xl font-black" style={{ color: primaryColor }} data-testid="text-estimated-cost">
@@ -2282,9 +2335,14 @@ export function QuoteWizard({
                 )}
               </AnimatePresence>
 
+              {currentStepType === 'inventory' && routeError && (
+                <p role="alert" className="text-sm text-red-700" data-testid="driving-route-error">
+                  {routeError}
+                </p>
+              )}
               <div className="flex justify-between pt-6 border-t">
                 {step > 1 ? (
-                  <Button type="button" variant="outline" onClick={prevStep} className="text-base" data-testid="button-back">
+                  <Button type="button" variant="outline" onClick={prevStep} disabled={routeCalculating} className="text-base" data-testid="button-back">
                     <ArrowLeft className="mr-2 w-4 h-4" /> {t('quote.form.back')}
                   </Button>
                 ) : (
@@ -2295,7 +2353,7 @@ export function QuoteWizard({
                   <Button 
                     type="button" 
                     onClick={nextStep} 
-                    disabled={addressValidating}
+                    disabled={addressValidating || routeCalculating}
                     className="text-base px-8"
                     style={{ backgroundColor: primaryColor, color: '#FBF9F6' }}
                     data-testid="button-next"

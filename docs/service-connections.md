@@ -9,7 +9,7 @@ Review date: 2026-10-07 UTC. Credential values are deliberately excluded.
 | PostgreSQL | Replit-managed `DATABASE_URL` | Present. Do not request or replace it manually. |
 | Sessions | `SESSION_SECRET` | Present. Keep stable across deployments. |
 | Backup recovery | `MIGRATION_BACKUP_PASSPHRASE` | Present; only needed for archive recovery, not ordinary app runtime. |
-| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Added securely. Live autocomplete and place-details checks passed. Driving distance failed: Google returned `REQUEST_DENIED` because Distance Matrix Legacy is not enabled for this project. |
+| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Configured. Live Places autocomplete/details and Routes API driving distance/time passed. Bellas Artes → Anthropology Museum returned 6.71 km and 32 minutes with current traffic. |
 | Claude primary provider | Managed `AI_INTEGRATIONS_ANTHROPIC_API_KEY` plus `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Both missing. Enable Replit-managed Anthropic; do not substitute a personal API key or invent a proxy URL. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
 | Gmail | Replit `google-mail` connection | Existing authorization attached. The app's read-only connection check passed. No mail was sent; migration mode still blocks delivery. Sender-alias verification and a separately approved send test remain outstanding. |
@@ -34,25 +34,26 @@ The current code calls **Places API (New)** for:
 - Place details/address components and coordinates.
 - Text search/geocoding for U-Storage proximity/eligibility.
 
-It calls **Distance Matrix API (Legacy)** for driving distance and time.
+Driving distance and time now use **Routes API Compute Routes**, with
+`DRIVE` and `TRAFFIC_AWARE`. Duration is a Google estimate using current traffic,
+not a prediction for the customer's scheduled move date or a truck-specific route.
+It excludes loading and unloading.
 
 For the current code, the Google Cloud project must:
 
 1. Have billing enabled.
 2. Enable **Places API (New)**.
-3. Already have access to **Distance Matrix API (Legacy)** if retaining the
-   existing driving-distance implementation.
+3. Enable **Routes API** for driving distance and time.
 4. Use an API-restricted server-side key allowing those services. Browser
    HTTP-referrer restrictions do not suit these backend requests; review
    appropriate server restrictions without guessing allowed outbound IPs.
 5. Store the key as `GOOGLE_PLACES_API_KEY` in Replit Secrets, never in chat,
    a frontend `VITE_*` variable, a source file, or the recovered production JSON.
 
-Google's official documentation states that Distance Matrix is Legacy and cannot
-be newly enabled for new Google Cloud projects. Reusing the original configured
-project is the least disruptive option. If that is unavailable, update the
-distance implementation to **Routes API** and verify it before relying on quote
-distances; adding a key alone will not fix a unavailable legacy API.
+Distance Matrix Legacy is no longer a runtime dependency. The supplied project
+denied the previous legacy request; the Routes API replacement subsequently passed
+a live development check with the same securely stored key. Routes requests use a
+server-side API-key header and a minimal distance/duration field mask.
 
 No Maps JavaScript or separate Geocoding API dependency was found in the current
 source: geocoding uses Places Text Search. The Google Maps MCP integration is for
@@ -63,10 +64,15 @@ assistant tool access, not a runtime credential for the website.
 - The frontend sends an autocomplete session token, but the backend does not
   forward it to Google, and the place-details call does not use it. Correct
   session billing/grouping needs verification.
-- The distance service returns `success: false` with fixed fallback values when
-  configuration or upstream requests fail. Quote callers may retain a default
-  distance. Do not certify quote pricing until a real driving-distance request
-  passes.
+- Routing failures return `success: false`, null distance/time, and safe error
+  codes. Address-based estimate requests fail explicitly instead of returning a
+  fixed-distance quote. The wizard blocks advance on failure and permits retry.
+  Requests without addresses still support explicitly labeled pricing defaults;
+  other pre-existing inventory repricing callers may still use configured defaults.
+- The quote summary displays route distance and traffic-aware minutes separately
+  from moving-service hours. Current addresses are rechecked instead of relying
+  on a stored distance without a corresponding live duration.
+- The route service has a 10-second timeout and logs safe codes only.
 - No hardcoded Google API-key patterns or public Google environment-variable
   patterns were found in the inspected app source.
 
@@ -74,11 +80,21 @@ assistant tool access, not a runtime credential for the website.
 
 Live development checks on 2026-10-07 passed for autocomplete and place details
 (address components and coordinates) using Palacio de Bellas Artes, Mexico City.
-The quote estimate endpoint was checked without a quote ID or session ID and no
-quote was created. Driving distance to Museo Nacional de Antropología failed with
-Google's legacy-API-not-enabled error; the response explicitly reported
-`distanceSource: "fallback"` and 20 km, not a verified route distance.
-Storage-proximity checks and published-environment checks remain outstanding.
+After replacing the legacy distance call, the estimate endpoint returned HTTP 200,
+`distanceSource: "google_maps"`, 6.71 km and 32 minutes to Museo Nacional de
+Antropología. This was checked without a quote ID or session ID and no quote was
+created. The estimate endpoint does record calculation audit activity.
+All 22 focused routing unit tests passed, including request contract, permissions,
+billing, quota, missing routes, malformed responses, network errors and timeouts.
+Build passed; the full type check retains the 85 pre-existing errors, with none
+reported in the distance service or wizard. Storage-proximity checks and
+published-environment checks remain outstanding.
+The mobile public quote entry page rendered without browser errors. A separate
+HTTP check confirmed that a missing destination returns 400 with null distance/time,
+not a fallback. Full interactive summary/error/retry verification did not complete:
+the specialized browser tester was unavailable and the isolated component harness
+could not load an optimized dependency. No real quotes were created for browser
+testing. The complete customer quote journey still needs a browser pass.
 
 Use non-personal public sample locations to check autocomplete, select a result,
 retrieve address components/coordinates, validate storage proximity, and calculate
@@ -132,4 +148,5 @@ type-check, and production-data-copy blockers.
 - https://developers.google.com/maps/documentation/places/web-service/cloud-setup
 - https://developers.google.com/maps/documentation/places/web-service/place-autocomplete
 - https://developers.google.com/maps/documentation/distance-matrix/overview
+- https://developers.google.com/maps/documentation/routes/compute_route_directions
 - https://docs.replit.com/features/integrations/replit-ai-integrations

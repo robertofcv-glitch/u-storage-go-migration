@@ -78,14 +78,16 @@ decision is required.
 ### 2. Essential services are not ready
 
 Managed AI credentials are absent; the AI inventory assistant cannot be certified
-as functional. Real driving distance remains blocked. WhatsApp, CRM, and live
+as functional. WhatsApp, CRM, and live
 payments were not reauthorized or tested.
 
 **Subsequent connection review:** the existing Gmail authorization has now been
 attached and the app's read-only connection check passed; sending remains blocked.
 The Google key was subsequently added securely and live autocomplete/place-details
-checks passed. Distance Matrix returned `REQUEST_DENIED` because the legacy API is
-not enabled for the supplied project; the estimate endpoint used its 20 km fallback.
+checks passed. The legacy distance implementation was then replaced with Routes
+API; a live estimate check returned 6.71 km and 32 minutes using current traffic,
+with source `google_maps`. Real driving distance/time now pass in development;
+published-environment verification remains outstanding.
 Both managed LLM providers are still unconfigured. See
 `docs/service-connections.md` for the complete inventory, Google Legacy API
 compatibility concern, and the 17 passing LLM unit checks.
@@ -173,7 +175,8 @@ without blanket suppressions.
 1. Fix the permission regression, unsafe logs, type errors, and workflow/test
    discrepancies. Verify existing customer, mover, and admin sign-in without an
    auth bypass or replacement passwords.
-2. Configure Maps and managed AI, then verify the quote/inventory flow.
+2. Configure managed AI, then verify the complete quote/inventory flow. Places
+   and Routes have passed focused live development checks.
 3. Reconcile role/service settings selectively; do not re-seed the restored
    database wholesale.
 4. Confirm where the user previously published: this workspace currently reports

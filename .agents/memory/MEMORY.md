@@ -1,2 +1,3 @@
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
-- [Google API compatibility](google-api-compatibility.md) — the distance API is Legacy; reuse an eligible original Cloud project or plan a Routes API change.
+- [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
+- [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.

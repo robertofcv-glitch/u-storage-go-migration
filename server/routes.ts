@@ -42,7 +42,7 @@ import {
 import { generateQuotePdf, saveQuotePdf, getPdfBuffer } from "./pdfService";
 import { sendQuotePdfEmail } from "./emailService";
 import { tableMetadataConfig, getTableMetadata, getAccessibleTables, getTablesByCategory } from "@shared/tableMetadata";
-import { calculateDistance } from "./services/distanceService";
+import { calculateDistance, distanceFailureStatus } from "./services/distanceService";
 import { 
   enqueueCrmLead, 
   isMirroredPartner, 
@@ -2879,48 +2879,45 @@ export async function registerRoutes(
       // Get location-based pricing first (to get city's default distance)
       const pricing = await storage.getResolvedPricing(originCity, originCountry);
 
-      // Calculate distance from Google Maps if addresses provided, or use stored distance from quote
+      // Refresh the actual route for current addresses, including traffic-aware time.
+      // Stored distance alone cannot establish a current driving duration.
       let distanceKm = pricing.defaultDistanceKm; // Use city's configured default fallback
       let distanceSource = 'default';
-      
+      let durationMinutes: number | null = null;
+      let routeFromAddress = fromAddress;
+      let routeToAddress = toAddress;
+      let routeQuote: Awaited<ReturnType<typeof storage.getQuote>> | undefined;
+
       if (quoteId) {
-        // Try to get stored distance from quote
-        const quote = await storage.getQuote(quoteId);
-        if (quote?.estimatedDistanceKm) {
-          distanceKm = parseFloat(quote.estimatedDistanceKm.toString());
+        routeQuote = await storage.getQuote(quoteId);
+        routeFromAddress = fromAddress || routeQuote?.fromAddress;
+        routeToAddress = toAddress || routeQuote?.toAddress;
+        if (routeQuote?.estimatedDistanceKm) {
+          distanceKm = parseFloat(routeQuote.estimatedDistanceKm.toString());
           distanceSource = 'stored';
-          console.log(`[calculate-estimate] Using stored distance from quote: ${distanceKm}km`);
-        } else {
-          // Use quote addresses if available, otherwise use provided addresses
-          const calcFromAddress = quote?.fromAddress || fromAddress;
-          const calcToAddress = quote?.toAddress || toAddress;
-          
-          if (calcFromAddress && calcToAddress) {
-            const distanceResult = await calculateDistance(calcFromAddress, calcToAddress);
-            if (distanceResult.success) {
-              distanceKm = distanceResult.distanceKm;
-              distanceSource = 'google_maps';
-              // Store the calculated distance on the quote
-              await storage.updateQuote(quoteId, {
-                estimatedDistanceKm: distanceKm.toString(),
-                distanceCalculatedAt: new Date(),
-              });
-            } else {
-              distanceSource = 'fallback';
-            }
-            console.log(`[calculate-estimate] Calculated distance for quote: ${distanceKm}km (${distanceSource})`);
-          }
         }
-      } else if (fromAddress && toAddress) {
-        // Calculate distance live from provided addresses (no quote to store on)
-        const distanceResult = await calculateDistance(fromAddress, toAddress);
-        if (distanceResult.success) {
-          distanceKm = distanceResult.distanceKm;
-          distanceSource = 'google_maps';
-        } else {
-          distanceSource = 'fallback';
+      }
+      if (routeFromAddress || routeToAddress) {
+        const distanceResult = await calculateDistance(routeFromAddress, routeToAddress);
+        if (!distanceResult.success) {
+          return res.status(distanceFailureStatus(distanceResult.code)).json({
+            message: distanceResult.error,
+            code: distanceResult.code,
+            distanceKm: null,
+            durationMinutes: null,
+            distanceSource: 'unavailable',
+          });
         }
-        console.log(`[calculate-estimate] Live distance calculation: ${distanceKm}km (${distanceSource})`);
+        distanceKm = distanceResult.distanceKm;
+        durationMinutes = distanceResult.durationMinutes;
+        distanceSource = 'google_maps';
+        // Don't attach a new-address route to a quote whose saved addresses differ.
+        if (routeQuote && routeFromAddress === routeQuote.fromAddress && routeToAddress === routeQuote.toAddress) {
+          await storage.updateQuote(quoteId, {
+            estimatedDistanceKm: distanceKm.toString(),
+            distanceCalculatedAt: new Date(),
+          });
+        }
       }
       
       // Debug logging for truck pricing data
@@ -3209,10 +3206,11 @@ export async function registerRoutes(
           volumeBasedTruckCount: selectedTrucks.length
         },
         distanceKm,
+        durationMinutes,
         distanceSource,
-        distanceNote: distanceSource === 'google_maps' ? `Actual route distance from Google Maps` : 
+        distanceNote: distanceSource === 'google_maps' ? `Driving route from Google Routes; travel time reflects current traffic, not the scheduled move date` :
                       distanceSource === 'stored' ? `Stored route distance` : 
-                      "Distance estimated at 20km - actual may vary"
+                      `Distance estimated at ${distanceKm}km - actual may vary`
       };
 
       // Build pricing breakdown for transparency
@@ -3262,6 +3260,7 @@ export async function registerRoutes(
             },
             distance: {
               km: distanceKm,
+              durationMinutes,
               source: distanceSource,
             },
             pricingSource: pricing.source,
