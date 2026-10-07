@@ -14,3 +14,9 @@ Stage the original production backup in the destination development database, th
 **Why:** The user wants the first published database to contain the migrated production records, while keeping testing isolated from the original site.
 
 **How to apply:** Confirm the staged data is complete and sufficiently current before the initial copy. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
+
+Prefer an isolated test database for database-writing integration tests instead of the restored dataset intended for first-publish copying.
+
+**Why:** Temporary test records may be cleaned up while audit records, sessions, telemetry, and advanced sequences remain. Those changes can be unintentionally included in the initial production copy.
+
+**How to apply:** Inspect tests for database writes before running them. Use isolation or transaction rollback where supported, and compare the destination against the verified backup baseline before the initial copy.

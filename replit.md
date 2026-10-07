@@ -2,6 +2,8 @@
 
 ## Imported workspace: safe development startup
 
+- Latest readiness audit: `docs/publish-readiness.md`. Build and compiled startup pass, but live publication is not yet approved; see the permission/workflow tests, service setup, and sensitive-logging blockers there.
+
 - Run with the **Run** button / **Start application** workflow (`npm run dev`). Express and Vite share port 5000.
 - Dependencies are installed with the existing npm lockfile. `npm run build` passes. `npm run check` currently reports existing imported TypeScript errors; these need a separate cleanup.
 - The encrypted database backup was authenticated and restored into this workspace's previously empty **development** database. All 95 public-table row counts matched the backup before testing.
