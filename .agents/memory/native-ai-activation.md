@@ -15,3 +15,16 @@ and categorical support instructions did not resolve activation.
 availability. Report missing controls as a limitation of the current session;
 do not invent account, plan, or permission causes. Do not ask the user to repeat
 their already-clear choice of Replit-managed Anthropic/OpenAI or supply personal keys.
+
+Before concluding that activation requires support, check whether the project is
+in an organization whose native AI access is disabled.
+
+**Why:** The full official AI Integrations guide documents an organization-settings
+switch for Pro/Enterprise, disabled by default. Earlier narrow documentation-search
+summaries described only the approval dialog and omitted this possible setup path.
+
+**How to apply:** Verify personal versus organization workspace with the user;
+do not assume their plan or permissions. For an applicable organization, direct
+its admin to Organization settings → Replit AI Integrations and verify live
+configuration afterward. Recheck current official documentation before relying
+on plan-specific behavior.
