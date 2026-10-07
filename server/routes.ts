@@ -43,6 +43,11 @@ import { generateQuotePdf, saveQuotePdf, getPdfBuffer } from "./pdfService";
 import { sendQuotePdfEmail } from "./emailService";
 import { tableMetadataConfig, getTableMetadata, getAccessibleTables, getTablesByCategory } from "@shared/tableMetadata";
 import { calculateDistance, distanceFailureStatus } from "./services/distanceService";
+import { getInventoryUploadKind, INVENTORY_UPLOAD_LIMIT_MB } from "@shared/inventoryUpload";
+import {
+  prepareInventoryImage, prepareInventoryAudio, extractInventoryVideoFrames,
+  analyzeInventoryVideoFrames, extractInventoryDocumentText, MediaProcessingError,
+} from "./services/inventoryMediaService";
 import { 
   enqueueCrmLead, 
   isMirroredPartner, 
@@ -8275,6 +8280,9 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
 
       upload(req, res, async (err: any) => {
         if (err) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ code: 'FILE_TOO_LARGE', message: 'Maximum file size is 25 MB.' });
+          }
           return res.status(400).json({ message: err.message || 'File upload failed' });
         }
 
@@ -8285,20 +8293,37 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
 
         const language = req.body.language || 'es';
         const isSpanish = language === 'es';
+        try {
         const fileName = file.originalname.toLowerCase();
         const mimeType = file.mimetype;
         
         // Determine file type category
-        const documentExts = ['.csv', '.xlsx', '.pdf', '.docx', '.txt'];
-        const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic'];
-        const audioExts = ['.mp3', '.wav', '.m4a', '.ogg', '.webm', '.aac'];
-        const videoExts = ['.mp4', '.mov', '.avi', '.mkv'];
-        
         const fileExt = '.' + fileName.split('.').pop();
-        const isDocument = documentExts.some(ext => fileName.endsWith(ext));
-        const isImage = imageExts.some(ext => fileName.endsWith(ext));
-        const isAudio = audioExts.some(ext => fileName.endsWith(ext));
-        const isVideo = videoExts.some(ext => fileName.endsWith(ext));
+        const kind = getInventoryUploadKind(fileName, mimeType);
+        if (!kind) return res.status(415).json({ code: 'UNSUPPORTED_FILE', message: 'Unsupported file format.' });
+        if (file.size > INVENTORY_UPLOAD_LIMIT_MB[kind] * 1024 * 1024) {
+          return res.status(413).json({ code: 'FILE_TOO_LARGE', message: `Maximum ${INVENTORY_UPLOAD_LIMIT_MB[kind]} MB for ${kind} files.` });
+        }
+        const isDocument = kind === 'document';
+        const isImage = kind === 'image';
+        const isAudio = kind === 'audio';
+        const isVideo = kind === 'video';
+        const deterministic = fileExt === '.csv' || fileExt === '.xlsx';
+        const providerStatus = getAiProviderStatus();
+        if (!deterministic && !providerStatus.connected) {
+          return res.status(503).json({
+            code: 'AI_NOT_CONFIGURED',
+            message: isSpanish
+              ? 'El análisis de archivos requiere una conexión de IA activa. CSV y Excel siguen disponibles.'
+              : 'File analysis requires an active AI connection. CSV and Excel remain available.',
+          });
+        }
+        if (isAudio && (!process.env.AI_INTEGRATIONS_OPENAI_API_KEY || !process.env.AI_INTEGRATIONS_OPENAI_BASE_URL)) {
+          return res.status(503).json({
+            code: 'TRANSCRIPTION_NOT_CONFIGURED',
+            message: isSpanish ? 'La transcripción requiere la conexión administrada de OpenAI.' : 'Transcription requires the managed OpenAI connection.',
+          });
+        }
 
         // Load catalog data and AI config for processing
         const catalogItems = await storage.getCatalogItems();
@@ -8326,12 +8351,11 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         let extractedText = '';
         let parsedItems: any[] = [];
 
-        try {
           // Process based on file type
           if (isImage) {
             // Image processing using the configured multimodal model
-            const base64Image = file.buffer.toString('base64');
-            const imageMediaType = mimeType || 'image/jpeg';
+            const base64Image = (await prepareInventoryImage(file.buffer)).toString('base64');
+            const imageMediaType = 'image/jpeg';
             
             // Use prompt from config or fallback to default
             const configPrompt = isSpanish ? aiConfig?.imageAnalysisPromptEs : aiConfig?.imageAnalysisPrompt;
@@ -8372,14 +8396,7 @@ Be thorough - identify every piece of furniture and significant item visible. Re
             });
 
             const visionContent = visionResponse.choices[0]?.message?.content || '[]';
-            try {
-              const jsonMatch = visionContent.match(/\[[\s\S]*\]/);
-              if (jsonMatch) {
-                parsedItems = JSON.parse(jsonMatch[0]);
-              }
-            } catch (parseErr) {
-              console.error('Failed to parse vision response:', visionContent);
-            }
+            parsedItems = JSON.parse(visionContent);
 
           } else if (isAudio) {
             // Audio processing via Replit AI integration using gpt-4o-transcribe
@@ -8388,8 +8405,8 @@ Be thorough - identify every piece of furniture and significant item visible. Re
             const transcriptionApiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
             const transcriptionBaseURL = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
 
-            if (!transcriptionApiKey) {
-              return res.status(500).json({
+            if (!transcriptionApiKey || !transcriptionBaseURL) {
+              return res.status(503).json({
                 message: isSpanish
                   ? 'La transcripción de audio no está configurada. Contacte al administrador.'
                   : 'Audio transcription is not configured. Contact the administrator.'
@@ -8398,11 +8415,13 @@ Be thorough - identify every piece of furniture and significant item visible. Re
 
             const whisperClient = new OpenAIDirectAudio({
               apiKey: transcriptionApiKey,
-              baseURL: transcriptionBaseURL
+              baseURL: transcriptionBaseURL,
+              timeout: 30_000,
+              maxRetries: 0,
             });
 
             const audioResponse = await whisperClient.audio.transcriptions.create({
-              file: new File([file.buffer], fileName, { type: mimeType }),
+              file: new File([await prepareInventoryAudio(file.buffer)], 'voice-note.mp3', { type: 'audio/mpeg' }),
               model: "gpt-4o-transcribe",
               language: language === 'es' ? 'es' : 'en',
               response_format: "json"
@@ -8419,54 +8438,9 @@ Be thorough - identify every piece of furniture and significant item visible. Re
             }
 
           } else if (isVideo) {
-            // Video processing - extract keyframes and analyze visually
-            const { spawn } = await import('child_process');
-            const fs = await import('fs');
-            const path = await import('path');
-            const os = await import('os');
-            
-            // Create temp directory for video and frames
-            const tempDir = path.join(os.tmpdir(), `video-${Date.now()}`);
-            fs.mkdirSync(tempDir, { recursive: true });
-            
-            const videoPath = path.join(tempDir, `input${fileExt}`);
-            fs.writeFileSync(videoPath, file.buffer);
-            
             try {
-              // Extract frames using ffmpeg (1 frame every 3 seconds, max 10 frames)
-              const framesPattern = path.join(tempDir, 'frame-%03d.jpg');
-              
-              await new Promise<void>((resolve, reject) => {
-                const ffmpeg = spawn('ffmpeg', [
-                  '-i', videoPath,
-                  '-vf', 'fps=1/3,scale=1280:-1',  // 1 frame per 3 seconds, max width 1280px
-                  '-frames:v', '10',                // Max 10 frames
-                  '-q:v', '3',                      // Good quality JPEG
-                  framesPattern
-                ]);
-                
-                ffmpeg.on('close', (code) => {
-                  if (code === 0) resolve();
-                  else reject(new Error(`ffmpeg exited with code ${code}`));
-                });
-                ffmpeg.on('error', reject);
-              });
-              
-              // Read extracted frames
-              const frameFiles = fs.readdirSync(tempDir)
-                .filter((f: string) => f.startsWith('frame-') && f.endsWith('.jpg'))
-                .sort();
-              
-              if (frameFiles.length === 0) {
-                throw new Error('No frames extracted from video');
-              }
-              
-              // Process each frame with vision AI and collect items
-              const allFrameItems: any[] = [];
-              
-              for (const frameFile of frameFiles) {
-                const framePath = path.join(tempDir, frameFile);
-                const frameBuffer = fs.readFileSync(framePath);
+              const frames = await extractInventoryVideoFrames(file.buffer);
+              parsedItems = await analyzeInventoryVideoFrames(frames, async (frameBuffer) => {
                 const base64Frame = frameBuffer.toString('base64');
                 
                 // Use same image analysis prompt from config for video frames
@@ -8491,7 +8465,6 @@ Return ONLY a JSON array like:
 Be thorough - identify every piece of furniture visible. Return [] if no items found.`;
                 const visionPrompt = replacePlaceholders(frameConfigPrompt || frameDefaultPrompt);
                 
-                try {
                   const visionResponse = await openai.chat.completions.create({
                     model: resolveAiModel(aiConfig?.model),
                     messages: [{
@@ -8508,44 +8481,15 @@ Be thorough - identify every piece of furniture visible. Return [] if no items f
                     validateJson: isInventoryParserResponse,
                   });
 
-                  const frameContent = visionResponse.choices[0]?.message?.content || '[]';
-                  const jsonMatch = frameContent.match(/\[[\s\S]*\]/);
-                  if (jsonMatch) {
-                    const frameItems = JSON.parse(jsonMatch[0]);
-                    allFrameItems.push(...frameItems);
-                  }
-                } catch (frameErr) {
-                  console.error(`Error processing frame ${frameFile}:`, frameErr);
-                }
-              }
-              
-              // Deduplicate and merge items from all frames
-              const itemMap = new Map<string, any>();
-              for (const item of allFrameItems) {
-                const key = `${item.name}-${item.room}-${item.category}`.toLowerCase();
-                if (itemMap.has(key)) {
-                  // Keep the higher quantity
-                  const existing = itemMap.get(key);
-                  existing.quantity = Math.max(existing.quantity || 1, item.quantity || 1);
-                } else {
-                  itemMap.set(key, { ...item, quantity: item.quantity || 1 });
-                }
-              }
-              parsedItems = Array.from(itemMap.values());
-              
-              // Cleanup temp files
-              fs.rmSync(tempDir, { recursive: true, force: true });
-              
+                  return JSON.parse(visionResponse.choices[0]?.message?.content || '[]');
+              });
             } catch (videoErr: any) {
-              // Cleanup on error
-              const fs = await import('fs');
-              try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
-              
-              console.error('Video processing error:', videoErr);
-              return res.status(400).json({ 
+              console.warn('Video processing failed:', videoErr instanceof MediaProcessingError ? videoErr.code : 'AI_REQUEST_FAILED');
+              return res.status(videoErr instanceof MediaProcessingError ? 400 : 502).json({
+                code: videoErr instanceof MediaProcessingError ? videoErr.code : 'AI_REQUEST_FAILED',
                 message: isSpanish 
-                  ? 'No se pudo procesar el video. Verifique el formato.' 
-                  : 'Could not process video. Please check the format.'
+                  ? 'No se pudo completar el análisis del video. No se agregó un inventario parcial.'
+                  : 'Video analysis could not complete. No partial inventory was added.'
               });
             }
 
@@ -8558,7 +8502,7 @@ Be thorough - identify every piece of furniture visible. Return [] if no items f
               let rows: string[][] = [];
               
               if (fileName.endsWith('.csv')) {
-                const csvText = file.buffer.toString('utf-8');
+                const csvText: string = file.buffer.toString('utf-8');
                 // Simple CSV parsing - handle quoted fields
                 const lines = csvText.split(/\r?\n/).filter(line => line.trim());
                 rows = lines.map(line => {
@@ -8784,20 +8728,21 @@ Be thorough - identify every piece of furniture visible. Return [] if no items f
               console.log(`Aggregated to ${parsedItems.length} category-room groups`);
               
             } else if (fileName.endsWith('.pdf')) {
-              const pdfParse = (await import('pdf-parse')).default;
-              const pdfData = await pdfParse(file.buffer);
-              extractedText = pdfData.text;
+              extractedText = await extractInventoryDocumentText(file.buffer, '.pdf');
             } else if (fileName.endsWith('.docx')) {
-              const mammoth = await import('mammoth');
-              const result = await mammoth.extractRawText({ buffer: file.buffer });
-              extractedText = result.value;
+              extractedText = await extractInventoryDocumentText(file.buffer, '.docx');
             } else if (fileName.endsWith('.txt')) {
               extractedText = file.buffer.toString('utf-8');
             }
 
             if (!isSpreadsheet && (!extractedText || extractedText.trim().length < 10)) {
               return res.status(400).json({ 
-                message: isSpanish 
+                code: 'NO_EXTRACTABLE_TEXT',
+                message: fileExt === '.pdf'
+                  ? (isSpanish
+                    ? 'El PDF no contiene texto seleccionable suficiente. Para un documento escaneado, sube fotos de sus páginas.'
+                    : 'The PDF has insufficient selectable text. For a scanned document, upload photos of its pages.')
+                  : isSpanish
                   ? 'No se pudo extraer contenido del archivo. Verifique que no esté vacío.' 
                   : 'Could not extract content from file. Please verify it is not empty.'
               });
@@ -8812,6 +8757,14 @@ Be thorough - identify every piece of furniture visible. Return [] if no items f
 
           // If we have text to parse (documents or audio transcription), use text-based AI
           if (extractedText && parsedItems.length === 0) {
+            if (extractedText.length > 8000) {
+              return res.status(413).json({
+                code: 'TEXT_TOO_LONG',
+                message: isSpanish
+                  ? 'El texto excede 8,000 caracteres. Divide el archivo o usa CSV/Excel; no se omitirá contenido silenciosamente.'
+                  : 'Text exceeds 8,000 characters. Split the file or use CSV/Excel; content will not be silently omitted.',
+              });
+            }
             // Count lines in extracted text to set expectations for AI
             const textLines = extractedText.split(/\r?\n/).filter(line => line.trim().length > 0);
             const lineCount = textLines.length;
@@ -8878,10 +8831,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
 
             const responseContent = completion.choices[0]?.message?.content || '[]';
             
-            try {
-              const jsonMatch = responseContent.match(/\[[\s\S]*\]/);
-              if (jsonMatch) {
-                parsedItems = JSON.parse(jsonMatch[0]);
+            parsedItems = JSON.parse(responseContent);
                 
                 // Validation: Log warning if AI returned significantly fewer items than expected
                 if (parsedItems.length < expectedItemCount * 0.8) {
@@ -8889,10 +8839,6 @@ Return [] if no items found. Return ONLY the JSON array.`;
                 } else {
                   console.log(`AI parsing successful: ${parsedItems.length} items from ${lineCount} lines`);
                 }
-              }
-            } catch (parseErr) {
-              console.error('Failed to parse AI response:', responseContent);
-            }
           }
 
           // Validate and clean parsed items - strictly enforce valid categories/rooms
@@ -8937,11 +8883,12 @@ Return [] if no items found. Return ONLY the JSON array.`;
           });
 
         } catch (parseError: any) {
-          console.error('File parsing error:', parseError);
-          res.status(500).json({ 
+          console.warn('File parsing failed:', parseError instanceof MediaProcessingError ? parseError.code : 'FILE_ANALYSIS_FAILED');
+          res.status(parseError instanceof MediaProcessingError ? 400 : 502).json({
+            code: parseError instanceof MediaProcessingError ? parseError.code : 'FILE_ANALYSIS_FAILED',
             message: isSpanish 
-              ? 'Error al procesar el archivo. Intente con otro formato.' 
-              : 'Error processing file. Please try a different format.'
+              ? 'No se pudo completar el análisis del archivo. Intenta de nuevo o usa otro formato.'
+              : 'File analysis could not complete. Please retry or use another format.'
           });
         }
       });

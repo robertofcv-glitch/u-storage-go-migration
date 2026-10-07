@@ -127,6 +127,10 @@ Do not create customer quotes or expose the key in logs during the smoke test.
   transports; they do not establish live provider connectivity.
 - The app's current provider-status check reports neither primary nor fallback
   configured. No live LLM request was made.
+- Media upload processing has now been reviewed and repaired. Local processing,
+  deterministic imports, request contracts and upload UI checks passed; real AI
+  perception/transcription still require provider provisioning. See
+  `docs/media-file-readiness.md` for tested formats and limits.
 - The connector directory does not expose managed Anthropic/OpenAI as ordinary
   connector entries. Replit's documentation describes enabling them separately
   through Replit AI Integrations in the project Integrations panel, with approval

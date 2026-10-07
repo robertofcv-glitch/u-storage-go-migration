@@ -137,12 +137,12 @@ live use. No real password-reset request was made in this review.
 
 ### 6. Type-check gate fails
 
-`npm run check` reports **85 errors**:
+The most recent completed `npm run check` reports **82 errors**:
 
 | Area | Errors |
 | --- | ---: |
 | `shared/schema.ts` | 51 |
-| `server/routes.ts` | 25 |
+| `server/routes.ts` | 22 |
 | `client/src/pages/admin/AdminCommunications.tsx` | 3 |
 | `server/seed.ts` | 3 |
 | `server/services/ustorageAvailabilityService.ts` | 2 |
@@ -152,6 +152,9 @@ The schema errors involve Drizzle/Zod type compatibility; the remaining errors
 include outdated field references and incomplete form state. A passing build does
 not establish that affected workflows work correctly. Resolve the type errors
 without blanket suppressions.
+A subsequent full check timed out before producing diagnostics. The media-file
+review's focused tests, build and compiled startup passed; live AI checks remain
+blocked by missing managed connections. See `docs/media-file-readiness.md`.
 
 ## Additional concerns
 

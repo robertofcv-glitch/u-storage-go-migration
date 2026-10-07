@@ -4,6 +4,7 @@
 
 - Latest readiness audit: `docs/publish-readiness.md`. Build and compiled startup pass, but live publication is not yet approved; see the permission/workflow tests, service setup, and sensitive-logging blockers there.
 - Connection inventory: `docs/service-connections.md`. Gmail passed a read-only connectivity check; delivery remains blocked. Google Places autocomplete/details and Routes API driving distance/time passed live checks. Managed Anthropic/OpenAI setup remains pending.
+- Media readiness: `docs/media-file-readiness.md`. Local image/audio/video/document processing and deterministic CSV/Excel imports passed focused checks. Live AI perception/transcription remain unverified until managed providers are provisioned.
 
 - Run with the **Run** button / **Start application** workflow (`npm run dev`). Express and Vite share port 5000.
 - Dependencies are installed with the existing npm lockfile. `npm run build` passes. `npm run check` currently reports existing imported TypeScript errors; these need a separate cleanup.

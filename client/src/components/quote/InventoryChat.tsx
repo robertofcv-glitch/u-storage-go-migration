@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Send, Sparkles, AlertCircle, Home, Upload, Loader2, Plus, Mic, Image, FileText, Video, Paperclip, Square } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { motion, AnimatePresence } from "framer-motion";
+import { getInventoryUploadKind, INVENTORY_UPLOAD_EXTENSIONS, INVENTORY_UPLOAD_LIMIT_MB } from "@shared/inventoryUpload";
 
 interface PresetInventorySet {
   id: string;
@@ -88,6 +89,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const imageInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   
@@ -175,14 +177,8 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const handleFileUpload = async (file: File) => {
     if (!file) return;
     
-    const documentTypes = ['.pdf', '.csv', '.xlsx', '.docx', '.txt'];
-    const imageTypes = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic'];
-    const audioTypes = ['.mp3', '.wav', '.m4a', '.ogg', '.webm', '.aac'];
-    const videoTypes = ['.mp4', '.mov', '.avi', '.mkv'];
-    const allowedTypes = [...documentTypes, ...imageTypes, ...audioTypes, ...videoTypes];
-    const fileExt = '.' + file.name.split('.').pop()?.toLowerCase();
-    
-    if (!allowedTypes.includes(fileExt)) {
+    const kind = getInventoryUploadKind(file.name, file.type);
+    if (!kind) {
       setError(isSpanish 
         ? 'Formato no soportado. Use documentos, imágenes, audio o video.'
         : 'Unsupported format. Please use documents, images, audio, or video files.');
@@ -190,9 +186,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     }
     
     // Check file size limits based on type
-    const maxSizeMB = imageTypes.includes(fileExt) ? 10 : 
-                      audioTypes.includes(fileExt) ? 25 : 
-                      videoTypes.includes(fileExt) ? 100 : 10;
+    const maxSizeMB = INVENTORY_UPLOAD_LIMIT_MB[kind];
     if (file.size > maxSizeMB * 1024 * 1024) {
       setError(isSpanish 
         ? `El archivo es muy grande. Máximo ${maxSizeMB}MB.`
@@ -313,13 +307,24 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     if (imageInputRef.current) imageInputRef.current.value = '';
     if (documentInputRef.current) documentInputRef.current.value = '';
     if (videoInputRef.current) videoInputRef.current.value = '';
+    if (audioInputRef.current) audioInputRef.current.value = '';
     setShowAttachMenu(false);
   };
 
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      let mediaRecorder: MediaRecorder;
+      try {
+        const preferredType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
+          .find(type => MediaRecorder.isTypeSupported(type));
+        mediaRecorder = preferredType
+          ? new MediaRecorder(stream, { mimeType: preferredType })
+          : new MediaRecorder(stream);
+      } catch (error) {
+        stream.getTracks().forEach(track => track.stop());
+        throw error;
+      }
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
 
@@ -330,10 +335,12 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       };
 
       mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const mimeType = mediaRecorder.mimeType || audioChunksRef.current[0]?.type || 'audio/webm';
+        const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
         stream.getTracks().forEach(track => track.stop());
         
-        const audioFile = new File([audioBlob], `recording-${Date.now()}.webm`, { type: 'audio/webm' });
+        const extension = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+        const audioFile = new File([audioBlob], `recording-${Date.now()}.${extension}`, { type: mimeType });
         handleFileUpload(audioFile);
       };
 
@@ -353,6 +360,15 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       setIsRecording(false);
     }
   };
+
+  useEffect(() => () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+      recorder.stream.getTracks().forEach(track => track.stop());
+    }
+  }, []);
 
   // Initialize with greeting
   useEffect(() => {
@@ -688,6 +704,16 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                   variant="ghost"
                   size="sm"
                   className="justify-start gap-2 min-h-12"
+                  onClick={() => audioInputRef.current?.click()}
+                  data-testid="button-upload-audio"
+                >
+                  <Mic className="w-4 h-4 text-slate-600" />
+                  <span>{isSpanish ? 'Nota de voz' : 'Voice note'}</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 min-h-12"
                   onClick={() => fileInputRef.current?.click()}
                   data-testid="button-upload-file"
                 >
@@ -717,15 +743,23 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
           <input
             ref={videoInputRef}
             type="file"
-            accept=".mp4,.mov,.avi,.mkv,.webm"
+            accept={INVENTORY_UPLOAD_EXTENSIONS.video.join(',')}
             onChange={handleFileInputChange}
             className="hidden"
             data-testid="input-video-upload"
           />
           <input
+            ref={audioInputRef}
+            type="file"
+            accept={INVENTORY_UPLOAD_EXTENSIONS.audio.join(',')}
+            onChange={handleFileInputChange}
+            className="hidden"
+            data-testid="input-audio-upload"
+          />
+          <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.csv,.xlsx,.docx,.txt,.jpg,.jpeg,.png,.webp,.gif,.heic,.mp3,.wav,.m4a,.ogg,.webm,.aac,.mp4,.mov,.avi,.mkv"
+            accept={Object.values(INVENTORY_UPLOAD_EXTENSIONS).flat().join(',')}
             onChange={handleFileInputChange}
             className="hidden"
             data-testid="input-file-upload"
