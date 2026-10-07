@@ -28,3 +28,11 @@ do not assume their plan or permissions. For an applicable organization, direct
 its admin to Organization settings → Replit AI Integrations and verify live
 configuration afterward. Recheck current official documentation before relying
 on plan-specific behavior.
+
+This app is in an organization workspace.
+
+**Why:** The user explicitly confirmed its workspace type.
+
+**How to apply:** Include the organization's native AI access policy in activation
+checks. Organization membership alone does not establish the plan, admin role,
+or whether the access switch is currently enabled.
