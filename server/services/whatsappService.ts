@@ -1,4 +1,5 @@
 import Twilio from 'twilio';
+import { assertOutboundAllowed } from '../migrationSafety';
 import { db } from '../db';
 import { whatsappConfig } from '@shared/schema';
 import { eq } from 'drizzle-orm';
@@ -98,6 +99,7 @@ export async function sendTextMessage(
   to: string,
   body: string
 ): Promise<{ sid: string; status: string }> {
+  assertOutboundAllowed("WhatsApp");
   const client = await getTwilioClient();
   const whatsappNumber = await getWhatsappNumber();
 
@@ -120,6 +122,7 @@ export async function sendTemplateMessage(
   contentSid: string,
   templateParams: Record<string, string> = {}
 ): Promise<{ sid: string; status: string }> {
+  assertOutboundAllowed("WhatsApp");
   const client = await getTwilioClient();
   const whatsappNumber = await getWhatsappNumber();
 

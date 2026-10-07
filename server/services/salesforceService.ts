@@ -470,6 +470,9 @@ let workerRunning = false;
  * - No credentials: marks pending entries as dry_run (payload preserved, nothing lost).
  */
 export async function processCrmOutbox(): Promise<{ processed: number; sent: number; dryRun: number; failed: number }> {
+  if (process.env.MIGRATION_MODE === "true") {
+    throw new Error("CRM delivery is disabled while MIGRATION_MODE=true");
+  }
   const result = { processed: 0, sent: 0, dryRun: 0, failed: 0 };
   if (workerRunning) return result;
   workerRunning = true;

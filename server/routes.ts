@@ -7,6 +7,7 @@ import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileA
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { seedDatabase } from "./seed";
+import { migrationMode } from "./migrationSafety";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { 
   getActiveUserId, 
@@ -195,10 +196,18 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   // Seed database on startup
-  await seedDatabase();
+  if (!migrationMode) await seedDatabase();
 
   // Start CRM outbox worker (Salesforce lead mirroring for partner leads)
-  startCrmOutboxWorker();
+  if (!migrationMode) startCrmOutboxWorker();
+
+  // Restored payment profiles must not contact Stripe during migration testing.
+  app.use("/api", (req, res, next) => {
+    if (migrationMode && /(^|\/)stripe(\/|$)/i.test(req.path)) {
+      return res.status(503).json({ message: "Payments are disabled during migration testing" });
+    }
+    next();
+  });
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
@@ -206,7 +215,7 @@ export async function registerRoutes(
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
   app.use("/api", registerServiceOperationsRouter());
-  startCollectionExpiryWorker();
+  if (!migrationMode) startCollectionExpiryWorker();
   const guardAdminModule = (permission: string, prefixes: string[]) => {
     for (const prefix of prefixes) {
       // Keep the guard vocabulary tied to the shared capability contract. A

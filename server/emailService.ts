@@ -1,4 +1,5 @@
 import { google } from 'googleapis';
+import { assertOutboundAllowed } from './migrationSafety';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
 /** Shared operational context rendered in every quote-related message. */
@@ -54,6 +55,7 @@ async function getAccessToken() {
 }
 
 async function getGmailClient() {
+  assertOutboundAllowed("Email");
   const accessToken = await getAccessToken();
 
   const oauth2Client = new google.auth.OAuth2();

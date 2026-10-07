@@ -1,5 +1,5 @@
-modules = ["nodejs-20", "web"]
-run = "node scripts/migration-gate.mjs"
+modules = ["nodejs-20", "web", "postgresql-16", "python-base-3.13"]
+run = "npm run dev"
 hidden = [".config", ".git", "generated-icon.png", "node_modules", "dist"]
 
 [nix]
@@ -34,13 +34,13 @@ args = "Start application"
 name = "Start application"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/migration-gate.mjs"
-waitForPort = 5000
-
 [workflows.workflow.metadata]
 outputType = "webview"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run dev"
+waitForPort = 5000
 
 [agent]
 mockupState = "FULLSTACK"
@@ -49,3 +49,8 @@ integrations = ["javascript_database:1.0.0", "google-mail:1.0.0", "javascript_op
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 180000
+
+[userenv]
+
+[userenv.shared]
+MIGRATION_MODE = "true"

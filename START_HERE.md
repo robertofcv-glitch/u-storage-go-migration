@@ -6,13 +6,20 @@ new deployment and final database synchronization have been verified.
 
 ## Safety gate
 
-The imported project is configured to run `scripts/migration-gate.mjs` initially,
-not the actual application. This avoids accidental startup seeding, duplicated
-background jobs or outbound messages during import.
+**Destination development setup:** the Run workflow now starts the restored app
+with `MIGRATION_MODE=true`. In this mode, startup seeding and background workers
+are skipped and email, WhatsApp, CRM delivery, and Stripe API routes are blocked.
+The deployment command still runs the safety gate. Do not disable migration mode,
+publish the app, or change DNS until the cutover checks below are complete.
+
+The initial import used `scripts/migration-gate.mjs`, not the actual application.
+This avoided accidental startup seeding, duplicated background jobs or outbound
+messages before safe development startup was configured.
 
 The original `.replit` configuration is saved as `.replit.original`.
-Do not restore it or start `npm run dev` until the database and outbound services
-are ready. Do not publish the new project or change DNS yet.
+Do not restore it or start the application outside migration mode until the
+database and outbound services are ready. Do not publish the new project or
+change DNS yet.
 
 ## What's included
 
