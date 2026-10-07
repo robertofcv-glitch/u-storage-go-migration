@@ -1,1 +1,2 @@
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
+- [Google API compatibility](google-api-compatibility.md) — the distance API is Legacy; reuse an eligible original Cloud project or plan a Routes API change.
