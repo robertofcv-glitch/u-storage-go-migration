@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { calculateDistance, distanceFailureStatus, type DistanceErrorCode } from "./distanceService";
+import { calculateDistance, distanceFailureStatus, getDefaultTrafficDeparture, TRAFFIC_TIMEZONE, type DistanceErrorCode } from "./distanceService";
 
 const env = { GOOGLE_PLACES_API_KEY: "test-only-key" };
 const from = "Palacio de Bellas Artes, Ciudad de México";
 const to = "Museo Nacional de Antropología, Ciudad de México";
+const now = () => new Date("2026-10-07T18:00:00Z");
+const departureTime = "2026-10-08T14:00:00.000Z";
 const response = (body: unknown, status = 200): typeof fetch =>
   async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -20,13 +22,15 @@ describe("Google Routes driving distance and time", () => {
       assert.deepEqual(JSON.parse(String(init?.body)), {
         origin: { address: from }, destination: { address: to },
         travelMode: "DRIVE", routingPreference: "TRAFFIC_AWARE",
+        departureTime,
         computeAlternativeRoutes: false, units: "METRIC",
       });
       assert.ok(init?.signal);
       return new Response(JSON.stringify({ routes: [{ distanceMeters: 7341, duration: "1221.5s" }] }));
     };
-    assert.deepEqual(await calculateDistance(` ${from} `, to, { env, fetcher }), {
+    assert.deepEqual(await calculateDistance(` ${from} `, to, { env, fetcher, now }), {
       success: true, distanceKm: 7.34, durationMinutes: 21,
+      departureTime, timeZone: TRAFFIC_TIMEZONE,
     });
   });
 
@@ -98,10 +102,10 @@ describe("Google Routes driving distance and time", () => {
   }
 
   it("allows a verified zero-length route and rounds short drives up", async () => {
-    assert.deepEqual(await calculateDistance(from, from, { env, fetcher: response({ routes: [{ distanceMeters: 0, duration: "0s" }] }) }),
-      { success: true, distanceKm: 0, durationMinutes: 0 });
-    assert.deepEqual(await calculateDistance(from, to, { env, fetcher: response({ routes: [{ distanceMeters: 100, duration: "1s" }] }) }),
-      { success: true, distanceKm: 0.1, durationMinutes: 1 });
+    assert.deepEqual(await calculateDistance(from, from, { env, now, fetcher: response({ routes: [{ distanceMeters: 0, duration: "0s" }] }) }),
+      { success: true, distanceKm: 0, durationMinutes: 0, departureTime, timeZone: TRAFFIC_TIMEZONE });
+    assert.deepEqual(await calculateDistance(from, to, { env, now, fetcher: response({ routes: [{ distanceMeters: 100, duration: "1s" }] }) }),
+      { success: true, distanceKm: 0.1, durationMinutes: 1, departureTime, timeZone: TRAFFIC_TIMEZONE });
   });
 
   it("sanitizes network failures", async () => {
@@ -136,4 +140,23 @@ describe("Google Routes driving distance and time", () => {
     }
     assert.equal(distanceFailureStatus("INVALID_ADDRESS"), 400);
   });
+});
+
+describe("weekday 08:00 traffic baseline in Mexico City", () => {
+  for (const [instant, expected, description] of [
+    ["2026-10-07T13:00:00Z", "2026-10-07T14:00:00.000Z", "uses today before 08:00"],
+    ["2026-10-07T14:00:00Z", "2026-10-08T14:00:00.000Z", "advances at exactly 08:00"],
+    ["2026-10-07T18:00:00Z", "2026-10-08T14:00:00.000Z", "advances after 08:00"],
+    ["2026-10-09T15:00:00Z", "2026-10-12T14:00:00.000Z", "skips the weekend after Friday morning"],
+    ["2026-10-10T12:00:00Z", "2026-10-12T14:00:00.000Z", "skips Saturday"],
+    ["2026-10-11T12:00:00Z", "2026-10-12T14:00:00.000Z", "skips Sunday"],
+    ["2026-10-10T01:00:00Z", "2026-10-12T14:00:00.000Z", "handles a different UTC date than Mexico City"],
+    ["2026-10-12T01:00:00Z", "2026-10-12T14:00:00.000Z", "handles Sunday locally and Monday in UTC"],
+    ["2026-10-30T18:00:00Z", "2026-11-02T14:00:00.000Z", "crosses a month boundary"],
+    ["2026-12-31T18:00:00Z", "2027-01-01T14:00:00.000Z", "crosses a year boundary; weekdays do not exclude holidays"],
+  ]) {
+    it(description, () => {
+      assert.equal(getDefaultTrafficDeparture(new Date(instant)), expected);
+    });
+  }
 });

@@ -2879,11 +2879,13 @@ export async function registerRoutes(
       // Get location-based pricing first (to get city's default distance)
       const pricing = await storage.getResolvedPricing(originCity, originCountry);
 
-      // Refresh the actual route for current addresses, including traffic-aware time.
+      // Refresh the actual route for current addresses, using weekday 08:00 traffic.
       // Stored distance alone cannot establish a current driving duration.
       let distanceKm = pricing.defaultDistanceKm; // Use city's configured default fallback
       let distanceSource = 'default';
       let durationMinutes: number | null = null;
+      let trafficDepartureTime: string | null = null;
+      let trafficTimeZone: string | null = null;
       let routeFromAddress = fromAddress;
       let routeToAddress = toAddress;
       let routeQuote: Awaited<ReturnType<typeof storage.getQuote>> | undefined;
@@ -2910,6 +2912,8 @@ export async function registerRoutes(
         }
         distanceKm = distanceResult.distanceKm;
         durationMinutes = distanceResult.durationMinutes;
+        trafficDepartureTime = distanceResult.departureTime;
+        trafficTimeZone = distanceResult.timeZone;
         distanceSource = 'google_maps';
         // Don't attach a new-address route to a quote whose saved addresses differ.
         if (routeQuote && routeFromAddress === routeQuote.fromAddress && routeToAddress === routeQuote.toAddress) {
@@ -3207,8 +3211,10 @@ export async function registerRoutes(
         },
         distanceKm,
         durationMinutes,
+        trafficDepartureTime,
+        trafficTimeZone,
         distanceSource,
-        distanceNote: distanceSource === 'google_maps' ? `Driving route from Google Routes; travel time reflects current traffic, not the scheduled move date` :
+        distanceNote: distanceSource === 'google_maps' ? `Driving route from Google Routes; traffic baseline is the next weekday at 08:00 in ${trafficTimeZone}, not the scheduled move date` :
                       distanceSource === 'stored' ? `Stored route distance` : 
                       `Distance estimated at ${distanceKm}km - actual may vary`
       };
@@ -3261,6 +3267,8 @@ export async function registerRoutes(
             distance: {
               km: distanceKm,
               durationMinutes,
+              trafficDepartureTime,
+              trafficTimeZone,
               source: distanceSource,
             },
             pricingSource: pricing.source,

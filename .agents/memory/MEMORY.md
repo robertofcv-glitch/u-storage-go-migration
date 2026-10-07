@@ -1,3 +1,4 @@
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
 - [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.
+- [Traffic estimation policy](traffic-estimation-policy.md) — use 8 am on a weekday as the default time to calculate traffic.

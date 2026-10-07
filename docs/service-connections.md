@@ -9,7 +9,7 @@ Review date: 2026-10-07 UTC. Credential values are deliberately excluded.
 | PostgreSQL | Replit-managed `DATABASE_URL` | Present. Do not request or replace it manually. |
 | Sessions | `SESSION_SECRET` | Present. Keep stable across deployments. |
 | Backup recovery | `MIGRATION_BACKUP_PASSPHRASE` | Present; only needed for archive recovery, not ordinary app runtime. |
-| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Configured. Live Places autocomplete/details and Routes API driving distance/time passed. Bellas Artes → Anthropology Museum returned 6.71 km and 32 minutes with current traffic. |
+| Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Configured. Live Places and Routes checks passed. The weekday 08:00 Mexico City baseline returned 5.97 km and 29 minutes for Bellas Artes → Anthropology Museum. |
 | Claude primary provider | Managed `AI_INTEGRATIONS_ANTHROPIC_API_KEY` plus `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Both missing. Enable Replit-managed Anthropic; do not substitute a personal API key or invent a proxy URL. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
 | Gmail | Replit `google-mail` connection | Existing authorization attached. The app's read-only connection check passed. No mail was sent; migration mode still blocks delivery. Sender-alias verification and a separately approved send test remain outstanding. |
@@ -35,9 +35,15 @@ The current code calls **Places API (New)** for:
 - Text search/geocoding for U-Storage proximity/eligibility.
 
 Driving distance and time now use **Routes API Compute Routes**, with
-`DRIVE` and `TRAFFIC_AWARE`. Duration is a Google estimate using current traffic,
-not a prediction for the customer's scheduled move date or a truck-specific route.
-It excludes loading and unloading.
+`DRIVE` and `TRAFFIC_AWARE`, with an explicit departure time of **08:00 on the
+next available Monday–Friday in America/Mexico_City**. Before 08:00 on a weekday,
+today can be used; at or after 08:00, use the next weekday. Saturday and Sunday
+are skipped. Calendar weekdays do not exclude public holidays.
+Duration is Google's predicted traffic estimate for that reference time, not
+necessarily the customer's scheduled move date or a truck-specific route.
+It excludes loading and unloading. The API returns `trafficDepartureTime` and
+`trafficTimeZone` alongside distance/time, and the English/Spanish quote label
+describes the weekday-morning baseline.
 
 For the current code, the Google Cloud project must:
 
@@ -69,7 +75,7 @@ assistant tool access, not a runtime credential for the website.
   fixed-distance quote. The wizard blocks advance on failure and permits retry.
   Requests without addresses still support explicitly labeled pricing defaults;
   other pre-existing inventory repricing callers may still use configured defaults.
-- The quote summary displays route distance and traffic-aware minutes separately
+- The quote summary displays route distance and weekday-morning traffic-aware minutes separately
   from moving-service hours. Current addresses are rechecked instead of relying
   on a stored distance without a corresponding live duration.
 - The route service has a 10-second timeout and logs safe codes only.
@@ -80,12 +86,15 @@ assistant tool access, not a runtime credential for the website.
 
 Live development checks on 2026-10-07 passed for autocomplete and place details
 (address components and coordinates) using Palacio de Bellas Artes, Mexico City.
-After replacing the legacy distance call, the estimate endpoint returned HTTP 200,
-`distanceSource: "google_maps"`, 6.71 km and 32 minutes to Museo Nacional de
-Antropología. This was checked without a quote ID or session ID and no quote was
-created. The estimate endpoint does record calculation audit activity.
-All 22 focused routing unit tests passed, including request contract, permissions,
-billing, quota, missing routes, malformed responses, network errors and timeouts.
+After replacing the legacy distance call and setting the weekday-morning default,
+the estimate endpoint returned HTTP 200, `distanceSource: "google_maps"`,
+5.97 km and 29 minutes to Museo Nacional de Antropología, with departure
+`2026-10-08T14:00:00.000Z` (Thursday, 08:00 America/Mexico_City). This was checked
+without a quote ID or session ID and no quote was created. The estimate endpoint
+does record calculation audit activity.
+All 32 focused routing unit tests passed, including request contract, permissions,
+billing, quota, missing routes, malformed responses, network errors, timeouts,
+weekday/weekend boundaries, local-vs-UTC dates, and month/year boundaries.
 Build passed; the full type check retains the 85 pre-existing errors, with none
 reported in the distance service or wizard. Storage-proximity checks and
 published-environment checks remain outstanding.

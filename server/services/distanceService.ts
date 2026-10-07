@@ -2,6 +2,28 @@
  * Server-side Google Routes API driving distance and traffic-aware travel time.
  * Never represent a default distance/time as a successful route.
  */
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { TIMEZONE_CONFIG } from "../../shared/timezone";
+
+export const TRAFFIC_TIMEZONE = TIMEZONE_CONFIG.DEFAULT_TIMEZONE;
+
+/** Google driving departures must be in the future. Weekdays mean Monday–Friday. */
+export function getDefaultTrafficDeparture(now = new Date()): string {
+  const localDate = formatInTimeZone(now, TRAFFIC_TIMEZONE, "yyyy-MM-dd");
+  // Increment calendar dates in UTC, then convert each local 08:00 using the
+  // IANA timezone. Never depend on the server's own timezone or a fixed offset.
+  const day = new Date(`${localDate}T00:00:00Z`);
+  for (let offset = 0; offset < 8; offset++) {
+    const weekday = day.getUTCDay();
+    const departure = fromZonedTime(`${day.toISOString().slice(0, 10)}T08:00:00`, TRAFFIC_TIMEZONE);
+    if (weekday >= 1 && weekday <= 5 && departure.getTime() > now.getTime()) {
+      return departure.toISOString();
+    }
+    day.setUTCDate(day.getUTCDate() + 1);
+  }
+  throw new Error("No future weekday traffic departure found");
+}
+
 export type DistanceErrorCode =
   | "INVALID_ADDRESS" | "NOT_CONFIGURED" | "ROUTES_NOT_ENABLED"
   | "KEY_RESTRICTED" | "BILLING_DISABLED" | "REQUEST_DENIED"
@@ -9,13 +31,14 @@ export type DistanceErrorCode =
   | "TIMEOUT" | "PROVIDER_UNAVAILABLE";
 
 export type DistanceResult =
-  | { success: true; distanceKm: number; durationMinutes: number }
+  | { success: true; distanceKm: number; durationMinutes: number; departureTime: string; timeZone: typeof TRAFFIC_TIMEZONE }
   | { success: false; distanceKm: null; durationMinutes: null; code: DistanceErrorCode; error: string };
 
 interface DistanceOptions {
   env?: NodeJS.ProcessEnv;
   fetcher?: typeof fetch;
   timeoutMs?: number;
+  now?: () => Date;
 }
 
 const messages: Record<DistanceErrorCode, string> = {
@@ -60,6 +83,7 @@ export async function calculateDistance(
 
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   try {
+    const departureTime = getDefaultTrafficDeparture(options.now?.() ?? new Date());
     const response = await (options.fetcher ?? fetch)(
       "https://routes.googleapis.com/directions/v2:computeRoutes",
       {
@@ -74,6 +98,7 @@ export async function calculateDistance(
           destination: { address: toAddress.trim() },
           travelMode: "DRIVE",
           routingPreference: "TRAFFIC_AWARE",
+          departureTime,
           computeAlternativeRoutes: false,
           units: "METRIC",
         }),
@@ -108,6 +133,8 @@ export async function calculateDistance(
       distanceKm: Math.round(meters / 10) / 100,
       // Round up so short non-zero routes aren't shown as a zero-minute drive.
       durationMinutes: Math.ceil(duration / 60),
+      departureTime,
+      timeZone: TRAFFIC_TIMEZONE,
     };
   } catch {
     return failure(signal.aborted ? "TIMEOUT" : "PROVIDER_UNAVAILABLE");

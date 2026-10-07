@@ -11,7 +11,7 @@
 - PostgreSQL connections use the standard `pg` driver, compatible with both this workspace's local PostgreSQL and the original remote PostgreSQL service.
 - Keep `MIGRATION_MODE=true` in shared environment configuration. It skips startup seeding and CRM/collection-expiry workers, blocks Stripe API routes, and prevents email, WhatsApp, and CRM delivery. Do not disable it before a coordinated cutover review.
 - Original assets, brand sources, documentation, and QR exports have been recovered from the authenticated supporting archive. Decrypted backups stay in ignored `.migration-private/`; private production configuration and historical agent/task files were not extracted.
-- Salesforce and managed AI providers have not been reconnected/configured here. Google Places and Routes are configured; driving time reflects current traffic, not a future move date. Request secrets securely and prefer available Replit integrations; never invent credentials.
+- Salesforce and managed AI providers have not been reconnected/configured here. Google Places and Routes are configured; routing sends an explicit traffic-reference departure time (see `docs/service-connections.md`), not necessarily the customer's move date. Request secrets securely and prefer available Replit integrations; never invent credentials.
 - Existing email/password accounts were preserved. Authentication remains enabled; no new admin account or replacement password was created.
 - Deployment still deliberately runs the safety gate. This is a development setup, **not** a completed production migration. Keep the original site/domain untouched. Follow `START_HERE.md` for final synchronization, role/service testing, publishing, and domain cutover.
 

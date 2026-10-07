@@ -174,7 +174,9 @@ export function QuoteWizard({
   
   const [inventoryItems, setInventoryItems] = useState<Array<{id: string; name: string; room: string; category: string; quantity: number}>>([]);
   const [estimatedCost, setEstimatedCost] = useState<{low: number; high: number; currency: string} | null>(null);
-  const [drivingRoute, setDrivingRoute] = useState<{ distanceKm: number; durationMinutes: number } | null>(null);
+  const [drivingRoute, setDrivingRoute] = useState<{
+    distanceKm: number; durationMinutes: number; departureTime: string; timeZone: string;
+  } | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [routeCalculating, setRouteCalculating] = useState(false);
   const [truckRecommendation, setTruckRecommendation] = useState<{
@@ -828,14 +830,20 @@ export function QuoteWizard({
           });
           const calcData = await calcRes.json();
           if (!calcRes.ok || calcData.distanceSource !== 'google_maps' ||
-              typeof calcData.durationMinutes !== 'number' || typeof calcData.distanceKm !== 'number') {
+              typeof calcData.durationMinutes !== 'number' || typeof calcData.distanceKm !== 'number' ||
+              typeof calcData.trafficDepartureTime !== 'string' || typeof calcData.trafficTimeZone !== 'string') {
             setEstimatedCost(null);
             setRouteError(isSpanish
               ? "No pudimos verificar la distancia y el tiempo de manejo. Revisa las direcciones e intenta de nuevo; no usaremos una distancia estimada."
               : "We couldn't verify driving distance and time. Check the addresses and try again; we won't use a default distance.");
             return;
           }
-          setDrivingRoute({ distanceKm: calcData.distanceKm, durationMinutes: calcData.durationMinutes });
+          setDrivingRoute({
+            distanceKm: calcData.distanceKm,
+            durationMinutes: calcData.durationMinutes,
+            departureTime: calcData.trafficDepartureTime,
+            timeZone: calcData.trafficTimeZone,
+          });
           if (calcData.estimatedCost) {
             setEstimatedCost(calcData.estimatedCost);
           }
@@ -2189,8 +2197,8 @@ export function QuoteWizard({
                           </p>
                           <p className="mt-1 text-xs">
                             {isSpanish
-                              ? "Google Maps · Tiempo estimado con el tráfico actual; no incluye carga y descarga ni predice el tráfico del día de la mudanza."
-                              : "Google Maps · Estimated time with current traffic; excludes loading/unloading and does not predict traffic on moving day."}
+                              ? "Google Maps · Tráfico estimado a las 8:00 a.m. del próximo día entre semana (Ciudad de México). No incluye carga y descarga ni corresponde necesariamente al día de la mudanza."
+                              : "Google Maps · Estimated traffic at 8:00 a.m. on the next weekday (Mexico City time). Excludes loading/unloading and isn't necessarily for moving day."}
                           </p>
                         </div>
                       )}

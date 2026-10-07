@@ -85,8 +85,8 @@ payments were not reauthorized or tested.
 attached and the app's read-only connection check passed; sending remains blocked.
 The Google key was subsequently added securely and live autocomplete/place-details
 checks passed. The legacy distance implementation was then replaced with Routes
-API; a live estimate check returned 6.71 km and 32 minutes using current traffic,
-with source `google_maps`. Real driving distance/time now pass in development;
+API; the subsequent weekday 08:00 Mexico City traffic baseline returned
+5.97 km and 29 minutes with source `google_maps`. Real driving distance/time pass in development;
 published-environment verification remains outstanding.
 Both managed LLM providers are still unconfigured. See
 `docs/service-connections.md` for the complete inventory, Google Legacy API
