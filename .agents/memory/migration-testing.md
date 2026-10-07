@@ -8,3 +8,9 @@ Keep the destination in safe migration-testing mode until a coordinated producti
 **Why:** The original site can continue receiving records after the export, and restored configuration can contain live service credentials. Running both sites' workers or outbound services can duplicate messages and processing.
 
 **How to apply:** Preserve the original site, require final synchronization and role/service checks before cutover, and leave the deployment safety gate in place during setup. Follow the existing migration runbook rather than treating the restored snapshot as current production data.
+
+Stage the original production backup in the destination development database, then use the supported first-publish option to initialize the destination production database with that data. Do not point development at the original live database.
+
+**Why:** The user wants the first published database to contain the migrated production records, while keeping testing isolated from the original site.
+
+**How to apply:** Confirm the staged data is complete and sufficiently current before the initial copy. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
