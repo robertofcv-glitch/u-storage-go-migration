@@ -3,3 +3,4 @@
 - [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.
 - [Traffic estimation policy](traffic-estimation-policy.md) — use 8 am on a weekday as the default time to calculate traffic.
 - [Media runtime compatibility](media-runtime-compatibility.md) — keep PDF loading lazy, preserve XML security pins, and use explicit full-range JPEG video-frame output.
+- [Native AI activation](native-ai-activation.md) — an empty connector search does not diagnose native provisioning; avoid circular approval requests and unsupported support requirements.
