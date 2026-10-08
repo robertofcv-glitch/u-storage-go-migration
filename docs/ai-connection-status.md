@@ -45,3 +45,50 @@ Verification on 2026-10-08:
   requests could be made.
 - The signed-in settings screen was not verified as a complete authenticated
   journey. The screenshot browser reached the sign-in page; auth was left intact.
+
+## Native reconnection investigation — 2026-10-08
+
+**Outcome: blocked at app-level native provisioning; neither provider restored.**
+
+The current official guide describes an Agent-triggered approval prompt for
+Replit-managed AI Integrations:
+https://docs.replit.com/features/integrations/replit-ai-integrations
+The available session controls and relevant integration skills expose no native
+OpenAI/Anthropic activation operation. A focused integration discovery also
+returned no entries; that result alone is **not** evidence that native AI is
+unsupported. No native approval prompt was opened. The already-confirmed
+organization/provider permission switches were not requested again.
+
+### Evidence and limits
+
+| Check | Result |
+| --- | --- |
+| Managed OpenAI key and base URL | Both absent in the shell and running preview server process environment; values were not displayed |
+| Managed Anthropic key and base URL | Both absent in the shell and running preview server process environment; values were not displayed |
+| Public preview `/api/clara/config` | `availability: "not_configured"` |
+| Migration isolation in preview process | `MIGRATION_MODE=true` |
+| Unauthenticated admin GET status / POST check | Both HTTP 401; authorization was not bypassed |
+| Provider, response-contract, diagnostic and Clara availability regressions | 32 tests passed with controlled transports, not live provider proof |
+| Independent live admin provider checks | Blocked by missing provisioning; no metered requests made |
+| Existing assistant, inventory, explicit GPT-5, translation and image interpretation | Live success unverified; no saved prompts, activation, model selections, conversations or customer records changed |
+| Audio transcription | Separate OpenAI `audio.transcriptions.create` path using `gpt-4o-transcribe`; missing managed configuration blocks live testing. Current model/proxy support is unverified, regardless of the source comment claiming support |
+| Video/document AI interpretation | Live success unverified |
+| Published runtime | Not inspected, provisioned or published; preview evidence makes no claim about production |
+
+No application compatibility failure was demonstrated, so no adapter, settings
+UI or model changes were made. No personal keys were requested, credentials
+fabricated, or email/WhatsApp/CRM/payment delivery enabled. No restart was
+necessary because no runtime configuration or application code changed.
+
+### Resume condition
+
+Retry native provisioning in an Agent session that exposes the documented
+Replit AI Integrations activation/approval control. This is a session-control
+blocker, not a diagnosed account, plan, organization-policy or provider outage.
+Do not substitute an ordinary connector or manually invent managed credentials.
+After native approval, verify configuration presence in the running process,
+restart preview if needed, and run the existing explicit admin checks with notice
+that they may consume Replit credits. Require separate successful provider rows.
+Then exercise synthetic inventory/conversation, explicit GPT-5, translation and
+image requests, plus a separate synthetic speech transcription request. Preserve
+saved settings and migration isolation throughout.

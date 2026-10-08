@@ -139,6 +139,13 @@ Do not create customer quotes or expose the key in logs during the smoke test.
 
 ### Verification after managed providers are provisioned
 
+The 2026-10-08 reconnection attempt remains blocked: this Agent session exposes
+no native activation/approval control, and all four managed variables are absent
+from the running preview server. Organization switches are already confirmed
+enabled; do not ask to repeat them. See `docs/ai-connection-status.md` for current
+evidence, verification limits and the resume condition. Published runtime and
+live transcription support remain unverified.
+
 Check Claude text/structured inventory output, an explicitly selected GPT-5 call,
 the adapter's fallback behavior, a synthetic image/vision request, document
 parsing, and audio transcription using a non-personal sample. Check that returned
