@@ -2230,7 +2230,8 @@ This helps users verify the AI correctly identified their belongings.`,
         if (!basePricing) continue;
 
         // Check if pricing already exists
-        const existingPricing = await storage.getCityTruckPricing(city.id, truck.id);
+        const existingPricing = (await storage.getCityTruckPricing(city.id))
+          .find(pricing => pricing.truckTypeId === truck.id);
         if (!existingPricing) {
           await storage.upsertCityTruckPricing({
             cityId: city.id,
@@ -2240,7 +2241,6 @@ This helps users verify the AI correctly identified their belongings.`,
             perKmRate: (parseFloat(basePricing.perKmRate) * multiplier).toFixed(2),
             baseServiceHours: basePricing.baseServiceHours,
             includedMovers: basePricing.includedMovers,
-            isActive: true,
           });
           pricingCount++;
         }
@@ -3172,7 +3172,7 @@ Quote your move in minutes. Clear pricing, our own crew, and a process designed 
 ];
 
 async function seedBlogPosts() {
-  const existingPosts = await storage.getBlogPosts({ limit: 100 });
+  const existingPosts = await storage.getBlogPosts();
   
   // One-time migration: repoint legacy PNG brand hero images to their WebP versions.
   for (const existing of existingPosts) {

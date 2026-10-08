@@ -196,6 +196,7 @@ export function createUStorageAvailabilityAdapter(options: {
         status, branchId: branch.id, branchGooglePlaceId: branch.googlePlaceId || "", checkedAt, options: [], retryable,
       });
       if (!endpoint || !branch.googlePlaceId) return unavailable("unavailable", true);
+      const branchGooglePlaceId = branch.googlePlaceId;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -208,7 +209,7 @@ export function createUStorageAvailabilityAdapter(options: {
           const url = new URL(endpoint);
           url.searchParams.set("lat", branch.lat || "");
           url.searchParams.set("lng", branch.lng || "");
-          url.searchParams.set("branch", branch.googlePlaceId);
+          url.searchParams.set("branch", branchGooglePlaceId);
           // The temporary public endpoint expects a comma-separated volume range.
           // Keep this translation isolated here because its contract is undocumented.
           url.searchParams.set("tama", `${minVolume},${maxVolume}`);
@@ -268,7 +269,7 @@ export function createUStorageAvailabilityAdapter(options: {
             fitting.fit = "recommended";
           }
         }
-        const fitRank: Record<StorageAvailabilityOption["fit"], number> = {
+        const fitRank: Record<StorageUnitOption["fit"], number> = {
           recommended: 0,
           larger: 1,
           too_small: 2,

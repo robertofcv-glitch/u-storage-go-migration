@@ -283,7 +283,6 @@ export async function seedProductionConfig(config: ExportedConfig): Promise<void
           imageAnalysisPromptEs: item.imageAnalysisPromptEs,
           documentParsePrompt: item.documentParsePrompt,
           documentParsePromptEs: item.documentParsePromptEs,
-          enforceInventorySummary: item.enforceInventorySummary,
           baseCostPerKm: item.baseCostPerKm,
           baseCostPerItem: item.baseCostPerItem,
           laborCostPerHour: item.laborCostPerHour,

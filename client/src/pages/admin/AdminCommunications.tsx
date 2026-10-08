@@ -475,7 +475,7 @@ export default function AdminCommunications() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/email-triggers'] });
       setShowCreateTriggerDialog(false);
-      setNewTrigger({ eventTypeId: '', templateId: '', delayMinutes: 0 });
+      setNewTrigger({ eventTypeId: '', templateId: '', channel: 'email', delayMinutes: 0 });
       toast({
         title: isEs ? 'Creado' : 'Created',
         description: isEs ? 'Disparador creado exitosamente' : 'Trigger created successfully',
@@ -602,7 +602,7 @@ export default function AdminCommunications() {
       setShowCreateTemplateDialog(false);
       setNewTemplate({
         templateKey: '', nameEn: '', nameEs: '', category: 'transactional',
-        sendMode: 'manual', triggerId: '',
+        channel: 'email', sendMode: 'manual', triggerId: '', twilioContentSid: '', mediaUrl: '',
         senderId: '', subjectEn: '', subjectEs: '', bodyHtmlEn: '', bodyHtmlEs: '',
       });
       toast({
@@ -685,7 +685,7 @@ export default function AdminCommunications() {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/email-campaigns'] });
       setShowCreateCampaignDialog(false);
       setNewCampaign({
-        name: '', description: '', category: 'marketing',
+        name: '', description: '', category: 'marketing', channel: 'email',
         templateId: '', senderId: '', targetSegment: 'all_users',
       });
       toast({

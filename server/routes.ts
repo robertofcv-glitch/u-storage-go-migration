@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { db } from "./db";
-import { users, userRoles, quotes, moverProfiles, platformRoles, platformRoleModules, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
+import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
@@ -1114,9 +1114,9 @@ export async function registerRoutes(
             assignedMover = {
               id: moverProfile.id,
               companyName: moverProfile.companyName,
-              companyLogo: moverProfile.companyLogo,
-              city: moverProfile.city,
-              state: moverProfile.state,
+              companyLogo: null,
+              city: null,
+              state: null,
             };
           }
         }
@@ -1124,7 +1124,7 @@ export async function registerRoutes(
         return {
           ...sanitized,
           bidsCount,
-          biddingCloseAt: quote.biddingCloseAt,
+          biddingCloseAt: quote.biddingClosesAt,
           assignedMover,
         };
       }));
@@ -1162,7 +1162,7 @@ export async function registerRoutes(
       let bids: Array<{
         id: string;
         amount: string;
-        status: string;
+        status: string | null;
         notes: string | null;
         adjustmentReason: string | null;
         createdAt: Date;
@@ -1193,9 +1193,9 @@ export async function registerRoutes(
             moverProfile: {
               id: bid.moverProfile.id,
               companyName: bid.moverProfile.companyName,
-              companyLogo: bid.moverProfile.companyLogo,
-              city: bid.moverProfile.city,
-              state: bid.moverProfile.state,
+              companyLogo: null,
+              city: null,
+              state: null,
             },
           }));
       }
@@ -2445,7 +2445,7 @@ export async function registerRoutes(
           if (inventoryItems.length > 0) {
             try {
               // Get location-based pricing
-              const pricing = await storage.getResolvedPricing(fromAddress || quote?.originCity, 'MX');
+              const pricing = await storage.getResolvedPricing(fromAddress || quote?.fromAddress, 'MX');
               const categories = await storage.getInventoryCategories();
               const categoryWeights: Record<string, number> = {};
               const categoryVolumes: Record<string, number> = {};
@@ -6856,7 +6856,7 @@ ONLY return valid JSON, no explanations.`;
 
   app.post("/api/admin/cities/:cityId/truck-pricing", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { truckTypeId, baseRate, hourlyRate, perKmRate, baseServiceHours, includedMovers, usableVolumeFactor } = req.body;
+      const { truckTypeId, baseRate, hourlyRate, perKmRate, baseServiceHours, includedMovers } = req.body;
       const pricing = await storage.upsertCityTruckPricing({
         cityId: req.params.cityId,
         truckTypeId,
@@ -6865,7 +6865,6 @@ ONLY return valid JSON, no explanations.`;
         perKmRate,
         baseServiceHours: baseServiceHours || '3.0',
         includedMovers: includedMovers || 2,
-        usableVolumeFactor: usableVolumeFactor || '0.85',
       });
       res.json(pricing);
     } catch (error: any) {

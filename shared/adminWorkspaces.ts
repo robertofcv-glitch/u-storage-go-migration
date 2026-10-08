@@ -23,24 +23,24 @@ export const DEFAULT_ADMIN_WORKSPACE_LAYOUT: AdminWorkspaceLayoutItem[] =
   );
 
 export function reconcileAdminWorkspaceLayout(
-  savedLayout: readonly AdminWorkspaceLayoutItem[],
+  savedLayout: readonly { href: string; workspaceKey: string; position: number }[],
 ): AdminWorkspaceLayoutItem[] {
   if (!savedLayout.length) return DEFAULT_ADMIN_WORKSPACE_LAYOUT;
 
   const validRoutes = new Set(DEFAULT_ADMIN_WORKSPACE_LAYOUT.map((item) => item.href));
-  const validWorkspaces = new Set(ADMIN_WORKSPACE_DEFINITIONS.map((workspace) => workspace.key));
   const seenRoutes = new Set<string>();
   const grouped = new Map<AdminWorkspaceKey, AdminWorkspaceLayoutItem[]>(
     ADMIN_WORKSPACE_DEFINITIONS.map((workspace) => [workspace.key, []]),
   );
 
   for (const item of [...savedLayout].sort((a, b) => a.position - b.position)) {
+    const workspace = ADMIN_WORKSPACE_DEFINITIONS.find(workspace => workspace.key === item.workspaceKey);
     if (
       !validRoutes.has(item.href)
-      || !validWorkspaces.has(item.workspaceKey)
+      || !workspace
       || seenRoutes.has(item.href)
     ) continue;
-    grouped.get(item.workspaceKey)!.push(item);
+    grouped.get(workspace.key)!.push({ ...item, workspaceKey: workspace.key });
     seenRoutes.add(item.href);
   }
 

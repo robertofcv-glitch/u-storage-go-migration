@@ -97,9 +97,7 @@ export const platformRoles = pgTable("platform_roles", {
   updatedBy: varchar("updated_by").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-}, (table) => [
-  uniqueIndex("platform_roles_slug_unique").on(table.slug),
-]);
+});
 
 export const platformRoleModules = pgTable("platform_role_modules", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -2242,6 +2240,8 @@ export interface TruckPricingInfo {
   name: string;
   nameEs: string;
   capacityKg: number;
+  capacityM3: number;
+  usableVolumeFactor: number;
   includedMovers: number;
   baseServiceHours: number;
   baseRate: number;

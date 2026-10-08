@@ -20,3 +20,9 @@ Prefer an isolated test database for database-writing integration tests instead 
 **Why:** Temporary test records may be cleaned up while audit records, sessions, telemetry, and advanced sequences remain. Those changes can be unintentionally included in the initial production copy.
 
 **How to apply:** Inspect tests for database writes before running them. Use isolation or transaction rollback where supported, and compare the destination against the verified backup baseline before the initial copy.
+
+Use a fresh local PostgreSQL cluster with separate databases for independently run test files rather than schema-only isolation or cleanup inside the staged customer database.
+
+**Why:** Application services manage their own pooled connections and shared sequences; quote eligibility tests also mutate singleton settings and catalog entries. Row cleanup alone does not undo these side effects, and schema-only isolation can miss explicitly scoped objects.
+
+**How to apply:** Keep synthetic fixture setup separate from application seeding and backup restoration. Treat missing role definitions as an explicit fixture scenario, not proof of a production role-policy defect.
