@@ -8,6 +8,8 @@
     "dev": "NODE_ENV=development tsx server/index.ts",
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
+    "start:safety-gate": "node scripts/migration-gate.mjs",
+    "test:staging": "node scripts/run-isolated-tests.mjs --production-smoke",
     "check": "tsc",
     "test": "node scripts/run-isolated-tests.mjs",
     "check:brand": "node scripts/check-brand-foundation.mjs",

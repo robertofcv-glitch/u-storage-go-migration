@@ -5,6 +5,12 @@ import ws from "ws";
 
 neonConfig.webSocketConstructor = ws;
 
+// Never apply custom DDL to staged customer data or managed production.
+if (process.env.MIGRATION_MODE === "true" || process.env.NODE_ENV === "production" ||
+    process.env.REPLIT_DEPLOYMENT === "1") {
+  throw new Error("Custom migrations are disabled during migration isolation and in production. Use the approved development review / Publish flow.");
+}
+
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL is required to run migrations");
 }

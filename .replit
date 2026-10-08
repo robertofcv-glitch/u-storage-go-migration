@@ -9,7 +9,7 @@ packages = ["python3", "python311Packages.pandas", "python311Packages.openpyxl",
 [deployment]
 deploymentTarget = "autoscale"
 build = ["npm", "run", "build"]
-run = ["node", "scripts/migration-gate.mjs"]
+run = ["npm", "run", "start"]
 
 [[ports]]
 localPort = 5000

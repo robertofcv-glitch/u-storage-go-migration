@@ -23,7 +23,8 @@ export function getSession() {
   const pgStore = connectPg(session);
   const sessionStore = new pgStore({
     conString: process.env.DATABASE_URL,
-    createTableIfMissing: true,
+    // Production schema is provisioned through Publish, not session startup.
+    createTableIfMissing: process.env.NODE_ENV !== "production",
     ttl: sessionTtl,
     tableName: "sessions",
   });

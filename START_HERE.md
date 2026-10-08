@@ -9,8 +9,12 @@ new deployment and final database synchronization have been verified.
 **Destination development setup:** the Run workflow now starts the restored app
 with `MIGRATION_MODE=true`. In this mode, startup seeding and background workers
 are skipped and email, WhatsApp, CRM delivery, and Stripe API routes are blocked.
-The deployment command still runs the safety gate. Do not disable migration mode,
-publish the app, or change DNS until the cutover checks below are complete.
+The deployment command is now prepared to run the built app in protected staging
+with migration mode still enabled. This is not publication or live-use approval.
+See `docs/staging-publication-runbook.md` for main-project reconciliation, first
+data-copy prerequisites and recovery using `npm run start:safety-gate`.
+Do not disable migration mode, publish the app, or change DNS without the separate
+approvals described there.
 
 The initial import used `scripts/migration-gate.mjs`, not the actual application.
 This avoided accidental startup seeding, duplicated background jobs or outbound

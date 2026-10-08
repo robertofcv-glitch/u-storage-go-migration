@@ -62,10 +62,14 @@ async function findTests(dir) {
 try {
   const allTests = (await Promise.all(["server", "shared"].map(findTests))).flat().sort();
   const args = process.argv.slice(2);
+  const productionSmoke = args.includes("--production-smoke");
+  const preview = args.includes("--preview");
   const missingRoles = args.includes("--fixture-profile=missing-platform-roles");
-  const requested = args.filter(arg => arg !== "--fixture-profile=missing-platform-roles");
+  const requested = args.filter(arg => !["--fixture-profile=missing-platform-roles", "--production-smoke", "--preview"].includes(arg));
+  if (productionSmoke && (requested.length || missingRoles)) throw new Error("Production smoke uses its own standard fixture only");
+  if (preview && !productionSmoke) throw new Error("--preview requires --production-smoke");
   if (requested.some(file => !allTests.includes(file))) throw new Error("Pass existing server/shared .test.ts paths only");
-  const tests = requested.length ? requested : allTests;
+  const tests = productionSmoke ? ["scripts/production-smoke.mjs"] : requested.length ? requested : allTests;
   const port = await new Promise((resolve, reject) => {
     const server = createServer();
     server.on("error", reject);
@@ -91,7 +95,8 @@ try {
       const manifest = join(root, `target-${index}.json`);
       await writeFile(manifest, JSON.stringify({ url, runId }), { mode: 0o600 });
       const testEnv = { ...env, DATABASE_URL: url, TEST_DATABASE_URL: url, ISOLATED_TEST_MANIFEST: manifest,
-        ISOLATED_FIXTURE_PROFILE: missingRoles ? "missing-platform-roles" : "standard" };
+        ISOLATED_FIXTURE_PROFILE: missingRoles ? "missing-platform-roles" : "standard",
+        ...(preview ? { SMOKE_PREVIEW_SECONDS: "45" } : {}) };
       const client = new pg.Client({ connectionString: url });
       await client.connect();
       try {
@@ -103,7 +108,7 @@ try {
       await required(process.execPath, ["--import", "tsx", "scripts/test-fixtures.ts"], testEnv);
       console.log(`\n=== ${file} (fresh synthetic database) ===`);
       const result = await command(process.execPath, ["--import", "tsx", "--import",
-        resolve("scripts/test-preload.mjs"), "--test", file], testEnv);
+        resolve("scripts/test-preload.mjs"), ...(productionSmoke ? [] : ["--test"]), file], testEnv);
       if (result.code !== 0) failed++;
       // Even failed assertions/cleanup leave nothing shared with the next file.
       await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);

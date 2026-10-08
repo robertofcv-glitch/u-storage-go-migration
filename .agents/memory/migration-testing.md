@@ -7,7 +7,7 @@ Keep the destination in safe migration-testing mode until a coordinated producti
 
 **Why:** The original site can continue receiving records after the export, and restored configuration can contain live service credentials. Running both sites' workers or outbound services can duplicate messages and processing.
 
-**How to apply:** Preserve the original site, require final synchronization and role/service checks before cutover, and leave the deployment safety gate in place during setup. Follow the existing migration runbook rather than treating the restored snapshot as current production data.
+**How to apply:** Preserve the original site and require final synchronization and role/service checks before cutover. Retain the independent deployment safety gate as a recovery option when preparing the built app for protected staging. Follow the migration runbook rather than treating the restored snapshot as current production data.
 
 Stage the original production backup in the destination development database, then use the supported first-publish option to initialize the destination production database with that data. Do not point development at the original live database.
 
@@ -45,3 +45,16 @@ test fixtures just to obtain stronger evidence.
 **How to apply:** Keep fixture identities disposable and outbound calls blocked;
 label controlled-provider results separately from published-origin, existing
 account and live-provider verification.
+
+Treat task-environment publishing configuration and compiled synthetic startup
+as preparation, not proof that the main project's configuration is reconciled
+or its production data is approved for copying.
+
+**Why:** A task clone can have different settings, credentials and publication
+state from the main project. Starting current-schema synthetic fixtures cannot
+settle differences in restored customer data.
+
+**How to apply:** Reconcile main-project settings after merge, retain migration
+mode, and require separate approval for publication, data copying, outbound
+activation and domain cutover. Migration mode blocks delivery, not all writes
+or public access; protected staging also needs an approved access policy.

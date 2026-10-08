@@ -1,8 +1,18 @@
 # Publishing readiness review
 
-Review date: 2026-10-07 UTC.
+Current staging preparation: 2026-10-08 UTC. Historical review: 2026-10-07 UTC.
 
 ## Verdict
+
+**Built-app staging configuration prepared, not published or approved for live
+service.** The schema-validated `.replit` deployment contract now uses
+`npm run start`, preserves `autoscale` and `MIGRATION_MODE=true`, and retains
+the independent safety gate. The isolated compiled-production smoke passes
+31 checks; see [`staging-publication-runbook.md`](staging-publication-runbook.md)
+and [`../reports/staging-smoke/result.json`](../reports/staging-smoke/result.json).
+The main project's post-merge settings must still be checked in Publishing:
+task-environment configuration is not proof of main-project reconciliation.
+Data-copy, provider, published-origin and cutover approvals remain outstanding.
 
 **Latest journey verification (2026-10-08):** see
 [`launch-verification-matrix.md`](launch-verification-matrix.md) for isolated
@@ -16,11 +26,11 @@ outstanding.
 
 **Not ready for live customer use.** The restored development database and built
 application are in good enough condition for continued staging work, but the
-release blockers below need resolution before publishing the customer-facing app.
+data and provider approvals need resolution before customer-facing release.
 No publication, domain change, original-database restore, or production overwrite
 was performed during this review.
 
-## Database migration
+## Database migration (current summary and historical evidence)
 
 **Current scoped comparison (2026-10-08):** the read-only verifier now reports
 94 distinct current code tables and 95 historical table counts, 13 count
@@ -62,7 +72,7 @@ copy approval.
   previous production-database check reported no production database. An initial
   production data copy has therefore not been verified.
 
-## Passing checks
+## Historical October 7 checks (superseded by linked current evidence)
 
 1. `npm run build` passed.
 2. The compiled `dist/index.cjs` started with `NODE_ENV=production` and
@@ -82,23 +92,26 @@ copy approval.
 9. Migration delivery guards were verified during setup to block email, both
    WhatsApp send paths, and CRM processing before delivery.
 
-## Release blockers and unresolved checks
+## Historical findings and current disposition
 
-### 1. Publishing still starts the safety page
+### 1. Built-app command prepared; main-project reconciliation pending
 
-The `.replit` deployment run command remains
-`node scripts/migration-gate.mjs`. Publishing with that setting will not start the
-actual website. Once staging prerequisites have been resolved, configure the
-production command through the supported deployment configuration mechanism to
-run the built app (`npm run start`), and verify it before asking the user to
-publish. Keep the existing deployment target unless a separate deployment
-decision is required.
+The validated task configuration now starts `npm run start` after `npm run build`,
+with the original `autoscale` target. The isolated production smoke confirms the
+compiled server, built assets, essential JSON reads, anonymous protection, CSRF
+and migration-paused services. Reconcile these settings in the main project
+after merge before any separately approved publication. Recovery uses
+`npm run start:safety-gate`; it imports no app or database. Nothing was published.
 
 ### 2. Essential services are not ready
 
-Managed AI credentials are absent; the AI inventory assistant cannot be certified
-as functional. WhatsApp, CRM, and live
-payments were not reauthorized or tested.
+Live WhatsApp, CRM and payment activation remain unapproved. Direct Anthropic
+development connectivity and Sonnet 5.5 verification are documented in
+[`ai-connection-status.md`](ai-connection-status.md) and
+[`ai-migration-audit.md`](ai-migration-audit.md); do not confuse older missing-key
+findings below with current development readiness. Published runtime credential
+availability and live feature behavior remain unverified. Audio/managed OpenAI
+remain separate pending services.
 
 **Subsequent connection review:** the existing Gmail authorization has now been
 attached and the app's read-only connection check passed; sending remains blocked.
@@ -118,7 +131,7 @@ appear active: the restored profile includes live payment credential fields and
 the outbox contains records. Reconcile settings and services with the original
 site to avoid duplicate delivery or processing.
 
-### 3. Admin authorization regression needs resolution
+### 3. Historical admin authorization regression (repaired locally)
 
 The full test run had **129 passing and 3 failing tests**. The failing
 `excluded modules return 403 for direct URLs and API requests` test received 204
@@ -134,7 +147,7 @@ roles against both UI and API routes.
 The test failure is demonstrated against the restored configuration; successful
 signed-in UI checks with real accounts remain outstanding.
 
-### 4. Workflow contracts/tests are inconsistent
+### 4. Historical workflow contract failures (repaired locally)
 
 - `dispatch lifecycle reserves, rejects overlap, releases, and confirms multiple
   vans`: expected `assignment_pending_partner`, received
@@ -146,7 +159,7 @@ Review these against the intended product behavior. They may involve stale test
 expectations, implementation issues, or both; do not weaken tests simply to make
 the run green.
 
-### 5. Production logging needs to exclude sensitive data
+### 5. Historical private logging finding (repaired locally)
 
 The password-reset email-failure path logs a full reset URL, including its token.
 The API logger serializes complete JSON response bodies, which can include
@@ -154,7 +167,7 @@ personal or sensitive admin data. Remove reset-token logging and replace
 unrestricted response-body logging with safe request metadata/redaction before
 live use. No real password-reset request was made in this review.
 
-### 6. Type-check gate fails
+### 6. Historical type-check failure (current check passes)
 
 The most recent completed `npm run check` reports **82 errors**:
 
@@ -184,15 +197,21 @@ blocked by missing managed connections. See `docs/media-file-readiness.md`.
   The tested compiled startup nevertheless passed.
 - `scripts/run-migrations.ts` still uses the Neon WebSocket driver, whereas the
   application uses `pg` for local PostgreSQL compatibility. The post-merge hook
-  invokes that script. Review this before relying on future task merges; it was
-  not executed as part of this audit.
-- The session store has `createTableIfMissing: true`. The restored sessions table
-  exists, but production schema changes should belong to Publish rather than
-  startup-time table creation.
+  and direct runner now refuse custom migrations in migration mode or production.
+  The dormant non-migration development runner's transport compatibility has
+  not been changed or certified. No real migration was run.
+- The production session store now has `createTableIfMissing: false`; a missing
+  sessions table must be resolved through the approved Publish schema flow,
+  not startup-time DDL.
 - A sample WhatsApp link remains visible on `/QR`; verify the intended support
   destination before live release.
 
 ## Safe release sequence
+
+The current authoritative sequence and approval boundaries are in
+[`staging-publication-runbook.md`](staging-publication-runbook.md). The original
+checklist below is retained for context; repaired local checks do not satisfy
+its existing-account, current-source-data or live-service approvals.
 
 1. Fix the permission regression, unsafe logs, type errors, and workflow/test
    discrepancies. Verify existing customer, mover, and admin sign-in without an

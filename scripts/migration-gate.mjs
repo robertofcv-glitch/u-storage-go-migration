@@ -9,4 +9,4 @@ http.createServer((_request, response) => {
   No database seeding or background jobs have been launched by this setup page.</p>
   <p>Read <strong>START_HERE.md</strong>, restore and verify the database in this new project's development environment,
   and review outgoing services before starting the application. Do not move the domain yet.</p></body></html>`);
-}).listen(Number(process.env.PORT || 5000), "0.0.0.0", () => console.log("Migration safety gate running on port 5000."));
+}).listen(Number(process.env.PORT || 5000), "0.0.0.0", () => console.log("Migration safety gate running."));
