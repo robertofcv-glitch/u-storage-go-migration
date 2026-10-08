@@ -89,6 +89,8 @@ import {
   resolveAiModel,
   getAiProviderStatus,
 } from "./aiProvider";
+import { aiConnectionService } from "./services/aiConnectionService";
+import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
 import {
   isClaraResponse,
   isInventoryParserResponse,
@@ -5978,7 +5980,8 @@ export async function registerRoutes(
   // Get provider connection status
   app.get("/api/admin/llm/status", requireAdmin, async (req: Request, res: Response) => {
     try {
-      res.json(await getAiProviderStatus());
+      res.setHeader("Cache-Control", "no-store");
+      res.json(aiConnectionService.getStatus());
     } catch {
       res.status(500).json({
         connected: false,
@@ -6004,6 +6007,16 @@ export async function registerRoutes(
       res.json({ success: true, model: config.model });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Explicit admin action: small independent requests, cached/coalesced for 60s.
+  app.post("/api/admin/llm/check", requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await aiConnectionService.checkConnections());
+    } catch {
+      res.status(500).json({ message: "Unable to verify AI provider connections" });
     }
   });
 
@@ -7632,21 +7645,28 @@ ONLY return valid JSON, no explanations.`;
   app.post("/api/clara/chat", async (req: Request, res: Response) => {
     try {
       const { message, conversationHistory, inventory, language = 'es', originCity, originCountry } = req.body;
+
+      if (typeof message !== "string" || !message.trim()) {
+        return res.status(400).json({ message: "Message is required" });
+      }
+      if ((inventory !== undefined && !Array.isArray(inventory)) ||
+          (conversationHistory !== undefined && !Array.isArray(conversationHistory))) {
+        return res.status(400).json({ message: "Inventory and conversation history must be arrays" });
+      }
       
       // Log inventory stats for debugging
       const inventoryCount = (inventory || []).length;
       const totalQuantity = (inventory || []).reduce((sum: number, item: any) => sum + (item.quantity || 1), 0);
       console.log(`[Clara] Received inventory: ${inventoryCount} unique items, ${totalQuantity} total quantity`);
       
-      if (!message) {
-        return res.status(400).json({ message: "Message is required" });
-      }
-
       // Get AI agent config
       const config = await storage.getAiAgentConfig();
-      if (!config || !config.active) {
-        return res.status(503).json({ message: "AI assistant is currently unavailable" });
+      const availability = getClaraAvailability(!!config?.active, getAiProviderStatus().connected);
+      if (availability !== "ready") {
+        console.warn("[Clara] Request unavailable:", { code: availability === "disabled" ? "AI_DISABLED" : "AI_NOT_CONFIGURED" });
+        return res.status(503).json(claraUnavailableResponse(availability, language));
       }
+      if (!config) return res.status(503).json(claraUnavailableResponse("disabled", language));
 
       // Get location-based pricing (fallback to defaults if not found)
       const pricing = await storage.getResolvedPricing(originCity, originCountry);
@@ -7657,7 +7677,7 @@ ONLY return valid JSON, no explanations.`;
       const openai = createAiClient();
 
       // Build the system prompt
-      const isSpanish = language === 'es';
+      const isSpanish = typeof language === "string" && language.toLowerCase().startsWith("es");
       const mission = isSpanish ? config.missionEs : config.mission;
       const guardrails = isSpanish ? config.guardrailsEs : config.guardrails;
       const inventoryRules = isSpanish ? config.inventoryRulesEs : config.inventoryRules;
@@ -7944,12 +7964,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         isComplete?: boolean;
       };
       
-      try {
-        parsed = JSON.parse(content);
-      } catch (parseError) {
-        console.error('Failed to parse AI response:', content);
-        parsed = { message: content };
-      }
+      parsed = JSON.parse(content);
 
       // Validate newItems against catalog - use fuzzy matching to avoid silently dropping items
       let validatedItems = parsed.newItems || [];
@@ -8241,12 +8256,13 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         isComplete: parsed.isComplete || false
       });
     } catch (error: any) {
-      console.error('Clara chat error:', error);
-      res.status(500).json({ message: error.message || "Chat failed" });
+      const failure = claraFailureResponse(error, req.body?.language);
+      console.warn("[Clara] Chat request failed:", { code: failure.body.code, status: failure.status });
+      res.status(failure.status).json(failure.body);
     }
   });
 
-  // Get AI agent config for public use (greeting only)
+  // Public greeting and credential readiness, without any provider secrets.
   app.get("/api/clara/config", async (req: Request, res: Response) => {
     try {
       const config = await storage.getAiAgentConfig();
@@ -8255,14 +8271,16 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           name: 'Clara',
           greeting: 'Hello! I\'m Clara, your moving assistant. Tell me about the items you need to move.',
           greetingEs: '¡Hola! Soy Clara, tu asistente de mudanzas. Cuéntame sobre los artículos que necesitas mover.',
-          active: false
+          active: false,
+          availability: "disabled"
         });
       }
       res.json({
         name: config.name,
         greeting: config.greeting,
         greetingEs: config.greetingEs,
-        active: config.active
+        active: config.active,
+        availability: getClaraAvailability(!!config.active, getAiProviderStatus().connected)
       });
     } catch (error: any) {
       res.status(500).json({ message: error.message });

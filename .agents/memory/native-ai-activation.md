@@ -45,3 +45,14 @@ reported missing managed configuration.
 
 **How to apply:** Check permissions and app credential presence separately.
 Do not repeatedly tell the user to enable switches already shown as enabled.
+
+Keep metered live diagnostic requests explicit and separate from ordinary
+credential-readiness checks.
+
+**Why:** Automatic dashboard polling would incur AI usage charges. Reinterpreting
+readiness as live proof would also block ordinary upload processing until an admin
+had run a diagnostic. A fallback response must not certify a different provider.
+
+**How to apply:** Preserve readiness semantics for preflight, expose independent
+live proof for the UI, expire that proof, and avoid provider calls from metadata
+polling. Show unavailable/unknown rather than stale green after status errors.

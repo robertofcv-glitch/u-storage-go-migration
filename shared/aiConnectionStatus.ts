@@ -1,0 +1,28 @@
+export type AiProviderId = "anthropic" | "openai";
+export type AiConnectionState = "not_configured" | "not_checked" | "connected" | "failed";
+
+export interface AiProviderConnection {
+  id: AiProviderId;
+  model: string;
+  configured: boolean;
+  state: AiConnectionState;
+  checkedAt: string | null;
+  latencyMs?: number;
+  returnedModel?: string;
+  code?: "PROVIDER_REQUEST_FAILED";
+}
+
+export interface AiConnectionStatus {
+  // Kept for compatibility: credential presence, not verified API health.
+  connected: boolean;
+  primaryConfigured: boolean;
+  fallbackConfigured: boolean;
+  primaryModel: string;
+  fallbackModel: string;
+  models: string[];
+  error?: string;
+  liveConnected: boolean | null;
+  providers: AiProviderConnection[];
+  checkedAt: string | null;
+  nextCheckAt: string | null;
+}

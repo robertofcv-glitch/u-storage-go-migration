@@ -8,6 +8,11 @@ import { Send, Sparkles, AlertCircle, Home, Upload, Loader2, Plus, Mic, Image, F
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { motion, AnimatePresence } from "framer-motion";
 import { getInventoryUploadKind, INVENTORY_UPLOAD_EXTENSIONS, INVENTORY_UPLOAD_LIMIT_MB } from "@shared/inventoryUpload";
+import { claraUnavailableResponse, claraFailureResponse, type PublicClaraConfig } from "@shared/claraAvailability";
+
+class ClaraRequestError extends Error {
+  constructor(message: string, readonly code: string) { super(message); }
+}
 
 interface PresetInventorySet {
   id: string;
@@ -69,7 +74,7 @@ interface InventoryChatProps {
 
 export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, externalItems, originCity, originCountry }: InventoryChatProps) {
   const { t, i18n } = useTranslation();
-  const isSpanish = i18n.language === "es";
+  const isSpanish = i18n.language.startsWith("es");
   
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState("");
@@ -106,15 +111,24 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     }
   });
 
-  // Fetch Clara config for greeting
-  const { data: config } = useQuery({
+  // Readiness polling is metadata-only; no metered LLM requests.
+  const { data: config, isLoading: configLoading, isError: configError, refetch: refetchConfig } = useQuery<PublicClaraConfig>({
     queryKey: ['clara-config'],
     queryFn: async () => {
       const res = await fetch('/api/clara/config');
       if (!res.ok) throw new Error('Failed to load config');
       return res.json();
-    }
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+    retry: false,
   });
+  const chatAvailable = !configError && config?.availability === "ready";
+  const unavailableMessage = configError
+    ? (isSpanish ? "No se pudo verificar la disponibilidad de Clara. Puedes continuar con el inventario manual."
+      : "Clara's availability could not be checked. You can continue with the manual inventory.")
+    : claraUnavailableResponse(config?.availability === "disabled" ? "disabled" : "not_configured", i18n.language).message;
 
   // Load preset inventory
   const loadPresetInventory = async (presetKey: string) => {
@@ -373,7 +387,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   // Initialize with greeting
   useEffect(() => {
     if (config && messages.length === 0) {
-      const greeting = isSpanish ? config.greetingEs : config.greeting;
+      const greeting = config.availability === "ready"
+        ? (isSpanish ? config.greetingEs : config.greeting)
+        : claraUnavailableResponse(config.availability, i18n.language).message;
       const presetPrompt = isSpanish 
         ? "\n\n¿Qué tamaño tiene tu hogar? Selecciona una opción para comenzar con un inventario sugerido:"
         : "\n\nWhat size is your home? Select an option to start with a suggested inventory:";
@@ -412,12 +428,13 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   }, [estimatedCost, truckRecommendation, onEstimateChange]);
 
   const handleSendMessage = async () => {
-    if (!inputValue.trim() || isTyping) return;
+    if (!inputValue.trim() || isTyping || !chatAvailable) return;
+    const submittedMessage = inputValue.trim();
 
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: inputValue,
+      content: submittedMessage,
       timestamp: new Date()
     };
 
@@ -427,21 +444,12 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     setError(null);
 
     try {
-      // Debug: Log what we're sending to the API
-      console.log('[InventoryChat] Sending to chat API:', {
-        message: inputValue,
-        inventoryLength: items.length,
-        inventoryItems: items.slice(0, 5), // First 5 items for debugging
-        externalItemsProvided: !!externalItems,
-        externalItemsLength: externalItems?.length
-      });
-      
       const response = await fetch('/api/clara/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          message: inputValue,
+          message: submittedMessage,
           conversationHistory: messages,
           inventory: items,
           language: i18n.language,
@@ -451,8 +459,19 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Chat request failed');
+        const errorData = await response.json().catch(() => ({}));
+        if (errorData.code === "AI_NOT_CONFIGURED" || errorData.code === "AI_DISABLED") {
+          const message = claraUnavailableResponse(
+            errorData.code === "AI_DISABLED" ? "disabled" : "not_configured", i18n.language
+          ).message;
+          void refetchConfig();
+          throw new ClaraRequestError(message, errorData.code);
+        }
+        const failure = new Error();
+        failure.name = response.status === 422 ? "SafetyRefusalError"
+          : response.status === 502 ? "AiProviderError" : "Error";
+        const safeResponse = claraFailureResponse(failure, i18n.language);
+        throw new ClaraRequestError(safeResponse.body.message, safeResponse.body.code);
       }
 
       const data = await response.json();
@@ -519,18 +538,12 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       }
 
     } catch (err: any) {
-      console.error('Chat error:', err);
-      setError(err.message || (isSpanish ? 'Error al procesar mensaje' : 'Error processing message'));
-      
-      // Add fallback message
-      setMessages(prev => [...prev, {
-        id: (Date.now() + 1).toString(),
-        role: 'agent',
-        content: isSpanish 
-          ? 'Lo siento, tuve un problema procesando tu mensaje. Por favor, intenta de nuevo.' 
-          : 'Sorry, I had a problem processing your message. Please try again.',
-        timestamp: new Date()
-      }]);
+      setError(err instanceof ClaraRequestError ? err.message
+        : claraFailureResponse(err, i18n.language).body.message);
+      // Failed submissions are not assistant responses or successful conversation
+      // history. Restore the user's text and leave inventory/estimates unchanged.
+      setMessages(prev => prev.filter(message => message.id !== userMessage.id));
+      setInputValue(submittedMessage);
     } finally {
       setIsTyping(false);
     }
@@ -545,17 +558,32 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
               <AvatarImage src="/logo-icon.png" className="bg-white p-1" />
               <AvatarFallback>RB</AvatarFallback>
             </Avatar>
-            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-green-500 border-2 border-white"></span>
+            <span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${
+              configLoading ? "bg-slate-400" : chatAvailable ? "bg-blue-500" : "bg-amber-500"
+            }`} aria-hidden="true"></span>
           </div>
           <div>
             <h3 className="font-bold text-slate-900">{config?.name || 'Clara'}</h3>
             <p className="text-xs text-slate-500 flex items-center gap-1">
               <Sparkles className="w-3 h-3 text-primary" /> 
-              {isSpanish ? 'Asistente AI' : 'AI Assistant'}
+              {configLoading ? (isSpanish ? "Verificando disponibilidad…" : "Checking availability…")
+                : chatAvailable ? (isSpanish ? "IA configurada" : "AI configured")
+                  : (isSpanish ? "IA no disponible" : "AI unavailable")}
             </p>
           </div>
         </div>
       </div>
+
+      {!configLoading && !chatAvailable && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+          role="status" data-testid="clara-unavailable">
+          <p>{unavailableMessage}</p>
+          <button type="button" onClick={() => { void refetchConfig(); }}
+            className="mt-1 underline underline-offset-2" data-testid="button-recheck-clara">
+            {isSpanish ? "Volver a comprobar" : "Check again"}
+          </button>
+        </div>
+      )}
 
       <div 
         ref={scrollRef}
@@ -642,7 +670,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       </div>
 
       {error && (
-        <div className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 flex items-center gap-2 text-destructive text-sm">
+        <div role="alert" data-testid="clara-chat-error" className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 flex items-center gap-2 text-destructive text-sm">
           <AlertCircle className="h-4 w-4" />
           {error}
         </div>
@@ -774,9 +802,10 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                 handleSendMessage();
               }
             }}
-            placeholder={isSpanish ? "Describe tus muebles y artículos..." : "Describe your furniture and items..."}
+            placeholder={!chatAvailable ? (isSpanish ? "Clara no está disponible" : "Clara is unavailable")
+              : isSpanish ? "Describe tus muebles y artículos..." : "Describe your furniture and items..."}
             className="flex-1 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 px-2"
-            disabled={isTyping || isRecording}
+            disabled={isTyping || isRecording || !chatAvailable}
             data-testid="input-chat-message"
           />
           
@@ -786,7 +815,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             size="icon"
             variant="ghost"
             className={`h-12 w-12 rounded-full ${isRecording ? 'bg-destructive hover:bg-destructive/90 text-destructive-foreground animate-pulse' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200'}`}
-            disabled={isTyping || isUploading}
+            disabled={isTyping || isUploading || (!chatAvailable && !isRecording)}
             data-testid="button-microphone"
             title={isRecording 
               ? (isSpanish ? 'Detener grabación' : 'Stop recording')
@@ -800,7 +829,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             onClick={handleSendMessage}
             size="icon" 
             className="h-12 w-12 rounded-full bg-primary hover:bg-primary/90"
-            disabled={!inputValue.trim() || isTyping || isRecording}
+            disabled={!inputValue.trim() || isTyping || isRecording || !chatAvailable}
             data-testid="button-send-message"
           >
             <Send className="h-4 w-4" />

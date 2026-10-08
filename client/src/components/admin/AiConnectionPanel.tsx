@@ -1,0 +1,143 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { Bot, Loader2, RefreshCw } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { apiRequest } from "@/lib/queryClient";
+import type { AiConnectionState, AiConnectionStatus } from "@shared/aiConnectionStatus";
+
+const statusKey = ["/api/admin/llm/status"];
+type DisplayState = AiConnectionState | "checking" | "unavailable";
+
+export function AiConnectionPanel() {
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  const queryClient = useQueryClient();
+  const [proofExpired, setProofExpired] = useState(false);
+  const status = useQuery<AiConnectionStatus>({
+    queryKey: statusKey,
+    queryFn: async () => (await apiRequest("GET", statusKey[0])).json(),
+    retry: false, staleTime: 15_000, refetchInterval: 30_000, refetchOnWindowFocus: true,
+  });
+  const check = useMutation({
+    mutationFn: async (): Promise<AiConnectionStatus> =>
+      (await apiRequest("POST", "/api/admin/llm/check")).json(),
+    onSuccess: result => queryClient.setQueryData(statusKey, result),
+  });
+  useEffect(() => {
+    setProofExpired(false);
+    if (!status.data?.nextCheckAt) return;
+    const expires = Date.parse(status.data.nextCheckAt);
+    if (!Number.isFinite(expires)) return;
+    const timer = setTimeout(() => {
+      setProofExpired(true);
+      // Metadata refresh only: this never makes a billable provider request.
+      void queryClient.invalidateQueries({ queryKey: statusKey });
+    }, Math.max(0, expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [status.data?.nextCheckAt, queryClient]);
+
+  const descriptions: Record<DisplayState, string> = {
+    not_configured: es
+      ? "La conexión administrada no está configurada en esta app."
+      : "The managed connection is not configured in this app.",
+    not_checked: es
+      ? "Credenciales presentes · Falta una prueba en vivo vigente."
+      : "Credentials present · A current live check is needed.",
+    connected: es ? "Conexión en vivo verificada para este modelo." : "Live connection verified for this model.",
+    failed: es
+      ? "La prueba en vivo falló. Revisa el acceso administrado, el modelo y la red."
+      : "Live test failed. Check managed access, model availability and network.",
+    checking: es ? "Verificando conexión…" : "Checking connection…",
+    unavailable: es ? "No se pudo obtener el estado. Vuelve a intentarlo." : "Could not retrieve status. Please retry.",
+  };
+  const colors: Record<DisplayState, string> = {
+    connected: "bg-green-500", failed: "bg-red-500", not_configured: "bg-red-500",
+    not_checked: "bg-amber-500", checking: "bg-blue-500 animate-pulse", unavailable: "bg-slate-400",
+  };
+  const rows = status.data?.providers ?? [
+    { id: "anthropic", model: "", state: "not_checked", checkedAt: null },
+    { id: "openai", model: "", state: "not_checked", checkedAt: null },
+  ];
+  const requestFailed = status.isError || check.isError;
+
+  return (
+    <Card data-testid="ai-connection-panel">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Bot className="h-5 w-5" />
+          {es ? "Conexiones con proveedores de IA" : "AI Provider Connections"}
+        </CardTitle>
+        <CardDescription>
+          {es
+            ? "Los permisos del espacio de trabajo no prueban una conexión. Una prueba en vivo verifica el modelo mostrado."
+            : "Workspace permissions do not prove connectivity. A live test verifies the displayed model."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="space-y-5 rounded-lg border bg-muted/50 p-4" aria-live="polite">
+          {rows.map(provider => {
+            const state: DisplayState = check.isPending || status.isLoading ? "checking"
+              : requestFailed ? "unavailable"
+              : proofExpired && (provider.state === "connected" || provider.state === "failed")
+                ? "not_checked" : provider.state as AiConnectionState;
+            return (
+              <div key={provider.id} className="flex items-start gap-3"
+                data-testid={`ai-provider-${provider.id}`} data-state={state}>
+                <span className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${colors[state]}`} aria-hidden="true" />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-medium">
+                    {provider.id === "anthropic" ? "Anthropic" : "OpenAI"}
+                    {provider.model && <span className="ml-2 break-all text-sm text-muted-foreground">{provider.model}</span>}
+                  </div>
+                  <div className="text-sm text-muted-foreground">{descriptions[state]}</div>
+                  {!requestFailed && !check.isPending && provider.checkedAt && (
+                    <div className="text-xs text-muted-foreground">
+                      {es ? "Última prueba:" : "Last tested:"}{" "}
+                      {new Date(provider.checkedAt).toLocaleString(es ? "es-MX" : "en-US")}
+                      {"latencyMs" in provider && typeof provider.latencyMs === "number" && ` · ${provider.latencyMs} ms`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {status.data?.providers.every(p => p.state === "not_configured") && !requestFailed && !check.isPending && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            {es
+              ? "El acceso puede estar habilitado en Replit, pero esta app aún no tiene las conexiones administradas. Esta prueba no activa ni crea credenciales."
+              : "Access may be enabled in Replit, but this app does not yet have managed connections. This test does not activate or create credentials."}
+          </div>
+        )}
+        {requestFailed && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {es
+              ? "No se pudo actualizar el estado. La conexión no se puede confirmar; comprueba tu sesión e inténtalo de nuevo."
+              : "Could not update status. Connectivity cannot be confirmed; check your session and retry."}
+          </div>
+        )}
+        <div className="flex flex-col items-start gap-2">
+          <Button variant="outline" disabled={check.isPending || status.isLoading}
+            onClick={() => {
+              // A successful refresh recovers a previous GET error before probing.
+              if (status.isError) void status.refetch().then(result => { if (!result.isError) check.mutate(); });
+              else check.mutate();
+            }}
+            data-testid="button-check-ai-connections">
+            {check.isPending || status.isLoading
+              ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              : <RefreshCw className="mr-2 h-4 w-4" />}
+            {es ? "Actualizar y probar conexiones" : "Refresh and test connections"}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {es
+              ? "Envía una solicitud pequeña a cada proveedor configurado; puede consumir créditos de Replit. Los resultados se reutilizan durante 60 segundos."
+              : "Sends a small request to each configured provider; may use Replit credits. Results are reused for 60 seconds."}
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

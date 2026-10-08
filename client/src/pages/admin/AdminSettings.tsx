@@ -20,16 +20,7 @@ import { useTimezone } from "@/hooks/useTimezone";
 import { getTimezoneOffset, getTimezoneName } from "@shared/timezone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-
-interface OpenAIStatus {
-  connected: boolean;
-  primaryModel: string;
-  fallbackModel: string;
-  primaryConfigured: boolean;
-  fallbackConfigured: boolean;
-  error?: string;
-  models?: string[];
-}
+import { AiConnectionPanel } from "@/components/admin/AiConnectionPanel";
 
 interface AiAgentConfig {
   id: string;
@@ -83,10 +74,6 @@ export default function AdminSettings() {
     { enabled: !!user }
   );
   const { timezone: currentTimezone } = useTimezone({ timezone: (user as any)?.timezone });
-
-  const { data: openaiStatus, isLoading: openaiLoading, refetch: refetchOpenai } = useQuery<OpenAIStatus>({
-    queryKey: ['/api/admin/llm/status'],
-  });
 
   const { data: aiConfig, isLoading: configLoading } = useQuery<AiAgentConfig>({
     queryKey: ['/api/admin/ai-agent-config'],
@@ -479,67 +466,7 @@ export default function AdminSettings() {
           </TabsContent>
 
           <TabsContent value="ai" className="mt-4 space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Bot className="h-5 w-5" />
-                  {lang === 'es' ? 'Credenciales de proveedores de IA' : 'AI Provider Credentials'}
-                </CardTitle>
-                <CardDescription>
-                  {lang === 'es' 
-                    ? 'Disponibilidad de credenciales para el modelo principal y su respaldo. Esto no es una prueba de salud en vivo de las APIs.'
-                    : 'Credential availability for the primary model and its fallback. This is not a live API health check.'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-start justify-between gap-4 p-4 rounded-lg border bg-muted/50">
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-3 h-3 rounded-full ${openaiStatus?.primaryConfigured ? 'bg-green-500' : 'bg-red-500'}`} />
-                      <div>
-                        <div className="font-medium">Claude Sonnet 4.6</div>
-                        <div className="text-sm text-muted-foreground">
-                          {openaiLoading
-                            ? (lang === 'es' ? 'Verificando credenciales...' : 'Checking credentials...')
-                            : openaiStatus?.primaryConfigured
-                              ? (lang === 'es' ? 'Credenciales configuradas · Modelo principal' : 'Credentials configured · Primary model')
-                              : (lang === 'es' ? 'Claude no está configurado · El modelo principal no está disponible' : 'Claude is not configured · Primary model unavailable')}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className={`w-3 h-3 rounded-full ${openaiStatus?.fallbackConfigured ? 'bg-green-500' : 'bg-red-500'}`} />
-                      <div>
-                        <div className="font-medium">GPT-5</div>
-                        <div className="text-sm text-muted-foreground">
-                          {openaiLoading
-                            ? (lang === 'es' ? 'Verificando credenciales...' : 'Checking credentials...')
-                            : openaiStatus?.fallbackConfigured
-                              ? openaiStatus?.primaryConfigured
-                                ? (lang === 'es' ? 'Credenciales configuradas · Respaldo disponible' : 'Credentials configured · Fallback available')
-                                : (lang === 'es' ? 'Respaldo disponible aunque Claude no está configurado' : 'Fallback available while Claude is not configured')
-                              : (lang === 'es' ? 'GPT-5 de respaldo no está configurado' : 'GPT-5 fallback is not configured')}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => refetchOpenai()}
-                    disabled={openaiLoading}
-                  >
-                    <RefreshCw className={`h-4 w-4 ${openaiLoading ? 'animate-spin' : ''}`} />
-                  </Button>
-                </div>
-
-                {openaiStatus?.error && (
-                  <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-800">
-                    <strong>{lang === 'es' ? 'Error:' : 'Error:'}</strong> {openaiStatus.error}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <AiConnectionPanel />
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
