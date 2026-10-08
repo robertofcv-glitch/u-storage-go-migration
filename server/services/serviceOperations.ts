@@ -546,10 +546,10 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
   if (previous !== status) await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: previous, toStatus: status, actorId });
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
   if (service && [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WAIVED, COLLECTION_STATUS.DEFERRED].includes(status as any) && service.assignmentId) {
-    await tx.update(assignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(assignmentReservations.assignmentId, service.assignmentId), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-    await tx.update(crewAssignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(crewAssignmentReservations.assignmentId, service.assignmentId), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
     const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
     if (assignment?.status === "accepted") {
+      await tx.update(assignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(assignmentReservations.assignmentId, service.assignmentId), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
+      await tx.update(crewAssignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(crewAssignmentReservations.assignmentId, service.assignmentId), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
       const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
       await tx.update(quotes).set({ status: "confirmed", workflowStatus: "closed_won", clientConfirmedAt: sql`coalesce(${quotes.clientConfirmedAt}, now())`, updatedAt: new Date() }).where(eq(quotes.id, service.quoteId));
       if (quote && normalizeQuoteStage(quote.workflowStatus) !== QUOTE_STAGE.CLOSED_WON) {
@@ -574,6 +574,9 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
 export async function updateCollection(serviceId: string, input: { status: string; actorId: string; collectionId?: string; method?: string; provider?: string; externalReference?: string; evidenceReference?: string; notes?: string; deadline?: Date }) {
   if (!Object.values(COLLECTION_STATUS).includes(input.status as any)) throw new ServiceOperationError("Unsupported collection status");
   return db.transaction(async tx => {
+    const linked = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
+    if (!linked) throw new ServiceOperationError("Service not found", 404);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + linked.quoteId}, 0))`);
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!service) throw new ServiceOperationError("Service not found", 404);
     const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, serviceId) });

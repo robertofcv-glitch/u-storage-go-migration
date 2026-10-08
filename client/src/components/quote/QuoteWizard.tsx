@@ -23,6 +23,7 @@ import { getAttribution } from "@/lib/attribution";
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
+import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -513,16 +514,9 @@ export function QuoteWizard({
         currency: initialDraftData.estimatedCurrency || "MXN",
       });
     }
-    setEligibilitySelection({
-      fromBranchId: initialDraftData.storageMoveType === "out_of_storage" ? initialDraftData.storageBranchId : null,
-      toBranchId: initialDraftData.storageMoveType === "into_storage" ? initialDraftData.storageBranchId : null,
-    });
-    if (initialDraftData.storageBranchId && initialDraftData.storageBranchSnapshot) {
-      const branch = { ...initialDraftData.storageBranchSnapshot, id: initialDraftData.storageBranchId };
-      setSelectedBranches(initialDraftData.storageMoveType === "out_of_storage"
-        ? { from: branch, to: null }
-        : { from: null, to: branch });
-    }
+    const restoredEndpoints = restoreQuoteEndpoints<UStorageBranch>(initialDraftData);
+    setEligibilitySelection(restoredEndpoints.selection);
+    setSelectedBranches(restoredEndpoints.branches);
     setStorageContractStatus(initialDraftData.storageContractStatus || null);
     setSelectedStorageOption(initialDraftData.storageSelectedUnitSnapshot || null);
     setStorageDecision(initialDraftData.storageAccepted === true ? "accepted" : initialDraftData.storageAccepted === false ? "declined" : null);

@@ -48,6 +48,10 @@ Fixtures model the current application schema, not the restored database's migra
 
 ## Full-suite results and deferred evidence
 
+The results below are the original baseline. The two workflow regressions are
+now resolved; current repair evidence and verification limits are in
+[`quote-dispatch-workflow-evidence.md`](quote-dispatch-workflow-evidence.md).
+
 The standard synthetic fixture run executed 29 files and 203 assertions: **27 files passed, 2 failed; 201 assertions passed, 2 failed**. No tests were skipped, marked todo, deleted, or converted to expected failures. The full test command continues to return nonzero until the dedicated workflow repairs resolve the failures. The focused regression command above passes all 45 assertions.
 
 ### Dispatch workflow repair

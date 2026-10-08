@@ -158,9 +158,13 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
     const [confirmed] = await db.select().from(quotes).where(eq(quotes.id, createdQuotes[1].id));
     // Partner acceptance alone is not commercial confirmation. Without a
     // verified, waived, or deferred collection, the payment gate remains open.
-    assert.equal(confirmed.workflowStatus, "assignment_pending_partner");
+    assert.equal(confirmed.workflowStatus, "accepted_pending_booking_payment");
     assert.notEqual(confirmed.status, "confirmed");
     assert.equal(confirmed.assignedMoverProfileId, partner.id);
+    const pendingHolds = await db.select().from(assignmentReservations)
+      .where(eq(assignmentReservations.assignmentId, replacement.id));
+    assert.equal(pendingHolds.length, 1);
+    assert.equal(pendingHolds[0].status, "tentative");
 
     // Half-open ranges allow a second assignment to begin exactly when one ends.
     const adjacent = await proposeAssignment({

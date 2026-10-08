@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
+import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -64,6 +66,13 @@ test("quote writes enforce policy, derive direction, canonicalize, and support s
     assert.equal(created.toAddress, branch.address);
     assert.equal(created.storageBranchGooglePlaceId, branch.googlePlaceId);
     assert.equal((created.storageBranchSnapshot as any)?.id, branch.id);
+    const inboundReload = await storage.getQuote(created.id);
+    const inbound = restoreQuoteEndpoints(inboundReload!);
+    assert.deepEqual(inbound.selection, { fromBranchId: null, toBranchId: branch.id });
+    assert.equal(inbound.branches.to?.address, branch.address);
+    const resavedInbound = await storage.updateQuote(created.id, inbound.selection);
+    assert.equal(resavedInbound.storageMoveType, "into_storage");
+    assert.equal(resavedInbound.storageBranchGooglePlaceId, branch.googlePlaceId);
 
     const historical = await storage.createQuote({
       fromAddress: "Historical origin",
@@ -106,6 +115,12 @@ test("quote writes enforce policy, derive direction, canonicalize, and support s
     });
     assert.equal(switched.storageMoveType, "out_of_storage");
     assert.equal(switched.fromAddress, branch.address);
+    const outbound = restoreQuoteEndpoints((await storage.getQuote(created.id))!);
+    assert.deepEqual(outbound.selection, { fromBranchId: branch.id, toBranchId: null });
+    assert.equal(outbound.branches.from?.id, branch.id);
+    const resavedOutbound = await storage.updateQuote(created.id, outbound.selection);
+    assert.equal(resavedOutbound.fromAddress, branch.address);
+    assert.equal(resavedOutbound.storageMoveType, "out_of_storage");
 
     await assert.rejects(
       storage.updateQuote(created.id, {
@@ -139,6 +154,10 @@ test("quote writes enforce policy, derive direction, canonicalize, and support s
     assert.equal(general.serviceMode, "general_point_to_point");
     assert.equal(general.storageBranchId, null);
     assert.equal(general.storageBranchSnapshot, null);
+    assert.deepEqual(restoreQuoteEndpoints(general), {
+      selection: { fromBranchId: null, toBranchId: null },
+      branches: { from: null, to: null },
+    });
 
     const finalized = await storage.updateQuote(created.id, { isPartial: false });
     assert.equal(finalized.isPartial, false);
@@ -171,9 +190,34 @@ test("QuoteWizard uses endpoint selectors and never submits derived classificati
   const wizard = await readFile("client/src/components/quote/QuoteWizard.tsx", "utf8");
   assert.match(wizard, /fromBranchId/);
   assert.match(wizard, /toBranchId/);
-  assert.doesNotMatch(wizard, /storageBranchId/);
-  assert.doesNotMatch(wizard, /storageMoveType/);
+  assert.match(wizard, /restoreQuoteEndpoints<UStorageBranch>\(initialDraftData\)/);
+  assert.match(wizard, /\.\.\.eligibilitySelection/);
+  assert.deepEqual(derivedObjectWrites(wizard), []);
+  // Prove the assertion rejects writes, without rejecting persisted-context reads.
+  assert.deepEqual(derivedObjectWrites(`
+    const savedId = draft.storageBranchId;
+    const request = { storageBranchId: savedId, ["storageMoveType"]: "into_storage" };
+  `), ["storageBranchId", "storageMoveType"]);
 });
+
+function derivedObjectWrites(source: string) {
+  const forbidden = new Set([
+    "serviceMode", "storageBranchId", "storageMoveType", "storageBranchSnapshot",
+    "storageBranchName", "storageBranchBrand", "storageBranchAddress",
+    "storageBranchGooglePlaceId", "eligibilityCheckedAt", "eligibilityPolicyVersion",
+  ]);
+  const writes: string[] = [];
+  const ast = ts.createSourceFile("QuoteWizard.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function visit(node: ts.Node) {
+    if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+      const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
+      if ((ts.isIdentifier(name) || ts.isStringLiteral(name)) && forbidden.has(name.text)) writes.push(name.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return writes;
+}
 
 test("proximity classification keeps only policy-enabled directions", () => {
   const fromBranch = {

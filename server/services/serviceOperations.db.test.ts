@@ -213,6 +213,69 @@ async function cleanup() {
 
 test.afterEach(cleanup);
 
+for (const collectionStatus of [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WAIVED, COLLECTION_STATUS.DEFERRED]) {
+  for (const order of ["partner_first", "payment_first", "concurrent"] as const) {
+    test(`two-van booking closes only after acceptance and ${collectionStatus} collection (${order})`, async () => {
+      // Exercise real customer acceptance rather than forcing closed_won as a fixture shortcut.
+      const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
+      await recordCustomerDecision({ quoteId: fixture.quote, decision: "accepted", actorId: fixture.customer });
+      const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, fixture.quote) });
+      assert.ok(service);
+      fixture.service = service.id;
+      const window = await addDispatchResources(fixture);
+      const [secondVan] = await db.insert(partnerVehicles).values({
+        moverProfileId: fixture.partner!, name: "Second booking van",
+      }).returning();
+      await db.insert(vehicleAvailabilityWindows).values({ vehicleId: secondVan.id, ...window });
+      const assignment = await proposeAssignment({
+        quoteId: fixture.quote, moverProfileId: fixture.partner!,
+        vehicleIds: [fixture.vehicle!, secondVan.id], crewIds: [fixture.crew!],
+        ...window, actorId: fixture.admin,
+      });
+      fixture.assignment = assignment.id;
+      const accept = () => respondToAssignment({
+        assignmentId: assignment.id, moverProfileId: fixture.partner!,
+        response: "accepted", actorId: fixture.mover,
+      });
+      const pay = () => updateCollection(service.id, { status: collectionStatus, actorId: fixture.admin });
+      const holds = () => db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
+      if (order === "concurrent") {
+        await Promise.all([accept(), pay()]);
+      } else {
+        await (order === "partner_first" ? accept() : pay());
+        const pendingQuote = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
+        assert.equal(pendingQuote?.workflowStatus, "accepted_pending_booking_payment");
+        assert.notEqual(pendingQuote?.status, "confirmed");
+        const pendingHolds = await holds();
+        assert.equal(pendingHolds.length, 2);
+        assert.ok(pendingHolds.every(row => row.status === "tentative"));
+        const pendingCrew = await db.select().from(crewAssignmentReservations)
+          .where(eq(crewAssignmentReservations.assignmentId, assignment.id));
+        assert.equal(pendingCrew.length, 1);
+        assert.equal(pendingCrew[0].status, "tentative");
+        await (order === "partner_first" ? pay() : accept());
+      }
+      const won = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
+      assert.equal(won?.workflowStatus, "closed_won");
+      assert.equal(won?.status, "confirmed");
+      assert.equal(won?.assignedMoverProfileId, fixture.partner);
+      const confirmedHolds = await holds();
+      assert.equal(confirmedHolds.length, 2);
+      assert.ok(confirmedHolds.every(row => row.status === "confirmed"));
+      const crewHolds = await db.select().from(crewAssignmentReservations)
+        .where(eq(crewAssignmentReservations.assignmentId, assignment.id));
+      assert.equal(crewHolds.length, 1);
+      assert.equal(crewHolds[0].status, "confirmed");
+      await pay();
+      const history = await db.select().from(quoteStatusHistory)
+        .where(and(eq(quoteStatusHistory.quoteId, fixture.quote), eq(quoteStatusHistory.toStatus, "closed_won")));
+      assert.equal(history.length, 1);
+      await assert.rejects(() => releaseAssignment(assignment.id), /Only a pending assignment/);
+      await assert.rejects(accept, /no longer awaiting/);
+    });
+  }
+}
+
 test("accepted quote handoff is idempotent and preserves customer ownership", async () => {
   const fixture = await createQuote();
   await db.update(quotes).set({ workflowStatus: "closed_won" }).where(eq(quotes.id, fixture.quote));
@@ -231,6 +294,64 @@ test("accepted quote handoff is idempotent and preserves customer ownership", as
   assert.equal((services[0].snapshot as any).customerId, fixture.customer);
   assert.equal(services[0].customerId, fixture.customer);
 });
+
+for (const failure of [
+  COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED,
+  COLLECTION_STATUS.FAILED, COLLECTION_STATUS.REFUNDED,
+]) {
+  test(`collection ${failure} releases the booking and supports a replacement retry`, async () => {
+    const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
+    await recordCustomerDecision({ quoteId: fixture.quote, decision: "accepted", actorId: fixture.customer });
+    const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, fixture.quote) });
+    assert.ok(service);
+    fixture.service = service.id;
+    const window = await addDispatchResources(fixture);
+    const propose = () => proposeAssignment({
+      quoteId: fixture.quote, moverProfileId: fixture.partner!, vehicleIds: [fixture.vehicle!],
+      crewIds: [fixture.crew!], ...window, actorId: fixture.admin,
+    });
+    const original = await propose();
+    fixture.assignment = original.id;
+    await respondToAssignment({
+      assignmentId: original.id, moverProfileId: fixture.partner!, response: "accepted", actorId: fixture.mover,
+    });
+    await updateCollection(service.id, { status: failure, actorId: fixture.admin, notes: "Synthetic collection failure" });
+    const oldHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, original.id));
+    const oldCrew = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, original.id));
+    assert.equal(oldHolds.length, 1);
+    assert.equal(oldCrew.length, 1);
+    assert.equal(oldHolds[0].status, "released");
+    assert.equal(oldCrew[0].status, "released");
+    const held = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
+    assert.equal(held?.stage, "on_hold");
+    assert.equal(held?.assignmentId, null);
+    const pending = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
+    assert.equal(pending?.workflowStatus, "accepted_pending_booking_payment");
+    assert.equal(pending?.assignedMoverProfileId, null);
+    await assert.rejects(() => respondToAssignment({
+      assignmentId: original.id, moverProfileId: fixture.partner!, response: "accepted", actorId: fixture.mover,
+    }), /no longer awaiting/);
+    const replacement = await propose();
+    const retryCollection = await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) });
+    assert.equal(retryCollection?.status, "pending");
+    await respondToAssignment({
+      assignmentId: replacement.id, moverProfileId: fixture.partner!, response: "accepted", actorId: fixture.mover,
+    });
+    await updateCollection(service.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin });
+    const won = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
+    assert.equal(won?.workflowStatus, "closed_won");
+    assert.equal(won?.status, "confirmed");
+    const retried = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
+    assert.equal(retried?.assignmentId, replacement.id);
+    assert.equal(retried?.exceptionReason, null);
+    const newHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, replacement.id));
+    const newCrew = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, replacement.id));
+    assert.equal(newHolds[0].status, "confirmed");
+    assert.equal(newCrew[0].status, "confirmed");
+    const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, fixture.quote));
+    assert.equal(services.length, 1);
+  });
+}
 
 test("concurrent offer revisions are immutable and monotonically versioned", async () => {
   const fixture = await createQuote({ priceClientResponse: null, workflowStatus: "under_review" });

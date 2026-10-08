@@ -138,6 +138,9 @@ export async function proposeAssignment(input: {
 
 export async function releaseAssignment(assignmentId: string, status: string = DISPATCH_ASSIGNMENT_STATUS.CANCELLED) {
   return db.transaction(async tx => {
+    const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, assignmentId) });
+    if (!pending) throw new DispatchError("Only a pending assignment can be cancelled", 409);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
     const [assignment] = await tx.update(dispatchAssignments)
       .set({ status, updatedAt: new Date() })
       .where(and(
@@ -167,6 +170,10 @@ export async function releaseAssignment(assignmentId: string, status: string = D
 
 export async function respondToAssignment(input: { assignmentId: string; moverProfileId: string; response: "accepted" | "declined"; note?: string; actorId: string; companyId?: string; membershipId?: string }) {
   return db.transaction(async tx => {
+    const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
+    if (!pending) throw new DispatchError("Assignment is no longer awaiting a response", 409);
+    // Use the same quote lock as collection updates and assignment proposals.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
     const [assignment] = await tx.update(dispatchAssignments).set({
       status: input.response === "accepted" ? DISPATCH_ASSIGNMENT_STATUS.ACCEPTED : DISPATCH_ASSIGNMENT_STATUS.DECLINED,
       responseNote: input.note || null, respondedAt: new Date(), updatedAt: new Date(),
@@ -193,6 +200,7 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     if (input.response === "accepted") {
       await tx.update(quotes).set({
         assignedMoverProfileId: assignment.moverProfileId, finalPrice: quote.priceProposalAmount,
+        ...(paymentConfirmed ? { status: "confirmed" } : {}),
         clientConfirmedAt: quote.priceClientRespondedAt || new Date(), partnerFinalizedAt: new Date(),
         workflowStatus: paymentConfirmed ? "closed_won" : "accepted_pending_booking_payment", updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id));
