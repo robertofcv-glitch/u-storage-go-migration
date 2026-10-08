@@ -12,6 +12,15 @@ was performed during this review.
 
 ## Database migration
 
+**Current scoped comparison (2026-10-08):** the read-only verifier now reports
+94 distinct current code tables and 95 historical table counts, 13 count
+differences, and schema/unique-index differences requiring review. See
+[`migration-data-evidence.md`](migration-data-evidence.md) and the mandatory
+[`migration-data-readiness.md`](migration-data-readiness.md) synchronization
+checklist. The database bullets below describe the older October 7 check, not
+the current staged dataset. Do not use their unchanged quote count as current
+copy approval.
+
 - The authenticated backup was exported at **2026-10-06 22:47:18 UTC**.
 - All **95** code-defined tables have corresponding development tables and
   columns; no missing or extra columns were found.

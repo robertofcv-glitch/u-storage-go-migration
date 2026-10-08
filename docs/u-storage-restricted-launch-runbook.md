@@ -5,6 +5,14 @@ an operational checklist, not permission to deploy or change production data.
 Record the release commit, operator, UTC timestamps, catalog version, and
 evidence links in the launch ticket. Stop on any failed **must** check.
 
+For the migrated site's **first production copy**, complete
+[`migration-data-readiness.md`](migration-data-readiness.md) first. Its fresh
+source export, approved write pause, reviewed staging reconciliation, session
+decision and recovery requirements take precedence over any import, migration,
+catalog reconciliation or smoke-test writes below. The recorded development
+comparison is in [`migration-data-evidence.md`](migration-data-evidence.md);
+it does not authorize copying the current working data or processing CRM backlog.
+
 ## Release invariants
 
 * Only the versioned workbook loaded by
