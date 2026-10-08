@@ -35,7 +35,7 @@ test("real probe adapter uses direct Claude while OpenAI fails independently", a
     calls.push(url);
     if (url === "https://api.anthropic.com/v1/messages") {
       assert.equal(new Headers(init?.headers).get("x-api-key"), "synthetic-direct");
-      return Response.json({ model: "claude-sonnet-4-6",
+      return Response.json({ model: "claude-sonnet-5-5",
         content: [{ type: "text", text: "OK" }], stop_reason: "end_turn" });
     }
     return new Response("synthetic-openai synthetic-direct", { status: 401 });

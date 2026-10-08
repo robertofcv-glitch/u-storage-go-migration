@@ -15,6 +15,22 @@ const claudeOk = (content = "ok") => ({
   usage: { input_tokens: 2, output_tokens: 3 },
 });
 
+test("upgrades legacy Sonnet configuration to the verified Sonnet 5.5 request model", async () => {
+  assert.equal(DEFAULT_AI_MODEL, "claude-sonnet-5-5");
+  assert.equal(resolveAiModel("claude-sonnet-4-6"), DEFAULT_AI_MODEL);
+  const response = await createAiClient({
+    env: {},
+    anthropicTransport: async ({ body }) => {
+      assert.equal(body.model, DEFAULT_AI_MODEL);
+      return claudeOk();
+    },
+  }).chat.completions.create({
+    model: "claude-sonnet-4-6",
+    messages: [{ role: "user", content: "Reply OK." }],
+  });
+  assert.equal(response.model, DEFAULT_AI_MODEL);
+});
+
 test("direct-only and incomplete managed pairs use only the official endpoint", async () => {
   for (const partial of [{}, { AI_INTEGRATIONS_ANTHROPIC_API_KEY: "unused-managed" },
     { AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example/v1" }]) {
@@ -99,7 +115,7 @@ test("converts system, text, inline images, and remote images for Claude", async
     { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
     { type: "image", source: { type: "url", url: "https://example.com/a.jpg" } },
   ]);
-  assert.equal(sent.body.temperature, 0.2);
+  assert.equal("temperature" in sent.body, false);
 });
 
 test("uses GPT-5 parameters without temperature or the custom jsonArray property", async () => {

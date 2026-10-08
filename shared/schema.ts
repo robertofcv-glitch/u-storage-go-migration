@@ -1127,7 +1127,7 @@ export const aiAgentConfig = pgTable("ai_agent_config", {
   baseCostPerKm: decimal("base_cost_per_km", { precision: 10, scale: 2 }).default('5.00'),
   baseCostPerItem: decimal("base_cost_per_item", { precision: 10, scale: 2 }).default('50.00'),
   laborCostPerHour: decimal("labor_cost_per_hour", { precision: 10, scale: 2 }).default('200.00'),
-  model: text("model").default('claude-sonnet-4-6'),
+  model: text("model").default('claude-sonnet-5-5'),
   temperature: decimal("temperature", { precision: 2, scale: 1 }).default('0.7'),
   maxTokens: integer("max_tokens").default(2048),
   active: boolean("active").default(true),
@@ -1137,8 +1137,8 @@ export const aiAgentConfig = pgTable("ai_agent_config", {
 // AI Models - available AI models for the platform (OpenAI, Anthropic, Google, xAI, etc.)
 export const aiModels = pgTable("ai_models", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  modelId: text("model_id").notNull().unique(), // API identifier (e.g., "claude-sonnet-4-6", "gpt-5", "gemini-pro")
-  name: text("name").notNull(), // Display name (e.g., "Claude Sonnet 4.6", "GPT-5")
+  modelId: text("model_id").notNull().unique(), // API identifier (e.g., "claude-sonnet-5-5", "gpt-5", "gemini-pro")
+  name: text("name").notNull(), // Display name (e.g., "Claude Sonnet 5.5", "GPT-5")
   provider: text("provider").notNull(), // Provider name (OpenAI, Anthropic, Google, xAI, etc.)
   description: text("description"), // Brief description of model capabilities
   descriptionEs: text("description_es"), // Spanish description
@@ -1787,7 +1787,7 @@ export const ratingAiTags = pgTable("rating_ai_tags", {
   sentiment: text("sentiment").notNull(), // 'positive', 'negative', 'neutral'
   confidence: decimal("confidence", { precision: 4, scale: 3 }), // AI confidence 0-1
   source: text("source").default('public'), // 'public' or 'private' - which comment it came from
-  aiModel: text("ai_model"), // Model used (e.g., 'claude-sonnet-4-6')
+  aiModel: text("ai_model"), // Model used (e.g., 'claude-sonnet-5-5')
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("idx_rating_ai_tags_rating").on(table.ratingId),

@@ -1,9 +1,10 @@
 import OpenAI from "openai";
 
-export const DEFAULT_AI_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_AI_MODEL = "claude-sonnet-5-5";
 export const FALLBACK_AI_MODEL = "gpt-5";
 
 const RETIRED_CHAT_MODELS = new Set([
+  "claude-sonnet-4-6",
   "gpt-4o",
   "gpt-4o-mini",
   "gpt-4",
@@ -123,7 +124,8 @@ function buildAnthropicBody(request: AiCreateRequest): JsonRecord {
       .map((message) => ({ role: message.role, content: anthropicContent(message.content) })),
   };
   if (systems.length) body.system = systems.join("\n\n");
-  if (request.temperature !== undefined) body.temperature = request.temperature;
+  // Sonnet 5.5 rejects custom temperature values. Preserve saved settings,
+  // but use the model's default sampling rather than sending a legacy value.
   return body;
 }
 

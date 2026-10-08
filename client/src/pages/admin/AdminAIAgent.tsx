@@ -313,21 +313,21 @@ export default function AdminAIAgent() {
                   <div className="space-y-2">
                     <Label>{isSpanish ? "Modelo AI" : "AI Model"}</Label>
                     <Select
-                      value={currentData.model || 'claude-sonnet-4-6'}
+                      value={currentData.model || 'claude-sonnet-5-5'}
                       onValueChange={(v) => updateField('model', v)}
                     >
                       <SelectTrigger>
                         <SelectValue placeholder={isSpanish ? "Seleccionar modelo" : "Select model"} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="claude-sonnet-4-6">Claude Sonnet 4.6 ({isSpanish ? "Principal" : "Primary"})</SelectItem>
+                        <SelectItem value="claude-sonnet-5-5">Claude Sonnet 5.5 ({isSpanish ? "Principal" : "Primary"})</SelectItem>
                         <SelectItem value="gpt-5">GPT-5 ({isSpanish ? "Respaldo" : "Fallback"})</SelectItem>
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-slate-500">
                       {isSpanish
-                        ? "Claude Sonnet 4.6 es el modelo principal. GPT-5 está disponible como respaldo si el proveedor principal no está disponible. Estos son los únicos modelos compatibles actualmente."
-                        : "Claude Sonnet 4.6 is the primary model. GPT-5 is available as a fallback if the primary provider is unavailable. These are the only models currently supported."}
+                        ? "Claude Sonnet 5.5 es el modelo principal. GPT-5 está disponible como respaldo si el proveedor principal no está disponible. Estos son los únicos modelos compatibles actualmente."
+                        : "Claude Sonnet 5.5 is the primary model. GPT-5 is available as a fallback if the primary provider is unavailable. These are the only models currently supported."}
                     </p>
                   </div>
                 </div>
@@ -780,8 +780,8 @@ export default function AdminAIAgent() {
                   </p>
                   <p className="mt-1">
                     {isSpanish
-                      ? "Los archivos de audio se transcriben con un modelo de transcripción dedicado. Después, Claude Sonnet 4.6 procesa la transcripción, con GPT-5 como respaldo."
-                      : "Audio files are transcribed by a dedicated transcription model. Claude Sonnet 4.6 then processes the transcript, with GPT-5 as fallback."}
+                      ? "Los archivos de audio se transcriben con un modelo de transcripción dedicado. Después, Claude Sonnet 5.5 procesa la transcripción, con GPT-5 como respaldo."
+                      : "Audio files are transcribed by a dedicated transcription model. Claude Sonnet 5.5 then processes the transcript, with GPT-5 as fallback."}
                   </p>
                 </div>
               </CardContent>

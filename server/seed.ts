@@ -298,8 +298,8 @@ Return [] if no items found.`;
     }
 
     if (!aiConfig.model || !SUPPORTED_AI_MODEL_IDS.has(aiConfig.model)) {
-      await storage.updateAiAgentConfig({ model: 'claude-sonnet-4-6' });
-      console.log(`AI agent model upgraded from ${aiConfig.model || 'unset'} to claude-sonnet-4-6`);
+      await storage.updateAiAgentConfig({ model: 'claude-sonnet-5-5' });
+      console.log(`AI agent model upgraded from ${aiConfig.model || 'unset'} to claude-sonnet-5-5`);
     }
   }
 
@@ -2033,7 +2033,7 @@ This helps users verify the AI correctly identified their belongings.`,
       baseCostPerKm: '5.00',
       baseCostPerItem: '50.00',
       laborCostPerHour: '200.00',
-      model: 'claude-sonnet-4-6',
+      model: 'claude-sonnet-5-5',
       temperature: '0.7',
       maxTokens: 2048,
       active: true,
@@ -3431,7 +3431,7 @@ Devuelve [] si no hay artículos. Devuelve SOLO el array JSON.`,
   baseCostPerKm: '5.00',
   baseCostPerItem: '50.00',
   laborCostPerHour: '200.00',
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   temperature: '0.7',
   maxTokens: 8000,
   active: true,
@@ -3500,7 +3500,7 @@ export function getDefaultAiAgentConfig() {
 
 // Current supported chat models. Audio transcription uses a separate dedicated model.
 const DEFAULT_AI_MODELS = [
-  { modelId: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', provider: 'Anthropic', description: 'Primary multimodal model with vision support', descriptionEs: 'Modelo multimodal principal con soporte de visión', isVisionCapable: true, isReasoningModel: false, sortOrder: 1 },
+  { modelId: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'Anthropic', description: 'Primary multimodal model with vision support', descriptionEs: 'Modelo multimodal principal con soporte de visión', isVisionCapable: true, isReasoningModel: false, sortOrder: 1 },
   { modelId: 'gpt-5', name: 'GPT-5', provider: 'OpenAI', description: 'Fallback multimodal reasoning model with vision support', descriptionEs: 'Modelo multimodal de razonamiento de respaldo con soporte de visión', isVisionCapable: true, isReasoningModel: true, sortOrder: 2 },
 ];
 

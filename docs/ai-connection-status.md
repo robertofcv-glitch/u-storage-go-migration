@@ -34,6 +34,63 @@ admin diagnostic before ordinary AI calls can work.
 These checks verify chat/model access, not image recognition, speech transcription,
 or every AI workflow. They do not provision Replit connections.
 
+## Sonnet 5.5 upgrade — 2026-10-08
+
+The authenticated Anthropic model listing included `claude-sonnet-5-5`.
+The shared primary model, saved Clara model, existing Claude catalog entry,
+admin selectors and future seed/schema defaults were updated to Sonnet 5.5.
+Legacy Sonnet 4.6 configurations resolve to the new primary model.
+
+A live compatibility probe rejected the legacy custom temperature parameter
+with HTTP 400. The adapter now omits it for Sonnet 5.5, leaving saved settings
+intact. A subsequent live structured-JSON request succeeded on the exact new
+model before the saved configuration was changed. A transaction changed only
+the agent model/timestamp and Claude catalog metadata; all other agent fields
+were compared and preserved.
+
+After restart, Clara returned HTTP 200 with the expected two synthetic chairs
+and cost/truck estimate. A live generated-image check returned the correct red
+color on `claude-sonnet-5-5`, without fallback. All 52 focused regressions and
+the application build passed. No customer inventory or quote was saved by these
+requests. The signed-in admin selectors were not visually verified.
+
+Migration safeguards and Anthropic billing remain unchanged. OpenAI fallback
+and audio transcription remain unconfigured; nothing was published.
+
+## Platform activation verification — 2026-10-08
+
+After the direct-Claude support merge and credential update, preview was restarted
+and the existing shared-provider wiring was verified. The saved agent remains
+active on `claude-sonnet-4-6`; no model, prompt, customer record or migration
+safeguard was rewritten.
+
+- Public Clara configuration now reports `availability: ready`.
+- An actual `/api/clara/chat` request with synthetic Spanish input returned HTTP
+  200, two dining chairs, a Spanish response, and the calculated truck/cost
+  estimate. The endpoint returned proposed items; no quote or inventory record
+  was saved by the test.
+- A live shared-adapter request with a generated red PNG correctly returned
+  `color: red` and translated “two chairs” to “dos sillas”. It identified
+  `claude-sonnet-4-6` and did not use fallback.
+- 51 provider, response-contract, diagnostic, availability and media regressions
+  passed. The homepage rendered after restart without browser errors.
+
+All identified production LLM call sites already use `createAiClient` and the
+central model configuration: Clara chat, prompt translation, category weight
+generation, preset inventories, image/document/video inventory analysis, email
+template translation and blog comment analysis. These now select the configured
+Claude provider without separate keys or per-feature rewiring.
+
+The live tests establish Clara chat and shared vision/translation functionality.
+They do not certify every upload format, every admin workflow, or the signed-in
+UI; admin authentication remains intact.
+
+Usage is billed directly by Anthropic. OpenAI remains unconfigured, so GPT-5
+fallback and `gpt-4o-transcribe` audio transcription are **not** activated. CSV
+and Excel parsing remain deterministic rather than dependent on a Claude key.
+`MIGRATION_MODE=true` and the deployment safety gate remain unchanged. Nothing
+was published or sent through outbound messaging services.
+
 ## Personal Claude setup
 
 Enter `ANTHROPIC_API_KEY` only through the workspace Secrets flow, never chat,

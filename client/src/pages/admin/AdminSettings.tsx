@@ -43,7 +43,7 @@ interface AiModel {
   sortOrder?: number;
 }
 
-const SUPPORTED_AI_MODEL_IDS = new Set(['claude-sonnet-4-6', 'gpt-5']);
+const SUPPORTED_AI_MODEL_IDS = new Set(['claude-sonnet-5-5', 'gpt-5']);
 
 export default function AdminSettings() {
   const { t, i18n } = useTranslation();
@@ -88,8 +88,8 @@ export default function AdminSettings() {
       if (!SUPPORTED_AI_MODEL_IDS.has(data.modelId)) {
         throw new Error(
           i18n.language === 'es'
-            ? 'Solo Claude Sonnet 4.6 y GPT-5 son compatibles actualmente.'
-            : 'Only Claude Sonnet 4.6 and GPT-5 are currently supported.'
+            ? 'Solo Claude Sonnet 5.5 y GPT-5 son compatibles actualmente.'
+            : 'Only Claude Sonnet 5.5 and GPT-5 are currently supported.'
         );
       }
       const response = await apiRequest('POST', '/api/admin/ai-models', data);
@@ -476,8 +476,8 @@ export default function AdminSettings() {
                   </CardTitle>
                   <CardDescription>
                     {lang === 'es' 
-                      ? 'Revisa el catálogo de modelos. Actualmente solo Claude Sonnet 4.6 y GPT-5 se pueden agregar o seleccionar.'
-                      : 'Review the model catalog. Only Claude Sonnet 4.6 and GPT-5 can currently be added or selected.'}
+                      ? 'Revisa el catálogo de modelos. Actualmente solo Claude Sonnet 5.5 y GPT-5 se pueden agregar o seleccionar.'
+                      : 'Review the model catalog. Only Claude Sonnet 5.5 and GPT-5 can currently be added or selected.'}
                   </CardDescription>
                 </div>
                 <Dialog open={showAddModel} onOpenChange={setShowAddModel}>
@@ -504,29 +504,29 @@ export default function AdminSettings() {
                           onValueChange={(modelId) => setNewModel({
                             ...newModel,
                             modelId,
-                            name: modelId === 'claude-sonnet-4-6' ? 'Claude Sonnet 4.6' : 'GPT-5',
-                            provider: modelId === 'claude-sonnet-4-6' ? 'Anthropic' : 'OpenAI',
+                            name: modelId === 'claude-sonnet-5-5' ? 'Claude Sonnet 5.5' : 'GPT-5',
+                            provider: modelId === 'claude-sonnet-5-5' ? 'Anthropic' : 'OpenAI',
                           })}
                         >
                           <SelectTrigger id="modelId">
                             <SelectValue placeholder={lang === 'es' ? 'Seleccionar modelo compatible' : 'Select supported model'} />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="claude-sonnet-4-6">Claude Sonnet 4.6</SelectItem>
+                            <SelectItem value="claude-sonnet-5-5">Claude Sonnet 5.5</SelectItem>
                             <SelectItem value="gpt-5">GPT-5</SelectItem>
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground">
                           {lang === 'es'
-                            ? 'Actualmente solo se pueden agregar Claude Sonnet 4.6 y GPT-5.'
-                            : 'Only Claude Sonnet 4.6 and GPT-5 can currently be added.'}
+                            ? 'Actualmente solo se pueden agregar Claude Sonnet 5.5 y GPT-5.'
+                            : 'Only Claude Sonnet 5.5 and GPT-5 can currently be added.'}
                         </p>
                       </div>
                       <div className="grid gap-2">
                         <Label htmlFor="name">{lang === 'es' ? 'Nombre' : 'Name'}</Label>
                         <Input 
                           id="name" 
-                          placeholder="e.g., Claude Sonnet 4.6, GPT-5"
+                          placeholder="e.g., Claude Sonnet 5.5, GPT-5"
                           value={newModel.name}
                           onChange={(e) => setNewModel({ ...newModel, name: e.target.value })}
                         />
@@ -693,7 +693,7 @@ export default function AdminSettings() {
                     {lang === 'es' ? 'Modelo seleccionado' : 'Selected Model'}
                   </Label>
                   <Select 
-                    value={aiConfig?.model || 'claude-sonnet-4-6'}
+                    value={aiConfig?.model || 'claude-sonnet-5-5'}
                     onValueChange={(value) => updateModelMutation.mutate(value)}
                     disabled={configLoading || updateModelMutation.isPending || !selectableAiModels?.length}
                   >
@@ -713,8 +713,8 @@ export default function AdminSettings() {
                   </Select>
                   <p className="text-xs text-muted-foreground">
                     {lang === 'es' 
-                      ? 'Se usa para análisis de inventario, traducciones y otras funciones de IA no vinculadas a un agente específico. Actualmente solo Claude Sonnet 4.6 y GPT-5 son compatibles.'
-                      : 'Used for inventory analysis, translations, and other AI features not tied to a specific agent. Only Claude Sonnet 4.6 and GPT-5 are currently supported.'}
+                      ? 'Se usa para análisis de inventario, traducciones y otras funciones de IA no vinculadas a un agente específico. Actualmente solo Claude Sonnet 5.5 y GPT-5 son compatibles.'
+                      : 'Used for inventory analysis, translations, and other AI features not tied to a specific agent. Only Claude Sonnet 5.5 and GPT-5 are currently supported.'}
                   </p>
                 </div>
 
