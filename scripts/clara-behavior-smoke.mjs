@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { replyQualityWarnings } from "./clara-reply-quality.mjs";
 
 // Explicitly opt in: these calls use the configured, metered provider.
 const renderOnly = process.argv.includes("--render-only");
@@ -184,16 +185,17 @@ for (const [title, payload] of [
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const passed = results.filter(result => result.status === "PASS").length;
+const passed = results.filter(result => (result.functionalStatus ?? result.status) === "PASS").length;
 for (const result of results) {
-  result.warnings = [];
-  if (result.status === "PASS" && /Hubo un problema al agregar|problem adding/i.test(result.response || "")) {
-    result.warnings.push("Misleading failure warning: inventory checks passed, but the reply says adding items failed.");
-  }
+  result.functionalStatus ??= result.status;
+  result.warnings = replyQualityWarnings(result);
+  result.replyQualityStatus = result.warnings.length ? "FAIL" : "PASS";
+  result.status = result.functionalStatus === "PASS" && result.replyQualityStatus === "PASS" ? "PASS" : "FAIL";
 }
 const warned = results.filter(result => result.warnings.length > 0).length;
 const details = results.map(result => `<section>
-  <h2><span class="${result.status.toLowerCase()}">${result.status}</span> ${escape(result.title)}</h2>
+ <h2><span class="${result.status.toLowerCase()}">${result.status}</span> ${escape(result.title)}</h2>
+ <p>Inventory/input: ${escape(result.functionalStatus)} · Reply quality: ${escape(result.replyQualityStatus)}</p>
   ${result.warnings.map(warning => `<p class="warning"><b>Reply quality warning:</b> ${escape(warning)}</p>`).join("")}
   ${result.message ? `<p><b>Test message:</b> ${escape(result.message)}</p>` : ""}
   ${result.response ? `<blockquote>${escape(result.response)}</blockquote>` : ""}
@@ -209,11 +211,15 @@ h1{line-height:1.2}section{background:white;border:1px solid #ded7e4;border-radi
 h2{font-size:19px;margin-top:0}.pass{color:#147548}.fail{color:#b32c34}blockquote{margin:12px 0;padding:12px 18px;background:#f4eef9;border-left:4px solid #5b2776;white-space:pre-wrap}
 small{color:#675d70}.warning{background:#fff4d6;border-left:4px solid #ae6800;padding:12px}pre{white-space:pre-wrap;background:#fff0f0;padding:12px}</style>
 <h1>Clara · Live agent tests</h1><p><b>${passed}/${results.length} inventory and input-validation checks passed.</b> Report generated ${escape(new Date().toISOString())}.</p>
-${warned ? `<p class="warning"><b>${warned} replies contained misleading failure warnings.</b> Passing inventory checks do not mean the conversations were error-free. The server’s add-item retry detector also triggers on some no-change, removal and clarification requests; these should be corrected. No application fix was applied as part of this testing run.</p>` : ""}
+<p><b>${results.length - warned}/${results.length} reply-quality checks passed; ${warned} misleading replies.</b> A misleading reply fails the overall scenario even when inventory quantities are correct.</p>
 <p>Live development API checks using synthetic input. Inventory changes were applied in this test harness using the frontend’s removal/addition rules—not saved to customer quotes or inventories. Requests use the configured Anthropic provider and are metered. This is behavioral sampling, not a guarantee of every possible response.</p>
 ${details}</html>`;
 await mkdir(directory, { recursive: true });
-await writeFile(`${directory}/results.json`, JSON.stringify({ passed, total: results.length, replyWarnings: warned, results }, null, 2));
-await writeFile(`${directory}/report.html`, html);
+await writeFile(`${directory}/results.json`, JSON.stringify({
+  passed, total: results.length, replyWarnings: warned,
+  overallPassed: results.filter(result => result.status === "PASS").length,
+  replyQualityPassed: results.length - warned, results,
+}, null, 2));
+await writeFile(`${directory}/report.html`, html.replace(/[ \t]+$/gm, ""));
 console.log(`Summary: ${passed}/${results.length} functional checks passed; ${warned} reply warnings. Report: ${directory}/report.html`);
-if (passed !== results.length) process.exitCode = 1;
+if (passed !== results.length || warned) process.exitCode = 1;

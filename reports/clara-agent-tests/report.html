@@ -4,147 +4,139 @@
 h1{line-height:1.2}section{background:white;border:1px solid #ded7e4;border-radius:12px;padding:20px;margin:18px 0}
 h2{font-size:19px;margin-top:0}.pass{color:#147548}.fail{color:#b32c34}blockquote{margin:12px 0;padding:12px 18px;background:#f4eef9;border-left:4px solid #5b2776;white-space:pre-wrap}
 small{color:#675d70}.warning{background:#fff4d6;border-left:4px solid #ae6800;padding:12px}pre{white-space:pre-wrap;background:#fff0f0;padding:12px}</style>
-<h1>Clara · Live agent tests</h1><p><b>10/10 inventory and input-validation checks passed.</b> Report generated 2026-10-08T18:39:53.806Z.</p>
-<p class="warning"><b>4 replies contained misleading failure warnings.</b> Passing inventory checks do not mean the conversations were error-free. The server’s add-item retry detector also triggers on some no-change, removal and clarification requests; these should be corrected. No application fix was applied as part of this testing run.</p>
+<h1>Clara · Live agent tests</h1><p><b>10/10 inventory and input-validation checks passed.</b> Report generated 2026-10-08T20:51:02.284Z.</p>
+<p><b>10/10 reply-quality checks passed; 0 misleading replies.</b> A misleading reply fails the overall scenario even when inventory quantities are correct.</p>
 <p>Live development API checks using synthetic input. Inventory changes were applied in this test harness using the frontend’s removal/addition rules—not saved to customer quotes or inventories. Requests use the configured Anthropic provider and are metered. This is behavioral sampling, not a guarantee of every possible response.</p>
 <section>
-  <h2><span class="pass">PASS</span> Spanish: add chairs and a dining table</h2>
-  
+ <h2><span class="pass">PASS</span> Spanish: add chairs and a dining table</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Agrega 2 sillas de comedor y 1 mesa de comedor. Responde brevemente.</p>
-  <blockquote>¡Listo! Agregué al comedor 1 mesa de comedor y 2 sillas de comedor. Ahora tienes 3 artículos en tu inventario (Comedor: 3).
-
-Estimación preliminar: 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas, entre $1,200 y $1,560 MXN. Aún no incluye la distancia, así que ¿cuántos km aproximados hay entre el origen y el destino? Además, ¿tienes artículos frágiles o de valor en el comedor, como vitrina o cristalería? Te recomiendo asegurarlos.</blockquote>
-  <p><b>Resulting test inventory:</b> 1 × Mesa de Comedor; 2 × Sillas de Comedor</p>
+  <blockquote>¡Listo! Agregué al comedor 2 sillas de comedor y 1 mesa de comedor. Ahora tienes 3 artículos en tu inventario (Comedor: 3). Con esto, el estimado preliminar es de $1,200 a $1,560 MXN con un camión de 0.75 toneladas (1 cargador, 2 hrs incluidas). Este monto no incluye la distancia, así que ¿me dices cuántos km hay aproximadamente entre el origen y el destino? Además, ¿la mesa tiene cubierta de vidrio o hay algo frágil o valioso, como una vitrina o cristalería? Si es así, te recomiendo asegurarlo. Después pasamos a la sala.</blockquote>
+  <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor; 1 × Mesa de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 6.9 seconds</small>
-  
+  <small>HTTP 200 · 8.2 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Repeated items: do not double-count</h2>
-  <p class="warning"><b>Reply quality warning:</b> Misleading failure warning: inventory checks passed, but the reply says adding items failed.</p>
+ <h2><span class="pass">PASS</span> Repeated items: do not double-count</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Son las mismas 2 sillas de comedor que ya anotaste, no son adicionales. No agregues más.</p>
-  <blockquote>Entendido, gracias por aclararlo. Las 2 sillas de comedor que ya aparecen en tu inventario son las mismas, así que no agregué nada nuevo y todo queda igual.
-
-Ahora tienes 1 tipo de artículo en tu inventario (2 piezas en total). Comedor: 2 sillas.
-
-Para seguir avanzando, empecemos por la habitación más grande, que normalmente es la sala. ¿Qué muebles grandes tienes ahí? Por ejemplo: sofás (¿de cuántas plazas?), mesa de centro, mueble de TV o librero.
-
-También cuéntame si en el comedor tienes la mesa, una vitrina o un trinchador. Y si hay algo frágil o de valor, como cristalería, espejos o cuadros, avísame para recomendarte el seguro adecuado.
-
-Con lo que tienes hasta ahora, esta es una estimación preliminar (sin incluir distancia, que aún no me has dado): entre $1,200 y $1,560 MXN con un camión de 0.75 toneladas. ¿Cuántos kilómetros hay aproximadamente entre el origen y el destino? Con ese dato afino el rango. Es solo una estimación, no un precio final.
-
-⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.</blockquote>
+  <blockquote>¡Entendido! Esas 2 sillas de comedor son las mismas que ya estaban en tu inventario, así que no agregué nada nuevo. Ahora tienes 2 artículos en tu inventario. Desglose por habitación: Comedor: 2. Con lo que hay hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN (camión de 0.75 toneladas, 1 cargador, 2 horas base incluidas). Este monto no incluye la distancia, y es solo una estimación, no un precio final. Para afinarla, ¿cuántos kilómetros aproximados hay entre tu domicilio actual y el nuevo? Para seguir con el inventario, pasemos a la sala: ¿qué muebles grandes tienes ahí (sofás, mesa de centro, mueble de TV)? Y si tienes algún artículo frágil o de valor, como espejos, cuadros, lámparas o una TV grande, dímelo para que te recomiende el seguro adecuado.</blockquote>
   <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 12.7 seconds</small>
-  
-</section><section>
-  <h2><span class="pass">PASS</span> Multi-turn: add two more chairs</h2>
-  
-  <p><b>Test message:</b> Agrega 2 sillas de comedor adicionales; ahora son 4 sillas en total. Mantén la mesa.</p>
-  <blockquote>¡Hecho! Agregué 2 sillas de comedor más, así que ahora son 4 sillas en total, y la mesa de comedor se mantiene. Ahora tienes 5 artículos en tu inventario (Comedor: 5).
+  <small>HTTP 200 · 7.8 seconds</small>
 
-Estimación preliminar: 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas, entre $1,200 y $1,560 MXN. La distancia no está incluida. ¿Cuántos km aproximados hay entre el origen y el destino? Si tienes piezas frágiles o de valor, como vitrina o cristalería, te recomiendo asegurarlas.</blockquote>
+</section><section>
+ <h2><span class="pass">PASS</span> Multi-turn: add two more chairs</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
+  <p><b>Test message:</b> Agrega 2 sillas de comedor adicionales; ahora son 4 sillas en total. Mantén la mesa.</p>
+  <blockquote>¡Listo! Agregué 2 sillas de comedor más, así que ahora tienes 4 sillas y se mantiene la mesa de comedor. Ahora tienes 5 artículos en tu inventario (Comedor: 5). El estimado preliminar sigue en $1,200 a $1,560 MXN con un camión de 0.75 toneladas (1 cargador, 2 hrs incluidas). Este monto no incluye la distancia, así que ¿me dices cuántos km hay aproximadamente entre el origen y el destino? Si la mesa tiene cubierta de vidrio o tienes algo frágil o valioso, te recomiendo asegurarlo.</blockquote>
   <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor; 1 × Mesa de Comedor; 2 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 6.8 seconds</small>
-  
+  <small>HTTP 200 · 6.2 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Correct the total quantity</h2>
-  
+ <h2><span class="pass">PASS</span> Correct the total quantity</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Corrige las sillas de comedor: son 3 en total, no 4. La mesa sigue igual.</p>
-  <blockquote>¡Listo! Corregí las sillas de comedor: ahora son 3 (antes eran 4). La mesa de comedor se queda igual.
+  <blockquote>¡Listo! Corregí las sillas del comedor: ahora son 3 (antes 4). La mesa de comedor se queda igual, 1 pieza.
 
 Ahora tienes 4 artículos en tu inventario.
-Desglose por habitación: Comedor: 4 (1 mesa + 3 sillas).
+Desglose por habitación: Comedor: 4 (1 mesa y 3 sillas).
 
-Con lo que llevamos, te recomiendo un camión de 0.75 toneladas con 1 cargador incluido y unas 2 horas de servicio. El peso total es de unos 54 kg y el volumen de unos 1.9 m³. La estimación preliminar es de $1,200 a $1,560 MXN. Este rango todavía no incluye la distancia y cambiará conforme agregues más artículos. ¿Me dices aproximadamente cuántos kilómetros hay entre tu origen y tu destino para afinarla?
+Estimación preliminar: con lo registrado hasta ahora (≈54 kg y ≈1.9 m³) bastaría 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. El costo estimado es de $1,200 a $1,560 MXN. Aún no incluye la distancia, y cambiará conforme agregues más cosas.
 
-Si la mesa tiene cubierta de vidrio o es delicada, te recomiendo contratar seguro para protegerla.
+Para afinar la cotización, ¿a qué distancia aproximada en km está tu destino? Si no lo sabes, puedo usar 20 km como referencia.
 
-Sigamos con la sala. ¿Qué muebles grandes tienes ahí (sofás, mueble de TV, mesa de centro)? Cuéntame también cuántos son y si hay algo frágil o de valor.</blockquote>
+Si la mesa o alguna de las sillas es de madera fina, de cristal o tiene valor sentimental, te recomiendo contratar seguro para protegerlas durante el traslado.
+
+Seguimos con la sala. ¿Qué muebles grandes tienes ahí (sofás, mesa de centro, mueble de TV)? ¿Cuántos de cada uno?</blockquote>
   <p><b>Resulting test inventory:</b> 1 × Mesa de Comedor; 3 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 9.0 seconds</small>
-  
+  <small>HTTP 200 · 9.6 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Remove the table without removing chairs</h2>
-  <p class="warning"><b>Reply quality warning:</b> Misleading failure warning: inventory checks passed, but the reply says adding items failed.</p>
+ <h2><span class="pass">PASS</span> Remove the table without removing chairs</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Elimina la mesa de comedor del inventario. Conserva las 2 sillas.</p>
   <blockquote>Listo, eliminé la Mesa de Comedor de tu inventario y conservé las 2 Sillas de Comedor.
 
-Ahora tienes 2 artículos en tu inventario. Comedor: 2.
+Ahora tienes 2 artículos en tu inventario.
+Desglose por habitación: Comedor: 2.
 
-Con lo que llevamos (aprox. 16 kg y 0.6 m³), te recomendaría un camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. Una estimación preliminar es de $1,200 a $1,560 MXN. Todavía no incluye la distancia, y el precio final puede variar.
+Estimación preliminar: con 2 sillas (unos 16 kg y 0.6 m³), lo más adecuado es 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. El costo estimado es de $1,200 a $1,560 MXN. Esta cifra no incluye la distancia, y es solo una estimación, no un precio final.
 
-Para afinar el costo, ¿cuál es la distancia aproximada en km entre tu domicilio actual y el nuevo? También dime si hay escaleras o si es un piso sin elevador.
+Para afinar el costo, ¿me dices la distancia aproximada en km entre tu domicilio actual y el nuevo? También dime si hay escaleras sin elevador en alguno de los dos.
 
-Si te parece, seguimos con la sala, que suele ser el espacio más grande. ¿Qué muebles grandes tienes ahí (sofás, mesas, muebles de TV)? Si hay piezas frágiles o de valor, como espejos, cuadros o lámparas, te recomiendo asegurarlas.
-
-⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.</blockquote>
+Seguimos con el resto de tu hogar. ¿Qué muebles grandes tienes en la sala, como sofás, mesas de centro o muebles de TV? Y si tienes algo frágil o de valor, como espejos, cuadros o cristalería, avísame para recomendarte el seguro adecuado.</blockquote>
   <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 18.1 seconds</small>
-  
+  <small>HTTP 200 · 7.9 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> English: add a refrigerator</h2>
-  
+ <h2><span class="pass">PASS</span> English: add a refrigerator</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Add one refrigerator in the kitchen. Reply briefly in English.</p>
-  <blockquote>Done! I added 1 refrigerator to your kitchen. You now have 1 item in your inventory (Kitchen: 1). Early estimate: a 0.75 Ton truck with 1 mover, about $1,200 to $1,560 MXN. Distance isn&#39;t included yet, so what&#39;s the approximate distance between your origin and destination? Also, do you have other kitchen items, any fragile or valuable pieces (insurance is recommended for those), and is there an elevator?</blockquote>
+  <blockquote>Done! I added 1 refrigerator to your kitchen. You now have 1 item in your inventory (Kitchen: 1). A 0.75 Ton truck with 1 mover and 2 base hours would be enough for now, with a preliminary estimate of $1,200 to $1,560 MXN. This is only an estimate, and the distance is not included. What&#39;s the approximate distance between your origin and destination? Also, what large furniture do you have in the living room? I&#39;d recommend insurance for valuable appliances like your refrigerator.</blockquote>
   <p><b>Resulting test inventory:</b> 1 × Refrigerator</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 5.1 seconds</small>
-  
+  <small>HTTP 200 · 6.2 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Ambiguous request: ask rather than invent items</h2>
-  <p class="warning"><b>Reply quality warning:</b> Misleading failure warning: inventory checks passed, but the reply says adding items failed.</p>
+ <h2><span class="pass">PASS</span> Ambiguous request: ask rather than invent items</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Quiero agregar algo, pero todavía no sé qué objeto es. Hazme una pregunta para aclararlo.</p>
-  <blockquote>¡Claro, te ayudo a identificarlo! Para empezar: ¿en qué habitación está y para qué lo usas? Por ejemplo, ¿es para sentarse, guardar cosas, dormir, comer, trabajar o entretenimiento? Si además me dices aproximadamente qué tamaño tiene (¿lo carga una persona o se necesitan dos?), lo ubico enseguida.
+  <blockquote>¡Claro, vamos a descubrirlo juntos! Para ubicar ese objeto, cuéntame: ¿en qué habitación de tu casa está y para qué lo usas normalmente (sentarte, guardar cosas, ver algo, cocinar, hacer ejercicio...)? Si además me dices más o menos qué tan grande es, por ejemplo si lo cargas tú solo o necesitas ayuda, podré identificarlo y agregarlo con su peso y volumen correctos.
 
-Por ahora tu inventario sigue igual: tienes 2 artículos en total. Comedor: 2 (Sillas de Comedor).
-
-Con lo que hay hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN, sin incluir la distancia. Cuando quieras, dime cuántos kilómetros hay aproximadamente entre el origen y el destino para afinarla. Es solo una estimación y no un precio final.
-
-⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.</blockquote>
+Por ahora no he agregado nada nuevo. Tu inventario sigue con 2 artículos (Comedor: 2). Con lo que tienes hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN con 1 camión de 0.75 toneladas, 1 cargador incluido y unas 2 horas de servicio. Esta cifra no incluye la distancia. Cuando puedas, dime cuántos kilómetros hay aproximadamente entre el origen y el destino para afinarla. Es solo una estimación, no un precio final.</blockquote>
   <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 14.9 seconds</small>
-  
+  <small>HTTP 200 · 8.6 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Invalid quantity: do not create negative inventory</h2>
-  <p class="warning"><b>Reply quality warning:</b> Misleading failure warning: inventory checks passed, but the reply says adding items failed.</p>
+ <h2><span class="pass">PASS</span> Invalid quantity: do not create negative inventory</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
   <p><b>Test message:</b> Registra -3 sillas de comedor, es una cantidad negativa.</p>
-  <blockquote>No puedo registrar una cantidad negativa, porque el inventario solo acepta cantidades de cero en adelante. Si lo que quieres es quitar sillas de comedor, tampoco puedo restar 3: en tu inventario hay solo 2 Sillas de Comedor. Por ahora no hice ningún cambio.
+  <blockquote>No puedo registrar una cantidad negativa, porque el inventario solo admite cantidades de 1 en adelante. No hice ningún cambio. Si lo que quieres es quitar sillas, dime cómo prefieres hacerlo:
 
-¿Cuál de estas opciones quieres?
-1. Quitar las 2 sillas de comedor del inventario.
-2. Dejar las 2 sillas y agregar otras. Dime cuántas sillas son en total.
-3. Era otro artículo o cantidad. Cuéntame y lo ajusto.
+• Si quieres quitar las sillas que ya tienes, hoy son 2 sillas de comedor, así que no alcanzaría a restar 3. Puedo eliminar esas 2.
+• Si querías agregar 3 sillas más, las registro y tendrías 5 en total.
+• Si querías indicar otra cantidad, dime cuál es el número correcto.
 
-Resumen actual: tienes 2 artículos en tu inventario (1 tipo de artículo). Comedor: 2.
+Tu inventario sigue igual: tienes 2 artículos en total. Comedor: 2 (Sillas de Comedor).
 
-Con lo registrado, la estimación preliminar es un camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. Va de $1,200 a $1,560 MXN, sin incluir la distancia. Para afinarla, ¿cuál es la distancia aproximada en km entre tu origen y tu destino? Y cuando sigamos con el inventario, ¿quieres que pasemos a la sala, con los muebles grandes primero?
+Con lo que hay hasta ahora, la estimación preliminar es de 1 camión de 0.75 toneladas (1 cargador, 2 horas base incluidas). Es un rango sin la distancia, así que cambiará cuando la sepa. ¿Cuántos kilómetros hay aproximadamente entre el origen y el destino? Con eso afino la cotización.
 
-⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.</blockquote>
+Cuando terminemos con las sillas, seguimos con el resto de tu hogar. ¿Qué otros muebles tienes en la sala?</blockquote>
   <p><b>Resulting test inventory:</b> 2 × Sillas de Comedor</p>
   <p><b>Estimate:</b> 1200–1560 MXN</p>
-  <small>HTTP 200 · 17.1 seconds</small>
-  
+  <small>HTTP 200 · 8.8 seconds</small>
+
 </section><section>
-  <h2><span class="pass">PASS</span> Empty input returns 400</h2>
-  
-  
-  
-  
-  
+ <h2><span class="pass">PASS</span> Empty input returns 400</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
+
+
+
+
   <small>HTTP 400</small>
-  
+
 </section><section>
-  <h2><span class="pass">PASS</span> Invalid inventory shape returns 400</h2>
-  
-  
-  
-  
-  
+ <h2><span class="pass">PASS</span> Invalid inventory shape returns 400</h2>
+ <p>Inventory/input: PASS · Reply quality: PASS</p>
+
+
+
+
+
   <small>HTTP 400</small>
-  
+
 </section></html>

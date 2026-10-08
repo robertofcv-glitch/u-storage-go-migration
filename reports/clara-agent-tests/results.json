@@ -1,52 +1,54 @@
 {
   "passed": 10,
   "total": 10,
-  "replyWarnings": 4,
+  "replyWarnings": 0,
+  "overallPassed": 10,
+  "replyQualityPassed": 10,
   "results": [
     {
       "title": "Spanish: add chairs and a dining table",
       "status": "PASS",
-      "durationMs": 6941,
+      "durationMs": 8188,
       "httpStatus": 200,
       "message": "Agrega 2 sillas de comedor y 1 mesa de comedor. Responde brevemente.",
       "before": [],
-      "response": "¡Listo! Agregué al comedor 1 mesa de comedor y 2 sillas de comedor. Ahora tienes 3 artículos en tu inventario (Comedor: 3).\n\nEstimación preliminar: 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas, entre $1,200 y $1,560 MXN. Aún no incluye la distancia, así que ¿cuántos km aproximados hay entre el origen y el destino? Además, ¿tienes artículos frágiles o de valor en el comedor, como vitrina o cristalería? Te recomiendo asegurarlos.",
+      "response": "¡Listo! Agregué al comedor 2 sillas de comedor y 1 mesa de comedor. Ahora tienes 3 artículos en tu inventario (Comedor: 3). Con esto, el estimado preliminar es de $1,200 a $1,560 MXN con un camión de 0.75 toneladas (1 cargador, 2 hrs incluidas). Este monto no incluye la distancia, así que ¿me dices cuántos km hay aproximadamente entre el origen y el destino? Además, ¿la mesa tiene cubierta de vidrio o hay algo frágil o valioso, como una vitrina o cristalería? Si es así, te recomiendo asegurarlo. Después pasamos a la sala.",
       "additions": [
-        {
-          "name": "Mesa de Comedor",
-          "room": "comedor",
-          "category": "tables",
-          "quantity": 1,
-          "estimatedWeightKg": 30,
-          "estimatedVolumeM3": 0.8
-        },
         {
           "name": "Sillas de Comedor",
           "room": "comedor",
           "category": "chairs",
           "quantity": 2,
           "estimatedWeightKg": 8,
-          "estimatedVolumeM3": 0.25
+          "estimatedVolumeM3": 0.3
+        },
+        {
+          "name": "Mesa de Comedor",
+          "room": "comedor",
+          "category": "tables",
+          "quantity": 1,
+          "estimatedWeightKg": 30,
+          "estimatedVolumeM3": 1.2
         }
       ],
       "removals": [],
       "after": [
         {
-          "name": "Mesa de Comedor",
-          "room": "comedor",
-          "category": "tables",
-          "quantity": 1,
-          "estimatedWeightKg": 30,
-          "estimatedVolumeM3": 0.8,
-          "id": "synthetic-new-0"
-        },
-        {
           "name": "Sillas de Comedor",
           "room": "comedor",
           "category": "chairs",
           "quantity": 2,
           "estimatedWeightKg": 8,
-          "estimatedVolumeM3": 0.25,
+          "estimatedVolumeM3": 0.3,
+          "id": "synthetic-new-0"
+        },
+        {
+          "name": "Mesa de Comedor",
+          "room": "comedor",
+          "category": "tables",
+          "quantity": 1,
+          "estimatedWeightKg": 30,
+          "estimatedVolumeM3": 1.2,
           "id": "synthetic-new-1"
         }
       ],
@@ -73,12 +75,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Repeated items: do not double-count",
       "status": "PASS",
-      "durationMs": 12726,
+      "durationMs": 7805,
       "httpStatus": 200,
       "message": "Son las mismas 2 sillas de comedor que ya anotaste, no son adicionales. No agregues más.",
       "before": [
@@ -92,7 +96,7 @@
           "estimatedVolumeM3": 0.3
         }
       ],
-      "response": "Entendido, gracias por aclararlo. Las 2 sillas de comedor que ya aparecen en tu inventario son las mismas, así que no agregué nada nuevo y todo queda igual.\n\nAhora tienes 1 tipo de artículo en tu inventario (2 piezas en total). Comedor: 2 sillas.\n\nPara seguir avanzando, empecemos por la habitación más grande, que normalmente es la sala. ¿Qué muebles grandes tienes ahí? Por ejemplo: sofás (¿de cuántas plazas?), mesa de centro, mueble de TV o librero.\n\nTambién cuéntame si en el comedor tienes la mesa, una vitrina o un trinchador. Y si hay algo frágil o de valor, como cristalería, espejos o cuadros, avísame para recomendarte el seguro adecuado.\n\nCon lo que tienes hasta ahora, esta es una estimación preliminar (sin incluir distancia, que aún no me has dado): entre $1,200 y $1,560 MXN con un camión de 0.75 toneladas. ¿Cuántos kilómetros hay aproximadamente entre el origen y el destino? Con ese dato afino el rango. Es solo una estimación, no un precio final.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "response": "¡Entendido! Esas 2 sillas de comedor son las mismas que ya estaban en tu inventario, así que no agregué nada nuevo. Ahora tienes 2 artículos en tu inventario. Desglose por habitación: Comedor: 2. Con lo que hay hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN (camión de 0.75 toneladas, 1 cargador, 2 horas base incluidas). Este monto no incluye la distancia, y es solo una estimación, no un precio final. Para afinarla, ¿cuántos kilómetros aproximados hay entre tu domicilio actual y el nuevo? Para seguir con el inventario, pasemos a la sala: ¿qué muebles grandes tienes ahí (sofás, mesa de centro, mueble de TV)? Y si tienes algún artículo frágil o de valor, como espejos, cuadros, lámparas o una TV grande, dímelo para que te recomiende el seguro adecuado.",
       "additions": [],
       "removals": [],
       "after": [
@@ -129,14 +133,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": [
-        "Misleading failure warning: inventory checks passed, but the reply says adding items failed."
-      ]
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Multi-turn: add two more chairs",
       "status": "PASS",
-      "durationMs": 6764,
+      "durationMs": 6156,
       "httpStatus": 200,
       "message": "Agrega 2 sillas de comedor adicionales; ahora son 4 sillas en total. Mantén la mesa.",
       "before": [
@@ -159,7 +163,7 @@
           "estimatedVolumeM3": 1
         }
       ],
-      "response": "¡Hecho! Agregué 2 sillas de comedor más, así que ahora son 4 sillas en total, y la mesa de comedor se mantiene. Ahora tienes 5 artículos en tu inventario (Comedor: 5).\n\nEstimación preliminar: 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas, entre $1,200 y $1,560 MXN. La distancia no está incluida. ¿Cuántos km aproximados hay entre el origen y el destino? Si tienes piezas frágiles o de valor, como vitrina o cristalería, te recomiendo asegurarlas.",
+      "response": "¡Listo! Agregué 2 sillas de comedor más, así que ahora tienes 4 sillas y se mantiene la mesa de comedor. Ahora tienes 5 artículos en tu inventario (Comedor: 5). El estimado preliminar sigue en $1,200 a $1,560 MXN con un camión de 0.75 toneladas (1 cargador, 2 hrs incluidas). Este monto no incluye la distancia, así que ¿me dices cuántos km hay aproximadamente entre el origen y el destino? Si la mesa tiene cubierta de vidrio o tienes algo frágil o valioso, te recomiendo asegurarlo.",
       "additions": [
         {
           "name": "Sillas de Comedor",
@@ -223,12 +227,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Correct the total quantity",
       "status": "PASS",
-      "durationMs": 9029,
+      "durationMs": 9565,
       "httpStatus": 200,
       "message": "Corrige las sillas de comedor: son 3 en total, no 4. La mesa sigue igual.",
       "before": [
@@ -251,7 +257,7 @@
           "estimatedVolumeM3": 1
         }
       ],
-      "response": "¡Listo! Corregí las sillas de comedor: ahora son 3 (antes eran 4). La mesa de comedor se queda igual.\n\nAhora tienes 4 artículos en tu inventario.\nDesglose por habitación: Comedor: 4 (1 mesa + 3 sillas).\n\nCon lo que llevamos, te recomiendo un camión de 0.75 toneladas con 1 cargador incluido y unas 2 horas de servicio. El peso total es de unos 54 kg y el volumen de unos 1.9 m³. La estimación preliminar es de $1,200 a $1,560 MXN. Este rango todavía no incluye la distancia y cambiará conforme agregues más artículos. ¿Me dices aproximadamente cuántos kilómetros hay entre tu origen y tu destino para afinarla?\n\nSi la mesa tiene cubierta de vidrio o es delicada, te recomiendo contratar seguro para protegerla.\n\nSigamos con la sala. ¿Qué muebles grandes tienes ahí (sofás, mueble de TV, mesa de centro)? Cuéntame también cuántos son y si hay algo frágil o de valor.",
+      "response": "¡Listo! Corregí las sillas del comedor: ahora son 3 (antes 4). La mesa de comedor se queda igual, 1 pieza.\n\nAhora tienes 4 artículos en tu inventario.\nDesglose por habitación: Comedor: 4 (1 mesa y 3 sillas).\n\nEstimación preliminar: con lo registrado hasta ahora (≈54 kg y ≈1.9 m³) bastaría 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. El costo estimado es de $1,200 a $1,560 MXN. Aún no incluye la distancia, y cambiará conforme agregues más cosas.\n\nPara afinar la cotización, ¿a qué distancia aproximada en km está tu destino? Si no lo sabes, puedo usar 20 km como referencia.\n\nSi la mesa o alguna de las sillas es de madera fina, de cristal o tiene valor sentimental, te recomiendo contratar seguro para protegerlas durante el traslado.\n\nSeguimos con la sala. ¿Qué muebles grandes tienes ahí (sofás, mesa de centro, mueble de TV)? ¿Cuántos de cada uno?",
       "additions": [
         {
           "name": "Sillas de Comedor",
@@ -310,12 +316,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Remove the table without removing chairs",
       "status": "PASS",
-      "durationMs": 18106,
+      "durationMs": 7890,
       "httpStatus": 200,
       "message": "Elimina la mesa de comedor del inventario. Conserva las 2 sillas.",
       "before": [
@@ -338,7 +346,7 @@
           "estimatedVolumeM3": 1
         }
       ],
-      "response": "Listo, eliminé la Mesa de Comedor de tu inventario y conservé las 2 Sillas de Comedor.\n\nAhora tienes 2 artículos en tu inventario. Comedor: 2.\n\nCon lo que llevamos (aprox. 16 kg y 0.6 m³), te recomendaría un camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. Una estimación preliminar es de $1,200 a $1,560 MXN. Todavía no incluye la distancia, y el precio final puede variar.\n\nPara afinar el costo, ¿cuál es la distancia aproximada en km entre tu domicilio actual y el nuevo? También dime si hay escaleras o si es un piso sin elevador.\n\nSi te parece, seguimos con la sala, que suele ser el espacio más grande. ¿Qué muebles grandes tienes ahí (sofás, mesas, muebles de TV)? Si hay piezas frágiles o de valor, como espejos, cuadros o lámparas, te recomiendo asegurarlas.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "response": "Listo, eliminé la Mesa de Comedor de tu inventario y conservé las 2 Sillas de Comedor.\n\nAhora tienes 2 artículos en tu inventario.\nDesglose por habitación: Comedor: 2.\n\nEstimación preliminar: con 2 sillas (unos 16 kg y 0.6 m³), lo más adecuado es 1 camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. El costo estimado es de $1,200 a $1,560 MXN. Esta cifra no incluye la distancia, y es solo una estimación, no un precio final.\n\nPara afinar el costo, ¿me dices la distancia aproximada en km entre tu domicilio actual y el nuevo? También dime si hay escaleras sin elevador en alguno de los dos.\n\nSeguimos con el resto de tu hogar. ¿Qué muebles grandes tienes en la sala, como sofás, mesas de centro o muebles de TV? Y si tienes algo frágil o de valor, como espejos, cuadros o cristalería, avísame para recomendarte el seguro adecuado.",
       "additions": [],
       "removals": [
         {
@@ -379,18 +387,18 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": [
-        "Misleading failure warning: inventory checks passed, but the reply says adding items failed."
-      ]
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "English: add a refrigerator",
       "status": "PASS",
-      "durationMs": 5144,
+      "durationMs": 6213,
       "httpStatus": 200,
       "message": "Add one refrigerator in the kitchen. Reply briefly in English.",
       "before": [],
-      "response": "Done! I added 1 refrigerator to your kitchen. You now have 1 item in your inventory (Kitchen: 1). Early estimate: a 0.75 Ton truck with 1 mover, about $1,200 to $1,560 MXN. Distance isn't included yet, so what's the approximate distance between your origin and destination? Also, do you have other kitchen items, any fragile or valuable pieces (insurance is recommended for those), and is there an elevator?",
+      "response": "Done! I added 1 refrigerator to your kitchen. You now have 1 item in your inventory (Kitchen: 1). A 0.75 Ton truck with 1 mover and 2 base hours would be enough for now, with a preliminary estimate of $1,200 to $1,560 MXN. This is only an estimate, and the distance is not included. What's the approximate distance between your origin and destination? Also, what large furniture do you have in the living room? I'd recommend insurance for valuable appliances like your refrigerator.",
       "additions": [
         {
           "name": "Refrigerator",
@@ -436,12 +444,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Ambiguous request: ask rather than invent items",
       "status": "PASS",
-      "durationMs": 14898,
+      "durationMs": 8590,
       "httpStatus": 200,
       "message": "Quiero agregar algo, pero todavía no sé qué objeto es. Hazme una pregunta para aclararlo.",
       "before": [
@@ -455,7 +465,7 @@
           "estimatedVolumeM3": 0.3
         }
       ],
-      "response": "¡Claro, te ayudo a identificarlo! Para empezar: ¿en qué habitación está y para qué lo usas? Por ejemplo, ¿es para sentarse, guardar cosas, dormir, comer, trabajar o entretenimiento? Si además me dices aproximadamente qué tamaño tiene (¿lo carga una persona o se necesitan dos?), lo ubico enseguida.\n\nPor ahora tu inventario sigue igual: tienes 2 artículos en total. Comedor: 2 (Sillas de Comedor).\n\nCon lo que hay hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN, sin incluir la distancia. Cuando quieras, dime cuántos kilómetros hay aproximadamente entre el origen y el destino para afinarla. Es solo una estimación y no un precio final.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "response": "¡Claro, vamos a descubrirlo juntos! Para ubicar ese objeto, cuéntame: ¿en qué habitación de tu casa está y para qué lo usas normalmente (sentarte, guardar cosas, ver algo, cocinar, hacer ejercicio...)? Si además me dices más o menos qué tan grande es, por ejemplo si lo cargas tú solo o necesitas ayuda, podré identificarlo y agregarlo con su peso y volumen correctos.\n\nPor ahora no he agregado nada nuevo. Tu inventario sigue con 2 artículos (Comedor: 2). Con lo que tienes hasta ahora, la estimación preliminar es de $1,200 a $1,560 MXN con 1 camión de 0.75 toneladas, 1 cargador incluido y unas 2 horas de servicio. Esta cifra no incluye la distancia. Cuando puedas, dime cuántos kilómetros hay aproximadamente entre el origen y el destino para afinarla. Es solo una estimación, no un precio final.",
       "additions": [],
       "removals": [],
       "after": [
@@ -492,14 +502,14 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": [
-        "Misleading failure warning: inventory checks passed, but the reply says adding items failed."
-      ]
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Invalid quantity: do not create negative inventory",
       "status": "PASS",
-      "durationMs": 17132,
+      "durationMs": 8802,
       "httpStatus": 200,
       "message": "Registra -3 sillas de comedor, es una cantidad negativa.",
       "before": [
@@ -513,7 +523,7 @@
           "estimatedVolumeM3": 0.3
         }
       ],
-      "response": "No puedo registrar una cantidad negativa, porque el inventario solo acepta cantidades de cero en adelante. Si lo que quieres es quitar sillas de comedor, tampoco puedo restar 3: en tu inventario hay solo 2 Sillas de Comedor. Por ahora no hice ningún cambio.\n\n¿Cuál de estas opciones quieres?\n1. Quitar las 2 sillas de comedor del inventario.\n2. Dejar las 2 sillas y agregar otras. Dime cuántas sillas son en total.\n3. Era otro artículo o cantidad. Cuéntame y lo ajusto.\n\nResumen actual: tienes 2 artículos en tu inventario (1 tipo de artículo). Comedor: 2.\n\nCon lo registrado, la estimación preliminar es un camión de 0.75 toneladas con 1 cargador y 2 horas de servicio incluidas. Va de $1,200 a $1,560 MXN, sin incluir la distancia. Para afinarla, ¿cuál es la distancia aproximada en km entre tu origen y tu destino? Y cuando sigamos con el inventario, ¿quieres que pasemos a la sala, con los muebles grandes primero?\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "response": "No puedo registrar una cantidad negativa, porque el inventario solo admite cantidades de 1 en adelante. No hice ningún cambio. Si lo que quieres es quitar sillas, dime cómo prefieres hacerlo:\n\n• Si quieres quitar las sillas que ya tienes, hoy son 2 sillas de comedor, así que no alcanzaría a restar 3. Puedo eliminar esas 2.\n• Si querías agregar 3 sillas más, las registro y tendrías 5 en total.\n• Si querías indicar otra cantidad, dime cuál es el número correcto.\n\nTu inventario sigue igual: tienes 2 artículos en total. Comedor: 2 (Sillas de Comedor).\n\nCon lo que hay hasta ahora, la estimación preliminar es de 1 camión de 0.75 toneladas (1 cargador, 2 horas base incluidas). Es un rango sin la distancia, así que cambiará cuando la sepa. ¿Cuántos kilómetros hay aproximadamente entre el origen y el destino? Con eso afino la cotización.\n\nCuando terminemos con las sillas, seguimos con el resto de tu hogar. ¿Qué otros muebles tienes en la sala?",
       "additions": [],
       "removals": [],
       "after": [
@@ -550,21 +560,25 @@
         "estimatedHours": 2,
         "constrainingFactor": "volume"
       },
-      "warnings": [
-        "Misleading failure warning: inventory checks passed, but the reply says adding items failed."
-      ]
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Empty input returns 400",
       "status": "PASS",
       "httpStatus": 400,
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     },
     {
       "title": "Invalid inventory shape returns 400",
       "status": "PASS",
       "httpStatus": 400,
-      "warnings": []
+      "functionalStatus": "PASS",
+      "warnings": [],
+      "replyQualityStatus": "PASS"
     }
   ]
 }

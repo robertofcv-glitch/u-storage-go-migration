@@ -1,0 +1,41 @@
+{
+  "description": "Controlled fixtures reconstructed from the four original misleading synthetic conversations. Replies are shortened excerpts, not a complete live transcript.",
+  "results": [
+    {
+      "title": "Repeated items: do not double-count",
+      "message": "Son las mismas 2 sillas de comedor que ya anotaste, no son adicionales. No agregues más.",
+      "before": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}],
+      "response": "Entendido, gracias por aclararlo. Las 2 sillas de comedor que ya aparecen en tu inventario son las mismas, así que no agregué nada nuevo y todo queda igual.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "additions": [],
+      "removals": [],
+      "after": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}]
+    },
+    {
+      "title": "Remove the table without removing chairs",
+      "message": "Elimina la mesa de comedor del inventario. Conserva las 2 sillas.",
+      "before": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2},{"name":"Mesa de Comedor","room":"comedor","category":"tables","quantity":1}],
+      "response": "Listo, eliminé la Mesa de Comedor de tu inventario y conservé las 2 Sillas de Comedor.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "additions": [],
+      "removals": [{"name":"Mesa de Comedor"}],
+      "after": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}]
+    },
+    {
+      "title": "Ambiguous request: ask rather than invent items",
+      "message": "Quiero agregar algo, pero todavía no sé qué objeto es. Hazme una pregunta para aclararlo.",
+      "before": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}],
+      "response": "¡Claro, te ayudo a identificarlo! Para empezar: ¿en qué habitación está y para qué lo usas?\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "additions": [],
+      "removals": [],
+      "after": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}]
+    },
+    {
+      "title": "Invalid quantity: do not create negative inventory",
+      "message": "Registra -3 sillas de comedor, es una cantidad negativa.",
+      "before": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}],
+      "response": "No puedo registrar una cantidad negativa, porque el inventario solo acepta cantidades de cero en adelante. Si lo que quieres es quitar sillas de comedor, tampoco puedo restar 3: en tu inventario hay solo 2 Sillas de Comedor. Por ahora no hice ningún cambio.\n\n⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.",
+      "additions": [],
+      "removals": [],
+      "after": [{"name":"Sillas de Comedor","room":"comedor","category":"chairs","quantity":2}]
+    }
+  ]
+}

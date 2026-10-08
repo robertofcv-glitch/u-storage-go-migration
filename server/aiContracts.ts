@@ -57,7 +57,9 @@ export function isClaraResponse(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if (!isNonEmptyString(value.message)) return false;
   if (!optional(value.newItems, (candidate) =>
-    Array.isArray(candidate) && candidate.every(isInventoryParserItem))) return false;
+    Array.isArray(candidate) && candidate.every(item =>
+      isInventoryParserItem(item) && isRecord(item)
+      && optional(item.quantity, quantity => isFiniteNumber(quantity) && Number.isInteger(quantity) && quantity > 0)))) return false;
   if (!optional(value.removeItems, (candidate) =>
     candidate === "all" || (Array.isArray(candidate) && candidate.every(isRemoval)))) return false;
   if (!optional(value.truckRecommendation, (candidate) =>

@@ -90,6 +90,7 @@ import {
   getAiProviderStatus,
 } from "./aiProvider";
 import { aiConnectionService } from "./services/aiConnectionService";
+import { createClaraReply } from "./services/claraRecovery";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
 import {
   isClaraResponse,
@@ -7938,37 +7939,20 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       // Add current message
       messages.push({ role: 'user', content: message });
 
-      const response = await openai.chat.completions.create({
-        model: resolveAiModel(config.model),
-        messages,
-        response_format: { type: "json_object" },
-        max_tokens: config.maxTokens || 2048,
-        validateJson: isClaraResponse,
-      });
-
-      const content = response.choices[0]?.message?.content || '{}';
-      
-      let parsed: {
-        message?: string;
-        newItems?: Array<{name: string; room: string; category: string; quantity: number; estimatedWeightKg?: number}>;
-        removeItems?: 'all' | Array<{name: string}>;
-        truckRecommendation?: {
-          totalWeightKg: number;
-          recommendedTruck: string;
-          truckCount: number;
-          includedMovers: number;
-          estimatedHours: number;
-        } | null;
-        estimatedCost?: { low: number; high: number; currency: string } | null;
-        isComplete?: boolean;
-      };
-      
-      parsed = JSON.parse(content);
-
-      // Validate newItems against catalog - use fuzzy matching to avoid silently dropping items
-      let validatedItems = parsed.newItems || [];
-      if (validatedItems.length > 0) {
-        validatedItems = validatedItems.map(item => {
+      const parsed = await createClaraReply({
+        create: request => openai.chat.completions.create(request),
+        message,
+        isSpanish,
+        itemNames: catalogItems.flatMap(item => [item.nameEs, item.nameEn]),
+        request: {
+          model: resolveAiModel(config.model),
+          messages,
+          response_format: { type: "json_object" },
+          max_tokens: config.maxTokens || 2048,
+          validateJson: isClaraResponse,
+        },
+        // Normalize initial and recovered additions identically.
+        normalizeItems: items => items.map(item => {
           const normalizedName = item.name.toLowerCase().trim();
           const exactMatch = catalogItems.find(catItem => 
             catItem.nameEs.toLowerCase() === normalizedName ||
@@ -7989,82 +7973,9 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           }
           console.log(`[Clara] No catalog match for "${item.name}" - keeping as-is with category "${item.category}"`);
           return item;
-        });
-      }
-
-      // Safety check: detect when user asked to add items but AI returned empty newItems
-      // Check based on USER intent (the original message), not AI phrasing
-      if (validatedItems.length === 0 && message) {
-        const userAddIntent = [
-          /(?:add|agrega|añade|incluye|pon|mete|también|also|plus|and also|y también)/i,
-          /(?:tengo|i have|there(?:'s| is| are)|hay|quiero|want)/i,
-          /(?:table|chair|sofa|bed|desk|mesa|silla|sofá|cama|escritorio|refrigerador|lavadora|estufa|microondas|televisión|tv|armario|closet|cómoda|librero)/i,
-          /(?:\d+\s*(?:x|×)?\s*(?:chairs?|sillas?|tables?|mesas?|boxes?|cajas?))/i,
-        ];
-        const userMentionsItems = userAddIntent.filter(p => p.test(message)).length >= 2;
-        
-        const aiClaimsAdded = parsed.message && [
-          /(?:i'?ve|he|i have|hemos|ya|listo|done|ready|added|agregad)/i,
-          /(?:added|agregado|añadido|incluido|incluí|listo|hecho)/i,
-        ].some(p => p.test(parsed.message || ''));
-        
-        const shouldRetry = userMentionsItems || aiClaimsAdded;
-        
-        if (shouldRetry) {
-          console.warn(`[Clara] WARNING: newItems is empty but user likely asked to add items. User msg: "${message.substring(0, 150)}" | AI claims added: ${!!aiClaimsAdded}`);
-          console.warn(`[Clara] Attempting retry with explicit instruction...`);
-          
-          try {
-            const retryMessages: Array<{role: 'system' | 'user' | 'assistant', content: string}> = [
-              { role: 'system', content: `${systemPrompt}\n\nCRITICAL CORRECTION: Your previous response had newItems: [] but the user asked to add items. You MUST include those items in the "newItems" array. The inventory list in the system prompt is the ONLY source of truth. If items the user mentioned are NOT in that list, they MUST go into "newItems". NEVER return newItems: [] when the user is asking to add items.` },
-              ...messages.slice(1),
-              { role: 'assistant', content: JSON.stringify(parsed) },
-              { role: 'user', content: `ERROR: Your previous response had newItems: [] but I asked you to add items. Those items were NOT added. Please return the corrected JSON with the items in "newItems". Re-read my previous message and extract the items I asked for.` }
-            ];
-            
-            const retryResponse = await openai.chat.completions.create({
-              model: resolveAiModel(config.model),
-              messages: retryMessages,
-              response_format: { type: "json_object" },
-              max_tokens: config.maxTokens || 2048,
-              validateJson: isClaraResponse,
-            });
-            
-            const retryContent = retryResponse.choices[0]?.message?.content || '{}';
-            const retryParsed = JSON.parse(retryContent);
-            
-            if (retryParsed.newItems && retryParsed.newItems.length > 0) {
-              console.log(`[Clara] Retry succeeded: ${retryParsed.newItems.length} items recovered`);
-              validatedItems = retryParsed.newItems.map((item: any) => {
-                const normalizedName = (item.name || '').toLowerCase().trim();
-                const exactMatch = catalogItems.find(catItem => 
-                  catItem.nameEs.toLowerCase() === normalizedName ||
-                  catItem.nameEn.toLowerCase() === normalizedName
-                );
-                if (exactMatch) return { ...item, name: isSpanish ? exactMatch.nameEs : exactMatch.nameEn };
-                const partialMatch = catalogItems.find(catItem =>
-                  catItem.nameEs.toLowerCase().includes(normalizedName) ||
-                  normalizedName.includes(catItem.nameEs.toLowerCase()) ||
-                  catItem.nameEn.toLowerCase().includes(normalizedName) ||
-                  normalizedName.includes(catItem.nameEn.toLowerCase())
-                );
-                if (partialMatch) return { ...item, name: isSpanish ? partialMatch.nameEs : partialMatch.nameEn };
-                return item;
-              });
-              if (retryParsed.message) {
-                parsed.message = retryParsed.message;
-              }
-            } else {
-              console.warn(`[Clara] Retry also returned empty newItems - notifying user`);
-              parsed.message = (parsed.message || '') + '\n\n' + (isSpanish 
-                ? '⚠️ Hubo un problema al agregar los artículos. Por favor intenta de nuevo o usa el selector visual para agregarlos manualmente.'
-                : '⚠️ There was an issue adding the items. Please try again or use the visual picker to add them manually.');
-            }
-          } catch (retryError) {
-            console.error(`[Clara] Retry failed:`, retryError);
-          }
-        }
-      }
+        }),
+      });
+      const validatedItems = parsed.newItems || [];
 
       // Log AI response details for debugging
       console.log(`[Clara] AI returned: newItems=${validatedItems.length}, removeItems=${JSON.stringify(parsed.removeItems || [])}, isComplete=${parsed.isComplete}`);
@@ -8073,7 +7984,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       }
 
       // Response message from AI (inventory summary instructions are now in the system prompt)
-      const responseMessage = parsed.message || content;
+      const responseMessage = parsed.message || "";
 
       // Calculate real estimate using actual inventory, not AI's mental math
       // Build the final inventory list by applying AI's changes to current inventory
