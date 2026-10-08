@@ -7,7 +7,9 @@ import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileA
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { seedDatabase } from "./seed";
-import { migrationMode } from "./migrationSafety";
+import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
+import { audioConfigured, getServiceReadiness } from "./services/serviceReadiness";
+import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { 
   getActiveUserId, 
@@ -212,14 +214,30 @@ export async function registerRoutes(
 
   // Restored payment profiles must not contact Stripe during migration testing.
   app.use("/api", (req, res, next) => {
-    if (migrationMode && /(^|\/)stripe(\/|$)/i.test(req.path)) {
-      return res.status(503).json({ message: "Payments are disabled during migration testing" });
+    if (migrationMode && isMigrationBlockedAction(req.method, `/api${req.path}`)) {
+      return res.status(503).json({ code: "MIGRATION_PAUSED", message: "This service is paused during migration. Nothing was sent, charged or processed." });
     }
     next();
   });
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  app.get("/api/features", async (_req, res) => {
+    try {
+      const readiness = await getServiceReadiness();
+      res.json({
+        migrationBlocked: readiness.migrationBlocked,
+        features: Object.fromEntries(Object.entries(readiness.services).map(([id, state]) =>
+          [id, { available: state.available, reason: state.reason }])),
+      });
+    } catch {
+      res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Feature availability could not be checked" });
+    }
+  });
+  app.get("/api/admin/service-readiness", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+    try { res.json(await getServiceReadiness()); }
+    catch { res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Service readiness could not be checked" }); }
+  });
   app.use("/api", registerCompanyRouter());
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
@@ -1781,14 +1799,16 @@ export async function registerRoutes(
   // CRM integration status - configured (live) vs dry-run mode + outbox stats
   app.get("/api/admin/crm/status", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
     try {
-      const [configured, stats] = await Promise.all([
-        isSalesforceConfigured(),
+      const [readiness, stats] = await Promise.all([
+        getServiceReadiness(),
         storage.getCrmOutboxStats(),
       ]);
+      const state = readiness.services.crm;
       res.json({
         provider: 'salesforce',
-        configured,
-        mode: configured ? 'live' : 'dry_run',
+        configured: state.credentials === "present",
+        mode: state.migrationBlocked ? 'migration_paused' : 'unverified',
+        readiness: state,
         stats,
       });
     } catch (error: any) {
@@ -7472,11 +7492,11 @@ ONLY return valid JSON, no explanations.`;
       const Stripe = (await import('stripe')).default;
       const stripe = new Stripe(secretKey);
       
-      const products = await stripe.products.list({ limit: 1 });
+      await probeStripeProducts(stripe);
       
       res.json({ 
         success: true,
-        message: `Connection successful! Found ${products.data.length > 0 ? 'products' : 'no products yet'} in your Stripe account.`
+        message: "Stripe read-only product access verified. Charging and webhook delivery are not verified."
       });
     } catch (error: any) {
       res.status(400).json({ 
@@ -8181,7 +8201,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           greeting: 'Hello! I\'m Clara, your moving assistant. Tell me about the items you need to move.',
           greetingEs: '¡Hola! Soy Clara, tu asistente de mudanzas. Cuéntame sobre los artículos que necesitas mover.',
           active: false,
-          availability: "disabled"
+          availability: "disabled",
+          audioAvailable: false
         });
       }
       res.json({
@@ -8189,7 +8210,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         greeting: config.greeting,
         greetingEs: config.greetingEs,
         active: config.active,
-        availability: getClaraAvailability(!!config.active, getAiProviderStatus().connected)
+        availability: getClaraAvailability(!!config.active, getAiProviderStatus().connected),
+        audioAvailable: !!config.active && getAiProviderStatus().connected && audioConfigured()
       });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -8237,6 +8259,12 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         const isVideo = kind === 'video';
         const deterministic = fileExt === '.csv' || fileExt === '.xlsx';
         const providerStatus = getAiProviderStatus();
+        if (!deterministic) {
+          const agentConfig = await storage.getAiAgentConfig();
+          if (!agentConfig?.active) {
+            return res.status(503).json(claraUnavailableResponse("disabled", language));
+          }
+        }
         if (!deterministic && !providerStatus.connected) {
           return res.status(503).json({
             code: 'AI_NOT_CONFIGURED',

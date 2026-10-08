@@ -23,6 +23,7 @@
 import { storage } from '../storage';
 import type { Quote, InventoryItem, CrmOutbox } from '@shared/schema';
 import { getStorageMoveContext } from '@shared/storageMoveContext';
+import { assertOutboundAllowed } from '../migrationSafety';
 
 const SALESFORCE_API_VERSION = 'v59.0';
 const MAX_ATTEMPTS = 8;
@@ -32,7 +33,7 @@ const MIRRORED_PARTNERS = ['u-storage'];
 // Credentials
 // ============================================================
 
-interface SalesforceCredentials {
+export interface SalesforceCredentials {
   instanceUrl: string;
   accessToken: string;
   source: 'replit_connector' | 'env_secrets';
@@ -393,10 +394,11 @@ interface DeliveryResult {
   retryable: boolean;
 }
 
-async function deliverLead(payload: SalesforceLeadPayload, creds: SalesforceCredentials): Promise<DeliveryResult> {
+export async function deliverLead(payload: SalesforceLeadPayload, creds: SalesforceCredentials, transport: typeof fetch = fetch): Promise<DeliveryResult> {
+  if (transport === fetch) assertOutboundAllowed("Salesforce");
   try {
     const url = `${creds.instanceUrl.replace(/\/$/, '')}/services/data/${SALESFORCE_API_VERSION}/sobjects/Lead`;
-    const response = await fetch(url, {
+    const response = await transport(url, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${creds.accessToken}`,
@@ -427,6 +429,7 @@ async function deliverLead(payload: SalesforceLeadPayload, creds: SalesforceCred
 
 /** Update an existing Salesforce Lead in place (used for storage.accepted events). */
 async function deliverLeadUpdate(leadId: string, payload: SalesforceLeadPayload, creds: SalesforceCredentials): Promise<DeliveryResult> {
+  assertOutboundAllowed("Salesforce");
   try {
     const url = `${creds.instanceUrl.replace(/\/$/, '')}/services/data/${SALESFORCE_API_VERSION}/sobjects/Lead/${leadId}`;
     const response = await fetch(url, {
@@ -462,15 +465,21 @@ function backoffDelayMs(attempts: number): number {
 // Worker
 // ============================================================
 
-let workerRunning = false;
-
 /**
  * Process deliverable outbox entries.
  * - Credentials configured: delivers pending AND previously dry-run entries for real.
  * - No credentials: marks pending entries as dry_run (payload preserved, nothing lost).
  */
-export async function processCrmOutbox(): Promise<{ processed: number; sent: number; dryRun: number; failed: number }> {
-  if (process.env.MIGRATION_MODE === "true") {
+export function createCrmOutboxProcessor(deps: {
+  repository: Pick<typeof storage, "getDeliverableCrmOutboxEntries" | "updateCrmOutboxEntry" | "getCrmOutboxByQuote">;
+  credentials: () => Promise<SalesforceCredentials | null>;
+  deliver: typeof deliverLead;
+  update: typeof deliverLeadUpdate;
+  blocked: () => boolean;
+}) {
+ let workerRunning = false;
+ return async function process(): Promise<{ processed: number; sent: number; dryRun: number; failed: number }> {
+  if (deps.blocked()) {
     throw new Error("CRM delivery is disabled while MIGRATION_MODE=true");
   }
   const result = { processed: 0, sent: 0, dryRun: 0, failed: 0 };
@@ -478,11 +487,11 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
   workerRunning = true;
 
   try {
-    const creds = await getSalesforceCredentials();
+    const creds = await deps.credentials();
     const configured = creds !== null;
 
     // When configured, also pick up entries previously parked in dry_run
-    const entries = await storage.getDeliverableCrmOutboxEntries(25, configured);
+    const entries = await deps.repository.getDeliverableCrmOutboxEntries(25, configured);
     if (entries.length === 0) return result;
 
     console.log(`[Salesforce] Processing ${entries.length} outbox entries (mode: ${configured ? 'live' : 'dry-run'})`);
@@ -494,7 +503,7 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
         // Dry-run: record what would be sent. Entries in dry_run status are not
         // re-processed while unconfigured, and become immediately deliverable
         // (regardless of nextAttemptAt) once credentials arrive.
-        await storage.updateCrmOutboxEntry(entry.id, {
+        await deps.repository.updateCrmOutboxEntry(entry.id, {
           status: 'dry_run',
           dryRunAt: new Date(),
           lastError: null,
@@ -506,21 +515,21 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
       let delivery: DeliveryResult;
       if (entry.eventType === 'storage.accepted') {
         // Update the already-delivered Lead instead of creating a duplicate.
-        const siblings = await storage.getCrmOutboxByQuote(entry.quoteId);
+        const siblings = await deps.repository.getCrmOutboxByQuote(entry.quoteId);
         const sentLead = siblings.find(e => e.eventType !== 'storage.accepted' && e.status === 'sent' && e.externalId);
         if (sentLead?.externalId) {
-          delivery = await deliverLeadUpdate(sentLead.externalId, entry.payload as SalesforceLeadPayload, creds!);
+          delivery = await deps.update(sentLead.externalId, entry.payload as SalesforceLeadPayload, creds!);
         } else {
           // Original lead not delivered (yet) — retry later so ordering holds.
           delivery = { success: false, error: 'Original lead not yet delivered; deferring storage.accepted update', retryable: true };
         }
       } else {
-        delivery = await deliverLead(entry.payload as SalesforceLeadPayload, creds!);
+        delivery = await deps.deliver(entry.payload as SalesforceLeadPayload, creds!);
       }
       const attempts = (entry.attempts || 0) + 1;
 
       if (delivery.success) {
-        await storage.updateCrmOutboxEntry(entry.id, {
+        await deps.repository.updateCrmOutboxEntry(entry.id, {
           status: 'sent',
           attempts,
           externalId: delivery.externalId,
@@ -530,7 +539,7 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
         result.sent++;
         console.log(`[Salesforce] Sent lead for quote ${entry.quoteId} -> Salesforce ID ${delivery.externalId}`);
       } else if (delivery.retryable && attempts < MAX_ATTEMPTS) {
-        await storage.updateCrmOutboxEntry(entry.id, {
+        await deps.repository.updateCrmOutboxEntry(entry.id, {
           status: 'pending',
           attempts,
           lastError: delivery.error || 'Unknown error',
@@ -538,7 +547,7 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
         });
         console.warn(`[Salesforce] Delivery failed for outbox ${entry.id} (attempt ${attempts}/${MAX_ATTEMPTS}): ${delivery.error}`);
       } else {
-        await storage.updateCrmOutboxEntry(entry.id, {
+        await deps.repository.updateCrmOutboxEntry(entry.id, {
           status: 'failed',
           attempts,
           lastError: delivery.error || 'Unknown error',
@@ -555,12 +564,22 @@ export async function processCrmOutbox(): Promise<{ processed: number; sent: num
   }
 
   return result;
+ };
 }
+
+export const processCrmOutbox = createCrmOutboxProcessor({
+  repository: storage, credentials: getSalesforceCredentials,
+  deliver: deliverLead, update: deliverLeadUpdate,
+  blocked: () => process.env.MIGRATION_MODE === "true",
+});
 
 /**
  * Reset a failed/stuck entry so the worker retries it (admin action).
  */
 export async function retryCrmOutboxEntry(id: string): Promise<CrmOutbox | { alreadySent: true } | undefined> {
+  if (process.env.MIGRATION_MODE === "true") {
+    throw new Error("CRM retries are disabled while MIGRATION_MODE=true");
+  }
   const entry = await storage.getCrmOutboxEntry(id);
   if (!entry) return undefined;
 
@@ -589,6 +608,7 @@ let workerInterval: NodeJS.Timeout | null = null;
  * Start the periodic outbox worker (call once at server startup).
  */
 export function startCrmOutboxWorker(intervalMs: number = 60_000): void {
+  if (process.env.MIGRATION_MODE === "true") return;
   if (workerInterval) return;
   workerInterval = setInterval(() => {
     processCrmOutbox().catch(err =>

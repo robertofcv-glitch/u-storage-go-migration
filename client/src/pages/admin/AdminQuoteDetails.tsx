@@ -24,6 +24,7 @@ import { es, enUS } from "date-fns/locale";
 import { useLocation, useRoute } from "wouter";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 import {
   Dialog,
   DialogContent,
@@ -301,6 +302,11 @@ export default function AdminQuoteDetails() {
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { data: publicFeatures, isLoading: crmFeatureLoading, isError: crmFeatureError } = usePublicFeatures();
+  const crmReady = !crmFeatureLoading && !crmFeatureError
+    && publicFeatures?.features?.crm?.available === true
+    && publicFeatures?.features?.crm?.reason !== "configured_unverified"
+    && publicFeatures?.migrationBlocked === false;
   const [selectedClient, setSelectedClient] = useState<string>('');
   const [reassignDialogOpen, setReassignDialogOpen] = useState(false);
   const [sendingPdf, setSendingPdf] = useState(false);
@@ -364,6 +370,7 @@ export default function AdminQuoteDetails() {
 
   const retryCrmMutation = useMutation({
     mutationFn: async (entryId: string) => {
+      if (!crmReady) throw new Error(lang === 'es' ? 'La disponibilidad del CRM no se pudo verificar' : 'CRM availability could not be verified');
       const res = await fetch(`/api/admin/crm/outbox/${entryId}/retry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2184,6 +2191,9 @@ export default function AdminQuoteDetails() {
               </CardDescription>
             </CardHeader>
             <CardContent>
+              <div className="mb-4">
+                <PublicFeatureNotice feature="crm" />
+              </div>
               <div className="space-y-3">
                 {crmOutboxData!.entries.map((entry) => {
                   const statusConfig: Record<string, { label: string; labelEs: string; className: string }> = {
@@ -2235,8 +2245,8 @@ export default function AdminQuoteDetails() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => retryCrmMutation.mutate(entry.id)}
-                            disabled={retryCrmMutation.isPending}
+                            onClick={() => { if (crmReady) retryCrmMutation.mutate(entry.id); }}
+                            disabled={retryCrmMutation.isPending || !crmReady}
                             data-testid={`button-retry-crm-${entry.id}`}
                           >
                             {retryCrmMutation.isPending ? (

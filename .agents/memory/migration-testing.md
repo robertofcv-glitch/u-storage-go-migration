@@ -26,3 +26,9 @@ Use a fresh local PostgreSQL cluster with separate databases for independently r
 **Why:** Application services manage their own pooled connections and shared sequences; quote eligibility tests also mutate singleton settings and catalog entries. Row cleanup alone does not undo these side effects, and schema-only isolation can miss explicitly scoped objects.
 
 **How to apply:** Keep synthetic fixture setup separate from application seeding and backup restoration. Treat missing role definitions as an explicit fixture scenario, not proof of a production role-policy defect.
+
+Treat provider attachment and synthetic transport success as preparation, not approval to release copied queues or enable live services.
+
+**Why:** Restored dry-run rows may become deliverable as soon as credentials arrive, and the original site may already have delivered the same intent. A passing fixture cannot settle that history.
+
+**How to apply:** Require provider-specific owner approval and reconciliation of ambiguous/restored operations before coordinated activation; keep the original site's delivery ownership separate.

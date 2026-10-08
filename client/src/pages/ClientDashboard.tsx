@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { PublicFeatureNotice } from "@/components/availability/PublicFeatureNotice";
 
 // Clear quote session data from sessionStorage to prevent quote reuse
 const cleanupQuoteSession = () => {
@@ -171,6 +172,7 @@ export default function ClientDashboard() {
   return (
     <DashboardLayout links={sidebarLinks} userType="client">
       <div className="flex flex-col gap-4 lg:gap-6">
+        <PublicFeatureNotice feature="payments" />
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#1A1A1A]">{t('dashboard.client.title')}</h1>

@@ -1,5 +1,7 @@
 import { google } from 'googleapis';
 import { assertOutboundAllowed } from './migrationSafety';
+import { connectorPresence } from './services/serviceReadiness';
+import { deliverGmailRaw } from './services/providerTransports';
 import { logEvent } from './privateLogging';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
@@ -47,7 +49,7 @@ async function getAccessToken() {
     }
   ).then(res => res.json()).then(data => data.items?.[0]);
 
-  const accessToken = connectionSettings?.settings?.access_token || connectionSettings.settings?.oauth?.credentials?.access_token;
+  const accessToken = connectionSettings?.settings?.access_token || connectionSettings?.settings?.oauth?.credentials?.access_token;
 
   if (!connectionSettings || !accessToken) {
     throw new Error('Gmail not connected');
@@ -91,39 +93,14 @@ export interface GmailConnectionStatus {
 }
 
 export async function checkGmailConnectionStatus(): Promise<GmailConnectionStatus> {
-  try {
-    // Just try to get an access token - if this works, Gmail is connected
-    const accessToken = await getAccessToken();
-    
-    if (!accessToken) {
-      throw new Error('No access token available');
-    }
-    
-    // Connection is successful if we have an access token
-    // The configured sender alias (hola@rukumove.com) is set up in Gmail settings
-    const sendAsAddresses = [
-      { 
-        email: SENDER_EMAIL, 
-        displayName: SENDER_NAME, 
-        isDefault: true, 
-        isPrimary: false 
-      }
-    ];
-    
-    return {
-      isConnected: true,
-      primaryEmail: SENDER_EMAIL,
-      sendAsAddresses,
-    };
-  } catch (error: any) {
-    logEvent("email.connection_failed", { error }, "error");
-    return {
-      isConnected: false,
-      primaryEmail: null,
-      sendAsAddresses: [],
-      error: error.message,
-    };
-  }
+  const credentials = await connectorPresence("google-mail");
+  return {
+    isConnected: false, primaryEmail: null, sendAsAddresses: [],
+    error: credentials === "present"
+      ? "Authorization attached; sender alias and delivery are unverified. Sending remains paused during migration."
+      : credentials === "missing" ? "Gmail authorization is missing"
+      : "Gmail authorization could not be checked",
+  };
 }
 
 function createEmailMessage(to: string, subject: string, htmlBody: string, fromName: string = SENDER_NAME): string {
@@ -191,12 +168,7 @@ export async function sendEmailWithAttachment(
     const gmail = await getGmailClient();
     const raw = createEmailMessageWithAttachment(to, subject, htmlBody, attachment);
     
-    await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: {
-        raw: raw
-      }
-    });
+    await deliverGmailRaw(gmail, raw);
     
     logEvent("email.attachment_sent");
     return true;
@@ -211,12 +183,7 @@ export async function sendEmail(to: string, subject: string, htmlBody: string): 
     const gmail = await getGmailClient();
     const raw = createEmailMessage(to, subject, htmlBody);
     
-    await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: {
-        raw: raw
-      }
-    });
+    await deliverGmailRaw(gmail, raw);
     
     logEvent("email.sent");
     return true;

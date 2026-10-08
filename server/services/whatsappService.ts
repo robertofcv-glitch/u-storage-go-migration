@@ -1,9 +1,8 @@
 import Twilio from 'twilio';
 import { assertOutboundAllowed } from '../migrationSafety';
-import { db } from '../db';
-import { whatsappConfig } from '@shared/schema';
-import { eq } from 'drizzle-orm';
 import { storage } from '../storage';
+import { getServiceReadiness } from './serviceReadiness';
+import { deliverTwilioMessage } from './providerTransports';
 
 const TWILIO_ACCOUNT_SID_KEY = 'twilio_account_sid';
 const TWILIO_AUTH_TOKEN_KEY = 'twilio_auth_token';
@@ -107,7 +106,7 @@ export async function sendTextMessage(
     throw new Error('WhatsApp number not configured');
   }
 
-  const message = await client.messages.create({
+  const message = await deliverTwilioMessage(client, {
     from: getWhatsappFrom(whatsappNumber),
     to: getWhatsappFrom(to),
     body,
@@ -149,7 +148,7 @@ export async function sendTemplateMessage(
     createOptions.contentVariables = contentVariables;
   }
 
-  const message = await client.messages.create(createOptions);
+  const message = await deliverTwilioMessage(client, createOptions);
 
   console.log(`[WHATSAPP] Sent template message ${message.sid} to ${to}`);
   return { sid: message.sid, status: message.status };
@@ -208,67 +207,14 @@ export function parseStatusCallback(body: TwilioWebhookBody): StatusCallback {
 }
 
 export async function checkConnectionStatus(): Promise<WhatsappConnectionStatus> {
-  const creds = await getTwilioCredentials();
+  const readiness = (await getServiceReadiness()).services.whatsapp;
   const config = await storage.getWhatsappConfig();
-
-  if (!creds) {
-    return {
-      isConnected: false,
-      whatsappNumber: config?.whatsappNumber || null,
-      accountSid: null,
-      connectionStatus: 'not_configured',
-      lastChecked: null,
-      error: 'Twilio credentials not configured',
-    };
-  }
-
-  try {
-    const client = Twilio(creds.accountSid, creds.authToken);
-    const account = await client.api.accounts(creds.accountSid).fetch();
-
-    const isConnected = account.status === 'active';
-    const connectionStatus = isConnected ? 'connected' : 'error';
-
-    if (config) {
-      await db.update(whatsappConfig)
-        .set({
-          lastConnectionCheck: new Date(),
-          connectionStatus,
-          updatedAt: new Date(),
-        })
-        .where(eq(whatsappConfig.id, config.id));
-    }
-
-    return {
-      isConnected,
-      whatsappNumber: config?.whatsappNumber || null,
-      accountSid: creds.accountSid,
-      connectionStatus,
-      lastChecked: new Date(),
-    };
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    console.error('[WHATSAPP] Connection check failed:', errorMessage);
-
-    if (config) {
-      await db.update(whatsappConfig)
-        .set({
-          lastConnectionCheck: new Date(),
-          connectionStatus: 'error',
-          updatedAt: new Date(),
-        })
-        .where(eq(whatsappConfig.id, config.id));
-    }
-
-    return {
-      isConnected: false,
-      whatsappNumber: config?.whatsappNumber || null,
-      accountSid: creds.accountSid,
-      connectionStatus: 'error',
-      lastChecked: new Date(),
-      error: errorMessage,
-    };
-  }
+  return {
+    isConnected: false, whatsappNumber: config?.whatsappNumber || null,
+    accountSid: null, connectionStatus: readiness.reason, lastChecked: null,
+    error: readiness.migrationBlocked ? "WhatsApp sending is paused during migration; provider approval is unverified."
+      : "WhatsApp credentials, sender and template approvals require verification.",
+  };
 }
 
 export async function getAuthToken(): Promise<string | null> {

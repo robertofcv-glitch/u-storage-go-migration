@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { es, enUS } from "date-fns/locale";
+import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 
 interface StripeProfile {
   id: string;
@@ -64,6 +65,15 @@ export default function AdminPayments() {
   const sidebarLinks = getAdminSidebarLinks(lang);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
+  const featureMetadataReady = !featureLoading && !featureError
+    && publicFeatures?.migrationBlocked === false
+    && typeof publicFeatures?.features?.payments?.available === "boolean";
+  const requireFeatureMetadata = () => {
+    if (!featureMetadataReady) {
+      throw new Error(lang === "es" ? "No se pudo verificar la disponibilidad de pagos. Intenta de nuevo." : "Payment availability could not be verified. Please try again.");
+    }
+  };
   
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
@@ -96,6 +106,7 @@ export default function AdminPayments() {
 
   const createProfileMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
+      requireFeatureMetadata();
       const response = await apiRequest('POST', '/api/admin/stripe/profiles', data);
       return response.json();
     },
@@ -112,6 +123,7 @@ export default function AdminPayments() {
 
   const updateProfileMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<typeof formData> }) => {
+      requireFeatureMetadata();
       const response = await apiRequest('PATCH', `/api/admin/stripe/profiles/${id}`, data);
       return response.json();
     },
@@ -128,6 +140,7 @@ export default function AdminPayments() {
 
   const toggleModeMutation = useMutation({
     mutationFn: async ({ id, mode }: { id: string; mode: 'sandbox' | 'live' }) => {
+      requireFeatureMetadata();
       const response = await apiRequest('POST', `/api/admin/stripe/profiles/${id}/toggle-mode`, { mode });
       return response.json();
     },
@@ -144,6 +157,7 @@ export default function AdminPayments() {
 
   const activateProfileMutation = useMutation({
     mutationFn: async (id: string) => {
+      requireFeatureMetadata();
       const response = await apiRequest('POST', `/api/admin/stripe/profiles/${id}/activate`);
       return response.json();
     },
@@ -158,6 +172,7 @@ export default function AdminPayments() {
 
   const deleteProfileMutation = useMutation({
     mutationFn: async (id: string) => {
+      requireFeatureMetadata();
       const response = await apiRequest('DELETE', `/api/admin/stripe/profiles/${id}`);
       return response.json();
     },
@@ -192,6 +207,7 @@ export default function AdminPayments() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="flex flex-col gap-6">
+        <PublicFeatureNotice feature="payments" />
         <Card className="border-2 border-primary/20 bg-gradient-to-r from-primary/5 to-transparent">
           <CardContent className="py-4">
             <div className="flex items-center justify-between">
@@ -260,7 +276,7 @@ export default function AdminPayments() {
                     {lang === 'es' ? 'Administra tus cuentas y alterna entre sandbox y producción' : 'Manage your accounts and toggle between sandbox and production'}
                   </CardDescription>
                 </div>
-                <Button onClick={() => { setFormData({ name: '', sandboxSecretKey: '', sandboxPublishableKey: '', liveSecretKey: '', livePublishableKey: '' }); setShowAddDialog(true); }} data-testid="button-add-account">
+                <Button onClick={() => { setFormData({ name: '', sandboxSecretKey: '', sandboxPublishableKey: '', liveSecretKey: '', livePublishableKey: '' }); setShowAddDialog(true); }} disabled={!featureMetadataReady} data-testid="button-add-account">
                   <Plus className="h-4 w-4 mr-2" />
                   {lang === 'es' ? 'Agregar Cuenta' : 'Add Account'}
                 </Button>
@@ -326,7 +342,7 @@ export default function AdminPayments() {
                                   }
                                   toggleModeMutation.mutate({ id: profile.id, mode: newMode });
                                 }}
-                                disabled={toggleModeMutation.isPending}
+                                disabled={toggleModeMutation.isPending || !featureMetadataReady}
                               />
                               <span className={`text-sm font-medium ${profile.activeMode === 'live' ? 'text-green-600' : 'text-muted-foreground'}`}>
                                 {lang === 'es' ? 'Producción' : 'Live'}
@@ -335,14 +351,14 @@ export default function AdminPayments() {
                             
                             <div className="flex items-center gap-1">
                               {!profile.isActive && (
-                                <Button variant="outline" size="sm" onClick={() => activateProfileMutation.mutate(profile.id)} disabled={activateProfileMutation.isPending}>
+                                <Button variant="outline" size="sm" onClick={() => activateProfileMutation.mutate(profile.id)} disabled={activateProfileMutation.isPending || !featureMetadataReady}>
                                   {activateProfileMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                                 </Button>
                               )}
-                              <Button variant="ghost" size="sm" onClick={() => openEditDialog(profile)}>
+                              <Button variant="ghost" size="sm" onClick={() => openEditDialog(profile)} disabled={!featureMetadataReady}>
                                 <Pencil className="h-4 w-4" />
                               </Button>
-                              <Button variant="ghost" size="sm" onClick={() => deleteProfileMutation.mutate(profile.id)} disabled={profile.isActive || deleteProfileMutation.isPending} className="text-red-600 hover:text-red-700 hover:bg-red-50">
+                              <Button variant="ghost" size="sm" onClick={() => deleteProfileMutation.mutate(profile.id)} disabled={profile.isActive || deleteProfileMutation.isPending || !featureMetadataReady} className="text-red-600 hover:text-red-700 hover:bg-red-50">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -627,7 +643,7 @@ export default function AdminPayments() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddDialog(false)}>{lang === 'es' ? 'Cancelar' : 'Cancel'}</Button>
-            <Button onClick={() => createProfileMutation.mutate(formData)} disabled={createProfileMutation.isPending || !formData.name || ((!formData.sandboxSecretKey || !formData.sandboxPublishableKey) && (!formData.liveSecretKey || !formData.livePublishableKey))} data-testid="button-save-account">
+            <Button onClick={() => createProfileMutation.mutate(formData)} disabled={!featureMetadataReady || createProfileMutation.isPending || !formData.name || ((!formData.sandboxSecretKey || !formData.sandboxPublishableKey) && (!formData.liveSecretKey || !formData.livePublishableKey))} data-testid="button-save-account">
               {createProfileMutation.isPending && <RefreshCw className="h-4 w-4 mr-2 animate-spin" />}
               {lang === 'es' ? 'Guardar' : 'Save'}
             </Button>
@@ -692,7 +708,7 @@ export default function AdminPayments() {
                 if (formData.livePublishableKey) data.livePublishableKey = formData.livePublishableKey;
                 updateProfileMutation.mutate({ id: editingProfile.id, data });
               }
-            }} disabled={updateProfileMutation.isPending || !formData.name}>
+            }} disabled={!featureMetadataReady || updateProfileMutation.isPending || !formData.name}>
               {updateProfileMutation.isPending && <RefreshCw className="h-4 w-4 mr-2 animate-spin" />}
               {lang === 'es' ? 'Actualizar' : 'Update'}
             </Button>

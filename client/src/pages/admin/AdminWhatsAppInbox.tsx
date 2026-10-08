@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { cn } from "@/lib/utils";
+import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 
 interface Conversation {
   id: string;
@@ -89,6 +90,11 @@ export default function AdminWhatsAppInbox() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
+  const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
+  const whatsappReady = !featureLoading && !featureError
+    && publicFeatures?.features?.whatsapp?.available === true
+    && publicFeatures?.features?.whatsapp?.reason !== "configured_unverified"
+    && publicFeatures?.migrationBlocked === false;
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState("all");
@@ -159,6 +165,7 @@ export default function AdminWhatsAppInbox() {
 
   const replyMutation = useMutation({
     mutationFn: async ({ id, body }: { id: string; body: string }) => {
+      if (!whatsappReady) throw new Error("WhatsApp availability could not be verified");
       const res = await fetch(`/api/admin/whatsapp/conversations/${id}/reply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -263,7 +270,7 @@ export default function AdminWhatsAppInbox() {
   });
 
   const handleSendReply = () => {
-    if (!selectedConvId || !replyText.trim()) return;
+    if (!whatsappReady || !selectedConvId || !replyText.trim()) return;
     replyMutation.mutate({ id: selectedConvId, body: replyText.trim() });
   };
 
@@ -339,6 +346,7 @@ export default function AdminWhatsAppInbox() {
             </Button>
           </div>
         </div>
+        <PublicFeatureNotice feature="whatsapp" />
 
         <div className="flex flex-1 gap-4 min-h-0">
           {/* Conversation List */}
@@ -544,12 +552,12 @@ export default function AdminWhatsAppInbox() {
                             handleSendReply();
                           }
                         }}
-                        disabled={replyMutation.isPending}
+                        disabled={replyMutation.isPending || !whatsappReady}
                       />
                       <Button
                         data-testid="button-send"
                         onClick={handleSendReply}
-                        disabled={!replyText.trim() || replyMutation.isPending}
+                        disabled={!replyText.trim() || replyMutation.isPending || !whatsappReady}
                         size="icon"
                       >
                         <Send className="h-4 w-4" />

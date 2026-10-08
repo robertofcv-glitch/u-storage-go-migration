@@ -45,6 +45,8 @@ import {
   Users
 } from "lucide-react";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
+import { AdminServiceReadiness } from "@/components/admin/AdminServiceReadiness";
+import { usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 
 interface EmailConfig {
   id: string;
@@ -170,6 +172,13 @@ export default function AdminCommunications() {
   const isEs = i18n.language === 'es';
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { data: publicFeatures, isLoading: publicFeaturesLoading, isError: publicFeaturesError } = usePublicFeatures();
+  const canSendOnChannel = (channel: string) => {
+    const feature = channel === "whatsapp" ? "whatsapp" : "email";
+    return !publicFeaturesLoading && !publicFeaturesError && publicFeatures?.features?.[feature]?.available === true
+      && publicFeatures?.features?.[feature]?.reason !== "configured_unverified"
+      && publicFeatures?.migrationBlocked === false;
+  };
   
   const [config, setConfig] = useState<EmailConfig | null>(null);
   const [editingTemplate, setEditingTemplate] = useState<EmailTemplate | null>(null);
@@ -889,6 +898,7 @@ export default function AdminCommunications() {
             {isEs ? 'Gestiona email y WhatsApp: plantillas, campañas y disparadores' : 'Manage email & WhatsApp: templates, campaigns and triggers'}
           </p>
         </div>
+        <AdminServiceReadiness />
 
         <Tabs defaultValue="connection" className="space-y-4">
           <TabsList className="grid grid-cols-6 w-full max-w-3xl min-w-max overflow-x-auto">
@@ -1010,36 +1020,29 @@ export default function AdminCommunications() {
                     >
                       <RefreshCw className={`w-4 h-4 ${gmailStatusLoading ? 'animate-spin' : ''}`} />
                     </Button>
-                    {gmailStatus?.isConnected ? (
-                      <Badge className="bg-[hsl(var(--success)/.12)] text-[hsl(var(--success))] py-1.5 px-3">
-                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'Conectado' : 'Connected'}
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-[hsl(var(--action)/.12)] text-[hsl(var(--action))] py-1.5 px-3">
+                    <Badge className="bg-[hsl(var(--action)/.12)] text-[hsl(var(--action))] py-1.5 px-3">
                         <AlertTriangle className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'No Configurado' : 'Not Configured'}
-                      </Badge>
-                    )}
+                        {isEs ? 'Prueba en vivo no verificada' : 'Live proof unverified'}
+                    </Badge>
                   </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-6">
                 {gmailStatus?.isConnected ? (
-                  <div className="p-4 bg-[hsl(var(--success)/.08)] border border-[hsl(var(--success)/.25)] rounded-lg">
+                  <div className="p-4 bg-[hsl(var(--action)/.08)] border border-[hsl(var(--action)/.25)] rounded-lg">
                     <div className="flex items-start gap-3">
-                      <CheckCircle2 className="w-5 h-5 text-[hsl(var(--success))] mt-0.5" />
+                      <AlertTriangle className="w-5 h-5 text-[hsl(var(--action))] mt-0.5" />
                       <div>
-                        <p className="font-medium text-[hsl(var(--success))]">
-                          {isEs ? 'Gmail está conectado y listo para enviar' : 'Gmail is connected and ready to send'}
+                        <p className="font-medium text-[hsl(var(--action))]">
+                          {isEs ? 'Se detectó una cuenta, pero el envío en vivo no está verificado' : 'An account was detected, but live sending is unverified'}
                         </p>
-                        <p className="text-sm text-[hsl(var(--success))] mt-1">
+                        <p className="text-sm text-[hsl(var(--action))] mt-1">
                           {isEs 
                             ? `Cuenta conectada: ${gmailStatus.primaryEmail}`
                             : `Connected account: ${gmailStatus.primaryEmail}`}
                         </p>
                         {gmailStatus.sendAsAddresses.length > 1 && (
-                          <p className="text-sm text-[hsl(var(--success))] mt-1">
+                          <p className="text-sm text-[hsl(var(--action))] mt-1">
                             {isEs 
                               ? `${gmailStatus.sendAsAddresses.length} direcciones de envío disponibles`
                               : `${gmailStatus.sendAsAddresses.length} send-as addresses available`}
@@ -1260,41 +1263,29 @@ export default function AdminCommunications() {
                     >
                       <RefreshCw className={`w-4 h-4 ${(waConfigLoading || waStatusLoading) ? 'animate-spin' : ''}`} />
                     </Button>
-                    {whatsappStatus?.isConnected ? (
-                      <Badge className="bg-green-100 text-green-700 py-1.5 px-3">
-                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'Conectado' : 'Connected'}
-                      </Badge>
-                    ) : whatsappConfigData?.isConfigured ? (
-                      <Badge className="bg-yellow-100 text-yellow-700 py-1.5 px-3">
-                        <AlertTriangle className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'Error de conexión' : 'Connection Error'}
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-slate-100 text-slate-700 py-1.5 px-3">
-                        <AlertTriangle className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'No Configurado' : 'Not Configured'}
-                      </Badge>
-                    )}
+                    <Badge className="bg-yellow-100 text-yellow-800 py-1.5 px-3">
+                      <AlertTriangle className="w-4 h-4 mr-1.5" />
+                      {isEs ? 'Prueba en vivo no verificada' : 'Live proof unverified'}
+                    </Badge>
                   </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-6">
                 {whatsappStatus?.isConnected ? (
-                  <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
                     <div className="flex items-start gap-3">
-                      <CheckCircle2 className="w-5 h-5 text-green-600 mt-0.5" />
+                      <AlertTriangle className="w-5 h-5 text-amber-700 mt-0.5" />
                       <div>
-                        <p className="font-medium text-green-800">
-                          {isEs ? 'WhatsApp está conectado y listo para enviar' : 'WhatsApp is connected and ready to send'}
+                        <p className="font-medium text-amber-900">
+                          {isEs ? 'Credenciales detectadas; envío pausado hasta verificar la disponibilidad' : 'Credentials detected; sending remains paused until availability is verified'}
                         </p>
-                        <p className="text-sm text-green-700 mt-1">
+                        <p className="text-sm text-amber-900 mt-1">
                           {isEs
                             ? `Número configurado: ${whatsappConfigData?.whatsappNumber}`
                             : `Configured number: ${whatsappConfigData?.whatsappNumber}`}
                         </p>
                         {whatsappStatus.accountSid && (
-                          <p className="text-sm text-green-600 mt-1">
+                        <p className="text-sm text-amber-800 mt-1">
                             Twilio Account: {whatsappStatus.accountSid.substring(0, 8)}...
                           </p>
                         )}
@@ -1558,9 +1549,12 @@ export default function AdminCommunications() {
                               size="sm"
                               className="gap-1 text-action border-action hover:bg-action/10"
                               onClick={() => {
+                                if (!canSendOnChannel(template.channel)) return;
                                 setManualSendTemplate(template);
                                 setShowManualSendDialog(true);
                               }}
+                              disabled={!canSendOnChannel(template.channel)}
+                              title={!canSendOnChannel(template.channel) ? (isEs ? "Envío pausado: el servicio no está disponible" : "Sending paused: service is unavailable") : undefined}
                               data-testid={`button-send-template-${template.templateKey}`}
                             >
                               <Send className="w-4 h-4" />
@@ -3079,14 +3073,17 @@ export default function AdminCommunications() {
               <Button
                 className="bg-action hover:bg-action/90"
                 onClick={() => {
-                  if (manualSendTemplate) {
+                  if (manualSendTemplate && canSendOnChannel(manualSendTemplate.channel)) {
                     manualSendMutation.mutate({
                       templateId: manualSendTemplate.id,
                       audience: manualSendAudience,
                     });
                   }
                 }}
-                disabled={manualSendMutation.isPending || !manualSendTemplate}
+                disabled={manualSendMutation.isPending || !manualSendTemplate || !canSendOnChannel(manualSendTemplate?.channel || "")}
+                title={manualSendTemplate && !canSendOnChannel(manualSendTemplate.channel)
+                  ? (isEs ? "Envío pausado: el servicio no está disponible" : "Sending paused: service is unavailable")
+                  : undefined}
                 data-testid="button-confirm-send"
               >
                 <Send className="w-4 h-4 mr-2" />

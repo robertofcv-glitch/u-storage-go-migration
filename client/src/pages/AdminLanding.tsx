@@ -13,12 +13,18 @@ import { useAuth } from "@/hooks/useAuth";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 
 export default function AdminLanding() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
   const { user, isAuthenticated, refetch } = useAuth();
   const { toast } = useToast();
+  const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
+  const resetEmailAvailable = !featureLoading && !featureError
+    && publicFeatures?.features?.email?.available === true
+    && publicFeatures?.features?.email?.reason !== "configured_unverified"
+    && publicFeatures?.migrationBlocked === false;
   
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -101,6 +107,16 @@ export default function AdminLanding() {
   };
 
   const handleForgotPassword = async () => {
+    if (!resetEmailAvailable) {
+      toast({
+        title: t('common.error'),
+        description: i18n.language.startsWith("es")
+          ? "El correo de restablecimiento está pausado o no se pudo verificar."
+          : "Password reset email is paused or its availability could not be verified.",
+        variant: "destructive",
+      });
+      return;
+    }
     if (!forgotPasswordEmail) {
       toast({
         title: t('common.error'),
@@ -306,6 +322,7 @@ export default function AdminLanding() {
               {forgotPasswordSent ? t('forgotPassword.sentDescription') : t('forgotPassword.description')}
             </DialogDescription>
           </DialogHeader>
+          <PublicFeatureNotice feature="email" />
           
           {!forgotPasswordSent ? (
             <div className="space-y-4 pt-4">
@@ -332,7 +349,7 @@ export default function AdminLanding() {
                 <Button
                   className="flex-1 bg-primary hover:bg-primary/90"
                   onClick={handleForgotPassword}
-                  disabled={forgotPasswordLoading}
+                  disabled={forgotPasswordLoading || !resetEmailAvailable}
                   data-testid="button-forgot-submit"
                 >
                   {forgotPasswordLoading ? t('common.loading') : t('forgotPassword.sendButton')}

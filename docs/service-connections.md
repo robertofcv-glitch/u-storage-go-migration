@@ -1,6 +1,9 @@
 # Service connections and credentials
 
-Review date: 2026-10-07 UTC. Credential values are deliberately excluded.
+Review date: 2026-10-08 UTC. Credential values are deliberately excluded.
+
+See [Safe service activation](service-activation-checklist.md) for the readiness
+contract, isolated fixture results and required external approvals.
 
 ## Current status
 
@@ -10,9 +13,9 @@ Review date: 2026-10-07 UTC. Credential values are deliberately excluded.
 | Sessions | `SESSION_SECRET` | Present. Keep stable across deployments. |
 | Backup recovery | `MIGRATION_BACKUP_PASSPHRASE` | Present; only needed for archive recovery, not ordinary app runtime. |
 | Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Configured. Live Places and Routes checks passed. The weekday 08:00 Mexico City baseline returned 5.97 km and 29 minutes for Bellas Artes → Anthropology Museum. |
-| Claude primary provider | Managed `AI_INTEGRATIONS_ANTHROPIC_API_KEY` plus `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Both missing. Enable Replit-managed Anthropic; do not substitute a personal API key or invent a proxy URL. |
+| Claude primary provider | Working direct `ANTHROPIC_API_KEY`; a complete managed Anthropic pair takes precedence if present | Preserve direct Claude Sonnet 5.5 and compatible parameters (no legacy custom temperature). Missing managed Anthropic variables do not disable the existing direct connection. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
-| Gmail | Replit `google-mail` connection | Existing authorization attached. The app's read-only connection check passed. No mail was sent; migration mode still blocks delivery. Sender-alias verification and a separately approved send test remain outstanding. |
+| Gmail | Replit `google-mail` connection | Authorization attached is not proof of the sender alias or sending. Earlier token-only checks overstated connectivity. Routine status is now metadata-only, unverified, and does not fabricate aliases. Sender-alias verification and approved send tests remain outstanding. |
 | Salesforce | Replit `salesforce` connection, preferred | Available but not connected. Alternative env configuration is `SALESFORCE_INSTANCE_URL`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET`; all are missing. Prefer connection setup rather than requesting duplicate secrets. |
 | WhatsApp | Twilio credentials in the app's platform-secret store | The restored platform-secret store is empty. Current code reads `twilio_account_sid` and `twilio_auth_token` from app settings, not hypothetical `TWILIO_*` environment variables. Configure securely through the authenticated settings workflow or explicitly add secure env support; do not request unused variables. |
 | Payments | Restored Stripe profile, or optional `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` env fallback | One restored profile has both sandbox and live credential fields. Presence only was checked; validity was not tested. Do not replace credentials blindly. Stripe API routes remain blocked in migration mode. |
@@ -113,7 +116,7 @@ Do not create customer quotes or expose the key in logs during the smoke test.
 
 ## LLM review
 
-- Active configured models are **`claude-sonnet-4-6`** and **`gpt-5`**, both
+- Supported request models are **`claude-sonnet-5-5`** and **`gpt-5`**, both
   recorded as vision-capable. The older imported OpenAI models are inactive.
 - The active agent configuration still selects Claude and retains its 8000-token
   limit.
@@ -125,11 +128,13 @@ Do not create customer quotes or expose the key in logs during the smoke test.
   existing provider adapter. Audio uses **`gpt-4o-transcribe`** separately.
 - All **17** provider/response-contract unit tests passed. These use controlled
   transports; they do not establish live provider connectivity.
-- The app's current provider-status check reports neither primary nor fallback
-  configured. No live LLM request was made.
+- Direct Claude was subsequently connected and Sonnet 5.5 validated with compatible
+  parameters. This service-readiness work makes no metered live LLM requests and
+  preserves that configuration. Managed OpenAI/audio remains missing.
 - Media upload processing has now been reviewed and repaired. Local processing,
   deterministic imports, request contracts and upload UI checks passed; real AI
-  perception/transcription still require provider provisioning. See
+  transcription still requires managed OpenAI provisioning; direct Claude supports
+  the existing perception adapter. See
   `docs/media-file-readiness.md` for tested formats and limits.
 - The connector directory does not expose managed Anthropic/OpenAI as ordinary
   connector entries. Replit's documentation describes enabling them separately
@@ -139,12 +144,13 @@ Do not create customer quotes or expose the key in logs during the smoke test.
 
 ### Verification after managed providers are provisioned
 
-The 2026-10-08 reconnection attempt remains blocked: this Agent session exposes
+The earlier 2026-10-08 managed-provider reconnection attempt remained blocked: this Agent session exposed
 no native activation/approval control, and all four managed variables are absent
 from the running preview server. Organization switches are already confirmed
 enabled; do not ask to repeat them. See `docs/ai-connection-status.md` for current
-evidence, verification limits and the resume condition. Published runtime and
-live transcription support remain unverified.
+evidence, verification limits and the resume condition. Direct Claude was later
+verified independently; missing managed OpenAI still blocks audio. Published
+runtime and live transcription support remain unverified.
 
 Check Claude text/structured inventory output, an explicitly selected GPT-5 call,
 the adapter's fallback behavior, a synthetic image/vision request, document

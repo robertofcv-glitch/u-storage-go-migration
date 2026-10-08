@@ -112,7 +112,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   });
 
   // Readiness polling is metadata-only; no metered LLM requests.
-  const { data: config, isLoading: configLoading, isError: configError, refetch: refetchConfig } = useQuery<PublicClaraConfig>({
+  const { data: config, isLoading: configLoading, isError: configError, refetch: refetchConfig } = useQuery<PublicClaraConfig & { audioAvailable?: boolean }>({
     queryKey: ['clara-config'],
     queryFn: async () => {
       const res = await fetch('/api/clara/config');
@@ -125,6 +125,12 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     retry: false,
   });
   const chatAvailable = !configError && config?.availability === "ready";
+  const audioAvailable = chatAvailable && config?.audioAvailable === true;
+  const audioUnavailableMessage = configLoading
+    ? (isSpanish ? "Comprobando disponibilidad del audio…" : "Checking audio availability…")
+    : isSpanish
+      ? "El audio no está disponible ahora. Puedes continuar con el inventario manual o importar CSV/Excel."
+      : "Audio is unavailable right now. You can continue with the manual inventory or import CSV/Excel.";
   const unavailableMessage = configError
     ? (isSpanish ? "No se pudo verificar la disponibilidad de Clara. Puedes continuar con el inventario manual."
       : "Clara's availability could not be checked. You can continue with the manual inventory.")
@@ -193,9 +199,24 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     
     const kind = getInventoryUploadKind(file.name, file.type);
     if (!kind) {
+      if (file.type.toLowerCase().startsWith("audio/")) {
+        setError(!audioAvailable ? audioUnavailableMessage : (isSpanish
+          ? "Formato de audio no compatible. Elige un archivo de audio admitido."
+          : "Unsupported audio format. Choose a supported audio file."));
+        return;
+      }
       setError(isSpanish 
         ? 'Formato no soportado. Use documentos, imágenes, audio o video.'
         : 'Unsupported format. Please use documents, images, audio, or video files.');
+      return;
+    }
+    if (kind === "audio" && !audioAvailable) {
+      setError(audioUnavailableMessage);
+      return;
+    }
+    const isSpreadsheet = kind === "document" && /\.(csv|xlsx)$/i.test(file.name);
+    if (!chatAvailable && !isSpreadsheet) {
+      setError(unavailableMessage);
       return;
     }
     
@@ -326,6 +347,10 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   };
 
   const startRecording = async () => {
+    if (!audioAvailable) {
+      setError(audioUnavailableMessage);
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       let mediaRecorder: MediaRecorder;
@@ -677,6 +702,11 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       )}
 
       <div className="p-3 border-t bg-white">
+        {!audioAvailable && (
+          <p className="mb-2 px-2 text-xs text-amber-800" role="status" data-testid="audio-unavailable">
+            {audioUnavailableMessage}
+          </p>
+        )}
         <div className="flex items-center gap-2 bg-slate-100 rounded-full px-2 py-1">
           <Popover open={showAttachMenu} onOpenChange={setShowAttachMenu}>
             <PopoverTrigger asChild>
@@ -733,7 +763,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                   size="sm"
                   className="justify-start gap-2 min-h-12"
                   onClick={() => audioInputRef.current?.click()}
+                  disabled={!audioAvailable || isUploading}
                   data-testid="button-upload-audio"
+                  title={!audioAvailable ? audioUnavailableMessage : undefined}
                 >
                   <Mic className="w-4 h-4 text-slate-600" />
                   <span>{isSpanish ? 'Nota de voz' : 'Voice note'}</span>
@@ -815,11 +847,13 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             size="icon"
             variant="ghost"
             className={`h-12 w-12 rounded-full ${isRecording ? 'bg-destructive hover:bg-destructive/90 text-destructive-foreground animate-pulse' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200'}`}
-            disabled={isTyping || isUploading || (!chatAvailable && !isRecording)}
+            disabled={isTyping || isUploading || (!audioAvailable && !isRecording)}
             data-testid="button-microphone"
             title={isRecording 
               ? (isSpanish ? 'Detener grabación' : 'Stop recording')
-              : (isSpanish ? 'Grabar nota de voz' : 'Record voice note')}
+              : audioAvailable
+                ? (isSpanish ? 'Grabar nota de voz' : 'Record voice note')
+                : audioUnavailableMessage}
           >
             {isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
           </Button>
