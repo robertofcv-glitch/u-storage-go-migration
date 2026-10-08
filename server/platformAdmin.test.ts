@@ -13,10 +13,11 @@ import {
 } from "../shared/platformAdmin";
 import { db } from "./db";
 import { activityLogs, adminPermissions, platformRoleModules, platformRoles, userRoles, users } from "../shared/schema";
-import { activateCallerPlatformRole, getPlatformAdminAccess, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { activateCallerPlatformRole, getPlatformAdminAccess, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { platformRoleAuditRecord } from "./platformRoleAudit";
 import { registerCompanyRouter } from "./companyRouter";
 import { assignPlatformAdminRole } from "./adminAccess";
+import { canAccessAdminPage, canSeeAdminLink } from "../shared/adminPageAccess";
 
 test("every built-in platform role allows only its assigned admin modules", () => {
   for (const [role, expected] of Object.entries(PLATFORM_ROLE_PERMISSIONS)) {
@@ -72,15 +73,24 @@ test("role management changes produce attributable audit records", () => {
   });
 });
 
-async function startPermissionServer(userId: string) {
+async function startPermissionServer(userId: string, activePlatformRole?: string) {
   const app = express();
   app.use((req, _res, next) => {
     (req as any).user = { claims: { sub: userId } };
+    if (activePlatformRole !== undefined) (req as any).session = { activePlatformRole };
     next();
   });
   const usersGuard = [requireAdmin, requirePlatformPermission(ADMIN_MODULE_PERMISSIONS.USERS)];
   app.get("/admin/dashboard/users", ...usersGuard, (_req, res) => res.sendStatus(204));
   app.get("/api/admin/users", ...usersGuard, (_req, res) => res.sendStatus(204));
+  app.get("/api/admin/database-action", requireAdmin, requireAdminPermission("canAccessDatabase"), (_req, res) => res.sendStatus(204));
+  for (const [page, permission] of [
+    ["quotes", "module:quotes"], ["payments", "module:payments"],
+    ["database", "module:database"], ["companies", "module:companies"],
+  ]) {
+    app.get(`/admin/dashboard/${page}`, requireAdmin, requirePlatformPermission(permission), (_req, res) => res.sendStatus(204));
+    app.get(`/api/admin/${page}`, requireAdmin, requirePlatformPermission(permission), (_req, res) => res.sendStatus(204));
+  }
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -157,6 +167,11 @@ test("excluded modules return 403 for direct URLs and API requests", async () =>
 
 test("canonical super admins retain unrestricted access without a legacy flag", async () => {
   const userId = randomUUID();
+  const [existing] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "super_admin"));
+  if (!existing) {
+    const [definition] = await db.insert(platformRoles).values({ slug: "super_admin", name: "Super Admin", isSystem: true }).returning();
+    await db.insert(platformRoleModules).values({ roleId: definition.id, moduleKey: "*" });
+  }
   try {
     await db.insert(users).values({
       id: userId,
@@ -180,6 +195,7 @@ test("canonical super admins retain unrestricted access without a legacy flag", 
     }
   } finally {
     await db.delete(users).where(eq(users.id, userId));
+    if (!existing) await db.delete(platformRoles).where(eq(platformRoles.slug, "super_admin"));
   }
 });
 
@@ -230,6 +246,12 @@ test("owning super admin does not bypass a different active workspace role", asy
     assert.equal(access.platformRoles.includes("super_admin"), true);
     assert.equal(access.activePlatformRole, slug);
     assert.deepEqual(access.effectivePermissions, [ADMIN_MODULE_PERMISSIONS.QUOTES]);
+    const server = await startPermissionServer(userId, slug);
+    try {
+      assert.equal((await fetch(`${server.url}/api/admin/users`)).status, 403);
+      assert.equal((await fetch(`${server.url}/api/admin/quotes`)).status, 204);
+      assert.equal((await fetch(`${server.url}/api/admin/database-action`)).status, 403);
+    } finally { await server.close(); }
   } finally {
     await db.delete(userRoles).where(eq(userRoles.userId, userId));
     await db.delete(platformRoles).where(eq(platformRoles.slug, slug));
@@ -387,8 +409,10 @@ test("administrators can switch between assigned workspace roles", async () => {
   }
 });
 
-test("legacy administrators without a platform role retain equivalent module access", async () => {
+test("legacy access requires its explicit documented compatibility assignment", async () => {
   const userId = randomUUID();
+  const [definition] = await db.insert(platformRoles).values({ slug: "legacy_admin", name: "Admin", isSystem: true }).returning();
+  await db.insert(platformRoleModules).values(PLATFORM_ADMIN_ALL_MODULES.map(moduleKey => ({ roleId: definition.id, moduleKey })));
   try {
     await db.insert(users).values({
       id: userId,
@@ -397,11 +421,90 @@ test("legacy administrators without a platform role retain equivalent module acc
       userType: "admin",
     });
     await db.insert(userRoles).values({ userId, role: "admin" });
+    assert.deepEqual((await getPlatformAdminAccess(userId)).effectivePermissions, []);
+    await db.insert(userRoles).values({ userId, role: "legacy_admin" });
     const access = await getPlatformAdminAccess(userId);
     assert.deepEqual(new Set(access.effectivePermissions), new Set(PLATFORM_ADMIN_ALL_MODULES));
+    const server = await startPermissionServer(userId);
+    try {
+      assert.equal((await fetch(`${server.url}/api/admin/users`)).status, 204);
+      assert.equal((await fetch(`${server.url}/admin/dashboard/users`)).status, 204);
+      assert.equal(canAccessAdminPage("/admin/dashboard/roles", access.effectivePermissions), false);
+      assert.equal(canSeeAdminLink({ permission: "module:role_management" }, access.effectivePermissions), false);
+    } finally { await server.close(); }
   } finally {
     await db.delete(users).where(eq(users.id, userId));
+    await db.delete(platformRoles).where(eq(platformRoles.id, definition.id));
   }
+});
+
+test("accounting and operations agree on navigation, direct pages and APIs", async () => {
+  for (const role of ["accounting", "operations"] as const) {
+    const userId = randomUUID();
+    try {
+      await db.insert(users).values({ id: userId, email: `${userId}@example.test`, userType: "admin" });
+      await db.insert(userRoles).values([{ userId, role: "admin" }, { userId, role }]);
+      const [definition] = await db.select().from(platformRoles).where(eq(platformRoles.slug, role));
+      const expected = definition ? PLATFORM_ROLE_PERMISSIONS[role] : [];
+      const access = await getPlatformAdminAccess(userId);
+      assert.deepEqual(new Set(access.effectivePermissions), new Set(expected));
+      const server = await startPermissionServer(userId);
+      try {
+        for (const module of ["users", "quotes", "payments", "database", "companies"]) {
+          const allowed = expected.includes(`module:${module}`);
+          for (const path of [`/admin/dashboard/${module}`, `/api/admin/${module}`]) {
+            assert.equal((await fetch(`${server.url}${path}`)).status, allowed ? 204 : 403, `${role}: ${path}`);
+          }
+          assert.equal(canAccessAdminPage(`/admin/dashboard/${module}/synthetic-id`, access.effectivePermissions), allowed);
+          assert.equal(canSeeAdminLink({ permission: `module:${module}` }, access.effectivePermissions), allowed);
+        }
+      } finally { await server.close(); }
+    } finally { await db.delete(users).where(eq(users.id, userId)); }
+  }
+});
+
+test("missing, inactive, revoked and malformed policies never fall back to legacy access", async () => {
+  for (const scenario of ["missing", "inactive", "revoked", "wildcard", "stale-super", "revoked-super"]) {
+    const userId = randomUUID();
+    const slug = `guard_${scenario}_${userId}`;
+    let definitionId: string | undefined;
+    try {
+      await db.insert(users).values({ id: userId, email: `${userId}@example.test`, userType: "admin" });
+      await db.insert(userRoles).values([
+        { userId, role: "admin", isActive: scenario !== "revoked-super" },
+        { userId, role: slug, isActive: scenario !== "revoked" },
+      ]);
+      if (scenario !== "missing") {
+        const [definition] = await db.insert(platformRoles).values({ slug, name: "Synthetic policy", isActive: scenario !== "inactive" }).returning();
+        definitionId = definition.id;
+        await db.insert(platformRoleModules).values({ roleId: definition.id, moduleKey: scenario === "wildcard" ? "*" : "module:quotes" });
+      }
+      if (scenario.endsWith("super")) await db.insert(adminPermissions).values({ userId, isSuperAdmin: true });
+      const requestedRole = scenario === "stale-super" ? "removed-role" : undefined;
+      const access = await getPlatformAdminAccess(userId, requestedRole);
+      if (scenario === "revoked-super") assert.equal(access.effectivePermissions.includes("*"), false);
+      else assert.deepEqual(access.effectivePermissions, []);
+      assert.equal(canAccessAdminPage("/admin/dashboard/users", access.effectivePermissions), false);
+      assert.equal(canSeeAdminLink({ permission: "module:users" }, access.effectivePermissions), false);
+      const server = await startPermissionServer(userId, requestedRole);
+      try {
+        assert.equal((await fetch(`${server.url}/api/admin/users`)).status, 403);
+        assert.equal((await fetch(`${server.url}/admin/dashboard/users`)).status, 403);
+      } finally { await server.close(); }
+    } finally {
+      await db.delete(users).where(eq(users.id, userId));
+      if (definitionId) await db.delete(platformRoles).where(eq(platformRoles.id, definitionId));
+    }
+  }
+});
+
+test("empty page permissions deny access including direct company and service URLs", () => {
+  for (const page of ["", "/users", "/companies/id", "/services/id", "/unknown", "/quotes/assisted"]) {
+    assert.equal(canAccessAdminPage(`/admin/dashboard${page}`, []), false);
+  }
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes", "capability:quotes:assisted"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/usuarios", ["module:companies"]), true);
 });
 
 test("canonical organization routes use platform modules instead of legacy booleans", async () => {

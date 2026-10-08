@@ -21,6 +21,7 @@ import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { getSwitchableDashboardRoles, groupLinksByWorkspace, isNavigationLinkActive, resolveWorkspaceKey, type WorkspaceKey } from "@/lib/workspaceCatalog";
 import { runGuardedNavigation } from "@/lib/navigationGuard";
 import type { AdminWorkspaceLayoutItem } from "@shared/adminWorkspaces";
+import { canSeeAdminLink } from "@shared/adminPageAccess";
 
 function useNoIndex() {
   useEffect(() => {
@@ -60,6 +61,7 @@ interface SidebarLink {
   icon: React.ElementType;
   badgeKey?: string;
   permission?: string;
+  relatedPermissions?: string[];
 }
 
 interface DashboardLayoutProps {
@@ -137,7 +139,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     onSuccess: async (data: { effectivePermissions?: string[] }) => {
       await queryClient.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
       const permittedLinks = links.filter((link) =>
-        !link.permission || data.effectivePermissions?.includes("*") || data.effectivePermissions?.includes(link.permission)
+        canSeeAdminLink(link, data.effectivePermissions || [])
       );
       const destination = groupLinksByWorkspace(permittedLinks, "admin", i18n.language, workspaceLayoutData?.layout)[0]?.links[0]?.href;
       if (destination) setLocation(destination);
@@ -186,8 +188,9 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     }
     return name.substring(0, 2).toUpperCase();
   };
-  const permissionFilteredLinks = userType === "admin" && (currentUser?.platformRoles?.length || currentUser?.effectivePermissions?.length)
-    ? links.filter((link) => !link.permission || currentUser.effectivePermissions!.includes("*") || currentUser.effectivePermissions!.includes(link.permission))
+  const adminPermissions = (isImpersonated ? currentUserData?.operatorAccess : currentUser)?.effectivePermissions || [];
+  const permissionFilteredLinks = userType === "admin"
+    ? links.filter((link) => canSeeAdminLink(link, adminPermissions))
     : links;
   const navLinks: SidebarLink[] = userType === "mover" && !permissionFilteredLinks.some((link) => link.href === "/mover/dashboard/company")
     ? [...permissionFilteredLinks, { href: "/mover/dashboard/company", label: i18n.language === "es" ? "Empresa y equipo" : "Company & team", icon: Users }]

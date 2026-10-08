@@ -654,7 +654,7 @@ export async function registerRoutes(
   // ========== IMPERSONATION ROUTES (For Development/Testing Only) ==========
   // These routes are only available in development mode for testing purposes
   // Get all users for impersonation dropdown - requires admin
-  app.get("/api/impersonate/users", requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
+  app.get("/api/impersonate/users", requireAdmin, requirePlatformPermission("module:users"), requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
     try {
       const allUsers = await storage.getAllUsers();
       const usersWithRoles = await Promise.all(
@@ -788,7 +788,7 @@ export async function registerRoutes(
 
   // Impersonate a user (switch to viewing as that user)
   // NOTE: This route MUST come AFTER /current and /stop routes
-  app.post("/api/impersonate/:userId", requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
+  app.post("/api/impersonate/:userId", requireAdmin, requirePlatformPermission("module:users"), requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const user = await storage.getUser(userId);
@@ -9642,13 +9642,13 @@ Return the response as JSON with this exact format:
   const requireEffectiveSuperAdmin = async (req: Request, res: Response, next: any) => {
     const callerId = getCallerUserId(req);
     const access = callerId ? await getPlatformAdminAccess(callerId, (req as any).session?.activePlatformRole) : null;
-    if (access?.activePlatformRole !== "super_admin") {
+    if (!access?.effectivePermissions.includes("*")) {
       return res.status(403).json({ message: "Only super admins can manage platform roles" });
     }
     next();
   };
-  const isEffectiveSuperAdmin = async (userId: string | undefined) =>
-    !!userId && (await getPlatformAdminAccess(userId)).platformRoles.includes("super_admin");
+  const isEffectiveSuperAdmin = async (userId: string | undefined, requestedRole?: string | null) =>
+    !!userId && (await getPlatformAdminAccess(userId, requestedRole)).effectivePermissions.includes("*");
 
   app.get("/api/admin/workspace-layout", isAuthenticated, requireAdmin, async (_req: Request, res: Response) => {
     const saved = await db.select().from(adminWorkspaceSections).orderBy(adminWorkspaceSections.workspaceKey, adminWorkspaceSections.position);
@@ -9925,7 +9925,7 @@ Return the response as JSON with this exact format:
         if (!currentUserId) {
           return res.status(401).json({ message: "Not authenticated" });
         }
-        if (!(await isEffectiveSuperAdmin(currentUserId))) {
+        if (!(await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole))) {
           return res.status(403).json({ message: "Only super admins can grant super admin privileges" });
         }
       }
@@ -9984,7 +9984,7 @@ Return the response as JSON with this exact format:
       if (!user) return res.status(404).json({ message: "User not found" });
       const targetAccess = await getPlatformAdminAccess(req.params.userId);
       const changesSuperAdmin = role === "super_admin" || targetAccess.platformRoles.includes("super_admin");
-      if (changesSuperAdmin && !callerAccess?.platformRoles.includes("super_admin")) {
+      if (changesSuperAdmin && !callerAccess?.effectivePermissions.includes("*")) {
         return res.status(403).json({ message: "Only super admins can assign or remove the super admin role" });
       }
       if (!callerId) return res.status(401).json({ message: "Authentication required" });
@@ -10060,14 +10060,14 @@ Return the response as JSON with this exact format:
         if (!currentUserId) {
           return res.status(401).json({ message: "Not authenticated" });
         }
-        if (!(await isEffectiveSuperAdmin(currentUserId))) {
+        if (!(await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole))) {
           return res.status(403).json({ message: "Only super admins can modify super admin status" });
         }
       }
 
       // Strip isSuperAdmin from the payload for non-super-admin callers
       const currentUserId = getCallerUserId(req);
-      const safePermissions = await isEffectiveSuperAdmin(currentUserId)
+      const safePermissions = await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole)
         ? permissions
         : { ...permissions, isSuperAdmin: false };
 
@@ -11476,7 +11476,7 @@ ${customRules}
       const data = req.body;
       const userId = getUserId(req);
 
-      if (tableName === "users" && (await isEffectiveSuperAdmin(id)) && !(await isEffectiveSuperAdmin(getCallerUserId(req)))) {
+      if (tableName === "users" && (await isEffectiveSuperAdmin(id)) && !(await isEffectiveSuperAdmin(getCallerUserId(req), (req as any).session?.activePlatformRole))) {
         return res.status(403).json({ message: "Only super admins can modify a super admin account" });
       }
       

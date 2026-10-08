@@ -3,7 +3,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { PLATFORM_ADMIN_ALL_MODULES, PLATFORM_ADMIN_ROLE_VALUES, permissionsForPlatformRoles, hasPlatformPermission } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ALL_MODULES, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
 
 export function getActiveUserId(req: Request): string | undefined {
   const impersonatedUser = (req as any).session?.impersonatedUser;
@@ -209,8 +209,8 @@ export function requireAdminPermission(permission: string) {
 
     try {
       const perms = await storage.getAdminPermissions(userId);
-      const platformAccess = await getPlatformAdminAccess(userId);
-      if (perms?.isSuperAdmin || platformAccess.effectivePermissions.includes("*")) {
+      const platformAccess = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+      if (platformAccess.effectivePermissions.includes("*")) {
         return next();
       }
       if (perms && (perms as any)[permission] === true) {
@@ -234,29 +234,37 @@ export async function getPlatformAdminAccess(userId: string, requestedRole?: str
   const definitions = candidateRoles.length
     ? await db.select().from(platformRoleDefinitions).where(and(inArray(platformRoleDefinitions.slug, candidateRoles), eq(platformRoleDefinitions.isActive, true)))
     : [];
+  definitions.sort((a, b) => a.slug.localeCompare(b.slug));
   const platformRoles = definitions.map((role) => role.slug);
-  if (legacy?.isSuperAdmin && !platformRoles.includes("super_admin")) platformRoles.push("super_admin");
+  // A legacy flag remains an explicit compatibility grant, but not for an
+  // account whose admin assignment has been revoked.
+  const legacySuperAdmin = legacy?.isSuperAdmin === true && activeRoles.includes("admin");
+  if (legacySuperAdmin && !platformRoles.includes("super_admin")) platformRoles.push("super_admin");
   const availablePlatformRoles = definitions.map(({ slug, name }) => ({ slug, name }));
-  if (legacy?.isSuperAdmin && !availablePlatformRoles.some((role) => role.slug === "super_admin")) {
+  if (legacySuperAdmin && !availablePlatformRoles.some((role) => role.slug === "super_admin")) {
     availablePlatformRoles.unshift({ slug: "super_admin", name: "Super Admin" });
   }
-  const activePlatformRole = requestedRole && platformRoles.includes(requestedRole)
-    ? requestedRole
+  const activePlatformRole = requestedRole !== null && requestedRole !== undefined
+    ? platformRoles.includes(requestedRole) ? requestedRole : null
     : platformRoles.includes("super_admin")
       ? "super_admin"
       : platformRoles[0] || null;
-  const legacyPermissions = platformRoles.length === 0 && activeRoles.includes("admin")
-    ? PLATFORM_ADMIN_ALL_MODULES
-    : [];
-  const effectivePermissions = legacyPermissions.length
-    ? legacyPermissions
-    : activePlatformRole === "super_admin"
-      ? ["*"]
-      : activePlatformRole
-        ? (await db.select({ moduleKey: platformRoleModules.moduleKey }).from(platformRoleModules)
+  // Never infer a compatibility grant from an unresolved/inactive role (or
+  // merely from "admin"). Migration 0003 records compatibility explicitly as
+  // an assigned legacy_admin definition with its reviewed module policy.
+  const modules = activePlatformRole
+    ? (await db.select({ moduleKey: platformRoleModules.moduleKey }).from(platformRoleModules)
             .innerJoin(platformRoleDefinitions, eq(platformRoleModules.roleId, platformRoleDefinitions.id))
-            .where(eq(platformRoleDefinitions.slug, activePlatformRole))).map((row) => row.moduleKey)
-        : permissionsForPlatformRoles(platformRoles);
+             .where(and(eq(platformRoleDefinitions.slug, activePlatformRole), eq(platformRoleDefinitions.isActive, true)))).map((row) => row.moduleKey)
+    : [];
+  const validModules = modules.every((module) =>
+    PLATFORM_ADMIN_ALL_MODULES.includes(module as any) ||
+    (module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES && activePlatformRole === "ventas"));
+  const effectivePermissions = activePlatformRole === "super_admin"
+    ? legacySuperAdmin || (modules.length === 1 && modules[0] === "*") ? ["*"] : []
+    : validModules && (activePlatformRole === "legacy_admin" || !modules.includes("module:role_management"))
+      ? modules
+      : [];
   return { platformRoles, availablePlatformRoles, activePlatformRole, effectivePermissions };
 }
 

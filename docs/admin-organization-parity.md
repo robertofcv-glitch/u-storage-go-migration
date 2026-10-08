@@ -27,3 +27,7 @@ Canonical organization responses are available from:
 
 Legacy `/api/admin/companies` and partner/mover routes intentionally remain
 available until parity and rollback criteria are met.
+
+Platform role authorization and the separate, read-only role-policy repair
+preview are documented in [platform-admin-access.md](platform-admin-access.md).
+Organization compatibility routes are not authorization bypasses.

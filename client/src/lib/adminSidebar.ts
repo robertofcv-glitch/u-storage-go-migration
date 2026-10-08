@@ -59,5 +59,6 @@ export function getAdminSidebarLinks(lang: string) {
     icon: link.icon,
     badgeKey: link.badgeKey,
     permission: link.permission,
+    relatedPermissions: link.relatedPermissions,
   }));
 }

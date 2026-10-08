@@ -8,6 +8,9 @@ export async function assignPlatformAdminRole(input: {
   actorId: string;
 }) {
   return db.transaction(async (tx) => {
+    const [definition] = await tx.select().from(platformRoles)
+      .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true)));
+    if (!definition) throw new Error("An active platform role definition is required");
     await tx.execute(sql`select id from ${users} where ${users.id} = ${input.targetUserId} for update`);
 
     const assignedDefinitions = await tx.select({ role: userRoles.role })

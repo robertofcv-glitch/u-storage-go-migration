@@ -1,0 +1,31 @@
+import { hasPlatformPermission } from "./platformAdmin";
+
+// Most specific pages first. Unknown administration pages fail closed.
+export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
+  ["/admin/dashboard/quotes/assisted", ["module:quotes", "capability:quotes:assisted"]],
+  ["/admin/dashboard/roles", ["*"]],
+  ...Object.entries({
+    "whatsapp-inbox": "whatsapp", communications: "communications",
+    "seo-marketing": "marketing", usuarios: "users", roles: "role_management",
+    users: "users", movers: "companies", companies: "companies", admins: "users",
+    "workflow-statuses": "settings", analytics: "analytics", quotes: "quotes",
+    services: "quotes", ratings: "ratings", activity: "activity", "ai-agent": "ai_agent",
+    inventory: "inventory", pricing: "pricing", ustorage: "ustorage",
+    payments: "payments", database: "database", blog: "marketing", settings: "settings",
+  }).map(([page, module]): [string, string[]] => [`/admin/dashboard/${page}`, [`module:${module}`]]),
+];
+
+export function canAccessAdminPage(location: string, permissions: string[]): boolean {
+  const path = location.split("?")[0].replace(/\/+$/, "");
+  if (path === "/admin/dashboard") return hasPlatformPermission(permissions, "module:dashboard");
+  if (path === "/admin/dashboard/usuarios") {
+    return hasPlatformPermission(permissions, "module:users") || hasPlatformPermission(permissions, "module:companies");
+  }
+  const policy = ADMIN_PAGE_MODULES.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
+  return !!policy && policy[1].every(module => hasPlatformPermission(permissions, module));
+}
+
+export function canSeeAdminLink(link: { permission?: string; relatedPermissions?: string[] }, permissions: string[]) {
+  if (link.permission === "module:role_management") return permissions.includes("*");
+  return !link.permission || [link.permission, ...(link.relatedPermissions || [])].some(module => hasPlatformPermission(permissions, module));
+}
