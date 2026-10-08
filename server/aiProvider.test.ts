@@ -15,6 +15,52 @@ const claudeOk = (content = "ok") => ({
   usage: { input_tokens: 2, output_tokens: 3 },
 });
 
+test("direct-only and incomplete managed pairs use only the official endpoint", async () => {
+  for (const partial of [{}, { AI_INTEGRATIONS_ANTHROPIC_API_KEY: "unused-managed" },
+    { AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example/v1" }]) {
+    const env = { ...partial, ANTHROPIC_API_KEY: "synthetic-direct" };
+    const result = await createAiClient({ env, anthropicTransport: async input => {
+      assert.equal(input.url, "https://api.anthropic.com/v1/messages");
+      assert.equal(input.apiKey, "synthetic-direct");
+      assert.equal(input.body.model, DEFAULT_AI_MODEL);
+      return claudeOk();
+    } }).chat.completions.create({ messages: [{ role: "user", content: "synthetic" }] });
+    assert.equal(result.fallbackUsed, undefined);
+    assert.equal(getAiProviderStatus(env).fallbackConfigured, false);
+  }
+});
+
+test("managed failure never retries with a personal key and errors remain redacted", async () => {
+  const calls: string[] = [];
+  const events: unknown[] = [];
+  const client = createAiClient({
+    env: { ANTHROPIC_API_KEY: "synthetic-direct",
+      AI_INTEGRATIONS_ANTHROPIC_API_KEY: "synthetic-managed",
+      AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example" },
+    anthropicTransport: async input => {
+      calls.push(input.apiKey);
+      throw new Error("synthetic-managed synthetic-direct private-prompt");
+    },
+    logger: event => events.push(event),
+  });
+  await assert.rejects(client.chat.completions.create({
+    messages: [{ role: "user", content: "private-prompt" }],
+  }), (error: Error) => {
+    assert.doesNotMatch(error.message, /synthetic-|private-prompt/);
+    return true;
+  });
+  assert.deepEqual(calls, ["synthetic-managed"]);
+  assert.doesNotMatch(JSON.stringify(events), /synthetic-|private-prompt/);
+});
+
+test("absent and incomplete managed credentials without a direct key stay unconfigured", () => {
+  for (const env of [{}, { AI_INTEGRATIONS_ANTHROPIC_API_KEY: "synthetic" },
+    { AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example" }, { ANTHROPIC_API_KEY: "  " }]) {
+    assert.equal(getAiProviderStatus(env).primaryConfigured, false);
+    assert.equal(getAiProviderStatus(env).primaryCredentialSource, "not_configured");
+  }
+});
+
 test("maps only retired chat models and rejects unsupported and transcription models", () => {
   assert.equal(resolveAiModel("gpt-4o"), DEFAULT_AI_MODEL);
   assert.equal(resolveAiModel("o4-mini"), DEFAULT_AI_MODEL);
@@ -292,13 +338,14 @@ test("reports credential presence synchronously without treating OpenAI as Claud
   assert.deepEqual(status.models, [FALLBACK_AI_MODEL]);
 });
 
-test("uses only Replit-managed credentials even when personal provider keys exist", async () => {
+test("supports personal Claude keys but not personal OpenAI keys, with managed precedence", async () => {
   const personalOnly = getAiProviderStatus({
     ANTHROPIC_API_KEY: "personal-anthropic",
     OPENAI_API_KEY: "personal-openai",
   });
-  assert.equal(personalOnly.connected, false);
-  assert.equal(personalOnly.primaryConfigured, false);
+  assert.equal(personalOnly.connected, true);
+  assert.equal(personalOnly.primaryConfigured, true);
+  assert.equal(personalOnly.primaryCredentialSource, "anthropic_direct");
   assert.equal(personalOnly.fallbackConfigured, false);
 
   const managed = getAiProviderStatus({

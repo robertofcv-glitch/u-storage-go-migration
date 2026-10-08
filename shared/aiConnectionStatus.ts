@@ -5,6 +5,7 @@ export interface AiProviderConnection {
   id: AiProviderId;
   model: string;
   configured: boolean;
+  credentialSource: "replit_managed" | "anthropic_direct" | "not_configured";
   state: AiConnectionState;
   checkedAt: string | null;
   latencyMs?: number;

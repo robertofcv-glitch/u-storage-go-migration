@@ -5,6 +5,7 @@ import type { AiConnectionStatus, AiProviderId } from "../../shared/aiConnection
 type Probe = (provider: AiProviderId, model: string, env: NodeJS.ProcessEnv) => Promise<AiCreateResponse>;
 
 const credentialKeys = [
+  "ANTHROPIC_API_KEY",
   "AI_INTEGRATIONS_ANTHROPIC_API_KEY", "AI_INTEGRATIONS_ANTHROPIC_BASE_URL",
   "AI_INTEGRATIONS_OPENAI_API_KEY", "AI_INTEGRATIONS_OPENAI_BASE_URL",
 ] as const;
@@ -14,6 +15,7 @@ async function probeProvider(provider: AiProviderId, model: string, env: NodeJS.
   // an unavailable primary provider's status green.
   const prefix = provider === "anthropic" ? "ANTHROPIC" : "OPENAI";
   const isolatedEnv: NodeJS.ProcessEnv = {};
+  if (provider === "anthropic") isolatedEnv.ANTHROPIC_API_KEY = env.ANTHROPIC_API_KEY;
   for (const suffix of ["API_KEY", "BASE_URL"]) {
     const key = `AI_INTEGRATIONS_${prefix}_${suffix}`;
     isolatedEnv[key] = env[key];
@@ -55,8 +57,10 @@ export function createAiConnectionService(options: {
       liveConnected: base.connected ? null : false,
       providers: [
         { id: "anthropic", model: base.primaryModel, configured: base.primaryConfigured,
+          credentialSource: base.primaryCredentialSource,
           state: base.primaryConfigured ? "not_checked" : "not_configured", checkedAt: null },
         { id: "openai", model: base.fallbackModel, configured: base.fallbackConfigured,
+          credentialSource: base.fallbackConfigured ? "replit_managed" : "not_configured",
           state: base.fallbackConfigured ? "not_checked" : "not_configured", checkedAt: null },
       ],
       checkedAt: null,

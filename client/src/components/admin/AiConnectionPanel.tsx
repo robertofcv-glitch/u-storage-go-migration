@@ -40,15 +40,15 @@ export function AiConnectionPanel() {
 
   const descriptions: Record<DisplayState, string> = {
     not_configured: es
-      ? "La conexión administrada no está configurada en esta app."
-      : "The managed connection is not configured in this app.",
+      ? "No hay credenciales compatibles configuradas en esta app."
+      : "No supported credentials are configured in this app.",
     not_checked: es
       ? "Credenciales presentes · Falta una prueba en vivo vigente."
       : "Credentials present · A current live check is needed.",
     connected: es ? "Conexión en vivo verificada para este modelo." : "Live connection verified for this model.",
     failed: es
-      ? "La prueba en vivo falló. Revisa el acceso administrado, el modelo y la red."
-      : "Live test failed. Check managed access, model availability and network.",
+      ? "La prueba en vivo falló. Revisa las credenciales, la facturación, el modelo y la red."
+      : "Live test failed. Check credentials, billing, model availability and network.",
     checking: es ? "Verificando conexión…" : "Checking connection…",
     unavailable: es ? "No se pudo obtener el estado. Vuelve a intentarlo." : "Could not retrieve status. Please retry.",
   };
@@ -92,6 +92,15 @@ export function AiConnectionPanel() {
                     {provider.model && <span className="ml-2 break-all text-sm text-muted-foreground">{provider.model}</span>}
                   </div>
                   <div className="text-sm text-muted-foreground">{descriptions[state]}</div>
+                  {"credentialSource" in provider && provider.credentialSource !== "not_configured" && (
+                    <div className="text-xs text-muted-foreground">
+                      {provider.credentialSource === "anthropic_direct"
+                        ? (es ? "Clave personal · Facturado directamente por Anthropic, no por Replit."
+                          : "Personal key · Billed directly by Anthropic, not Replit.")
+                        : (es ? "Acceso administrado · Facturación de Replit."
+                          : "Managed access · Replit billing.")}
+                    </div>
+                  )}
                   {!requestFailed && !check.isPending && provider.checkedAt && (
                     <div className="text-xs text-muted-foreground">
                       {es ? "Última prueba:" : "Last tested:"}{" "}
@@ -107,8 +116,8 @@ export function AiConnectionPanel() {
         {status.data?.providers.every(p => p.state === "not_configured") && !requestFailed && !check.isPending && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             {es
-              ? "El acceso puede estar habilitado en Replit, pero esta app aún no tiene las conexiones administradas. Esta prueba no activa ni crea credenciales."
-              : "Access may be enabled in Replit, but this app does not yet have managed connections. This test does not activate or create credentials."}
+              ? "Configura ANTHROPIC_API_KEY en Secrets para Claude, o usa conexiones administradas de Replit. Esta prueba no activa ni crea credenciales."
+              : "Configure ANTHROPIC_API_KEY in Secrets for Claude, or use Replit-managed connections. This test does not activate or create credentials."}
           </div>
         )}
         {requestFailed && (
@@ -133,8 +142,8 @@ export function AiConnectionPanel() {
           </Button>
           <p className="text-xs text-muted-foreground">
             {es
-              ? "Envía una solicitud pequeña a cada proveedor configurado; puede consumir créditos de Replit. Los resultados se reutilizan durante 60 segundos."
-              : "Sends a small request to each configured provider; may use Replit credits. Results are reused for 60 seconds."}
+              ? "Envía una solicitud pequeña a cada proveedor configurado. Anthropic factura el uso de claves personales; las conexiones administradas pueden consumir créditos de Replit. Los resultados se reutilizan durante 60 segundos."
+              : "Sends a small request to each configured provider. Personal-key usage is billed by Anthropic; managed connections may use Replit credits. Results are reused for 60 seconds."}
           </p>
         </div>
       </CardContent>

@@ -60,6 +60,7 @@ export type AiClientOptions = {
   timeoutMs?: number;
 };
 
+export type AiCredentialSource = "replit_managed" | "anthropic_direct" | "not_configured";
 type JsonRecord = Record<string, unknown>;
 
 class SafetyRefusalError extends Error {
@@ -190,12 +191,20 @@ async function defaultAnthropicTransport(input: Parameters<AnthropicTransport>[0
   return response.json();
 }
 
-function anthropicCredentials(env: NodeJS.ProcessEnv): { apiKey: string; url: string } | null {
+function anthropicCredentials(env: NodeJS.ProcessEnv): { apiKey: string; url: string; source: AiCredentialSource } | null {
   if (env.AI_INTEGRATIONS_ANTHROPIC_API_KEY && env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
     const baseURL = env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL.replace(/\/$/, "");
     return {
       apiKey: env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+      source: "replit_managed",
       url: `${baseURL}${baseURL.endsWith("/v1") ? "" : "/v1"}/messages`,
+    };
+  }
+  if (env.ANTHROPIC_API_KEY?.trim()) {
+    return {
+      apiKey: env.ANTHROPIC_API_KEY.trim(),
+      url: "https://api.anthropic.com/v1/messages",
+      source: "anthropic_direct",
     };
   }
   return null;
@@ -333,6 +342,7 @@ export type AiProviderStatus = {
   fallbackModel: typeof FALLBACK_AI_MODEL;
   primaryConfigured: boolean;
   fallbackConfigured: boolean;
+  primaryCredentialSource: AiCredentialSource;
   models: string[];
   error?: string;
 };
@@ -346,6 +356,7 @@ export function getAiProviderStatus(env: NodeJS.ProcessEnv = process.env): AiPro
     fallbackModel: FALLBACK_AI_MODEL,
     primaryConfigured,
     fallbackConfigured,
+    primaryCredentialSource: anthropicCredentials(env)?.source ?? "not_configured",
     models: [
       ...(primaryConfigured ? [DEFAULT_AI_MODEL] : []),
       ...(fallbackConfigured ? [FALLBACK_AI_MODEL] : []),

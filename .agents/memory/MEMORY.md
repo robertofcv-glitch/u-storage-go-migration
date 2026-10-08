@@ -1,3 +1,4 @@
+- [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
 - [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.

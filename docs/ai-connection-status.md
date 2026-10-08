@@ -1,9 +1,10 @@
 # AI connection status
 
-The AI tab at `/admin/dashboard/settings` distinguishes managed credential
+The AI tab at `/admin/dashboard/settings` distinguishes supported credential
 presence from successful live requests for each displayed model.
 
-- **Not configured:** this app lacks that provider's managed key or base URL.
+- **Not configured:** this app lacks a complete managed pair or, for Claude,
+  a personal `ANTHROPIC_API_KEY`.
   Workspace permission switches can still be enabled.
 - **Configured / not checked:** credentials exist, but there is no current
   successful live check.
@@ -15,7 +16,8 @@ presence from successful live requests for each displayed model.
   a previous green result is not presented as current proof.
 
 “Refresh and test connections” sends a small, non-personal request to each
-configured provider. This can consume Replit credits. Ordinary status polling
+configured provider. Direct Claude requests are billed by Anthropic, not Replit;
+managed requests can consume Replit credits. Ordinary status polling
 does not call providers. Tests are coalesced and results reused for 60 seconds;
 expired proof and changed credentials require a new check.
 
@@ -31,6 +33,54 @@ admin diagnostic before ordinary AI calls can work.
 
 These checks verify chat/model access, not image recognition, speech transcription,
 or every AI workflow. They do not provision Replit connections.
+
+## Personal Claude setup
+
+Enter `ANTHROPIC_API_KEY` only through the workspace Secrets flow, never chat,
+source files, browser forms, or logs. Restart preview after changing the secret.
+Create a workspace-scoped key in Anthropic Console. Organization-scoped keys
+require an additional workspace header and are not supported by this adapter.
+A complete managed Anthropic key/base-URL pair always takes precedence. Otherwise
+the personal key goes only to `https://api.anthropic.com/v1/messages`, including
+when a managed pair is incomplete. A managed request failure never retries with
+the personal key. The existing GPT-5 fallback behavior is unchanged.
+
+The provider row identifies `anthropic_direct` (Anthropic billing) or
+`replit_managed` (Replit billing); no key or endpoint is exposed. Credential
+presence is not verified connectivity. Key rotation/removal invalidates cached
+proof. Click the explicit test button after reading its metered-cost notice.
+For feature verification, use a small synthetic text/JSON request, not customer
+data. Mocked tests are not proof of live provider access.
+
+Direct Claude requires no OpenAI configuration. GPT-5 fallback and separate
+OpenAI capabilities remain unconfigured without their managed credentials;
+personal OpenAI keys and audio transcription are not enabled by this change.
+
+When managed access becomes available, verify its source label and live check,
+then remove the temporary `ANTHROPIC_API_KEY` from Secrets and restart preview.
+Revoke the temporary key in Anthropic if no longer needed. No migration isolation
+settings or outbound services should be changed, and this does not publish the app.
+
+### Personal-key verification — 2026-10-08
+
+- 38 provider, response-contract, connection-status and Clara availability
+  regressions passed using controlled transports. Build passed.
+- The full type check still reports 82 pre-existing errors, with none reported
+  in the changed provider, diagnostic service, shared status or panel files.
+- Secrets confirmed the personal key's presence without exposing its value.
+  Readiness identifies direct Anthropic access and unconfigured OpenAI.
+- After replacing earlier rejected credentials with a workspace-scoped key,
+  the actual independent connection check succeeded for direct Claude.
+  A synthetic inventory JSON request also succeeded with `claude-sonnet-4-6`,
+  validated the requested item shape, and used no fallback (49 input tokens,
+  20 output tokens). Requests followed the Anthropic metered-cost notice.
+  OpenAI remained unconfigured. Earlier HTTP 400/401 attempts were not success.
+- Preview was restarted; migration mode remains enabled. No customer records,
+  saved prompts, provider selections, outbound-service settings or deployments
+  were changed. The signed-in admin panel was not visually verified.
+- These live results verify the diagnostic service and shared adapter, not every
+  feature or the authenticated browser journey. Admin GET status and POST check
+  both returned 401 without authentication; no authorization bypass was added.
 
 Verification on 2026-10-08:
 
