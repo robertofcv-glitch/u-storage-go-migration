@@ -1,0 +1,119 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type { Request, Response, NextFunction } from "express";
+
+type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
+  "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
+type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+  "auth.reset_delivery_failed" | "email.sent" | "email.failed" |
+  "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
+  "provider.places_failed" | "provider.place_details_failed";
+const context = new AsyncLocalStorage<{ requestId: string }>();
+const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
+  "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
+const codes = new Set([
+  "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+  "23505", "23503", "42501", "42P01", "42703",
+  "rate_limit_exceeded", "invalid_api_key", "authentication_error",
+  "permission_error", "overloaded_error", "invalid_request_error",
+]);
+const errorTypes = new Set(["Error", "TypeError", "SyntaxError", "RangeError", "APIError",
+  "AuthenticationError", "PermissionDeniedError", "RateLimitError", "ConnectionError"]);
+
+export function safeErrorMetadata(error: unknown): Record<string, string | number> {
+  if (!error || typeof error !== "object") return {};
+  // Never stringify errors: SDK/DB errors can embed headers, SQL parameters,
+  // reset URLs, provider bodies, and customer data in message/cause/stack.
+  try {
+    const value = error as Record<string, unknown>;
+    const result: Record<string, string | number> = {};
+    if (typeof value.name === "string" && errorTypes.has(value.name)) result.errorType = value.name;
+    if (typeof value.code === "string" && codes.has(value.code)) result.code = value.code;
+    const status = value.status ?? value.statusCode ?? (value.response as any)?.status;
+    if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) result.providerStatus = status;
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function sourceLocation(): string | undefined {
+  // Inspect our own stack, never the thrown error's stack or filename.
+  const frames = new Error().stack?.split("\n") ?? [];
+  for (const frame of frames) {
+    const match = frame.match(/\/(server\/[a-zA-Z0-9_./-]+\.ts|dist\/index\.cjs):(\d+):\d+/);
+    if (match && !match[1].endsWith("/privateLogging.ts")) return `${match[1]}:${match[2]}`;
+  }
+}
+
+let output: (line: string) => void = line => process.stdout.write(`${line}\n`);
+
+export function logEvent(event: Event, metadata: {
+  error?: unknown; method?: string; route?: string; status?: number;
+  durationMs?: number; requestId?: string; port?: number;
+} = {}, level: "info" | "warn" | "error" = "info"): void {
+  const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
+  const requestId = context.getStore()?.requestId ?? metadata.requestId;
+  if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
+  if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
+  if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
+  for (const key of ["status", "durationMs", "port"] as const) {
+    const value = metadata[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;
+  }
+  output(JSON.stringify(record));
+}
+
+/**
+ * Legacy console calls are contained at the process boundary. Do not attempt
+ * regex-based redaction of arbitrary strings: that cannot reliably protect
+ * names, encoded MIME messages, SQL values, or new provider credential formats.
+ * Keep level, local code location, safe error classification and correlation.
+ * Explicit operational metrics should use logEvent's allowlisted schema.
+ */
+export function installPrivateConsole(sink?: (line: string) => void): () => void {
+  const previousOutput = output;
+  if (sink) output = sink;
+  const methods = console as unknown as Record<Level, (...args: any[]) => void>;
+  const original = Object.fromEntries(levels.map(level => [level, methods[level]]));
+  for (const level of levels) {
+    console[level] = (...args: unknown[]) => {
+      const record = {
+        timestamp: new Date().toISOString(), event: "application.diagnostic", level, source: sourceLocation(),
+        requestId: context.getStore()?.requestId,
+        ...Object.assign({}, ...args.map(safeErrorMetadata)),
+      };
+      output(JSON.stringify(record));
+    };
+  }
+  return () => {
+    for (const level of levels) methods[level] = original[level];
+    output = previousOutput;
+  };
+}
+
+export function normalizedRoute(req: Request): string {
+  // Only authored Express templates are logged. Unknown paths may contain
+  // emails/tokens; never fall back to path, originalUrl, baseUrl or query.
+  const template = req.route?.path;
+  if (typeof template !== "string" || !/^\/[a-zA-Z0-9_/:.*{}-]*$/.test(template)) return "/[unmatched]";
+  // Routers mounted at the fixed /api prefix use relative route templates.
+  // No other baseUrl is trusted: nested mounts can contain personal values.
+  return req.baseUrl === "/api" ? `/api${template}` : template;
+}
+
+export function requestLogging(req: Request, res: Response, next: NextFunction): void {
+  const start = performance.now();
+  const requestId = randomUUID(); // Ignore caller-controlled correlation headers.
+  res.setHeader("X-Request-ID", requestId);
+  context.run({ requestId }, () => {
+    res.once("finish", () => {
+      if (!req.originalUrl.startsWith("/api/") && req.originalUrl !== "/api") return;
+      logEvent("http.request", {
+        method: req.method, route: normalizedRoute(req), status: res.statusCode,
+        durationMs: Math.round(performance.now() - start), requestId,
+      });
+    });
+    next();
+  });
+}

@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import express from "express";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { spawnSync } from "node:child_process";
+import { installPrivateConsole, logEvent, normalizedRoute, requestLogging, safeErrorMetadata } from "./privateLogging";
+
+const privateValues = ["fixture-password", "fixture-reset-token", "fixture-auth-key",
+  "fixture-person@example.invalid", "Fixture Customer", "Fixture Private Address",
+  "fixture-session-token", "fixture-private-subject"];
+const sensitive = {
+  password: privateValues[0], resetUrl: `https://example.invalid/reset?token=${privateValues[1]}`,
+  headers: { Authorization: `Bearer ${privateValues[2]}`, Cookie: privateValues[6] },
+  customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
+};
+
+function assertPrivate(lines: string[]) {
+  for (const value of privateValues) assert.ok(!lines.join("\n").includes(value), `Leaked synthetic value ${value}`);
+}
+
+// Execute the actual narrow route callback without importing DB, auth, workers,
+// or restored fixtures. Dependencies are explicitly synthetic/in-memory.
+function routeHandler(method: string, path: string, dependencies: Record<string, unknown>) {
+  const source = ts.createSourceFile("routes.ts", readFileSync("server/routes.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  let handler: string | undefined;
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.expression.getText(source) === "app" && node.expression.name.text === method &&
+      ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === path) {
+      handler = node.arguments[node.arguments.length - 1].getText(source);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(handler, `Missing ${method} ${path}`);
+  const js = ts.transpile(`const handler = ${handler};`, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+  return new Function(...Object.keys(dependencies), `${js}; return handler;`)(...Object.values(dependencies));
+}
+
+function emailHandler(name: string, dependencies: Record<string, unknown>) {
+  const source = ts.createSourceFile("emailService.ts", readFileSync("server/emailService.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+  assert.ok(declaration);
+  const text = declaration.getText(source).replace(/^export /, "");
+  const js = ts.transpile(text, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+  return new Function(...Object.keys(dependencies), `${js}; return ${name};`)(...Object.values(dependencies));
+}
+
+test("legacy console discards strings, payloads, SDK errors, and session records", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const error = Object.assign(new Error(JSON.stringify(sensitive)), {
+      code: "ECONNRESET", status: 503, config: sensitive, response: { data: sensitive },
+    });
+    console.error("Failure " + privateValues[3], error);
+    console.log(sensitive, JSON.stringify(sensitive));
+    console.dir(sensitive);
+    console.table(sensitive);
+    console.trace(privateValues[1]);
+    console.assert(false, privateValues[0]);
+    console.time(privateValues[2]);
+    console.timeEnd(privateValues[2]);
+    console.group(privateValues[4]);
+    assertPrivate(lines);
+    const record = JSON.parse(lines[0]);
+    assert.equal(record.level, "error");
+    assert.equal(record.code, "ECONNRESET");
+    assert.equal(record.providerStatus, 503);
+    assert.match(record.source, /^server\/privateLogging.test.ts:\d+$/);
+    assert.ok(!("message" in record));
+  } finally { restore(); }
+});
+
+test("API logs preserve normalized route, status, duration and generated correlation, not bodies or headers", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  const app = express();
+  app.use(requestLogging);
+  app.use(express.json());
+  app.post("/api/admin/users/:id", (req, res) => {
+    console.error("Provider rejected request", Object.assign(new Error(JSON.stringify(req.body)), { status: 401 }));
+    res.status(403).json({ ...sensitive, adminCredentials: privateValues[2] });
+  });
+  app.get("/api/malformed", (_req, res) => res.json({}));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const port = (server.address() as any).port;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/admin/users/${privateValues[1]}?token=${privateValues[6]}`, {
+      method: "POST", body: JSON.stringify(sensitive), headers: {
+        "Content-Type": "application/json", Authorization: privateValues[2],
+        Cookie: privateValues[6], "X-Request-ID": privateValues[3],
+      },
+    });
+    assert.equal(response.status, 403);
+    assert.deepEqual((await response.json()).customer, sensitive.customer); // Logging doesn't alter the response.
+    const request = lines.map(line => JSON.parse(line)).find(record => record.event === "http.request");
+    assert.equal(request.method, "POST");
+    assert.equal(request.route, "/api/admin/users/:id");
+    assert.equal(request.status, 403);
+    assert.ok(request.durationMs >= 0);
+    assert.match(request.requestId, /^[0-9a-f-]{36}$/);
+    assert.equal(request.requestId, response.headers.get("X-Request-ID"));
+    const error = lines.map(line => JSON.parse(line)).find(record => record.level === "error");
+    assert.equal(error.requestId, request.requestId);
+    assert.equal(error.providerStatus, 401);
+    await fetch(`http://127.0.0.1:${port}/api/${privateValues[1]}?email=${privateValues[3]}`);
+    assert.equal(JSON.parse(lines.at(-1)!).route, "/[unmatched]");
+    assertPrivate(lines);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    restore();
+  }
+});
+
+test("actual forgot-password failure logs no token, reset URL, recipient or subject; audit is retained", async () => {
+  const lines: string[] = [];
+  const audits: any[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const handler = routeHandler("post", "/api/auth/forgot-password", {
+      storage: {
+        getUserByEmail: async () => ({ id: "fixture-user", email: privateValues[3] }),
+        getRecentPasswordResetToken: async () => null,
+        createPasswordResetToken: async () => {},
+        logActivity: async (record: any) => audits.push(record),
+      },
+      sendPasswordResetEmail: async (email: string, url: string) => {
+        assert.equal(email, privateValues[3]);
+        assert.match(url, /reset-password\?token=/);
+        return false;
+      },
+      logEvent,
+    });
+    let body: any;
+    await handler({ body: { email: privateValues[3] }, protocol: "https" }, { json: (value: any) => { body = value; } });
+    assert.equal(body.success, true);
+    assert.equal(audits[0].action, "password_reset.requested");
+    assert.equal(audits[0].details.email, privateValues[3]);
+    assert.equal(JSON.parse(lines[0]).event, "auth.reset_delivery_failed");
+    assertPrivate(lines);
+    assert.doesNotMatch(lines.join(""), /https?:|token=|[0-9a-f]{64}/);
+  } finally { restore(); }
+});
+
+test("actual Places provider failure records status without provider body, query or credentials", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const handler = routeHandler("get", "/api/places/autocomplete", {
+      process: { env: { GOOGLE_PLACES_API_KEY: privateValues[2] } },
+      fetch: async () => ({
+        ok: false, status: 429,
+        text: async () => { throw new Error("Provider body must not be read for logging"); },
+      }),
+      logEvent,
+    });
+    let status: number | undefined;
+    const res = { status: (value: number) => { status = value; return res; }, json: () => {} };
+    await handler({ query: { input: privateValues[5] } }, res);
+    assert.equal(status, 500);
+    assert.equal(JSON.parse(lines[0]).event, "provider.places_failed");
+    assert.equal(JSON.parse(lines[0]).providerStatus, 429);
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
+test("email delivery is blocked in migration mode without exposing reset link or recipient", async () => {
+  assert.equal(process.env.MIGRATION_MODE, "true", "Run with MIGRATION_MODE=true");
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const { sendPasswordResetEmail } = await import("./emailService");
+    assert.equal(await sendPasswordResetEmail(privateValues[3], sensitive.resetUrl), false);
+    assert.equal(JSON.parse(lines[0]).event, "email.failed");
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
+test("actual email provider failures omit SDK headers, MIME content, subject and customer data", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const error = Object.assign(new Error(JSON.stringify(sensitive)), {
+      status: 401, code: "invalid_api_key",
+      config: { headers: sensitive.headers, body: JSON.stringify(sensitive) },
+      response: { data: sensitive },
+    });
+    for (const name of ["sendEmail", "sendEmailWithAttachment"]) {
+      const send = emailHandler(name, {
+        getGmailClient: async () => ({ users: { messages: { send: async () => { throw error; } } } }),
+        createEmailMessage: () => Buffer.from(JSON.stringify(sensitive)).toString("base64"),
+        createEmailMessageWithAttachment: () => Buffer.from(JSON.stringify(sensitive)).toString("base64"),
+        logEvent,
+      });
+      assert.equal(await send(privateValues[3], privateValues[7], sensitive.resetUrl, {
+        filename: privateValues[4], mimeType: "application/pdf", data: privateValues[0],
+      }), false);
+    }
+    assert.deepEqual(lines.map(line => JSON.parse(line).event), ["email.failed", "email.attachment_failed"]);
+    for (const line of lines) {
+      assert.equal(JSON.parse(line).providerStatus, 401);
+      assert.equal(JSON.parse(line).code, "invalid_api_key");
+    }
+    assertPrivate(lines);
+    assert.ok(!lines.join("").includes(Buffer.from(JSON.stringify(sensitive)).toString("base64")));
+  } finally { restore(); }
+});
+
+test("untrusted error fields and unknown routes fail closed", () => {
+  assert.deepEqual(safeErrorMetadata({ name: privateValues[4], code: privateValues[2], status: privateValues[0] }), {});
+  assert.deepEqual(safeErrorMetadata({ get name() { throw new Error(privateValues[0]); } }), {});
+  assert.equal(normalizedRoute({ path: sensitive.resetUrl } as any), "/[unmatched]");
+  assert.equal(normalizedRoute({ baseUrl: "/api", route: { path: "/companies/:id" } } as any), "/api/companies/:id");
+  assert.equal(normalizedRoute({ baseUrl: `/api/${privateValues[3]}`, route: { path: "/details" } } as any), "/details");
+});
+
+test("fatal failures exit without Node printing the unsanitized error", () => {
+  for (const code of [
+    `setTimeout(() => { throw new Error(${JSON.stringify(privateValues.join(" "))}); }, 0)`,
+    `Promise.reject(new Error(${JSON.stringify(privateValues.join(" "))}))`,
+  ]) {
+    const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+      `import "./server/loggingBootstrap.ts"; ${code}`], {
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, MIGRATION_MODE: "true" },
+      encoding: "utf8",
+    });
+    assert.equal(child.status, 1);
+    assertPrivate([child.stdout, child.stderr]);
+    assert.equal(child.stderr, "");
+    assert.equal(JSON.parse(child.stdout).event, "server.start_failed");
+  }
+});

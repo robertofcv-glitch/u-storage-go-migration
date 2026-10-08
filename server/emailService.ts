@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 import { assertOutboundAllowed } from './migrationSafety';
+import { logEvent } from './privateLogging';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
 /** Shared operational context rendered in every quote-related message. */
@@ -115,7 +116,7 @@ export async function checkGmailConnectionStatus(): Promise<GmailConnectionStatu
       sendAsAddresses,
     };
   } catch (error: any) {
-    console.error('[EMAIL] Gmail connection check failed:', error.message);
+    logEvent("email.connection_failed", { error }, "error");
     return {
       isConnected: false,
       primaryEmail: null,
@@ -197,10 +198,10 @@ export async function sendEmailWithAttachment(
       }
     });
     
-    console.log(`[EMAIL] Successfully sent email with attachment to ${to}: ${subject}`);
+    logEvent("email.attachment_sent");
     return true;
   } catch (error: any) {
-    console.error(`[EMAIL] Failed to send email with attachment to ${to}:`, error.message);
+    logEvent("email.attachment_failed", { error }, "error");
     return false;
   }
 }
@@ -217,10 +218,10 @@ export async function sendEmail(to: string, subject: string, htmlBody: string): 
       }
     });
     
-    console.log(`[EMAIL] Successfully sent email to ${to}: ${subject}`);
+    logEvent("email.sent");
     return true;
   } catch (error: any) {
-    console.error(`[EMAIL] Failed to send email to ${to}:`, error.message);
+    logEvent("email.failed", { error }, "error");
     return false;
   }
 }

@@ -91,6 +91,7 @@ import {
 } from "./aiProvider";
 import { aiConnectionService } from "./services/aiConnectionService";
 import { createClaraReply } from "./services/claraRecovery";
+import { logEvent } from "./privateLogging";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
 import {
   isClaraResponse,
@@ -253,7 +254,7 @@ export async function registerRoutes(
   const isManagedPlatformRole = async (slug: string) =>
     !!(await db.query.platformRoles.findFirst({ where: eq(platformRoles.slug, slug) }));
 
-  // ========== AUTH ROUTES ==========
+  // ---------- AUTH ROUTES ----------
 
   // Get current user - Replit Auth style (for OAuth users)
   app.get('/api/auth/user', isAuthenticated, async (req: any, res: Response) => {
@@ -575,7 +576,7 @@ export async function registerRoutes(
       // Send password reset email
       const emailSent = await sendPasswordResetEmail(user.email!, resetUrl, user.preferredLanguage || 'es');
       if (!emailSent) {
-        console.log(`[EMAIL FALLBACK] Password reset link for ${email}: ${resetUrl}`);
+        logEvent("auth.reset_delivery_failed", {}, "warn");
       }
 
       res.json({ 
@@ -651,7 +652,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== IMPERSONATION ROUTES (For Development/Testing Only) ==========
+  // ---------- IMPERSONATION ROUTES (For Development/Testing Only) ----------
   // These routes are only available in development mode for testing purposes
   // Get all users for impersonation dropdown - requires admin
   app.get("/api/impersonate/users", requireAdmin, requirePlatformPermission("module:users"), requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
@@ -915,7 +916,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== GOOGLE PLACES API ==========
+  // ---------- GOOGLE PLACES API ----------
 
   // Proxy endpoint for Google Places Autocomplete (keeps API key secure on server)
   app.get("/api/places/autocomplete", async (req: Request, res: Response) => {
@@ -960,8 +961,7 @@ export async function registerRoutes(
       );
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error("Google Places API error response:", errorText);
+        logEvent("provider.places_failed", { error: { status: response.status } }, "error");
         throw new Error("Google Places API request failed");
       }
 
@@ -1007,8 +1007,7 @@ export async function registerRoutes(
       );
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error("Google Places Details API error:", errorText);
+        logEvent("provider.place_details_failed", { error: { status: response.status } }, "error");
         throw new Error("Google Places API request failed");
       }
 
@@ -1034,7 +1033,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== CLIENT ROUTES ==========
+  // ---------- CLIENT ROUTES ----------
 
   // Sanitize quote data for client - only expose safe fields
   const sanitizeQuoteForClient = (quote: any) => ({
@@ -1361,7 +1360,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== MOVER ROUTES ==========
+  // ---------- MOVER ROUTES ----------
 
   // Get mover profile - requires authentication and ownership verification
   app.get("/api/mover/profile/:userId", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
@@ -1420,7 +1419,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== ADMIN ROUTES ==========
+  // ---------- ADMIN ROUTES ----------
 
   // Get all partners/movers - fetches users with mover role, with optional profile data
   app.get("/api/admin/partners", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -1777,7 +1776,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== CRM SYNC (Salesforce lead mirroring) ==========
+  // ---------- CRM SYNC (Salesforce lead mirroring) ----------
 
   // CRM integration status - configured (live) vs dry-run mode + outbox stats
   app.get("/api/admin/crm/status", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -1859,7 +1858,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== U-STORAGE BRANCH ROUTES ==========
+  // ---------- U-STORAGE BRANCH ROUTES ----------
 
   // Admin: list branches + settings
   app.get("/api/admin/ustorage/branches", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -2203,7 +2202,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== QUOTE ROUTES ==========
+  // ---------- QUOTE ROUTES ----------
 
   // Create quote
   app.post("/api/quotes", async (req: Request, res: Response) => {
@@ -3435,7 +3434,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== QUOTE PDF ROUTES ==========
+  // ---------- QUOTE PDF ROUTES ----------
 
   // Generate and save PDF for a quote
   app.post("/api/quotes/:id/pdf", isAuthenticated, async (req: Request, res: Response) => {
@@ -3746,7 +3745,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== SAVED ADDRESSES ROUTES ==========
+  // ---------- SAVED ADDRESSES ROUTES ----------
 
   // Get user's saved addresses
   app.get("/api/addresses", requireAuth, async (req: Request, res: Response) => {
@@ -5287,7 +5286,7 @@ export async function registerRoutes(
     } catch (error: any) { res.status(500).json({ message: error.message }); }
   });
 
-  // ========== MOVER QUOTE ROUTES ==========
+  // ---------- MOVER QUOTE ROUTES ----------
   
   // Get mover's invitations with full quote details including inventory
   app.get("/api/mover/:moverProfileId/invitations", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
@@ -5532,7 +5531,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== INVENTORY ROUTES ==========
+  // ---------- INVENTORY ROUTES ----------
 
   // Helper to check if quote is locked for editing
   const lockedStatuses = ['bidding_open', 'bidding_closed', 'selection', 'confirmed', 'scheduled', 'in_progress', 'completed', 'cancelled'];
@@ -5821,7 +5820,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== SERVICES ROUTES ==========
+  // ---------- SERVICES ROUTES ----------
 
   // Get active services
   app.get("/api/services", async (req: Request, res: Response) => {
@@ -5888,7 +5887,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== ADD-ONS ROUTES ==========
+  // ---------- ADD-ONS ROUTES ----------
 
   // Get active add-ons
   app.get("/api/addons", async (req: Request, res: Response) => {
@@ -5942,7 +5941,7 @@ export async function registerRoutes(
     }
   });
 
-  // ========== AI AGENT CONFIG ROUTES (Admin) ==========
+  // ---------- AI AGENT CONFIG ROUTES (Admin) ----------
 
   // Get AI agent config
   app.get("/api/admin/ai-config", requireAdmin, async (req: Request, res: Response) => {
@@ -5974,9 +5973,9 @@ export async function registerRoutes(
     }
   });
 
-  // ============================================
+  // --------------------------------------------
   // LLM CONFIGURATION ROUTES
-  // ============================================
+  // --------------------------------------------
   
   // Get provider connection status
   app.get("/api/admin/llm/status", requireAdmin, async (req: Request, res: Response) => {
@@ -6021,9 +6020,9 @@ export async function registerRoutes(
     }
   });
 
-  // ============================================
+  // --------------------------------------------
   // AI MODELS MANAGEMENT ROUTES
-  // ============================================
+  // --------------------------------------------
   
   // Get all AI models
   app.get("/api/admin/ai-models", requireAdmin, async (req: Request, res: Response) => {
@@ -6198,7 +6197,7 @@ ${sourceText}`
     }
   });
 
-  // ========== INVENTORY CATEGORIES AND ROOMS (for Clara AI) ==========
+  // ---------- INVENTORY CATEGORIES AND ROOMS (for Clara AI) ----------
 
   // Get all inventory categories
   app.get("/api/admin/inventory-categories", requireAdmin, async (req: Request, res: Response) => {
@@ -6345,7 +6344,7 @@ ${sourceText}`
     }
   });
 
-  // ========== CATEGORY & ROOM KEYWORDS (for CSV/Document parsing inference) ==========
+  // ---------- CATEGORY & ROOM KEYWORDS (for CSV/Document parsing inference) ----------
 
   // Get all category keywords
   app.get("/api/admin/category-keywords", requireAdmin, async (req: Request, res: Response) => {
@@ -6447,7 +6446,7 @@ ${sourceText}`
     }
   });
 
-  // ========== PRESET INVENTORIES (Admin) ==========
+  // ---------- PRESET INVENTORIES (Admin) ----------
   
   // Get all preset inventory sets
   app.get("/api/admin/preset-inventories", requireAdmin, async (req: Request, res: Response) => {
@@ -6677,7 +6676,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== TRUCK TYPES MANAGEMENT (Admin) ==========
+  // ---------- TRUCK TYPES MANAGEMENT (Admin) ----------
 
   // Get all truck types
   app.get("/api/admin/truck-types", requireAdmin, async (req: Request, res: Response) => {
@@ -6729,7 +6728,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== PRICING MANAGEMENT (Admin) ==========
+  // ---------- PRICING MANAGEMENT (Admin) ----------
 
   // Pricing Templates CRUD
   app.get("/api/admin/pricing-templates", requireAdmin, async (req: Request, res: Response) => {
@@ -6882,7 +6881,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== TIMEZONE MANAGEMENT ==========
+  // ---------- TIMEZONE MANAGEMENT ----------
   
   // Get active timezones from cities (public endpoint for timezone pickers)
   app.get("/api/timezones/active", async (req: Request, res: Response) => {
@@ -6949,7 +6948,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== PRICING DEFAULTS (Admin) ==========
+  // ---------- PRICING DEFAULTS (Admin) ----------
   
   app.get("/api/admin/pricing-defaults", requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -6973,7 +6972,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== PRICING FORMULA PARAMETERS (Admin) ==========
+  // ---------- PRICING FORMULA PARAMETERS (Admin) ----------
   
   app.get("/api/admin/pricing-formula-parameters", requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -7011,7 +7010,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== AI PRICING PROMPTS (Admin) ==========
+  // ---------- AI PRICING PROMPTS (Admin) ----------
   
   app.get("/api/admin/ai-pricing-prompts", requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -7061,9 +7060,9 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ============================================
+  // --------------------------------------------
   // STRIPE PAYMENTS ROUTES
-  // ============================================
+  // --------------------------------------------
   
   // Helper to get current keys from a profile based on its active mode
   function getProfileKeys(profile: any): { secretKey?: string; publishableKey?: string } {
@@ -7639,7 +7638,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  // ========== CLARA AI CHAT (Inventory Assistant) ==========
+  // ---------- CLARA AI CHAT (Inventory Assistant) ----------
 
   // Clara chat endpoint for inventory collection and cost estimation
   app.post("/api/clara/chat", async (req: Request, res: Response) => {
@@ -8826,7 +8825,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
     }
   });
 
-  // ========== WEBSITE CONFIG ROUTES (Admin) ==========
+  // ---------- WEBSITE CONFIG ROUTES (Admin) ----------
 
   // Get website config (public)
   app.get("/api/website-config", async (req: Request, res: Response) => {
@@ -8848,7 +8847,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
     }
   });
 
-  // ========== EMAIL SENDERS ROUTES (Admin) ==========
+  // ---------- EMAIL SENDERS ROUTES (Admin) ----------
 
   // Get all email senders
   app.get("/api/admin/email-senders", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
@@ -8904,7 +8903,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
     }
   });
 
-  // ========== EMAIL CONFIG ROUTES (Admin) ==========
+  // ---------- EMAIL CONFIG ROUTES (Admin) ----------
 
   // Get email config
   app.get("/api/admin/email-config", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
@@ -8965,7 +8964,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
     }
   });
 
-  // ========== EMAIL TEMPLATES ROUTES (Admin) ==========
+  // ---------- EMAIL TEMPLATES ROUTES (Admin) ----------
 
   // Get all email templates
   app.get("/api/admin/email-templates", requireAdmin, async (req: Request, res: Response) => {
@@ -9214,7 +9213,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== EMAIL EVENT TYPES ROUTES (Admin) ==========
+  // ---------- EMAIL EVENT TYPES ROUTES (Admin) ----------
 
   // Get all email event types
   app.get("/api/admin/email-event-types", requireAdmin, async (req: Request, res: Response) => {
@@ -9226,7 +9225,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== EMAIL TRIGGERS ROUTES (Admin) ==========
+  // ---------- EMAIL TRIGGERS ROUTES (Admin) ----------
 
   // Get all email triggers
   app.get("/api/admin/email-triggers", requireAdmin, async (req: Request, res: Response) => {
@@ -9300,7 +9299,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== EMAIL CAMPAIGNS ROUTES (Admin) ==========
+  // ---------- EMAIL CAMPAIGNS ROUTES (Admin) ----------
 
   // Get all email campaigns
   app.get("/api/admin/email-campaigns", requireAdmin, async (req: Request, res: Response) => {
@@ -9355,7 +9354,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== SAVED ADDRESSES ROUTES ==========
+  // ---------- SAVED ADDRESSES ROUTES ----------
 
   // Get saved addresses (caller must be the address owner)
   app.get("/api/addresses/:userId", isAuthenticated, async (req: Request, res: Response) => {
@@ -9393,7 +9392,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== QUOTE SERVICE/ADDON ASSOCIATION ROUTES ==========
+  // ---------- QUOTE SERVICE/ADDON ASSOCIATION ROUTES ----------
 
   // Add service to quote
   app.post("/api/quotes/:quoteId/services/:serviceId", isAuthenticated, async (req: Request, res: Response) => {
@@ -9457,7 +9456,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== USER ROLES ROUTES (Admin) ==========
+  // ---------- USER ROLES ROUTES (Admin) ----------
 
   // Get user roles
   app.get("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -9637,7 +9636,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== ADMIN MANAGEMENT ROUTES ==========
+  // ---------- ADMIN MANAGEMENT ROUTES ----------
 
   const requireEffectiveSuperAdmin = async (req: Request, res: Response, next: any) => {
     const callerId = getCallerUserId(req);
@@ -10089,7 +10088,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== ADMIN ACCESS REQUESTS (Public + Super Admin) ==========
+  // ---------- ADMIN ACCESS REQUESTS (Public + Super Admin) ----------
 
   // Submit admin access request (public)
   app.post("/api/admin/access-requests", async (req: Request, res: Response) => {
@@ -10283,7 +10282,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== QUOTE WORKFLOW STATUSES ==========
+  // ---------- QUOTE WORKFLOW STATUSES ----------
 
   // Get all workflow statuses (public - needed for quote display)
   app.get("/api/quote-workflow-statuses", async (req: Request, res: Response) => {
@@ -10433,7 +10432,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== DOCUMENT TYPES MANAGEMENT ==========
+  // ---------- DOCUMENT TYPES MANAGEMENT ----------
 
   // Admin: Get all document types
   app.get("/api/admin/document-types", requireAdmin, async (req: Request, res: Response) => {
@@ -10481,7 +10480,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== PARTNER DOCUMENTS MANAGEMENT ==========
+  // ---------- PARTNER DOCUMENTS MANAGEMENT ----------
 
   // Partner: Get active document types (for upload UI)
   app.get("/api/mover/document-types", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
@@ -10634,7 +10633,7 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ========== SEO & MARKETING PUBLIC ROUTES ==========
+  // ---------- SEO & MARKETING PUBLIC ROUTES ----------
 
   // Get public SEO settings (for frontend use)
   app.get("/api/seo/settings", async (req: Request, res: Response) => {
@@ -10812,7 +10811,7 @@ ${customRules}
     }
   });
 
-  // ========== PAGE VIEW TRACKING (Public) ==========
+  // ---------- PAGE VIEW TRACKING (Public) ----------
   
   // Track page view for marketing analytics
   app.post("/api/track/pageview", async (req: Request, res: Response) => {
@@ -10878,7 +10877,7 @@ ${customRules}
     }
   });
 
-  // ========== ANALYTICS ROUTES (Admin) ==========
+  // ---------- ANALYTICS ROUTES (Admin) ----------
 
   // Get analytics data for admin dashboard
   app.get("/api/admin/analytics", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -11113,7 +11112,7 @@ ${customRules}
     }
   });
 
-  // ========== ACTIVITY LOGS ROUTES (Admin) ==========
+  // ---------- ACTIVITY LOGS ROUTES (Admin) ----------
 
   // Get recent activity logs
   app.get("/api/admin/activity-logs", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -11326,7 +11325,7 @@ ${customRules}
     }
   });
 
-  // ========== ADMIN DATABASE MANAGEMENT ROUTES ==========
+  // ---------- ADMIN DATABASE MANAGEMENT ROUTES ----------
 
   // Get list of accessible tables with metadata
   app.get("/api/admin/db/tables", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
@@ -11732,9 +11731,9 @@ ${customRules}
     }
   });
 
-  // =====================================================
+  // -----------------------------------------------------
   // RATING SYSTEM ROUTES
-  // =====================================================
+  // -----------------------------------------------------
 
   // Submit a new rating (both client-to-partner and partner-to-client)
   app.post("/api/ratings", isAuthenticated, async (req: Request, res: Response) => {
@@ -12239,9 +12238,9 @@ ${customRules}
     }
   });
 
-  // =====================================================
+  // -----------------------------------------------------
   // SEO Settings & Marketing Analytics Admin Routes
-  // =====================================================
+  // -----------------------------------------------------
   
   // Get SEO settings
   app.get("/api/admin/seo/settings", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -12338,9 +12337,9 @@ ${customRules}
     return 'direct';
   }
 
-  // =====================================================
+  // -----------------------------------------------------
   // BLOG MANAGEMENT ROUTES
-  // =====================================================
+  // -----------------------------------------------------
 
   // Public: Get published blog posts
   app.get("/api/blog/posts", async (req: Request, res: Response) => {
@@ -12605,7 +12604,7 @@ Respond in JSON format:
     }
   }
 
-  // ========== WHATSAPP WEBHOOK ROUTES (Unauthenticated) ==========
+  // ---------- WHATSAPP WEBHOOK ROUTES (Unauthenticated) ----------
 
   app.post("/api/webhooks/whatsapp/inbound", async (req: Request, res: Response) => {
     try {
@@ -12750,7 +12749,7 @@ Respond in JSON format:
     }
   });
 
-  // ========== WHATSAPP ADMIN ROUTES ==========
+  // ---------- WHATSAPP ADMIN ROUTES ----------
 
   app.get("/api/admin/whatsapp-config", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
     try {
@@ -12946,7 +12945,7 @@ Respond in JSON format:
     }
   });
 
-  // ========== WHATSAPP INBOX ROUTES ==========
+  // ---------- WHATSAPP INBOX ROUTES ----------
 
   // Get all conversations with optional filters
   app.get("/api/admin/whatsapp/conversations", requireAdmin, async (req: Request, res: Response) => {
