@@ -258,7 +258,7 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
         className={isCollapsed ? 'cursor-pointer hover:bg-slate-50 transition-colors rounded-t-lg' : ''}
         onClick={() => isCollapsed && setIsCollapsed(false)}
       >
-        <CardTitle className="flex items-center justify-between">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap">
             <Package className="h-5 w-5" />
             {lang === 'es' ? 'Inventario' : 'Inventory'}

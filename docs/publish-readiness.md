@@ -4,6 +4,16 @@ Review date: 2026-10-07 UTC.
 
 ## Verdict
 
+**Latest journey verification (2026-10-08):** see
+[`launch-verification-matrix.md`](launch-verification-matrix.md) for isolated
+signed-in customer, mover and restricted-admin evidence, release commands and
+the refreshed read-only migration report. The numbered failures below are the
+historical October 7 review, not the current code gate: type/build, admin
+authorization, workflow expectations and private logging have since been
+repaired. Provider attachment does not authorize live delivery. Staged data
+still requires review before copying, and published-environment checks remain
+outstanding.
+
 **Not ready for live customer use.** The restored development database and built
 application are in good enough condition for continued staging work, but the
 release blockers below need resolution before publishing the customer-facing app.

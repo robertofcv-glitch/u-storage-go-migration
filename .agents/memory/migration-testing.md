@@ -32,3 +32,16 @@ Treat provider attachment and synthetic transport success as preparation, not ap
 **Why:** Restored dry-run rows may become deliverable as soon as credentials arrive, and the original site may already have delivered the same intent. A passing fixture cannot settle that history.
 
 **How to apply:** Require provider-specific owner approval and reconciliation of ambiguous/restored operations before coordinated activation; keep the original site's delivery ownership separate.
+
+For signed-in launch evidence, prefer ordinary email/password sign-in and real
+database-backed sessions in a fresh synthetic database over browser-only auth
+stubs. Control provider boundaries within the test process, not authentication
+or persisted business decisions.
+
+**Why:** A rendered protected page alone does not prove session persistence,
+ownership checks or commercial transitions. Restored accounts must not become
+test fixtures just to obtain stronger evidence.
+
+**How to apply:** Keep fixture identities disposable and outbound calls blocked;
+label controlled-provider results separately from published-origin, existing
+account and live-provider verification.

@@ -521,7 +521,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6 bg-background min-w-0 overflow-x-hidden">
+        <main className="flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-hidden">
            <div className="workspace-page">{children}</div>
         </main>
         <ClaraFloatingChat />

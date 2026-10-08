@@ -158,7 +158,7 @@ export default function ClientQuoteDetails() {
   const isOfferVisible = isDispatch && !!activeOffer && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
   const isPriceRejected = isDispatch && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
   const isAssignmentPending = isDispatch && status === "assignment_pending_partner";
-  const isConfirmed = isDispatch && ["confirmed", "scheduled", "in_progress", "completed"].includes(status);
+  const isConfirmed = isDispatch && (canonicalStage === QUOTE_STAGE.CLOSED_WON || ["confirmed", "scheduled", "in_progress", "completed"].includes(status));
   const assignment = dispatchData?.assignment;
   const assignedPartner = quote.assignedMover;
   const collection = quote.collection;

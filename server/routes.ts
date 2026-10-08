@@ -3426,15 +3426,18 @@ export async function registerRoutes(
         }
       }
 
-      // Non-admin callers may not touch privileged fields
-      const ADMIN_ONLY_FIELDS = [
-        'adminNotes', 'assignedMoverProfileId', 'suggestedPrice', 'finalPrice',
-        'workflowStatus', 'biddingStatus', 'selectedBidId', 'partnerSelectedAt',
-        'userId',
-      ];
+      // Owner edits are explicitly bounded. Commercial decisions, payment
+      // state and assignments must use their versioned, audited workflow APIs.
+      const OWNER_EDIT_FIELDS = new Set([
+        'fromAddress', 'toAddress', 'fromBranchId', 'toBranchId', 'moveDate',
+        'moveAvailabilityStart', 'moveAvailabilityEnd', 'preferredMoveDates', 'blockedMoveDates',
+        'homeSize', 'storageOption', 'needsInsurance', 'needsPacking', 'needsUnpacking', 'needsBox',
+        'clientNotes', 'contactName', 'contactEmail', 'contactPhone',
+        'fromFloor', 'toFloor', 'fromHasElevator', 'toHasElevator',
+      ]);
       if (!isAdmin) {
-        for (const field of ADMIN_ONLY_FIELDS) {
-          if (field in req.body) {
+        for (const field of Object.keys(req.body)) {
+          if (!OWNER_EDIT_FIELDS.has(field)) {
             return res.status(403).json({ message: `Field '${field}' can only be modified by admins` });
           }
         }
@@ -5554,10 +5557,15 @@ export async function registerRoutes(
   // ---------- INVENTORY ROUTES ----------
 
   // Helper to check if quote is locked for editing
-  const lockedStatuses = ['bidding_open', 'bidding_closed', 'selection', 'confirmed', 'scheduled', 'in_progress', 'completed', 'cancelled'];
+  const lockedStatuses = ['bidding_open', 'bidding_closed', 'selection', 'confirmed', 'scheduled', 'in_progress', 'completed', 'cancelled',
+    QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION, QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT,
+    QUOTE_STAGE.CLOSED_WON, QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.EXPIRED];
   
   const isQuoteLocked = (workflowStatus: string | null): boolean => {
-    return lockedStatuses.includes(workflowStatus || '');
+    // Legacy labels must protect the same commercial state as their canonical
+    // equivalents; retain special legacy locks such as bidding_closed/selection.
+    return lockedStatuses.includes(workflowStatus || '')
+      || lockedStatuses.includes(normalizeQuoteStage(workflowStatus));
   };
 
   // Helper to check if user can edit quote inventory
