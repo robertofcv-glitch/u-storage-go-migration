@@ -21,6 +21,30 @@ pre-recovery state.
 
 ## Diagnostic status behavior
 
+### Claude credential-source selection — 2026-10-11
+
+Native Anthropic setup succeeded through
+`setupReplitAIIntegrations({ providerSlug: 'anthropic' })`. Independent live
+requests using native and personal credentials both returned “OK” from
+`claude-sonnet-5-5`, with no OpenAI fallback, consuming 24 tokens each.
+
+The Anthropic provider row now uses the platform's standard Select control and
+an explicit save action. The selected source is persisted as a non-secret enum
+in the existing provider configuration registry. Both credentials remain in
+Secrets; the default preserves personal-key billing until an admin saves a
+different source. No schema migration or customer-record edits were needed.
+
+Real Claude requests resolve the saved selection before contacting a provider.
+Source switching invalidates cached proof; missing credentials for the selected
+source are not replaced by the other Claude key. Existing OpenAI fallback
+behavior is unchanged.
+
+Type checking and 39 focused tests passed. A controlled browser test exercised
+the real panel, saving in both directions and mobile keyboard behavior, with
+intercepted API responses. The signed-in settings screen and a real
+authenticated database-backed save were not exercised. Unauthenticated status
+and source-change requests returned HTTP 401; authentication was not bypassed.
+
 The AI tab at `/admin/dashboard/settings` distinguishes supported credential
 presence from successful live requests for each displayed model.
 

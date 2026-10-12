@@ -92,6 +92,8 @@ import {
   getAiProviderStatus,
 } from "./aiProvider";
 import { aiConnectionService } from "./services/aiConnectionService";
+import { anthropicSourceService } from "./services/anthropicSourceService";
+import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
@@ -206,6 +208,9 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  configureAnthropicCredentialSource(() => anthropicSourceService.get());
+  await refreshAnthropicCredentialSource();
+
   app.post("/api/internal/workers/run", async (req, res) => {
     try {
       const { invokeWorker } = await import("./services/workerExecution");
@@ -6018,6 +6023,7 @@ export async function registerRoutes(
   // Get provider connection status
   app.get("/api/admin/llm/status", requireAdmin, async (req: Request, res: Response) => {
     try {
+      await refreshAnthropicCredentialSource();
       res.setHeader("Cache-Control", "no-store");
       res.json(aiConnectionService.getStatus());
     } catch {
@@ -6029,6 +6035,24 @@ export async function registerRoutes(
   });
   
   // Update active AI model
+  app.post("/api/admin/llm/anthropic-source", requireAdmin, async (req: Request, res: Response) => {
+    const source = req.body?.source;
+    if (source !== "replit_managed" && source !== "anthropic_direct") {
+      return res.status(400).json({ message: "Invalid Anthropic credential source" });
+    }
+    try {
+      if (!await anthropicSourceService.set(source, getUserId(req))) {
+        return res.status(409).json({ message: "Credentials for the selected source are not configured" });
+      }
+      await refreshAnthropicCredentialSource();
+      aiConnectionService.invalidate();
+      res.setHeader("Cache-Control", "no-store");
+      res.json(aiConnectionService.getStatus());
+    } catch {
+      res.status(500).json({ message: "Unable to save Anthropic credential source" });
+    }
+  });
+
   app.post("/api/admin/llm/model", requireAdmin, async (req: Request, res: Response) => {
     try {
       const { model } = req.body;
@@ -6051,6 +6075,7 @@ export async function registerRoutes(
   // Explicit admin action: small independent requests, cached/coalesced for 60s.
   app.post("/api/admin/llm/check", requireAdmin, async (_req: Request, res: Response) => {
     try {
+      await refreshAnthropicCredentialSource();
       res.setHeader("Cache-Control", "no-store");
       res.json(await aiConnectionService.checkConnections());
     } catch {

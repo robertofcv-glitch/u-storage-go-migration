@@ -13,6 +13,49 @@ const ok = (model: string): AiCreateResponse => ({
   model, choices: [{ message: { role: "assistant", content: "OK" } }],
 });
 
+test("changing Claude source invalidates proof and probes the explicitly selected source", async () => {
+  let source: "anthropic_direct" | "replit_managed" = "anthropic_direct";
+  const seen: string[] = [];
+  const service = createAiConnectionService({
+    env: () => ({ ...configured(), ANTHROPIC_API_KEY: "synthetic-direct" }),
+    credentialSource: () => source,
+    probe: async (_, model, __, selected) => { seen.push(selected!); return ok(model); },
+  });
+  assert.deepEqual(service.getStatus().anthropicSources, { anthropic_direct: true, replit_managed: true });
+  await service.checkConnections();
+  assert.equal(service.getStatus().anthropicSource, "anthropic_direct");
+  source = "replit_managed";
+  assert.equal(service.getStatus().liveConnected, null);
+  assert.equal(service.getStatus().providers[0].credentialSource, "replit_managed");
+  await service.checkConnections();
+  assert.deepEqual(seen, ["anthropic_direct", "anthropic_direct", "replit_managed", "replit_managed"]);
+});
+
+test("an in-flight check from the previous source cannot establish proof for the new source", async () => {
+  let source: "anthropic_direct" | "replit_managed" = "anthropic_direct";
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const service = createAiConnectionService({
+    env: () => ({ ...configured(), ANTHROPIC_API_KEY: "synthetic-direct" }),
+    credentialSource: () => source,
+    probe: async (_, model) => { await gate; return ok(model); },
+  });
+  const pending = service.checkConnections();
+  source = "replit_managed";
+  release();
+  const result = await pending;
+  assert.equal(result.anthropicSource, "replit_managed");
+  assert.equal(result.liveConnected, null);
+});
+
+test("explicit invalidation prevents old proof returning when switching back to a source", async () => {
+  const service = createAiConnectionService({ env: configured, probe: async (_, model) => ok(model) });
+  await service.checkConnections();
+  service.invalidate();
+  assert.equal(service.getStatus().liveConnected, null);
+  assert.deepEqual(service.getStatus().providers.map(provider => provider.state), ["not_checked", "not_checked"]);
+});
+
 test("direct credentials are readiness only and rotation/removal invalidate live proof", async () => {
   const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "synthetic-direct" };
   const service = createAiConnectionService({ env: () => env, probe: async (_, model) => ok(model) });

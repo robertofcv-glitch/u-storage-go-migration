@@ -1,4 +1,32 @@
 import OpenAI from "openai";
+import type { AnthropicCredentialSource } from "../shared/aiConnectionStatus";
+
+let activeAnthropicSource: AnthropicCredentialSource = "anthropic_direct";
+let loadAnthropicSource: (() => Promise<AnthropicCredentialSource>) | undefined;
+
+export function configureAnthropicCredentialSource(loader: () => Promise<AnthropicCredentialSource>) {
+  loadAnthropicSource = loader;
+}
+
+export function getAnthropicCredentialSource(): AnthropicCredentialSource {
+  return activeAnthropicSource;
+}
+
+export async function refreshAnthropicCredentialSource(): Promise<AnthropicCredentialSource> {
+  try {
+    if (loadAnthropicSource) activeAnthropicSource = await loadAnthropicSource();
+  } catch {
+    throw new Error("Unable to load Claude credential source");
+  }
+  return activeAnthropicSource;
+}
+
+export function getAnthropicSourceAvailability(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    replit_managed: Boolean(env.AI_INTEGRATIONS_ANTHROPIC_API_KEY && env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL),
+    anthropic_direct: Boolean(env.ANTHROPIC_API_KEY?.trim()),
+  };
+}
 
 export const DEFAULT_AI_MODEL = "claude-sonnet-5-5";
 export const FALLBACK_AI_MODEL = "gpt-5";
@@ -54,6 +82,7 @@ type AnthropicTransport = (request: {
 type OpenAiTransport = (request: Record<string, unknown>) => Promise<unknown>;
 
 export type AiClientOptions = {
+  anthropicCredentialSource?: AnthropicCredentialSource;
   anthropicTransport?: AnthropicTransport;
   openAiTransport?: OpenAiTransport;
   env?: NodeJS.ProcessEnv;
@@ -193,8 +222,8 @@ async function defaultAnthropicTransport(input: Parameters<AnthropicTransport>[0
   return response.json();
 }
 
-function anthropicCredentials(env: NodeJS.ProcessEnv): { apiKey: string; url: string; source: AiCredentialSource } | null {
-  if (env.AI_INTEGRATIONS_ANTHROPIC_API_KEY && env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
+function anthropicCredentials(env: NodeJS.ProcessEnv, selectedSource?: AnthropicCredentialSource): { apiKey: string; url: string; source: AiCredentialSource } | null {
+  if (selectedSource !== "anthropic_direct" && env.AI_INTEGRATIONS_ANTHROPIC_API_KEY && env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
     const baseURL = env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL.replace(/\/$/, "");
     return {
       apiKey: env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
@@ -202,7 +231,7 @@ function anthropicCredentials(env: NodeJS.ProcessEnv): { apiKey: string; url: st
       url: `${baseURL}${baseURL.endsWith("/v1") ? "" : "/v1"}/messages`,
     };
   }
-  if (env.ANTHROPIC_API_KEY?.trim()) {
+  if (selectedSource !== "replit_managed" && env.ANTHROPIC_API_KEY?.trim()) {
     return {
       apiKey: env.ANTHROPIC_API_KEY.trim(),
       url: "https://api.anthropic.com/v1/messages",
@@ -280,9 +309,13 @@ export function createAiClient(options: AiClientOptions = {}): {
       }
     }
 
+    // Resolve the saved choice for each real Claude request, including across
+    // server instances. Explicit probe/test environments remain independent.
+    const selectedSource = options.anthropicCredentialSource ??
+      (env === process.env ? await refreshAnthropicCredentialSource() : undefined);
     let primaryError: unknown;
     try {
-      const credentials = anthropicCredentials(env);
+      const credentials = anthropicCredentials(env, selectedSource);
       if (!credentials && !options.anthropicTransport) throw new ProviderFailure("Claude credentials are not configured");
       const transport = options.anthropicTransport ?? defaultAnthropicTransport;
       const raw = await transport({
@@ -314,7 +347,7 @@ export function createAiClient(options: AiClientOptions = {}): {
       primaryError = error;
     }
 
-    const primaryConfigured = anthropicCredentials(env) !== null;
+    const primaryConfigured = anthropicCredentials(env, selectedSource) !== null;
     logger({
       event: "ai_provider_fallback",
       from: DEFAULT_AI_MODEL,
@@ -349,8 +382,8 @@ export type AiProviderStatus = {
   error?: string;
 };
 
-export function getAiProviderStatus(env: NodeJS.ProcessEnv = process.env): AiProviderStatus {
-  const primaryConfigured = anthropicCredentials(env) !== null;
+export function getAiProviderStatus(env: NodeJS.ProcessEnv = process.env, selectedSource: AnthropicCredentialSource | undefined = env === process.env ? activeAnthropicSource : undefined): AiProviderStatus {
+  const primaryConfigured = anthropicCredentials(env, selectedSource) !== null;
   const fallbackConfigured = openAiCredentials(env) !== null;
   return {
     connected: primaryConfigured || fallbackConfigured,
@@ -358,7 +391,7 @@ export function getAiProviderStatus(env: NodeJS.ProcessEnv = process.env): AiPro
     fallbackModel: FALLBACK_AI_MODEL,
     primaryConfigured,
     fallbackConfigured,
-    primaryCredentialSource: anthropicCredentials(env)?.source ?? "not_configured",
+    primaryCredentialSource: anthropicCredentials(env, selectedSource)?.source ?? "not_configured",
     models: [
       ...(primaryConfigured ? [DEFAULT_AI_MODEL] : []),
       ...(fallbackConfigured ? [FALLBACK_AI_MODEL] : []),

@@ -5,11 +5,19 @@ description: Boundaries and prior decisions for troubleshooting destination mana
 
 ## Native setup route
 
-Use the native CodeExecution callback `setupReplitAIIntegrations({ providerSlug: 'openai' })` for managed OpenAI setup, not ordinary connector discovery.
+Use the native CodeExecution callback `setupReplitAIIntegrations({ providerSlug: 'openai' })` for managed OpenAI setup and `setupReplitAIIntegrations({ providerSlug: 'anthropic' })` for native Claude, not ordinary connector discovery. Both provider slugs have succeeded in this project.
 
 **Why:** The user supplied this exact callback after the connector/UI investigation stalled. Executing it returned `success: true` and reported setting both managed OpenAI configuration fields; a platform update confirmed the secrets were added. The earlier conclusion that no usable native setup operation was available was incorrect.
 
 **How to apply:** Use this evidenced native route when OpenAI setup is requested. Redact sensitive values from logged output. Setup success does not establish a successful model request, availability in an already-running process, or production configuration. The older audit's missing-configuration findings describe the pre-setup state; do not repeat them as current evidence without checking.
+
+## Claude billing-source choice
+
+Keep the existing personal Claude source as the default until an administrator explicitly saves the native source. Provisioning native credentials alone must not change the billing source, and a failed Claude source must not silently retry with the other Claude key.
+
+**Why:** Both credentials can coexist and charge different accounts. Native setup should preserve the previously working personal-key path until the administrator makes a deliberate choice.
+
+**How to apply:** Retain both credentials, persist only the non-secret source choice, and invalidate live proof when it changes. During migration isolation, use the existing provider configuration registry rather than adding schema changes just to save this preference.
 
 ## Interpretation and safeguards
 

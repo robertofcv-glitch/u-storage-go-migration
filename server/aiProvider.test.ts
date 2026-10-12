@@ -15,6 +15,30 @@ const claudeOk = (content = "ok") => ({
   usage: { input_tokens: 2, output_tokens: 3 },
 });
 
+test("an explicit Claude source selects exactly that key and endpoint when both exist", async () => {
+  const env = { ANTHROPIC_API_KEY: "synthetic-direct",
+    AI_INTEGRATIONS_ANTHROPIC_API_KEY: "synthetic-managed",
+    AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example/v1" };
+  for (const source of ["anthropic_direct", "replit_managed"] as const) {
+    await createAiClient({ env, anthropicCredentialSource: source, anthropicTransport: async input => {
+      assert.equal(input.apiKey, source === "anthropic_direct" ? "synthetic-direct" : "synthetic-managed");
+      assert.equal(input.url, source === "anthropic_direct" ? "https://api.anthropic.com/v1/messages" : "https://managed.example/v1/messages");
+      return claudeOk();
+    } }).chat.completions.create({ messages: [{ role: "user", content: "synthetic" }] });
+    assert.equal(getAiProviderStatus(env, source).primaryCredentialSource, source);
+  }
+});
+
+test("missing selected Claude source does not silently use the other source", async () => {
+  for (const source of ["anthropic_direct", "replit_managed"] as const) {
+    const env = source === "replit_managed" ? { ANTHROPIC_API_KEY: "synthetic-direct" }
+      : { AI_INTEGRATIONS_ANTHROPIC_API_KEY: "synthetic-managed", AI_INTEGRATIONS_ANTHROPIC_BASE_URL: "https://managed.example/v1" };
+    assert.equal(getAiProviderStatus(env, source).primaryConfigured, false);
+    await assert.rejects(createAiClient({ env, anthropicCredentialSource: source, logger: () => {} })
+      .chat.completions.create({ messages: [{ role: "user", content: "synthetic" }] }));
+  }
+});
+
 test("upgrades legacy Sonnet configuration to the verified Sonnet 5.5 request model", async () => {
   assert.equal(DEFAULT_AI_MODEL, "claude-sonnet-5-5");
   assert.equal(resolveAiModel("claude-sonnet-4-6"), DEFAULT_AI_MODEL);

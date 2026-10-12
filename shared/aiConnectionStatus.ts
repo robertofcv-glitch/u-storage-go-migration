@@ -1,4 +1,5 @@
 export type AiProviderId = "anthropic" | "openai";
+export type AnthropicCredentialSource = "replit_managed" | "anthropic_direct";
 export type AiConnectionState = "not_configured" | "not_checked" | "connected" | "failed";
 
 export interface AiProviderConnection {
@@ -14,6 +15,8 @@ export interface AiProviderConnection {
 }
 
 export interface AiConnectionStatus {
+  anthropicSource?: AnthropicCredentialSource;
+  anthropicSources?: Record<AnthropicCredentialSource, boolean>;
   // Kept for compatibility: credential presence, not verified API health.
   connected: boolean;
   primaryConfigured: boolean;
