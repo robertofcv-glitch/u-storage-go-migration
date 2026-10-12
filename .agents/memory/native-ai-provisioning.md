@@ -3,6 +3,16 @@ name: Native AI provisioning
 description: Boundaries and prior decisions for troubleshooting destination managed AI setup.
 ---
 
+## Native setup route
+
+Use the native CodeExecution callback `setupReplitAIIntegrations({ providerSlug: 'openai' })` for managed OpenAI setup, not ordinary connector discovery.
+
+**Why:** The user supplied this exact callback after the connector/UI investigation stalled. Executing it returned `success: true` and reported setting both managed OpenAI configuration fields; a platform update confirmed the secrets were added. The earlier conclusion that no usable native setup operation was available was incorrect.
+
+**How to apply:** Use this evidenced native route when OpenAI setup is requested. Redact sensitive values from logged output. Setup success does not establish a successful model request, availability in an already-running process, or production configuration. The older audit's missing-configuration findings describe the pre-setup state; do not repeat them as current evidence without checking.
+
+## Interpretation and safeguards
+
 An imported native AI declaration does not establish that the destination project's managed connection was authorized or provisioned. Ordinary connector discovery cannot settle native binding state, and an empty connector search does not prove that Replit lacks native AI support.
 
 **Why:** Prior migration investigation found an inherited declaration but no destination managed configuration. The user confirmed this project is on a paid plan and supplied a screenshot showing workspace-wide managed AI access and the OpenAI provider enabled. A subsequent OpenAI search under “All integrations,” with all categories/types, exposed no setup entry. These UI results do not establish native binding state; repeatedly requesting the same switches, catalog checks, or generic approval forms did not provision a connection.
