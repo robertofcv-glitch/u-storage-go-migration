@@ -1,0 +1,3296 @@
+{
+  "version": 1,
+  "environment": "development",
+  "snapshotLabel": "release-preparation-2026-10-12",
+  "checkedAt": "2026-10-12T01:32:46.181Z",
+  "baseline": {
+    "sourceExportCompletedUtc": "2026-10-06T22:47:18Z",
+    "documentedArchiveCreatedUtc": "2026-10-06T22:40:56Z",
+    "activityAfterUtc": "2026-10-06T22:40:56Z",
+    "countFileSha256": "355c61b827c743271a288a445e661fd0075e88a66fa02a079c2ff31206c15896",
+    "artifacts": [
+      {
+        "name": "private_dump",
+        "available": true,
+        "bytes": 590595
+      },
+      {
+        "name": "private_counts",
+        "available": true,
+        "bytes": 2503
+      },
+      {
+        "name": "encrypted_dump",
+        "available": true,
+        "bytes": 590647
+      },
+      {
+        "name": "manifest",
+        "available": true,
+        "bytes": 99034
+      }
+    ],
+    "configurationBaselineMetadata": null,
+    "provenance": "Historical documented post-restore counts; archive contents not opened or authenticated by this verifier"
+  },
+  "databaseFingerprint": "ded94e9dac8ef4130b68a7c7f76a7ba2bede6eac422a8d0f996ece14ee76ab72",
+  "snapshot": "4076:4076:",
+  "transaction": "REPEATABLE READ READ ONLY; always rolled back",
+  "coverage": [
+    {
+      "table": "activity_logs",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "add_ons",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "admin_access_requests",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "admin_permissions",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "admin_workspace_sections",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ai_agent_config",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ai_models",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ai_pricing_prompts",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "assignment_crews",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "assignment_reservations",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "assignment_vehicles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "blog_posts",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "cities",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "city_truck_pricing",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "companies",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "company_memberships",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "company_migration_markers",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "conversation_assignments",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "conversations",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "countries",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "crew_assignment_reservations",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "crew_availability_windows",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "crm_outbox",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "crm_release_approvals",
+      "present": false,
+      "missingColumns": [
+        "outbox_id",
+        "approved_by",
+        "evidence_reference",
+        "approved_payload",
+        "approved_at",
+        "revoked"
+      ],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "p",
+          "columns": [
+            "outbox_id"
+          ]
+        }
+      ]
+    },
+    {
+      "table": "delivery_operations",
+      "present": false,
+      "missingColumns": [
+        "key",
+        "provider",
+        "payload_hash",
+        "state",
+        "claim_token",
+        "lease_until",
+        "provider_id",
+        "attempts",
+        "updated_at"
+      ],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "p",
+          "columns": [
+            "key"
+          ]
+        }
+      ]
+    },
+    {
+      "table": "dispatch_assignments",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "document_types",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_campaigns",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_config",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_event_types",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_logs",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_senders",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_templates",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "email_triggers",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_catalog_items",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_categories",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_category_keywords",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_items",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_room_keywords",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "inventory_rooms",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "marketing_page_views",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "messages",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "u",
+          "columns": [
+            "twilio_message_sid"
+          ],
+          "predicate": "\"messages\".\"twilio_message_sid\" IS NOT NULL"
+        }
+      ]
+    },
+    {
+      "table": "mover_profiles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "operational_services",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_calendar_exceptions",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_company_memberships",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_crews",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_documents",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_operating_schedules",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_status_history",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "partner_vehicles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "password_reset_tokens",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "platform_role_modules",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "platform_roles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "platform_secrets",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "preset_inventory_items",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "preset_inventory_sets",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "pricing_defaults",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "pricing_formula_parameters",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "pricing_templates",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_activity_log",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_add_ons",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_bids",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_customer_decisions",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_documents",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_intake_attachments",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_invitations",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_offer_revisions",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_services",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_status_history",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quote_workflow_statuses",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "quotes",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "rating_ai_tags",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "rating_comments",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "rating_requests",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ratings",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "saved_addresses",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "seo_settings",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_activity_log",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_checklist_items",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_collection_events",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_collections",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_feedback_requests",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "service_timeline_events",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "services",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "sessions",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "stripe_profiles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "truck_types",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "user_roles",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "users",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ustorage_branches",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "ustorage_settings",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "vehicle_availability_windows",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "website_config",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "whatsapp_config",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "whatsapp_conversations",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": []
+    },
+    {
+      "table": "whatsapp_messages",
+      "present": true,
+      "missingColumns": [],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "u",
+          "columns": [
+            "twilio_sid"
+          ],
+          "predicate": "\"whatsapp_messages\".\"twilio_sid\" IS NOT NULL"
+        }
+      ]
+    },
+    {
+      "table": "whatsapp_status_receipts",
+      "present": false,
+      "missingColumns": [
+        "sid",
+        "status",
+        "error_code",
+        "updated_at"
+      ],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "p",
+          "columns": [
+            "sid"
+          ]
+        }
+      ]
+    },
+    {
+      "table": "worker_runs",
+      "present": false,
+      "missingColumns": [
+        "id",
+        "name",
+        "state",
+        "started_at",
+        "finished_at"
+      ],
+      "extraColumns": [],
+      "nullableMismatches": [],
+      "typeMismatches": [],
+      "missingConstraints": [
+        {
+          "kind": "p",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    }
+  ],
+  "extraTables": [],
+  "counts": {
+    "activity_logs": 117,
+    "add_ons": 3,
+    "admin_access_requests": 0,
+    "admin_permissions": 1,
+    "admin_workspace_sections": 18,
+    "ai_agent_config": 1,
+    "ai_models": 6,
+    "ai_pricing_prompts": 1,
+    "assignment_crews": 0,
+    "assignment_reservations": 0,
+    "assignment_vehicles": 0,
+    "blog_posts": 7,
+    "cities": 1,
+    "city_truck_pricing": 6,
+    "companies": 32,
+    "company_memberships": 32,
+    "company_migration_markers": 1,
+    "conversation_assignments": 0,
+    "conversations": 0,
+    "countries": 1,
+    "crew_assignment_reservations": 0,
+    "crew_availability_windows": 0,
+    "crm_outbox": 4,
+    "dispatch_assignments": 0,
+    "document_types": 2,
+    "email_campaigns": 0,
+    "email_config": 1,
+    "email_event_types": 17,
+    "email_logs": 0,
+    "email_senders": 1,
+    "email_templates": 8,
+    "email_triggers": 8,
+    "inventory_catalog_items": 53,
+    "inventory_categories": 20,
+    "inventory_category_keywords": 203,
+    "inventory_items": 206,
+    "inventory_room_keywords": 79,
+    "inventory_rooms": 16,
+    "marketing_page_views": 1682,
+    "messages": 0,
+    "mover_profiles": 9,
+    "operational_services": 0,
+    "partner_calendar_exceptions": 0,
+    "partner_company_memberships": 9,
+    "partner_crews": 0,
+    "partner_documents": 1,
+    "partner_operating_schedules": 0,
+    "partner_status_history": 2,
+    "partner_vehicles": 0,
+    "password_reset_tokens": 2,
+    "platform_role_modules": 86,
+    "platform_roles": 10,
+    "platform_secrets": 0,
+    "preset_inventory_items": 130,
+    "preset_inventory_sets": 5,
+    "pricing_defaults": 1,
+    "pricing_formula_parameters": 2,
+    "pricing_templates": 1,
+    "quote_activity_log": 28,
+    "quote_add_ons": 0,
+    "quote_bids": 0,
+    "quote_customer_decisions": 0,
+    "quote_documents": 0,
+    "quote_intake_attachments": 0,
+    "quote_invitations": 0,
+    "quote_offer_revisions": 0,
+    "quote_services": 0,
+    "quote_status_history": 5,
+    "quote_workflow_statuses": 18,
+    "quotes": 14,
+    "rating_ai_tags": 0,
+    "rating_comments": 0,
+    "rating_requests": 0,
+    "ratings": 0,
+    "saved_addresses": 0,
+    "seo_settings": 1,
+    "service_activity_log": 0,
+    "service_checklist_items": 0,
+    "service_collection_events": 0,
+    "service_collections": 0,
+    "service_feedback_requests": 0,
+    "service_timeline_events": 0,
+    "services": 3,
+    "sessions": 4,
+    "stripe_profiles": 1,
+    "truck_types": 6,
+    "user_roles": 41,
+    "users": 28,
+    "ustorage_branches": 49,
+    "ustorage_settings": 1,
+    "vehicle_availability_windows": 0,
+    "website_config": 1,
+    "whatsapp_config": 0,
+    "whatsapp_conversations": 0,
+    "whatsapp_messages": 0
+  },
+  "differences": [
+    {
+      "table": "activity_logs",
+      "baseline": 114,
+      "current": 117,
+      "delta": 3,
+      "category": "telemetry-review"
+    },
+    {
+      "table": "admin_workspace_sections",
+      "baseline": 0,
+      "current": 18,
+      "delta": 18,
+      "category": "settings-change-candidate"
+    },
+    {
+      "table": "companies",
+      "baseline": 13,
+      "current": 32,
+      "delta": 19,
+      "category": "unexplained-customer-data"
+    },
+    {
+      "table": "company_memberships",
+      "baseline": 13,
+      "current": 32,
+      "delta": 19,
+      "category": "unexplained-customer-data"
+    },
+    {
+      "table": "company_migration_markers",
+      "baseline": 0,
+      "current": 1,
+      "delta": 1,
+      "category": "unexplained-customer-data"
+    },
+    {
+      "table": "marketing_page_views",
+      "baseline": 1594,
+      "current": 1682,
+      "delta": 88,
+      "category": "telemetry-review"
+    },
+    {
+      "table": "partner_company_memberships",
+      "baseline": 2,
+      "current": 9,
+      "delta": 7,
+      "category": "unexplained-customer-data"
+    },
+    {
+      "table": "platform_role_modules",
+      "baseline": 35,
+      "current": 86,
+      "delta": 51,
+      "category": "settings-change-candidate"
+    },
+    {
+      "table": "platform_roles",
+      "baseline": 4,
+      "current": 10,
+      "delta": 6,
+      "category": "settings-change-candidate"
+    },
+    {
+      "table": "quote_activity_log",
+      "baseline": 27,
+      "current": 28,
+      "delta": 1,
+      "category": "telemetry-review"
+    },
+    {
+      "table": "quotes",
+      "baseline": 13,
+      "current": 14,
+      "delta": 1,
+      "category": "unexplained-customer-data"
+    },
+    {
+      "table": "sessions",
+      "baseline": 1,
+      "current": 4,
+      "delta": 3,
+      "category": "session-token-review"
+    },
+    {
+      "table": "user_roles",
+      "baseline": 37,
+      "current": 41,
+      "delta": 4,
+      "category": "unexplained-customer-data"
+    }
+  ],
+  "constraints": [],
+  "relationships": [
+    {
+      "table": "activity_logs",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "admin_access_requests",
+      "columns": [
+        "reviewed_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "admin_access_requests",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "admin_permissions",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "admin_permissions",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "admin_workspace_sections",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ai_pricing_prompts",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_crews",
+      "columns": [
+        "assignment_id"
+      ],
+      "target": "dispatch_assignments",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_crews",
+      "columns": [
+        "crew_id"
+      ],
+      "target": "partner_crews",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_reservations",
+      "columns": [
+        "assignment_id"
+      ],
+      "target": "dispatch_assignments",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_reservations",
+      "columns": [
+        "vehicle_id"
+      ],
+      "target": "partner_vehicles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_vehicles",
+      "columns": [
+        "assignment_id"
+      ],
+      "target": "dispatch_assignments",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "assignment_vehicles",
+      "columns": [
+        "vehicle_id"
+      ],
+      "target": "partner_vehicles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "blog_posts",
+      "columns": [
+        "author_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "blog_posts",
+      "columns": [
+        "created_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "blog_posts",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "cities",
+      "columns": [
+        "country_id"
+      ],
+      "target": "countries",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "city_truck_pricing",
+      "columns": [
+        "city_id"
+      ],
+      "target": "cities",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "city_truck_pricing",
+      "columns": [
+        "truck_type_id"
+      ],
+      "target": "truck_types",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "companies",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "companies",
+      "columns": [
+        "owner_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "company_memberships",
+      "columns": [
+        "company_id"
+      ],
+      "target": "companies",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "company_memberships",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "company_memberships",
+      "columns": [
+        "invited_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "company_memberships",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversation_assignments",
+      "columns": [
+        "conversation_id"
+      ],
+      "target": "conversations",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversation_assignments",
+      "columns": [
+        "agent_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversation_assignments",
+      "columns": [
+        "assigned_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversations",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversations",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversations",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "conversations",
+      "columns": [
+        "assigned_agent_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "countries",
+      "columns": [
+        "pricing_template_id"
+      ],
+      "target": "pricing_templates",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "crew_assignment_reservations",
+      "columns": [
+        "assignment_id"
+      ],
+      "target": "dispatch_assignments",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "crew_assignment_reservations",
+      "columns": [
+        "crew_id"
+      ],
+      "target": "partner_crews",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "crew_availability_windows",
+      "columns": [
+        "crew_id"
+      ],
+      "target": "partner_crews",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "crm_outbox",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "dispatch_assignments",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "dispatch_assignments",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "dispatch_assignments",
+      "columns": [
+        "proposed_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_campaigns",
+      "columns": [
+        "template_id"
+      ],
+      "target": "email_templates",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_campaigns",
+      "columns": [
+        "sender_id"
+      ],
+      "target": "email_senders",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_config",
+      "columns": [
+        "default_sender_id"
+      ],
+      "target": "email_senders",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_logs",
+      "columns": [
+        "recipient_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_templates",
+      "columns": [
+        "sender_id"
+      ],
+      "target": "email_senders",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_triggers",
+      "columns": [
+        "event_type_id"
+      ],
+      "target": "email_event_types",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "email_triggers",
+      "columns": [
+        "template_id"
+      ],
+      "target": "email_templates",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "inventory_items",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "marketing_page_views",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "messages",
+      "columns": [
+        "conversation_id"
+      ],
+      "target": "conversations",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "mover_profiles",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "operational_services",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "operational_services",
+      "columns": [
+        "assignment_id"
+      ],
+      "target": "dispatch_assignments",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "operational_services",
+      "columns": [
+        "customer_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "operational_services",
+      "columns": [
+        "company_id"
+      ],
+      "target": "companies",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_calendar_exceptions",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_company_memberships",
+      "columns": [
+        "company_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_company_memberships",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_company_memberships",
+      "columns": [
+        "invited_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_company_memberships",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_crews",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_crews",
+      "columns": [
+        "member_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_documents",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_documents",
+      "columns": [
+        "document_type_id"
+      ],
+      "target": "document_types",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_documents",
+      "columns": [
+        "reviewer_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_operating_schedules",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_status_history",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_vehicles",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "partner_vehicles",
+      "columns": [
+        "truck_type_id"
+      ],
+      "target": "truck_types",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "platform_role_modules",
+      "columns": [
+        "role_id"
+      ],
+      "target": "platform_roles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "platform_roles",
+      "columns": [
+        "created_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "platform_roles",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "platform_secrets",
+      "columns": [
+        "last_updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "preset_inventory_items",
+      "columns": [
+        "preset_set_id"
+      ],
+      "target": "preset_inventory_sets",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "pricing_defaults",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "pricing_formula_parameters",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_activity_log",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_add_ons",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_add_ons",
+      "columns": [
+        "add_on_id"
+      ],
+      "target": "add_ons",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_bids",
+      "columns": [
+        "invitation_id"
+      ],
+      "target": "quote_invitations",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_bids",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_bids",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_bids",
+      "columns": [
+        "admin_reviewed_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_bids",
+      "columns": [
+        "final_approved_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_customer_decisions",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_customer_decisions",
+      "columns": [
+        "offer_revision_id"
+      ],
+      "target": "quote_offer_revisions",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_customer_decisions",
+      "columns": [
+        "actor_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_documents",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_intake_attachments",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_intake_attachments",
+      "columns": [
+        "uploaded_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_invitations",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_invitations",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_invitations",
+      "columns": [
+        "invited_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_offer_revisions",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_offer_revisions",
+      "columns": [
+        "sent_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_services",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_services",
+      "columns": [
+        "service_id"
+      ],
+      "target": "services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_services",
+      "columns": [
+        "created_by_admin_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_services",
+      "columns": [
+        "follow_up_owner_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quote_status_history",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "company_id"
+      ],
+      "target": "companies",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "created_by_admin_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "follow_up_owner_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "acting_employee_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "lead_customer_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "assigned_mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "price_proposed_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "storage_branch_id"
+      ],
+      "target": "ustorage_branches",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_ai_tags",
+      "columns": [
+        "rating_id"
+      ],
+      "target": "ratings",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_comments",
+      "columns": [
+        "rating_id"
+      ],
+      "target": "ratings",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_requests",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_requests",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_requests",
+      "columns": [
+        "target_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "rating_requests",
+      "columns": [
+        "rating_id"
+      ],
+      "target": "ratings",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ratings",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ratings",
+      "columns": [
+        "rater_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ratings",
+      "columns": [
+        "target_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ratings",
+      "columns": [
+        "mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "ratings",
+      "columns": [
+        "edited_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "saved_addresses",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "saved_addresses",
+      "columns": [
+        "company_id"
+      ],
+      "target": "companies",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "seo_settings",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_activity_log",
+      "columns": [
+        "quote_service_id"
+      ],
+      "target": "quote_services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_checklist_items",
+      "columns": [
+        "service_id"
+      ],
+      "target": "operational_services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_checklist_items",
+      "columns": [
+        "completed_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_collection_events",
+      "columns": [
+        "collection_id"
+      ],
+      "target": "service_collections",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_collection_events",
+      "columns": [
+        "actor_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_collections",
+      "columns": [
+        "service_id"
+      ],
+      "target": "operational_services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_collections",
+      "columns": [
+        "actor_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_feedback_requests",
+      "columns": [
+        "service_id"
+      ],
+      "target": "operational_services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_feedback_requests",
+      "columns": [
+        "quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_feedback_requests",
+      "columns": [
+        "rating_id"
+      ],
+      "target": "ratings",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_timeline_events",
+      "columns": [
+        "service_id"
+      ],
+      "target": "operational_services",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "service_timeline_events",
+      "columns": [
+        "actor_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "stripe_profiles",
+      "columns": [
+        "created_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "user_roles",
+      "columns": [
+        "user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "user_roles",
+      "columns": [
+        "granted_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "vehicle_availability_windows",
+      "columns": [
+        "vehicle_id"
+      ],
+      "target": "partner_vehicles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_config",
+      "columns": [
+        "updated_by"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_conversations",
+      "columns": [
+        "assigned_agent_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_conversations",
+      "columns": [
+        "linked_user_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_conversations",
+      "columns": [
+        "linked_mover_profile_id"
+      ],
+      "target": "mover_profiles",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_conversations",
+      "columns": [
+        "linked_quote_id"
+      ],
+      "target": "quotes",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_messages",
+      "columns": [
+        "conversation_id"
+      ],
+      "target": "whatsapp_conversations",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "whatsapp_messages",
+      "columns": [
+        "agent_id"
+      ],
+      "target": "users",
+      "installed": true,
+      "checked": true,
+      "orphanCount": 0
+    },
+    {
+      "table": "quotes",
+      "columns": [
+        "selected_bid_id"
+      ],
+      "target": "quote_bids",
+      "softReference": true,
+      "checked": true,
+      "orphanCount": 0
+    }
+  ],
+  "configuration": {
+    "active_sonnet_55": 1,
+    "active_other_model": 0,
+    "prompt_present": 1,
+    "sonnet_55_catalog_active": 1,
+    "live_credentials_present": 1,
+    "sandbox_credentials_present": 1,
+    "restricted_policy": 1,
+    "non_legacy_role_grants": 4,
+    "active_admin_grants": 4,
+    "accounting_role_present": 1,
+    "operations_role_present": 1,
+    "super_admin_role_present": 1,
+    "password_accounts_present": 16,
+    "backlog_present": 4,
+    "configuration_present": 1,
+    "whatsapp_configuration_present": 0,
+    "synthetic_email_candidates": 0
+  },
+  "configurationDifferences": [],
+  "candidateActivity": [
+    {
+      "table": "activity_logs",
+      "timeColumn": "created_at",
+      "count": 3,
+      "category": "telemetry-review",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "add_ons",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "admin_access_requests",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "admin_permissions",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "admin_workspace_sections",
+      "timeColumn": "updated_at",
+      "count": 18,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ai_agent_config",
+      "timeColumn": "updated_at",
+      "count": 1,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ai_models",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ai_pricing_prompts",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "assignment_reservations",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "blog_posts",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "cities",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "city_truck_pricing",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "companies",
+      "timeColumn": "created_at",
+      "count": 12,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "company_memberships",
+      "timeColumn": "updated_at",
+      "count": 19,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "conversations",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "countries",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "crew_assignment_reservations",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "crew_availability_windows",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "crm_outbox",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "dispatch_assignments",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "document_types",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_campaigns",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_config",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_event_types",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_logs",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "telemetry-review",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_senders",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_templates",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "email_triggers",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "inventory_catalog_items",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "inventory_categories",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "inventory_category_keywords",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "inventory_room_keywords",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "inventory_rooms",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "marketing_page_views",
+      "timeColumn": "created_at",
+      "count": 88,
+      "category": "telemetry-review",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "messages",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "mover_profiles",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "operational_services",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_calendar_exceptions",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_company_memberships",
+      "timeColumn": "updated_at",
+      "count": 7,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_crews",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_documents",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_operating_schedules",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_status_history",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "partner_vehicles",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "password_reset_tokens",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "session-token-review",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "platform_role_modules",
+      "timeColumn": "created_at",
+      "count": 51,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "platform_roles",
+      "timeColumn": "created_at",
+      "count": 6,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "platform_secrets",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "preset_inventory_sets",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "pricing_defaults",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "pricing_formula_parameters",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "pricing_templates",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_activity_log",
+      "timeColumn": "created_at",
+      "count": 1,
+      "category": "telemetry-review",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_bids",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_customer_decisions",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_documents",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_intake_attachments",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_invitations",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_status_history",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quote_workflow_statuses",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "quotes",
+      "timeColumn": "created_at",
+      "count": 1,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "rating_ai_tags",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "rating_comments",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "rating_requests",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ratings",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "saved_addresses",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "seo_settings",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "service_activity_log",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "service_checklist_items",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "service_collection_events",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "service_collections",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "service_timeline_events",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "services",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "stripe_profiles",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "truck_types",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "users",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ustorage_branches",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "ustorage_settings",
+      "timeColumn": "updated_at",
+      "count": 1,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "vehicle_availability_windows",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "website_config",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "whatsapp_config",
+      "timeColumn": "updated_at",
+      "count": 0,
+      "category": "settings-change-candidate",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "whatsapp_conversations",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    },
+    {
+      "table": "whatsapp_messages",
+      "timeColumn": "created_at",
+      "count": 0,
+      "category": "unexplained-customer-data",
+      "disposition": "review-only; timestamps are not test evidence"
+    }
+  ],
+  "limits": [
+    "No current source connection or fresh source export was checked.",
+    "Aggregate counts do not prove row content equality or absence of test records.",
+    "Settings changes and post-export activity are candidates for review, not approved exclusions.",
+    "Credential presence does not establish validity; no credentials are copied or reused.",
+    "Model presence does not validate compatible request parameters or live AI behavior.",
+    "Application soft/polymorphic references are not all enforceable foreign keys.",
+    "This report is not authorization to synchronize, publish, delete, or change domains.",
+    "No source configuration aggregates supplied; configuration content parity is unverified."
+  ],
+  "baselineCoverage": {
+    "codeTablesWithoutBaseline": [
+      "crm_release_approvals",
+      "delivery_operations",
+      "whatsapp_status_receipts",
+      "worker_runs"
+    ],
+    "baselineTablesWithoutCode": [],
+    "baselineTablesMissingFromDatabase": []
+  },
+  "configurationBaselineCoverage": null,
+  "structuralFailures": 6,
+  "baselineIncomplete": true,
+  "configurationFindings": [],
+  "status": "blocked-structure"
+}

@@ -649,7 +649,7 @@ export interface IStorage {
   getCrmOutboxByQuote(quoteId: string): Promise<CrmOutbox[]>;
   getUnsentCrmOutboxByQuote(quoteId: string): Promise<CrmOutbox | undefined>;
   getDeliverableCrmOutboxEntries(limit: number, includeDryRun: boolean): Promise<CrmOutbox[]>;
-  updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>): Promise<CrmOutbox>;
+  updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>, expectedPayload?: unknown): Promise<CrmOutbox>;
   getCrmOutboxStats(): Promise<{ pending: number; dryRun: number; sent: number; failed: number }>;
 
   // U-Storage branches
@@ -1088,9 +1088,11 @@ export class DatabaseStorage implements IStorage {
       const eligibility = options.deferEligibility
         ? { serviceMode: "general_point_to_point" }
         : await resolveQuoteEligibility(quote, undefined, tx, true);
+      if (!eligibility.serviceMode) throw new Error("Canonical service mode required");
       const [newQuote] = await tx.insert(quotes).values({
         ...persistableQuote,
         ...eligibility,
+        serviceMode: eligibility.serviceMode,
         companyId,
         workflowMode: persistableQuote.workflowMode || "dispatch",
         quoteNumber,
@@ -4510,7 +4512,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createMessage(data: InsertMessage): Promise<Message> {
-    const [msg] = await db.insert(messagesTable).values(data).returning();
+    const [inserted] = await db.insert(messagesTable).values(data).onConflictDoNothing().returning();
+    const msg = inserted || (data.twilioMessageSid ? await this.getMessageByTwilioSid(data.twilioMessageSid) : undefined);
+    if (!msg || msg.conversationId !== data.conversationId || msg.direction !== data.direction) throw new Error("Message identity conflict");
+    if (msg.twilioMessageSid && msg.direction === "outbound") {
+      const { receiveWhatsappStatus } = await import("./services/whatsappCallbacks");
+      await receiveWhatsappStatus({ messageSid: msg.twilioMessageSid, messageStatus: msg.status });
+    }
     return msg;
   }
 
@@ -4609,7 +4617,14 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createWhatsappMessage(data: InsertWhatsappMessage): Promise<WhatsappMessage> {
-    const [msg] = await db.insert(whatsappMessages).values(data).returning();
+    const [inserted] = await db.insert(whatsappMessages).values(data).onConflictDoNothing().returning();
+    const [existing] = inserted || !data.twilioSid ? [] : await db.select().from(whatsappMessages).where(eq(whatsappMessages.twilioSid, data.twilioSid));
+    const msg = inserted || existing;
+    if (!msg || msg.conversationId !== data.conversationId || msg.direction !== data.direction) throw new Error("Message identity conflict");
+    if (msg.twilioSid) {
+      const { receiveWhatsappStatus } = await import("./services/whatsappCallbacks");
+      await receiveWhatsappStatus({ messageSid: msg.twilioSid, messageStatus: msg.status || "sent" });
+    }
     return msg;
   }
 
@@ -4660,10 +4675,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getDeliverableCrmOutboxEntries(limit: number, includeDryRun: boolean): Promise<CrmOutbox[]> {
-    // Pending entries respect their backoff schedule (nextAttemptAt).
-    // Dry-run entries (only included once credentials are configured) are
-    // immediately eligible regardless of nextAttemptAt, so the backlog drains
-    // as soon as credentials arrive.
+    // Pending entries respect backoff; both pending and dry-run entries must
+    // have a non-revoked owner approval matching the exact current payload.
     const pendingCondition = and(
       eq(crmOutbox.status, 'pending'),
       sql`(${crmOutbox.nextAttemptAt} IS NULL OR ${crmOutbox.nextAttemptAt} <= NOW())`,
@@ -4672,16 +4685,18 @@ export class DatabaseStorage implements IStorage {
       ? sql`(${pendingCondition} OR ${eq(crmOutbox.status, 'dry_run')})`
       : pendingCondition;
     return db.select().from(crmOutbox)
-      .where(condition)
+      .where(and(condition, sql`exists(select 1 from crm_release_approvals a
+        where a.outbox_id=${crmOutbox.id} and a.approved_payload=${crmOutbox.payload} and not a.revoked)`))
       .orderBy(asc(crmOutbox.createdAt))
       .limit(limit);
   }
 
-  async updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>): Promise<CrmOutbox> {
+  async updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>, expectedPayload?: unknown): Promise<CrmOutbox> {
     const [entry] = await db.update(crmOutbox)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(crmOutbox.id, id))
+      .where(and(eq(crmOutbox.id, id), ...(expectedPayload === undefined ? [] : [eq(crmOutbox.payload, expectedPayload)])))
       .returning();
+    if (!entry) throw new Error("CRM payload changed; fresh reconciliation required");
     return entry;
   }
 

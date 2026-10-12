@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { verifyMigration, validateCounts, classifyDifference, normalizeType, configurationChecks } from "./migration-verifier.mjs";
+import { verifyMigration, validateCounts, classifyDifference, normalizeType, normalizePredicate, configurationChecks } from "./migration-verifier.mjs";
 
 const table = (name, columns, foreignKeys = []) => ({
   name, columns: columns.map(n => ({ name: n, notNull: true, sqlType: "text" })),
@@ -40,7 +40,7 @@ function fixture(overrides = {}, tables = expected) {
         ...(overrides.missingFK ? [] : [{ table_name: "quotes", kind: "f", validated: !overrides.unvalidated,
           columns: ["user_id"], foreign_table: "users", foreign_columns: ["id"] }]),
       ] };
-      if (sql.includes("FROM pg_index")) return { rows: [] };
+      if (sql.includes("FROM pg_index")) return { rows: overrides.indexes ?? [] };
       if (/SELECT count\(\*\)/.test(sql)) {
         if (overrides.failCount) throw new Error("private-row-value password-do-not-print");
         if (sql.includes("NOT EXISTS")) return { rows: [{ count: String(overrides.orphans ?? 0) }] };
@@ -176,4 +176,18 @@ test("CLI rejects invalid labels, wrong environment, disabled safeguards and mal
     assert.ok(!child.stderr.includes("credential-do-not-print"));
     assert.ok(!child.stderr.includes("private-name"));
   }
+});
+
+test("partial uniqueness matches exactly and never substitutes for a full constraint", async () => {
+  const tables = [table("users", ["id", "email"])];
+  tables[0].keys.push({ kind: "u", columns: ["email"], predicate: '"users"."email" IS NOT NULL' });
+  const index = { table_name: "users", columns: ["email"], predicate: "(email IS NOT NULL)" };
+  const opts = options({ baseline: { users: 1 } });
+  assert.equal((await verifyMigration(fixture({ indexes: [index] }, tables), tables, opts)).structuralFailures, 0);
+  for (const predicate of ["email <> ''", "id IS NOT NULL", null]) {
+    assert.ok((await verifyMigration(fixture({ indexes: [{ ...index, predicate }] }, tables), tables, opts)).structuralFailures > 0);
+  }
+  tables[0].keys[1].predicate = null;
+  assert.ok((await verifyMigration(fixture({ indexes: [index] }, tables), tables, opts)).structuralFailures > 0);
+  assert.equal(normalizePredicate('"users"."email" IS NOT NULL'), "email is not null");
 });

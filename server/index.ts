@@ -2,6 +2,7 @@ import "./loggingBootstrap";
 import express, { type Request, Response, NextFunction } from "express";
 import rateLimit from "express-rate-limit";
 import { registerRoutes } from "./routes";
+import { beginWorkerShutdown, drainWorkers } from "./services/workerExecution";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { logEvent, normalizedRoute, requestLogging } from "./privateLogging";
@@ -231,6 +232,18 @@ export function log(message: string, source = "express") {
       logEvent("server.started", { port });
     },
   );
+  let closing = false;
+  for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, async () => {
+    if (closing) return;
+    closing = true;
+    beginWorkerShutdown();
+    httpServer.close();
+    httpServer.closeIdleConnections();
+    // A drain timeout never unlocks an executing job. Process termination lets
+    // PostgreSQL release session locks; durable operations remain for recovery.
+    const drained = await drainWorkers(30_000);
+    process.exit(drained ? 0 : 1);
+  });
 })().catch(error => {
   logEvent("server.start_failed", { error }, "error");
   process.exitCode = 1;

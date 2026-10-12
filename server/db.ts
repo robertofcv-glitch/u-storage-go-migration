@@ -18,6 +18,8 @@ if (!process.env.DATABASE_URL) {
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 10_000,
+  statement_timeout: 15_000,
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
 });
 export const db = drizzle({ client: pool, schema });

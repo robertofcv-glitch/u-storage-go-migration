@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -166,13 +167,7 @@ export default function AdminWhatsAppInbox() {
   const replyMutation = useMutation({
     mutationFn: async ({ id, body }: { id: string; body: string }) => {
       if (!whatsappReady) throw new Error("WhatsApp availability could not be verified");
-      const res = await fetch(`/api/admin/whatsapp/conversations/${id}/reply`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body }),
-      });
-      if (!res.ok) throw new Error("Failed to send reply");
-      return res.json();
+      return sendWithIntent(`/api/admin/whatsapp/conversations/${id}/reply`, { body });
     },
     onSuccess: () => {
       setReplyText("");

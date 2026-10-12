@@ -1,3 +1,16 @@
+# Current protected-staging gate — 2026-10-12
+
+No publication or data-copy approval was exercised. Official metadata reports
+no deployment or production database **in this workspace**; there is no actual
+published URL to register. Autoscale/build/start configuration and migration mode
+remain unchanged. The safety-gate recovery command remains available.
+Read [`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md) before using
+the retained checklist below: it records unapplied schema requirements, current
+data decisions, protected callback/OAuth access constraints, and distinct
+publication, initial-copy, provider, worker and domain-cutover approvals.
+
+## Earlier compiled-staging evidence and checklist
+
 # Protected staging publication runbook
 
 Prepared 2026-10-08. **No publication, domain change, source cutover, production

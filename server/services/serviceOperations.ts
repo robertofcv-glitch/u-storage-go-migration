@@ -571,7 +571,7 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
   return updated;
 }
 
-export async function updateCollection(serviceId: string, input: { status: string; actorId: string; collectionId?: string; method?: string; provider?: string; externalReference?: string; evidenceReference?: string; notes?: string; deadline?: Date }) {
+export async function updateCollection(serviceId: string, input: { status: string; actorId: string; collectionId?: string; method?: string; provider?: string; externalReference?: string; evidenceReference?: string; notes?: string; deadline?: Date; expiryBefore?: Date }) {
   if (!Object.values(COLLECTION_STATUS).includes(input.status as any)) throw new ServiceOperationError("Unsupported collection status");
   return db.transaction(async tx => {
     const linked = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
@@ -581,6 +581,10 @@ export async function updateCollection(serviceId: string, input: { status: strin
     if (!service) throw new ServiceOperationError("Service not found", 404);
     const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, serviceId) });
     if (!collection || (input.collectionId && collection.id !== input.collectionId)) throw new ServiceOperationError("Collection does not belong to service", 404);
+    if (input.expiryBefore && (!collection.deadline || collection.deadline >= input.expiryBefore ||
+        ![COLLECTION_STATUS.PENDING, COLLECTION_STATUS.AWAITING_VALIDATION].includes(collection.status as any))) {
+      throw new ServiceOperationError("Collection no longer eligible for expiry", 409);
+    }
     const terminal = [COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED, COLLECTION_STATUS.FAILED, COLLECTION_STATUS.REFUNDED].includes(input.status as any);
     if ([COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REFUNDED].includes(input.status as any) && !input.notes?.trim()) throw new ServiceOperationError("A reason is required", 400);
     const [updated] = await tx.update(serviceCollections).set({
@@ -626,14 +630,23 @@ export async function updateCollection(serviceId: string, input: { status: strin
 }
 
 export async function expireCollections(now = new Date(), actorId = "system") {
-  const rows = await db.select({ collection: serviceCollections }).from(serviceCollections).where(and(lt(serviceCollections.deadline, now), inArray(serviceCollections.status, [COLLECTION_STATUS.PENDING, COLLECTION_STATUS.AWAITING_VALIDATION])));
-  for (const row of rows) await updateCollection(row.collection.serviceId, { status: COLLECTION_STATUS.EXPIRED, actorId, notes: "Payment deadline expired" });
-  return rows.length;
+  const rows = await db.select({ collection: serviceCollections }).from(serviceCollections).where(and(lt(serviceCollections.deadline, now), inArray(serviceCollections.status, [COLLECTION_STATUS.PENDING, COLLECTION_STATUS.AWAITING_VALIDATION]))).limit(100);
+  let expired = 0;
+  for (const row of rows) {
+    try {
+      await updateCollection(row.collection.serviceId, { status: COLLECTION_STATUS.EXPIRED, actorId, notes: "Payment deadline expired", expiryBefore: now });
+      expired++;
+    } catch (error) {
+      if (!(error instanceof ServiceOperationError && error.status === 409)) throw error;
+    }
+  }
+  return expired;
 }
 
 let expiryWorkerStarted = false;
 let expiryWorkerRunning = false;
 export function startCollectionExpiryWorker(intervalMs = 60_000) {
+  if (process.env.MIGRATION_MODE === "true" || process.env.COLLECTION_EXPIRY_APPROVED !== "true") return;
   if (expiryWorkerStarted) return;
   expiryWorkerStarted = true;
   const tick = async () => {

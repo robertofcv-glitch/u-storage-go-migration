@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { sendWithIntent } from "@/lib/outboundIntent";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -630,16 +631,7 @@ export default function AdminCommunications() {
 
   const manualSendMutation = useMutation({
     mutationFn: async ({ templateId, audience }: { templateId: string; audience: string }) => {
-      const res = await fetch('/api/admin/email-templates/send-manual', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ templateId, audience }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || 'Failed to send emails');
-      }
-      return res.json();
+      return sendWithIntent('/api/admin/email-templates/send-manual', { templateId, audience });
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/email-logs'] });

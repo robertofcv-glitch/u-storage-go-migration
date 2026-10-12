@@ -3,6 +3,7 @@ import { assertOutboundAllowed } from '../migrationSafety';
 import { storage } from '../storage';
 import { getServiceReadiness } from './serviceReadiness';
 import { deliverTwilioMessage } from './providerTransports';
+import { durableDelivery, fingerprint, classifyProviderCall } from './durableDelivery';
 
 const TWILIO_ACCOUNT_SID_KEY = 'twilio_account_sid';
 const TWILIO_AUTH_TOKEN_KEY = 'twilio_auth_token';
@@ -83,7 +84,7 @@ async function getTwilioClient(): Promise<Twilio.Twilio> {
     cachedCredentials.accountSid !== creds.accountSid ||
     cachedCredentials.authToken !== creds.authToken
   ) {
-    twilioClient = Twilio(creds.accountSid, creds.authToken);
+    twilioClient = Twilio(creds.accountSid, creds.authToken, { timeout: 10_000, autoRetry: false, maxRetries: 0 });
     cachedCredentials = { accountSid: creds.accountSid, authToken: creds.authToken };
   }
 
@@ -96,7 +97,8 @@ function getWhatsappFrom(number: string): string {
 
 export async function sendTextMessage(
   to: string,
-  body: string
+  body: string,
+  operationId?: string
 ): Promise<{ sid: string; status: string }> {
   assertOutboundAllowed("WhatsApp");
   const client = await getTwilioClient();
@@ -106,20 +108,22 @@ export async function sendTextMessage(
     throw new Error('WhatsApp number not configured');
   }
 
-  const message = await deliverTwilioMessage(client, {
+  const input = {
     from: getWhatsappFrom(whatsappNumber),
     to: getWhatsappFrom(to),
     body,
-  });
+  };
+  const sid = await durableDelivery("twilio", `twilio:${operationId ? fingerprint(operationId) : fingerprint(input)}`, input,
+    async () => (await classifyProviderCall(() => deliverTwilioMessage(client, input))).sid);
 
-  console.log(`[WHATSAPP] Sent message ${message.sid} to ${to}`);
-  return { sid: message.sid, status: message.status };
+  return { sid, status: "queued" };
 }
 
 export async function sendTemplateMessage(
   to: string,
   contentSid: string,
-  templateParams: Record<string, string> = {}
+  templateParams: Record<string, string> = {},
+  operationId?: string
 ): Promise<{ sid: string; status: string }> {
   assertOutboundAllowed("WhatsApp");
   const client = await getTwilioClient();
@@ -130,7 +134,7 @@ export async function sendTemplateMessage(
   }
 
   const contentVariables = Object.keys(templateParams).length > 0
-    ? JSON.stringify(templateParams)
+    ? JSON.stringify(Object.fromEntries(Object.entries(templateParams).sort(([a], [b]) => a.localeCompare(b))))
     : undefined;
 
   const createOptions: {
@@ -148,10 +152,9 @@ export async function sendTemplateMessage(
     createOptions.contentVariables = contentVariables;
   }
 
-  const message = await deliverTwilioMessage(client, createOptions);
-
-  console.log(`[WHATSAPP] Sent template message ${message.sid} to ${to}`);
-  return { sid: message.sid, status: message.status };
+  const sid = await durableDelivery("twilio", `twilio:${operationId ? fingerprint(operationId) : fingerprint(createOptions)}`, createOptions,
+    async () => (await classifyProviderCall(() => deliverTwilioMessage(client, createOptions))).sid);
+  return { sid, status: "queued" };
 }
 
 interface TwilioWebhookBody {

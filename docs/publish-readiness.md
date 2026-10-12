@@ -1,3 +1,20 @@
+# Current verdict — 2026-10-12
+
+**Implementation prepared; protected publication and customer launch both remain
+blocked by explicit approvals and external verification.** Five original schema
+findings have source-supported semantic resolutions; four new durable tables and
+two SID uniqueness indexes remain unapplied. All 13 historical count differences
+remain preserved for private reconciliation. Authenticated local archive proof
+is not a current source synchronization or actual published-provider proof.
+
+The authoritative current release matrix and operator checklist is
+[`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md); fresh isolated
+test evidence is summarized in `launch-verification-matrix.md`. Publication,
+data/schema application, queue release, scheduling and customer cutover each
+require separate approval. Nothing was published, copied, charged or sent.
+
+## Historical readiness reviews
+
 # Publishing readiness review
 
 Current staging preparation: 2026-10-08 UTC. Historical review: 2026-10-07 UTC.

@@ -3,6 +3,7 @@ import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, in
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+export * from "./releaseOperations";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(
@@ -254,9 +255,9 @@ export const partnerCompanyMemberships = pgTable("partner_company_memberships", 
   index("idx_company_memberships_company_status").on(table.companyId, table.status),
   index("idx_company_memberships_user_status").on(table.userId, table.status),
   index("idx_company_memberships_invited_email").on(table.invitedEmail),
-  uniqueIndex("uq_company_memberships_company_user").on(table.companyId, table.userId),
-  uniqueIndex("uq_company_memberships_company_invited_email").on(table.companyId, table.invitedEmail),
-  uniqueIndex("uq_company_memberships_invitation_token").on(table.invitationTokenHash),
+  uniqueIndex("uq_company_memberships_company_user").on(table.companyId, table.userId).where(sql`${table.userId} IS NOT NULL`),
+  uniqueIndex("uq_company_memberships_company_invited_email").on(table.companyId, table.invitedEmail).where(sql`${table.invitedEmail} IS NOT NULL`),
+  uniqueIndex("uq_company_memberships_invitation_token").on(table.invitationTokenHash).where(sql`${table.invitationTokenHash} IS NOT NULL`),
 ]);
 
 // Partner status history - tracks all status changes like quote_status_history
@@ -421,7 +422,7 @@ export const quotes = pgTable("quotes", {
   estimatedDistanceKm: decimal("estimated_distance_km", { precision: 10, scale: 2 }), // Actual route distance from Google
   distanceCalculatedAt: timestamp("distance_calculated_at"), // When distance was calculated
   // U-Storage branch matching / storage recommendation
-  serviceMode: text("service_mode"), // branch_connected | general_point_to_point
+  serviceMode: text("service_mode").notNull(), // migration 0005 requires explicit canonical classification
   storageBranchId: varchar("storage_branch_id").references(() => ustorageBranches.id, { onDelete: "set null" }),
   storageMoveType: text("storage_move_type"), // 'into_storage' | 'out_of_storage' | null (regular move)
   storageBranchBrand: text("storage_branch_brand"),
@@ -921,7 +922,7 @@ export const serviceActivityLog = pgTable("service_activity_log", {
   actorType: text("actor_type"),
   actorId: varchar("actor_id"),
   metadata: jsonb("metadata"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   index("service_activity_quote_service_idx").on(table.quoteServiceId),
   index("service_activity_event_idx").on(table.actionType),
@@ -2556,6 +2557,7 @@ export const messages = pgTable("messages", {
 }, (table) => [
   index("idx_messages_conversation").on(table.conversationId),
   index("idx_messages_twilio_sid").on(table.twilioMessageSid),
+  uniqueIndex("uq_messages_twilio_sid").on(table.twilioMessageSid).where(sql`${table.twilioMessageSid} IS NOT NULL`),
   index("idx_messages_direction").on(table.direction),
   index("idx_messages_status").on(table.status),
   index("idx_messages_created").on(table.createdAt),
@@ -2638,6 +2640,7 @@ export const whatsappMessages = pgTable("whatsapp_messages", {
 }, (table) => [
   index("idx_wa_msg_conv").on(table.conversationId),
   index("idx_wa_msg_created").on(table.createdAt),
+  uniqueIndex("uq_wa_messages_twilio_sid").on(table.twilioSid).where(sql`${table.twilioSid} IS NOT NULL`),
 ]);
 
 export const insertWhatsappConversationSchema = createInsertSchema(whatsappConversations).omit({ id: true, createdAt: true, updatedAt: true });
@@ -2828,9 +2831,9 @@ export const companyMemberships = pgTable("company_memberships", {
 }, (table) => [
   index("idx_company_memberships_v2_company").on(table.companyId, table.status),
   index("idx_company_memberships_v2_user").on(table.userId, table.status),
-  uniqueIndex("uq_company_memberships_v2_user").on(table.companyId, table.userId),
-  uniqueIndex("uq_company_memberships_v2_invited_email").on(table.companyId, table.invitedEmail),
-  uniqueIndex("uq_company_memberships_v2_invitation").on(table.invitationTokenHash),
+  uniqueIndex("uq_company_memberships_v2_user").on(table.companyId, table.userId).where(sql`${table.userId} IS NOT NULL`),
+  uniqueIndex("uq_company_memberships_v2_invited_email").on(table.companyId, table.invitedEmail).where(sql`${table.invitedEmail} IS NOT NULL`),
+  uniqueIndex("uq_company_memberships_v2_invitation").on(table.invitationTokenHash).where(sql`${table.invitationTokenHash} IS NOT NULL`),
 ]);
 
 export type Company = typeof companies.$inferSelect;
@@ -2840,6 +2843,12 @@ export type InsertCompany = typeof companies.$inferInsert;
 export type CompanyMembership = typeof companyMemberships.$inferSelect;
 
 export type InsertCompanyMembership = typeof companyMemberships.$inferInsert;
+
+// Historical migration bookkeeping is preserved, not disposable data.
+export const companyMigrationMarkers = pgTable("company_migration_markers", {
+  key: text("key").primaryKey(),
+  completedAt: timestamp("completed_at").notNull().defaultNow(),
+});
 
 export const partnerCalendarExceptions = pgTable("partner_calendar_exceptions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

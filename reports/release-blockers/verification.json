@@ -1,0 +1,28 @@
+{
+  "checkedAt": "2026-10-12T01:51:38.217Z",
+  "strictTypeCheck": "passed",
+  "build": "passed",
+  "isolatedTestFiles": 41,
+  "isolatedTests": 291,
+  "compiledStagingChecks": 34,
+  "missingPolicyFixtureChecks": 18,
+  "verifierAndDeploymentSafetyChecks": 13,
+  "testData": "fresh guarded synthetic databases only",
+  "schemaProposalAppliedToRestoredData": false,
+  "publishedProof": false,
+  "providerLiveProof": false,
+  "migrationMode": true,
+  "aggregateSidPreflight": {
+    "environment": "development",
+    "duplicateUnifiedSidGroups": 0,
+    "duplicateLegacySidGroups": 0,
+    "crmBacklogCount": 4
+  },
+  "limits": [
+    "Historical archive integrity is not current-source freshness",
+    "Six additive schema requirements remain unapplied",
+    "Thirteen historical count differences remain preserved",
+    "No publication, initial copy, provider activation, queue release, scheduler or cutover approval exercised",
+    "Screenshot shows isolated anonymous compiled login; signed-in desktop/mobile journeys were tested separately with synthetic fixtures"
+  ]
+}

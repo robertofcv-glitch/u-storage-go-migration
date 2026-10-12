@@ -1,3 +1,4 @@
+import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -737,18 +738,10 @@ export default function AdminQuoteDetails() {
     if (!quote) return;
     setSendingPdf(true);
     try {
-      const res = await fetch(`/api/quotes/${quoteId}/pdf/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          email: quote.contactEmail || quote.user?.email,
-          language: lang 
-        }),
+      await sendWithIntent(`/api/quotes/${quoteId}/pdf/send`, {
+        email: quote.contactEmail || quote.user?.email,
+        language: lang,
       });
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.message || 'Failed to send PDF');
-      }
       toast({
         title: lang === 'es' ? 'PDF enviado' : 'PDF sent',
         description: lang === 'es' ? 'El PDF ha sido enviado por correo' : 'The PDF has been sent by email',

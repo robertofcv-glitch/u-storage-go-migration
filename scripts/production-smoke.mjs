@@ -23,6 +23,7 @@ const port = await new Promise((resolvePort, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 const checks = [];
+const syntheticWorkerToken = randomBytes(32).toString("hex");
 const database = new pg.Client({ connectionString: manifest.url });
 await database.connect();
 let child;
@@ -38,6 +39,7 @@ try {
   child = spawn(process.execPath, ["--import", "tsx", "--import", resolve("scripts/production-smoke-preload.mjs"), "dist/index.cjs"], {
     env: { ...process.env, NODE_ENV: "production", PORT: String(port),
       SESSION_SECRET: randomBytes(32).toString("hex"), REPL_ID: "synthetic-staging-client",
+      WORKER_INVOCATION_TOKEN: syntheticWorkerToken,
       SMOKE_NETWORK_EVIDENCE: evidencePath },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -55,6 +57,13 @@ try {
   }
   assert.ok(ready, `Compiled startup timed out: ${output}`);
   checks.push("compiled production startup");
+  for (const [token, expected] of [[undefined, 401], ["wrong", 401], [syntheticWorkerToken, 423]]) {
+    const response = await fetch(base + "/api/internal/workers/run", {
+      method: "POST", headers: token ? { "X-Worker-Authorization": `Bearer ${token}` } : {},
+    });
+    assert.equal(response.status, expected);
+    checks.push(expected === 423 ? "authenticated worker remains migration-blocked" : "unauthorized worker denied");
+  }
   for (const path of ["/", "/QR", "/login", "/admin/dashboard", "/mover/dashboard"]) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200, path);

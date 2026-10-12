@@ -20,7 +20,7 @@ test("synthetic WhatsApp acceptance and provider failures are not delivery proof
   await assert.rejects(deliverTwilioMessage({ messages: { create: async () => { throw new Error("synthetic unavailable"); } } }, input));
 });
 
-test("email and WhatsApp transports have no durable outbound deduplication: activation blocker", async () => {
+test("raw transports intentionally have no identity; application callers must use the durable boundary", async () => {
   let emails = 0, messages = 0;
   const gmail = { users: { messages: { send: async () => ({ data: { id: `synthetic-${++emails}` } }) } } };
   const twilio = { messages: { create: async () => ({ sid: `synthetic-${++messages}`, status: "queued" }) } };

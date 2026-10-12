@@ -1,3 +1,49 @@
+# Current release preparation — 2026-10-12
+
+The current release decisions, schema dispositions, complete count-difference
+inventory, provider/worker safeguards and separate approval gates are in
+[`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md).
+The fresh read-only report is
+[`../reports/release-blockers/migration.json`](../reports/release-blockers/migration.json).
+The five original schema findings are accurately resolved in code using archived
+schema evidence. Six **new additive schema requirements remain unapplied**; do
+not interpret the earlier five-findings report below as current or call the
+restored database ready.
+
+## Historical October 8 journey evidence
+
+### Fresh final verification — 2026-10-12
+
+The final post-fix run passed **291 tests in 41 isolated files**, **34 compiled
+staging checks**, **18 missing-policy-fixture checks**, and **13 verifier /
+deployment-safety checks**. `npm run check` and `npm run build` passed. Every
+write-based test used a new guarded synthetic database; transport network
+guards prevented live provider calls. Desktop **1280px** and mobile **390px**
+customer create/edit/reload/media/PDF/access, mover/restricted-admin paths and
+customer-decision/dispatch/booking journeys passed. The standalone compiled
+login screenshot rendered correctly; it does not verify a signed-in page or
+actual published origin.
+
+Repeatable commands:
+
+```sh
+npm run check
+npm run build
+npm test
+npm run test:staging
+npm test -- --fixture-profile=missing-platform-roles server/platformAdmin.test.ts
+node --test scripts/migration-verifier.test.mjs scripts/staging-safety.test.mjs
+```
+
+Current evidence:
+[`../reports/release-blockers/verification.json`](../reports/release-blockers/verification.json)
+and [`../reports/staging-smoke/result.json`](../reports/staging-smoke/result.json).
+Initial test attempts exposed an outdated private-logging dependency harness and
+two new fixture setup issues; they were corrected before this final all-green run.
+No failed attempt is substituted for final passing proof.
+
+### Historical evidence below
+
 # Launch journey verification
 
 Release candidate checked on 2026-10-08. **Local verification is not approval to publish, copy data, activate providers or transfer a domain.**

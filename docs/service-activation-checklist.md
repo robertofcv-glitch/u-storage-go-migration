@@ -1,3 +1,18 @@
+# Current activation safeguards — 2026-10-12
+
+The durable email/WhatsApp boundary, repeat-safe callback transactions,
+payload-bound CRM release approvals and authenticated bounded invocation are
+implemented and tested in isolation. They are **not activated**, and their
+additive database diff is **unapplied**. Credential attachment does not release
+queues. Unknown send acceptance requires provider reconciliation, not resend.
+Collection expiry has a separate restored-booking approval gate.
+Payment collection remains manual; Stripe account diagnostics are not checkout
+or webhook proof. See
+[`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md) for the current
+provider matrix, scheduling proposal and operator activation checklist.
+
+## Earlier checklist (historical limitations superseded above where noted)
+
 # Safe service activation
 
 Review: 2026-10-08. This is a preparation checklist, **not approval to activate**.

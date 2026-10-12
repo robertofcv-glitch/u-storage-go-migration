@@ -7,15 +7,18 @@ const payload = { FirstName: "Synthetic", LastName: "Fixture", Company: "Fixture
 
 test("CRM synthetic HTTP acceptance, mapping failure, retry and malformed response", async () => {
   const transport = (status: number, data: unknown) => (async (_url: any, init: any) => {
-    assert.equal(init.method, "POST");
+    assert.equal(init.method, "PATCH");
+    assert.match(String(_url), /Lead\/Quote_Identity__c\/ustorage-go%3Asynthetic-quote$/);
     assert.equal(JSON.parse(init.body).LastName, "Fixture");
     return new Response(JSON.stringify(data), { status });
   }) as typeof fetch;
-  assert.equal((await deliverLead(payload, creds, transport(201, { id: "synthetic-lead" }))).success, true);
-  assert.equal((await deliverLead(payload, creds, transport(400, [{ errorCode: "INVALID_FIELD", message: "synthetic" }]))).retryable, false);
-  assert.equal((await deliverLead(payload, creds, transport(429, []))).retryable, true);
-  assert.equal((await deliverLead(payload, creds, transport(201, {}))).success, false);
-  assert.equal((await deliverLead(payload, creds, (async () => { throw new Error("synthetic network failure"); }) as typeof fetch)).retryable, true);
+  const send = (t: typeof fetch) => deliverLead(payload, creds, t, "synthetic-quote", "Quote_Identity__c");
+  assert.equal((await send(transport(201, { id: "synthetic-lead" }))).success, true);
+  assert.equal((await send(transport(400, [{ errorCode: "INVALID_FIELD", message: "synthetic" }]))).retryable, false);
+  assert.equal((await send(transport(429, []))).retryable, true);
+  assert.equal((await send(transport(201, {}))).success, false);
+  assert.equal((await send((async () => { throw new Error("synthetic network failure"); }) as typeof fetch)).retryable, true);
+  assert.equal((await deliverLead(payload, creds, transport(201, {}))).success, false, "mapping cannot be invented");
 });
 
 function fixture(options: { blocked?: boolean; configured?: boolean; failure?: boolean } = {}) {

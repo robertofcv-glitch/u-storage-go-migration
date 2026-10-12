@@ -5,10 +5,9 @@
  *
  * Architecture: outbox pattern.
  * - Every eligible lead gets a durable `crm_outbox` row with the exact mapped payload.
- * - A background worker delivers pending rows with retry/backoff.
- * - When Salesforce credentials are NOT configured, the worker runs in "dry-run" mode:
- *   entries are marked `dry_run` (payload preserved for review) and are automatically
- *   picked up and delivered for real once credentials become available.
+ * - Bounded approved invocations deliver payload-approved rows with retry/backoff.
+ * - Attaching credentials never authorizes copied or new rows for release.
+ * - A reviewed unique External ID maps every event to the quote's stable identity.
  *
  * Credentials (in priority order):
  * 1. Replit Salesforce connector (user connects the u-storage Salesforce org via
@@ -24,6 +23,8 @@ import { storage } from '../storage';
 import type { Quote, InventoryItem, CrmOutbox } from '@shared/schema';
 import { getStorageMoveContext } from '@shared/storageMoveContext';
 import { assertOutboundAllowed } from '../migrationSafety';
+import { durableDelivery, fingerprint } from './durableDelivery';
+import { exclusiveWorker } from './workerExecution';
 
 const SALESFORCE_API_VERSION = 'v59.0';
 const MAX_ATTEMPTS = 8;
@@ -64,6 +65,7 @@ async function getConnectorCredentials(): Promise<SalesforceCredentials | null> 
           'Accept': 'application/json',
           'X_REPLIT_TOKEN': xReplitToken,
         },
+        signal: AbortSignal.timeout(4000),
       }
     );
     if (!response.ok) return null;
@@ -112,6 +114,7 @@ async function getEnvCredentials(): Promise<SalesforceCredentials | null> {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(4000),
     });
 
     if (!response.ok) {
@@ -394,28 +397,30 @@ interface DeliveryResult {
   retryable: boolean;
 }
 
-export async function deliverLead(payload: SalesforceLeadPayload, creds: SalesforceCredentials, transport: typeof fetch = fetch): Promise<DeliveryResult> {
+export async function deliverLead(payload: SalesforceLeadPayload, creds: SalesforceCredentials, transport: typeof fetch = fetch, identity?: string, externalField = process.env.SALESFORCE_EXTERNAL_ID_FIELD): Promise<DeliveryResult> {
   if (transport === fetch) assertOutboundAllowed("Salesforce");
+  if (!identity || !externalField || !/^[A-Za-z][A-Za-z0-9_]*__c$/.test(externalField)) {
+    return { success: false, retryable: false, error: "Approved unique external-ID mapping required" };
+  }
   try {
-    const url = `${creds.instanceUrl.replace(/\/$/, '')}/services/data/${SALESFORCE_API_VERSION}/sobjects/Lead`;
+    const url = `${creds.instanceUrl.replace(/\/$/, '')}/services/data/${SALESFORCE_API_VERSION}/sobjects/Lead/${externalField}/${encodeURIComponent("ustorage-go:" + identity)}`;
     const response = await transport(url, {
-      method: 'POST',
+      method: 'PATCH',
       headers: {
         'Authorization': `Bearer ${creds.accessToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(toSalesforceApiPayload(payload)),
+      signal: AbortSignal.timeout(10_000),
     });
 
     const data = await response.json().catch(() => null);
 
-    if (response.ok && data?.id) {
-      return { success: true, externalId: data.id, retryable: false };
+    if (response.status === 204 || (response.ok && data?.id)) {
+      return { success: true, externalId: data?.id || `ustorage-go:${identity}`, retryable: false };
     }
 
-    const errorDetail = Array.isArray(data)
-      ? data.map((e: any) => `${e.errorCode}: ${e.message}`).join('; ')
-      : JSON.stringify(data)?.slice(0, 500) || `HTTP ${response.status}`;
+    const errorDetail = `Provider HTTP ${response.status}`;
 
     // 4xx errors (except 401/408/429) are permanent mapping/validation problems - don't hammer retries
     const retryable = response.status >= 500 || response.status === 401 || response.status === 408 || response.status === 429;
@@ -423,7 +428,7 @@ export async function deliverLead(payload: SalesforceLeadPayload, creds: Salesfo
     return { success: false, error: errorDetail, retryable };
   } catch (error) {
     // Network errors are retryable
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown network error', retryable: true };
+    return { success: false, error: "Provider outcome unconfirmed; upsert retry only", retryable: true };
   }
 }
 
@@ -467,8 +472,8 @@ function backoffDelayMs(attempts: number): number {
 
 /**
  * Process deliverable outbox entries.
- * - Credentials configured: delivers pending AND previously dry-run entries for real.
- * - No credentials: marks pending entries as dry_run (payload preserved, nothing lost).
+ * Repository selection must enforce explicit, payload-bound release eligibility.
+ * Credentials alone never authorize pending or historical dry-run delivery.
  */
 export function createCrmOutboxProcessor(deps: {
   repository: Pick<typeof storage, "getDeliverableCrmOutboxEntries" | "updateCrmOutboxEntry" | "getCrmOutboxByQuote">;
@@ -490,8 +495,8 @@ export function createCrmOutboxProcessor(deps: {
     const creds = await deps.credentials();
     const configured = creds !== null;
 
-    // When configured, also pick up entries previously parked in dry_run
-    const entries = await deps.repository.getDeliverableCrmOutboxEntries(25, configured);
+    // Production repository additionally requires exact-payload owner approval.
+    const entries = await deps.repository.getDeliverableCrmOutboxEntries(2, configured);
     if (entries.length === 0) return result;
 
     console.log(`[Salesforce] Processing ${entries.length} outbox entries (mode: ${configured ? 'live' : 'dry-run'})`);
@@ -500,32 +505,18 @@ export function createCrmOutboxProcessor(deps: {
       result.processed++;
 
       if (!configured) {
-        // Dry-run: record what would be sent. Entries in dry_run status are not
-        // re-processed while unconfigured, and become immediately deliverable
-        // (regardless of nextAttemptAt) once credentials arrive.
+        // Preserve payload for review without a provider call or live proof.
         await deps.repository.updateCrmOutboxEntry(entry.id, {
           status: 'dry_run',
           dryRunAt: new Date(),
           lastError: null,
-        });
+        }, entry.payload);
         result.dryRun++;
         continue;
       }
 
       let delivery: DeliveryResult;
-      if (entry.eventType === 'storage.accepted') {
-        // Update the already-delivered Lead instead of creating a duplicate.
-        const siblings = await deps.repository.getCrmOutboxByQuote(entry.quoteId);
-        const sentLead = siblings.find(e => e.eventType !== 'storage.accepted' && e.status === 'sent' && e.externalId);
-        if (sentLead?.externalId) {
-          delivery = await deps.update(sentLead.externalId, entry.payload as SalesforceLeadPayload, creds!);
-        } else {
-          // Original lead not delivered (yet) — retry later so ordering holds.
-          delivery = { success: false, error: 'Original lead not yet delivered; deferring storage.accepted update', retryable: true };
-        }
-      } else {
-        delivery = await deps.deliver(entry.payload as SalesforceLeadPayload, creds!);
-      }
+      delivery = await deps.deliver(entry.payload as SalesforceLeadPayload, creds!, undefined, entry.quoteId);
       const attempts = (entry.attempts || 0) + 1;
 
       if (delivery.success) {
@@ -535,7 +526,7 @@ export function createCrmOutboxProcessor(deps: {
           externalId: delivery.externalId,
           sentAt: new Date(),
           lastError: null,
-        });
+        }, entry.payload);
         result.sent++;
         console.log(`[Salesforce] Sent lead for quote ${entry.quoteId} -> Salesforce ID ${delivery.externalId}`);
       } else if (delivery.retryable && attempts < MAX_ATTEMPTS) {
@@ -544,7 +535,7 @@ export function createCrmOutboxProcessor(deps: {
           attempts,
           lastError: delivery.error || 'Unknown error',
           nextAttemptAt: new Date(Date.now() + backoffDelayMs(attempts)),
-        });
+        }, entry.payload);
         console.warn(`[Salesforce] Delivery failed for outbox ${entry.id} (attempt ${attempts}/${MAX_ATTEMPTS}): ${delivery.error}`);
       } else {
         await deps.repository.updateCrmOutboxEntry(entry.id, {
@@ -552,13 +543,14 @@ export function createCrmOutboxProcessor(deps: {
           attempts,
           lastError: delivery.error || 'Unknown error',
           nextAttemptAt: null,
-        });
+        }, entry.payload);
         result.failed++;
         console.error(`[Salesforce] Delivery permanently failed for outbox ${entry.id}: ${delivery.error}`);
       }
     }
   } catch (error) {
     console.error('[Salesforce] Outbox worker error:', error instanceof Error ? error.message : error);
+    throw error;
   } finally {
     workerRunning = false;
   }
@@ -567,11 +559,33 @@ export function createCrmOutboxProcessor(deps: {
  };
 }
 
-export const processCrmOutbox = createCrmOutboxProcessor({
+const approvedProcessor = createCrmOutboxProcessor({
   repository: storage, credentials: getSalesforceCredentials,
-  deliver: deliverLead, update: deliverLeadUpdate,
+  deliver: async (payload, creds, _transport, identity) => {
+    let rejection: DeliveryResult | undefined;
+    try {
+      const scope = fingerprint([creds.instanceUrl, process.env.SALESFORCE_EXTERNAL_ID_FIELD]);
+      const id = await durableDelivery("salesforce", `crm:${scope}:${identity}:${fingerprint(payload)}`, payload, async () => {
+        const result = await deliverLead(payload, creds, fetch, identity);
+        if (!result.success) { rejection = result; throw new Error("Upsert failed"); }
+        return result.externalId!;
+      }, { safeUpsert: true });
+      return { success: true, retryable: false, externalId: id };
+    } catch {
+      return rejection || { success: false, retryable: true, error: "Durable upsert requires retry or reconciliation" };
+    }
+  }, update: deliverLeadUpdate,
   blocked: () => process.env.MIGRATION_MODE === "true",
 });
+
+export async function processCrmOutbox() {
+  assertOutboundAllowed("Salesforce");
+  if (process.env.CRM_WORKER_APPROVED !== "true" || process.env.CRM_MAPPING_APPROVED !== "true" ||
+      !/^[A-Za-z][A-Za-z0-9_]*__c$/.test(process.env.SALESFORCE_EXTERNAL_ID_FIELD || "")) {
+    throw new Error("CRM release and unique external-ID mapping approvals required");
+  }
+  return exclusiveWorker("crm", approvedProcessor);
+}
 
 /**
  * Reset a failed/stuck entry so the worker retries it (admin action).
@@ -608,7 +622,8 @@ let workerInterval: NodeJS.Timeout | null = null;
  * Start the periodic outbox worker (call once at server startup).
  */
 export function startCrmOutboxWorker(intervalMs: number = 60_000): void {
-  if (process.env.MIGRATION_MODE === "true") return;
+  // Scheduling must use the separately approved invocation, not a web timer.
+  if (process.env.CRM_TIMER_APPROVED !== "true" || process.env.MIGRATION_MODE === "true") return;
   if (workerInterval) return;
   workerInterval = setInterval(() => {
     processCrmOutbox().catch(err =>

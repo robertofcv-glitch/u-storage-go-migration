@@ -3,6 +3,7 @@ import { assertOutboundAllowed } from './migrationSafety';
 import { connectorPresence } from './services/serviceReadiness';
 import { deliverGmailRaw } from './services/providerTransports';
 import { logEvent } from './privateLogging';
+import { durableDelivery, fingerprint, classifyProviderCall } from './services/durableDelivery';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
 /** Shared operational context rendered in every quote-related message. */
@@ -162,13 +163,16 @@ export async function sendEmailWithAttachment(
   to: string, 
   subject: string, 
   htmlBody: string, 
-  attachment: EmailAttachment
+  attachment: EmailAttachment,
+  operationId?: string
 ): Promise<boolean> {
   try {
     const gmail = await getGmailClient();
     const raw = createEmailMessageWithAttachment(to, subject, htmlBody, attachment);
     
-    await deliverGmailRaw(gmail, raw);
+    const payload = [SENDER_EMAIL, to, subject, applyUStorageGoEmailBrand(htmlBody), attachment];
+    await durableDelivery("gmail", `gmail:${operationId ? fingerprint(operationId) : fingerprint(payload)}`, payload,
+      () => classifyProviderCall(() => deliverGmailRaw(gmail, raw)));
     
     logEvent("email.attachment_sent");
     return true;
@@ -178,12 +182,14 @@ export async function sendEmailWithAttachment(
   }
 }
 
-export async function sendEmail(to: string, subject: string, htmlBody: string): Promise<boolean> {
+export async function sendEmail(to: string, subject: string, htmlBody: string, operationId?: string): Promise<boolean> {
   try {
     const gmail = await getGmailClient();
     const raw = createEmailMessage(to, subject, htmlBody);
     
-    await deliverGmailRaw(gmail, raw);
+    const payload = [SENDER_EMAIL, to, subject, applyUStorageGoEmailBrand(htmlBody)];
+    await durableDelivery("gmail", `gmail:${operationId ? fingerprint(operationId) : fingerprint(payload)}`, payload,
+      () => classifyProviderCall(() => deliverGmailRaw(gmail, raw)));
     
     logEvent("email.sent");
     return true;
@@ -891,7 +897,8 @@ export async function sendQuotePdfEmail(
   pdfFileName: string,
   dashboardLink: string,
   language: string = 'es',
-  moveContext?: StorageMoveContext
+  moveContext?: StorageMoveContext,
+  operationId?: string
 ): Promise<boolean> {
   const isSpanish = language === 'es';
   
@@ -968,5 +975,5 @@ export async function sendQuotePdfEmail(
     data: pdfData,
   };
   
-  return sendEmailWithAttachment(to, subject, htmlBody, attachment);
+  return sendEmailWithAttachment(to, subject, htmlBody, attachment, operationId);
 }

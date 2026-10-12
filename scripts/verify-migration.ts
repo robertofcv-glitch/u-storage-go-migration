@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { is } from "drizzle-orm";
-import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
+import { PgTable, PgDialect, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "../shared/schema";
 import { verifyMigration, validateCounts } from "./migration-verifier.mjs";
 
@@ -27,6 +27,7 @@ export function expectedSchema() {
       ...t.uniqueConstraints.map(k => ({ kind: "u", columns: k.columns.map(c => c.name) })),
       ...t.indexes.filter(i => i.config.unique).map(i => ({
         kind: "u", columns: i.config.columns.map(c => "name" in c ? c.name : "expression"),
+        predicate: i.config.where ? new PgDialect().sqlToQuery(i.config.where).sql : null,
       })),
     ],
     foreignKeys: t.foreignKeys.map(f => {

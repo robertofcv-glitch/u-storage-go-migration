@@ -1,10 +1,13 @@
 {
-  "checkedAt": "2026-10-08T22:46:18.545Z",
+  "checkedAt": "2026-10-12T01:50:59.438Z",
   "mode": "compiled-production",
   "migrationMode": true,
   "data": "fresh guarded synthetic cluster",
   "checks": [
     "compiled production startup",
+    "unauthorized worker denied",
+    "unauthorized worker denied",
+    "authenticated worker remains migration-blocked",
     "SPA shell + production headers /",
     "built JavaScript and CSS assets",
     "SPA shell + production headers /QR",

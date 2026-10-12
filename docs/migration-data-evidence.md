@@ -1,3 +1,15 @@
+# Current aggregate evidence — 2026-10-12
+
+[`../reports/release-blockers/migration.json`](../reports/release-blockers/migration.json)
+is the fresh repeatable-read/read-only report (always rolled back). It models 99
+tables, reports 13 count differences and six unapplied additive durability
+requirements. The original five findings now have source-supported semantic
+dispositions; none required customer-data writes or weaker constraints.
+See [`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md) for exact
+counts, archive-authentication scope and missing current-source evidence.
+
+## Historical October 8 report
+
 # Scoped development migration comparison
 
 **Status: review required; not ready for initial production copying.**

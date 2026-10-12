@@ -38,6 +38,16 @@ function columnsEqual(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// Deliberately narrow canonicalization, not a general SQL equivalence engine.
+// Unexpected predicates fail closed. Never accept an arbitrary partial index
+// as proof of whole-table uniqueness.
+export function normalizePredicate(value) {
+  if (!value) return null;
+  const bare = value.replace(/"[^"]+"\./g, "").replaceAll('"', "").replace(/[()]/g, "").trim().toLowerCase();
+  return /^[a-z_][a-z0-9_]*\s+is\s+not\s+null$/.test(bare)
+    ? bare.replace(/\s+/g, " ") : `unsupported:${value}`;
+}
+
 export function normalizeType(type) {
   return type.toLowerCase().replaceAll("character varying", "varchar")
     .replaceAll("timestamp without time zone", "timestamp")
@@ -120,10 +130,11 @@ export async function verifyMigration(client, expected, options) {
       SELECT t.relname AS table_name,
         ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(n, ord)
           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.n
-          WHERE k.ord <= i.indnkeyatts ORDER BY k.ord) AS columns
+           WHERE k.ord <= i.indnkeyatts ORDER BY k.ord) AS columns,
+         pg_get_expr(i.indpred, i.indrelid) AS predicate
       FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid
       JOIN pg_namespace ns ON ns.oid = t.relnamespace
-      WHERE ns.nspname = 'public' AND i.indisunique AND i.indisvalid AND i.indpred IS NULL`);
+       WHERE ns.nspname = 'public' AND i.indisunique AND i.indisvalid AND i.indisready`);
     report.constraints = constraints.filter(c => !c.validated).map(c => ({
       table: expectedNames.has(c.table_name) ? c.table_name : "non-code-table", kind: c.kind, validated: false,
     }));
@@ -138,8 +149,9 @@ export async function verifyMigration(client, expected, options) {
       const missingConstraints = [];
       for (const key of table.keys) {
         const candidates = key.kind === "u" ? uniqueIndexes : constraints.filter(c => c.kind === key.kind);
-        if (!candidates.some(c => c.table_name === table.name && columnsEqual(c.columns, key.columns))) {
-          missingConstraints.push({ kind: key.kind, columns: key.columns });
+        if (!candidates.some(c => c.table_name === table.name && columnsEqual(c.columns, key.columns) &&
+          normalizePredicate(c.predicate) === normalizePredicate(key.predicate))) {
+          missingConstraints.push({ kind: key.kind, columns: key.columns, ...(key.predicate ? { predicate: key.predicate } : {}) });
         }
       }
       report.coverage.push({ table: table.name, present: !!cols, missingColumns, extraColumns, nullableMismatches, typeMismatches, missingConstraints });

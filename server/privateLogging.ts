@@ -7,7 +7,7 @@ type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "ta
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "auth.reset_delivery_failed" | "email.sent" | "email.failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
-  "provider.places_failed" | "provider.place_details_failed";
+  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
 const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];

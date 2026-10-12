@@ -206,6 +206,15 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  app.post("/api/internal/workers/run", async (req, res) => {
+    try {
+      const { invokeWorker } = await import("./services/workerExecution");
+      // Keep application authorization separate from Publishing's external
+      // access token, which can occupy Authorization on private deployments.
+      const { status, ...body } = await invokeWorker(req.get("x-worker-authorization"));
+      res.status(status).json(body);
+    } catch { res.status(503).json({ state: "failed", message: "Worker failed; review durable state before retry" }); }
+  });
   // Seed database on startup
   if (!migrationMode) await seedDatabase();
 
@@ -3699,9 +3708,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No email address provided" });
       }
 
-      if (isAdmin) {
-        await assertQuoteOfferDeliverable(id);
-      }
+      const offerIdentity = isAdmin ? (await assertQuoteOfferDeliverable(id)).offer.id : "customer";
       
       const lang = language === 'en' ? 'en' : 'es';
       
@@ -3741,7 +3748,10 @@ export async function registerRoutes(
         doc.fileName,
         dashboardLink,
         lang,
-        getStorageMoveContext(quote)
+        getStorageMoveContext(quote),
+        req.get("idempotency-key") || `quote-pdf:${JSON.stringify([
+          id, offerIdentity, quote.quoteReviewVersion, quote.priceProposalVersion, targetEmail, lang,
+        ])}`
       );
       
       if (success) {
@@ -3760,7 +3770,7 @@ export async function registerRoutes(
           documentId: doc.id
         });
       } else {
-        res.status(500).json({ message: "Failed to send email" });
+        res.status(503).json({ message: "Email acceptance is not reconfirmed; review the existing operation before starting a new send" });
       }
     } catch (error: any) {
       console.error('Error sending PDF email:', error);
@@ -9212,7 +9222,9 @@ Return the response as JSON with this exact format:
           body = body.replace(/{{userName}}/g, recipient.name);
           body = body.replace(/{{userEmail}}/g, recipient.email);
           
-          await sendEmail(recipient.email, subject, body);
+          const accepted = await sendEmail(recipient.email, subject, body,
+            req.get("idempotency-key") ? `${req.get("idempotency-key")}:${recipient.email}` : undefined);
+          if (!accepted) throw new Error("Email acceptance unconfirmed; check durable operation before retry");
           
           // Log the email
           await storage.createEmailLog({
@@ -9232,14 +9244,15 @@ Return the response as JSON with this exact format:
             recipientEmail: recipient.email,
             subject: template.subjectEs,
             category: template.category,
-            status: 'failed',
+            status: 'needs_review',
             errorMessage: String(emailError),
           });
         }
       }
       
-      res.json({ 
-        success: true, 
+      res.status(sentCount === uniqueRecipients.length ? 200 : 503).json({
+        success: sentCount === uniqueRecipients.length,
+        message: sentCount === uniqueRecipients.length ? undefined : "Some email outcomes require reconciliation; retry the same operation identity only",
         recipientCount: uniqueRecipients.length,
         sentCount 
       });
@@ -12664,75 +12677,20 @@ Respond in JSON format:
       }
 
       const inbound = parseInboundMessage(req.body);
-      console.log(`[WHATSAPP] Inbound message from ${inbound.from}: ${inbound.body?.substring(0, 50)}`);
-
-      let conversation = await storage.getConversationByPhone(inbound.from, 'whatsapp');
-
-      if (!conversation) {
-        let userId: string | null = null;
-        let moverProfileId: string | null = null;
-        let contactName = inbound.profileName || null;
-
-        const userByPhone = await storage.getUserByPhone(inbound.from);
-        if (userByPhone) {
-          userId = userByPhone.id;
-          contactName = contactName || userByPhone.fullName || null;
-        }
-
-        const partnerByPhone = await storage.getMoverProfileByPhone(inbound.from);
-        if (partnerByPhone) {
-          moverProfileId = partnerByPhone.id;
-          if (!userId) {
-            userId = partnerByPhone.userId;
-          }
-          if (!contactName) {
-            contactName = partnerByPhone.companyName;
-          }
-        }
-
-        conversation = await storage.createConversation({
-          contactPhone: inbound.from,
-          contactName,
-          channel: 'whatsapp',
-          status: 'open',
-          userId,
-          moverProfileId,
-          quoteId: null,
-          assignedAgentId: null,
-          lastMessageAt: new Date(),
-          lastMessagePreview: inbound.body?.substring(0, 100) || null,
-          unreadCount: 1,
-        });
-        console.log(`[WHATSAPP] Created new conversation ${conversation.id} for ${inbound.from} (userId=${userId}, moverProfileId=${moverProfileId})`);
-      } else {
-        await storage.updateConversation(conversation.id, {
-          lastMessageAt: new Date(),
-          lastMessagePreview: inbound.body?.substring(0, 100) || null,
-          unreadCount: (conversation.unreadCount || 0) + 1,
-          status: 'open',
-          contactName: inbound.profileName || conversation.contactName,
-        });
-      }
-
-      await storage.createMessage({
-        conversationId: conversation.id,
-        twilioMessageSid: inbound.messageSid,
-        direction: 'inbound',
-        senderPhone: inbound.from,
-        senderName: inbound.profileName || null,
-        body: inbound.body,
-        mediaUrls: inbound.mediaUrls.length > 0 ? inbound.mediaUrls : null,
-        mediaContentTypes: inbound.mediaContentTypes.length > 0 ? inbound.mediaContentTypes : null,
-        status: 'delivered',
-        sentAt: new Date(),
-        deliveredAt: new Date(),
+      const { receiveWhatsapp } = await import("./services/whatsappCallbacks");
+      const user = await storage.getUserByPhone(inbound.from);
+      const partner = await storage.getMoverProfileByPhone(inbound.from);
+      await receiveWhatsapp(inbound, {
+        userId: user?.id || partner?.userId,
+        moverProfileId: partner?.id,
+        contactName: inbound.profileName || user?.fullName || partner?.companyName,
       });
 
       res.status(200).type('text/xml').send('<Response></Response>');
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       console.error('[WHATSAPP] Error processing inbound message:', errorMsg);
-      res.status(200).type('text/xml').send('<Response></Response>');
+      res.status(503).type('text/xml').send('<Response></Response>');
     }
   });
 
@@ -12760,28 +12718,14 @@ Respond in JSON format:
       const callback = parseStatusCallback(req.body);
       console.log(`[WHATSAPP] Status update for ${callback.messageSid}: ${callback.messageStatus}`);
 
-      if (callback.messageSid) {
-        const updateData: Partial<import('@shared/schema').Message> = {
-          status: callback.messageStatus,
-        };
-
-        if (callback.messageStatus === 'delivered') {
-          updateData.deliveredAt = new Date();
-        } else if (callback.messageStatus === 'read') {
-          updateData.readAt = new Date();
-        } else if (callback.messageStatus === 'failed' || callback.messageStatus === 'undelivered') {
-          updateData.errorCode = callback.errorCode || null;
-          updateData.errorMessage = callback.errorMessage || null;
-        }
-
-        await storage.updateMessageByTwilioSid(callback.messageSid, updateData);
-      }
+      const { receiveWhatsappStatus } = await import("./services/whatsappCallbacks");
+      await receiveWhatsappStatus(callback);
 
       res.status(200).type('text/xml').send('<Response></Response>');
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       console.error('[WHATSAPP] Error processing status callback:', errorMsg);
-      res.status(200).type('text/xml').send('<Response></Response>');
+      res.status(503).type('text/xml').send('<Response></Response>');
     }
   });
 
@@ -12876,10 +12820,10 @@ Respond in JSON format:
       let result;
       if (templateName) {
         const { sendTemplateMessage } = await import('./services/whatsappService');
-        result = await sendTemplateMessage(to, templateName, templateParams || {});
+        result = await sendTemplateMessage(to, templateName, templateParams || {}, req.get("idempotency-key"));
       } else if (body) {
         const { sendTextMessage } = await import('./services/whatsappService');
-        result = await sendTextMessage(to, body);
+        result = await sendTextMessage(to, body, req.get("idempotency-key"));
       } else {
         return res.status(400).json({ message: "Message body or template name is required" });
       }
@@ -13109,12 +13053,15 @@ Respond in JSON format:
 
       const agentId = getUserId(req);
 
+      const { sendTextMessage } = await import("./services/whatsappService");
+      const accepted = await sendTextMessage(conv.contactPhone, messageBody.trim(), req.get("idempotency-key"));
       const message = await storage.createWhatsappMessage({
         conversationId: conv.id,
         direction: 'outbound',
         body: messageBody.trim(),
         agentId,
-        status: 'sent',
+        twilioSid: accepted.sid,
+        status: accepted.status,
       });
 
       // Update conversation

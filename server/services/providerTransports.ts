@@ -1,9 +1,9 @@
 /** Narrow transport contracts permit synthetic checks without provider credentials. */
 export async function deliverGmailRaw(
-  client: { users: { messages: { send(input: { userId: string; requestBody: { raw: string } }): Promise<{ data: { id?: string | null } }> } } },
+  client: { users: { messages: { send(input: { userId: string; requestBody: { raw: string } }, options?: { timeout: number; retry: boolean }): Promise<{ data: { id?: string | null } }> } } },
   raw: string,
 ): Promise<string> {
-  const response = await client.users.messages.send({ userId: "me", requestBody: { raw } });
+  const response = await client.users.messages.send({ userId: "me", requestBody: { raw } }, { timeout: 10_000, retry: false });
   if (!response.data.id) throw new Error("Gmail did not confirm message acceptance");
   return response.data.id;
 }

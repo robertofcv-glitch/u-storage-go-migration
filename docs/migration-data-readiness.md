@@ -1,3 +1,15 @@
+# Current preparation update — 2026-10-12
+
+See [`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md) for the
+current schema disposition and all 13 preserved count differences. Historical
+database and media archives were authenticated locally; no current source export,
+source write pause, staged repair, session invalidation or initial copy occurred.
+The synthetic source-sync/checkpoint rehearsal is not a real-source restore proof.
+Four new tables and two SID indexes require explicit reviewed schema approval.
+Custom policies and unexplained customer data remain unchanged.
+
+## Earlier reconciliation checklist (retained)
+
 # Migration data readiness and final synchronization
 
 This is a read-only verification procedure and an approval checklist, **not
