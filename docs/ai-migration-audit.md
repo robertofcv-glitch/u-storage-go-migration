@@ -31,6 +31,33 @@ declarations as successful authorization.
 | Build | `npm run build` passed, with existing bundle/import-meta warnings. | No demonstrated build break in the AI integration path. |
 | Database driver connectivity | Both the app's `pg` driver and the post-merge runner's Neon driver successfully executed read-only `SELECT 1` against the current development database. | The different driver choices did not reproduce a connection failure. No migration SQL was executed. |
 
+## Project UI confirmation — 2026-10-11
+
+The user confirmed that this project belongs to a paid workspace and supplied
+screenshots establishing:
+
+- Workspace-wide Replit-managed AI access and the OpenAI provider are enabled.
+- The project's “Integrations used in this app” page lists only Gmail.
+- An OpenAI search with **All integrations** selected, **All categories**, and
+  **All types** returns “No integrations match your search.”
+
+An earlier empty search was under **Your integrations**; it was not treated as
+evidence about the full catalog.
+
+These checks expose no usable OpenAI setup entry in the inspected UI. They do
+not establish that native AI is unsupported or determine whether the project's
+native binding is absent, stale, or incompletely provisioned. The documented
+Agent-native approval operation remains unavailable in this session. Repeating
+the same permission or connector-catalog checks is not a repair.
+
+With the available setup paths exhausted, native platform inspection is needed
+to inspect and, if necessary, reconcile the destination OpenAI binding.
+The documented support route is the editor's “?” help button or
+https://replit.com/t/replit?supportform=true.
+No application code, credentials, provider/model selections, or migration
+safeguards were changed during these UI checks. OpenAI activation remains
+incomplete.
+
 ## Additional issues to verify
 
 ### Model compatibility after activation
