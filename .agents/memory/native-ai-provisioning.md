@@ -8,3 +8,9 @@ An imported native AI declaration does not establish that the destination projec
 **Why:** Prior migration investigation found an inherited declaration but no destination managed configuration. The user confirmed this project is on a paid plan and supplied a screenshot showing workspace-wide managed AI access and the OpenAI provider enabled. These permission controls are not proof of a provisioned project connection; repeatedly requesting the same switches or generic approval forms did not provision one.
 
 **How to apply:** Start with the prior investigation in docs/ai-migration-audit.md and docs/ai-connection-status.md, then refresh configuration-presence and runtime evidence. Do not experimentally delete imported integration declarations, reset unrelated connections, fabricate managed settings, or disable migration mode. Treat the underlying reason for an unavailable native setup action as unknown until supported native control-plane inspection establishes it.
+
+Verify the selected UI tab before interpreting an empty integration search: **Your integrations** is not the **All integrations** catalog.
+
+**Why:** A user-supplied screenshot reached through the project's “View all integrations” button still had “Your integrations” selected. Its empty OpenAI search did not establish absence from the full catalog.
+
+**How to apply:** Check the visible tab selection, and describe results only within that scope. Neither ordinary connector view establishes native AI binding state.
