@@ -130,10 +130,12 @@ Do not create customer quotes or expose the key in logs during the smoke test.
   transports; they do not establish live provider connectivity.
 - Direct Claude was subsequently connected and Sonnet 5.5 validated with compatible
   parameters. This service-readiness work makes no metered live LLM requests and
-  preserves that configuration. Managed OpenAI/audio remains missing.
+  preserves that configuration. Native OpenAI was subsequently provisioned and
+  GPT-5 chat access verified independently; see `docs/ai-connection-status.md`.
 - Media upload processing has now been reviewed and repaired. Local processing,
   deterministic imports, request contracts and upload UI checks passed; real AI
-  transcription still requires managed OpenAI provisioning; direct Claude supports
+  transcription still requires a separate live test despite successful managed
+  OpenAI provisioning; direct Claude supports
   the existing perception adapter. See
   `docs/media-file-readiness.md` for tested formats and limits.
 - The connector directory does not expose managed Anthropic/OpenAI as ordinary
@@ -145,11 +147,14 @@ Do not create customer quotes or expose the key in logs during the smoke test.
 ### Verification after managed providers are provisioned
 
 The earlier 2026-10-08 managed-provider reconnection attempt remained blocked: this Agent session exposed
-no native activation/approval control, and all four managed variables are absent
-from the running preview server. Organization switches are already confirmed
+no native activation/approval control, and all four managed variables were absent
+from the running preview server at that time. This OpenAI setup blocker was
+subsequently resolved through the native setup callback, followed by a preview
+restart and a successful independent GPT-5 request. Organization switches are already confirmed
 enabled; do not ask to repeat them. See `docs/ai-connection-status.md` for current
 evidence, verification limits and the resume condition. Direct Claude was later
-verified independently; missing managed OpenAI still blocks audio. Published
+verified independently; preview now reports audio configured, but transcription
+has not yet been tested live. Published
 runtime and live transcription support remain unverified.
 
 Check Claude text/structured inventory output, an explicitly selected GPT-5 call,

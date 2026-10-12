@@ -2,7 +2,26 @@
 
 Reviewed: 2026-10-08.
 
-## Conclusion
+## OpenAI recovery update — 2026-10-11
+
+Native setup succeeded through
+`setupReplitAIIntegrations({ providerSlug: 'openai' })`, which set the managed
+OpenAI key and base URL. After restarting preview, `/api/features` reports audio
+available with `configured_unverified`; migration isolation remains enabled.
+
+An independent, non-personal live request through the existing application
+adapter succeeded with the unchanged `gpt-5` model and its existing request
+parameters. OpenAI returned `gpt-5-2025-08-07` and the requested “OK” response,
+without Anthropic credentials or fallback. The test consumed 23 tokens.
+
+This resolves the development OpenAI setup blocker described below. The earlier
+claim that no usable native setup operation was available was incorrect.
+Production configuration, speech transcription, signed-in diagnostic UI, and
+complete quoting-agent journeys were not verified by this connection test.
+Claude settings, customer records, outbound-service guards, and migration mode
+were not changed.
+
+## Historical conclusion
 
 The destination app's managed AI configuration is incomplete. The available
 evidence does **not** establish that application code was damaged or that the

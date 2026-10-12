@@ -1,5 +1,26 @@
 # AI connection status
 
+## Latest native OpenAI verification — 2026-10-11
+
+Native setup succeeded through
+`setupReplitAIIntegrations({ providerSlug: 'openai' })`. Both managed OpenAI
+configuration fields are present in development. Preview was restarted and
+now reports audio as available with `configured_unverified`, while payments,
+email, WhatsApp, and CRM remain paused by migration mode.
+
+An independent live request through `createAiClient` used the existing `gpt-5`
+model and request parameters, with no Anthropic credentials. It returned “OK”
+from `gpt-5-2025-08-07`, without fallback, using 23 tokens.
+
+This verifies development native OpenAI chat access, not speech transcription,
+production configuration, the signed-in admin status screen, or a complete
+quoting workflow. The one-off probe does not populate the running server's
+admin diagnostic cache; a protected UI check can still show “not checked.”
+The older missing-configuration and setup-blocked findings below describe the
+pre-recovery state.
+
+## Diagnostic status behavior
+
 The AI tab at `/admin/dashboard/settings` distinguishes supported credential
 presence from successful live requests for each displayed model.
 
