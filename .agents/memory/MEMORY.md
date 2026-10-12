@@ -10,3 +10,4 @@
 - [Private log boundary](private-log-boundary.md) — deny arbitrary console payloads; extend safe structured events rather than re-enabling free-text diagnostics.
 - [Workflow contract verification](workflow-contract-testing.md) — distinguish saved-context reads from derived writes; use documented behavior, not legacy labels, for assertions.
 - [Task approval boundary](task-approval-boundary.md) — chat plan approval is not background-task acceptance; do not claim launch controls appeared without evidence.
+- [Native AI provisioning](native-ai-provisioning.md) — imported declarations are not destination authorization; consult the prior audit before repeating setup checks.
