@@ -9,11 +9,11 @@ Keep the destination in safe migration-testing mode until a coordinated producti
 
 **How to apply:** Preserve the original site and require final synchronization and role/service checks before cutover. Retain the independent deployment safety gate as a recovery option when preparing the built app for protected staging. Follow the migration runbook rather than treating the restored snapshot as current production data.
 
-Stage the original production backup in the destination development database, then use the supported first-publish option to initialize the destination production database with that data. Do not point development at the original live database.
+The original production backup is staged in destination development, but the current launch policy is a separate catalog/configuration-only dataset. Do not copy historical customer rows wholesale at first publish or point development at the original live database.
 
-**Why:** The user wants the first published database to contain the migrated production records, while keeping testing isolated from the original site.
+**Why:** The user changed the launch scope to fresh accounts and no historical quotes or partner operations; see fresh-launch-policy.md. The restored dataset remains a protected source, not the intended launch contents.
 
-**How to apply:** Confirm the staged data is complete and sufficiently current before the initial copy. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
+**How to apply:** Verify preserved setup in a separate clean dataset before production initialization. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
 
 Prefer an isolated test database for database-writing integration tests instead of the restored dataset intended for first-publish copying.
 

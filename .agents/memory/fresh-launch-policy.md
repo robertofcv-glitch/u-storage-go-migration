@@ -1,0 +1,22 @@
+---
+name: Fresh launch policy
+description: Approved scope for a new launch without historical customers, quotes or partner operations.
+---
+
+Prepare a separate clean launch dataset; do not clean the restored workspace database or change the original live site. Include reusable catalog, inventory, pricing, content and platform configuration, but exclude old users, quotes, customer history and queued operations.
+
+**Why:** The user chose a separate clean launch dataset and wants the published app to start “from scratch.” This supersedes the earlier intention to copy historical customer records into the destination production database.
+
+**How to apply:** Review a complete keep/exclude/transform manifest, including mixed tables and non-database storage. Keep source backups intact and require separate approval for production initialization, publishing, outbound activation and domain cutover.
+
+Remove partner companies, fleets, crews and schedules from the launch dataset. Keep generic truck types and other reusable setup.
+
+**Why:** The user explicitly chose to start partner onboarding from scratch.
+
+**How to apply:** Do not retain an old partner account or company merely to satisfy references in otherwise preserved configuration.
+
+Use managed Clerk authentication for fresh accounts and a provider-verified, designated initial super-admin identity.
+
+**Why:** The user chose managed Clerk rather than further developing the legacy email/password system.
+
+**How to apply:** Historical accounts must not enter the fresh production identity store. Read the task plan for the designated bootstrap identity; do not infer it from legacy seed accounts or grant admin access to the first arbitrary visitor.
