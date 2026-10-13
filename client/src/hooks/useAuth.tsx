@@ -77,6 +77,10 @@ export function useCurrentIdentity() {
     queryKey,
     queryFn: fetchCurrentIdentity,
     retry: false,
+    // Error/status screens also observe this query. Retrying on their mount
+    // clears the error, unmounts the screen, and creates an endless retry loop.
+    // Recovery is explicit via refetch, or a new Clerk-session query key.
+    retryOnMount: false,
     staleTime: 30000,
     enabled: isLoaded && !!isSignedIn,
   });

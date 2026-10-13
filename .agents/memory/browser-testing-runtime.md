@@ -11,8 +11,19 @@ Do not assume the specialized testing callback or Playwright's downloaded browse
 
 For isolated checks of real app components, obtain React/ReactDOM/query dependency
 URLs from Vite-transformed source, including their version query strings.
-ReactDOM's dynamic module may expose its API through the default export.
+React and ReactDOM's dynamic modules may expose their APIs through the default export.
 
-**Why:** Guessed optimized dependency URLs failed to load, and a named-only
-ReactDOM import lacked `createRoot`; using the source URLs and actual export shape
+**Why:** Guessed optimized dependency URLs failed to load, and named-only
+imports lacked `createRoot` or `createElement`; using the source URLs and actual export shape
 let the inventory upload browser checks run successfully.
+
+When a browser fixture directly imports Vite-transformed React hooks, install
+the React Refresh preamble before the dynamic import.
+
+**Why:** A custom fixture document does not receive Vite's normal HTML preamble;
+its transformed hook modules can fail on undefined Refresh globals before any
+component mounts.
+
+**How to apply:** Keep this setup confined to the browser test document. Use the
+real hook and query library with browser-only identity responses; do not bypass
+the application's server authentication.
