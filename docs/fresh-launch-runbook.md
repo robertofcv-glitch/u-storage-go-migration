@@ -93,7 +93,7 @@ Admin operations edit verified profiles/roles rather than creating preset
 credential accounts. Assisted guest quotes retain contacts without manufacturing
 a local identity; staff can assign a verified owner later.
 
-The sole designated bootstrap address is **moo@u-storagelogistics.com**.
+The sole designated bootstrap address is **moof@u-storagelogistics.com**.
 It must sign up in the correct Clerk environment and verify the primary email.
 No account or preset password exists beforehand.
 
@@ -102,6 +102,9 @@ the immutable provider subject to a fresh local UUID. Browser email/role/verific
 fields and old passwords/cookies cannot grant roles. Current and initial verified
 emails must match the designated address. A locked transaction establishes the
 existing wildcard super-admin policy, permissions and durable one-time claim.
+The same transaction grants partner/mover and admin roles and creates a new
+pending partner company with owner membership, so both workspaces are available.
+Partner business approval and operational onboarding are not bypassed.
 Concurrent requests/retries are idempotent. Inactive users cannot sign in.
 An explicit later revocation does not re-elevate on login.
 

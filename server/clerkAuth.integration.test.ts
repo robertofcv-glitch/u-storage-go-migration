@@ -22,7 +22,7 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
   const identities = new Map([
     ["unverified",{email:INITIAL_ADMIN_EMAIL,verified:false}],
     ["client",{email:"ordinary@example.test",verified:true}],
-    ["lookalike",{email:"moo+root@u-storagelogistics.com",verified:true}],
+    ["lookalike",{email:"moof+root@u-storagelogistics.com",verified:true}],
     ["root",{email:INITIAL_ADMIN_EMAIL,verified:true}],
   ]);
   let revoked = false;
@@ -77,6 +77,11 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
     assert.equal(partner.profile.fleetSize,2);
     assert.equal((await request("client","/api/root/users")).status,403);
     assert.equal((await request("root","/api/root/users")).status,200);
+    const rootIdentity = await (await request("root","/api/impersonate/current")).json();
+    assert.ok(rootIdentity.user.roles.some((role: any) => role.role === "mover" && role.isActive));
+    assert.ok(rootIdentity.user.roles.some((role: any) => role.role === "admin" && role.isActive));
+    assert.ok(rootIdentity.user.roles.some((role: any) => role.role === "super_admin" && role.isActive));
+    assert.deepEqual(rootIdentity.user.effectivePermissions, ["*"]);
     assert.equal((await request("root","/api/impersonate/client","POST")).status,403);
     for (const path of ["/api/auth/register","/api/auth/email-login","/api/auth/forgot-password","/api/auth/reset-password"]) {
       assert.equal((await request("client",path,"POST",{email:INITIAL_ADMIN_EMAIL,password:"old",role:"admin"})).status,410);

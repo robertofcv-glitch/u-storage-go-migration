@@ -20,3 +20,12 @@ Use managed Clerk authentication for fresh accounts and a provider-verified, des
 **Why:** The user chose managed Clerk rather than further developing the legacy email/password system.
 
 **How to apply:** Historical accounts must not enter the fresh production identity store. Read the task plan for the designated bootstrap identity; do not infer it from legacy seed accounts or grant admin access to the first arbitrary visitor.
+
+The designated initial operator needs partner, admin and super-admin access in
+development and on the first verified production sign-in.
+
+**Why:** The user explicitly requested all three kinds of access for that operator.
+
+**How to apply:** Use the exact designated address in the operator runbook, not a
+remembered address. This access request does not authorize restoring historical
+partner operations or bypassing partner business approval/onboarding.

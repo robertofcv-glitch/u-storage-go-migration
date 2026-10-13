@@ -1,9 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
-import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules } from "@shared/schema";
+import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, partnerCompanyMemberships, companyMemberships } from "@shared/schema";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 
-export const INITIAL_ADMIN_EMAIL = "moo@u-storagelogistics.com";
+export const INITIAL_ADMIN_EMAIL = "moof@u-storagelogistics.com";
 export type VerifiedIdentity = { subject: string; email: string; verified: boolean; firstName?: string | null; lastName?: string | null };
 export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: string) {
   return identity.verified && identity.email.toLowerCase() === INITIAL_ADMIN_EMAIL &&
@@ -40,11 +40,43 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
           throw new Error("Reviewed super-admin definition required");
         }
         await tx.insert(initialAdminClaims).values({ key: "initial-super-admin", subject: identity.subject, userId: user.id });
-        await tx.insert(userRoles).values(["admin", "super_admin"].map(role => ({ userId: user.id, role })));
-        await tx.insert(adminPermissions).values({
+        // This one-time grant also covers an already provisioned development
+        // account. Existing grants are activated without creating duplicates.
+        const existingRoles = await tx.select().from(userRoles).where(eq(userRoles.userId, user.id));
+        for (const role of ["mover", "admin", "super_admin"]) {
+          if (existingRoles.some(r => r.role === role)) {
+            await tx.update(userRoles).set({ isActive: true }).where(and(eq(userRoles.userId, user.id), eq(userRoles.role, role)));
+          } else {
+            await tx.insert(userRoles).values({ userId: user.id, role });
+          }
+        }
+        const permissions = {
           userId: user.id, isSuperAdmin: true, canManageUsers: true, canManageMovers: true,
           canManageQuotes: true, canManageSettings: true, canAccessDatabase: true, canManageAdmins: true,
-        });
+        };
+        await tx.insert(adminPermissions).values(permissions)
+          .onConflictDoUpdate({ target: adminPermissions.userId, set: permissions });
+        // Partner navigation needs company ownership, not just a role label.
+        // This is a new pending company: no historical operations or automatic
+        // approval/onboarding bypass is granted.
+        let [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.userId, user.id));
+        if (!profile) {
+          [profile] = await tx.insert(moverProfiles).values({
+            userId: user.id, companyName: user.fullName || "New partner", partnerStatus: "pending",
+          }).returning();
+        }
+        await tx.insert(companies).values({
+          id: profile.id, name: profile.companyName, classification: "partner",
+          moverProfileId: profile.id, ownerUserId: user.id, isActive: true,
+        }).onConflictDoNothing();
+        await tx.insert(partnerCompanyMemberships).values({
+          companyId: profile.id, userId: user.id, role: "owner", status: "active",
+          acceptedAt: new Date(), invitedBy: user.id, updatedBy: user.id,
+        }).onConflictDoNothing();
+        await tx.insert(companyMemberships).values({
+          companyId: profile.id, userId: user.id, role: "owner", status: "active",
+          acceptedAt: new Date(), invitedBy: user.id, updatedBy: user.id,
+        }).onConflictDoNothing();
       }
     }
     return user;
