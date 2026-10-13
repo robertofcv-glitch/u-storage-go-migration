@@ -101,7 +101,6 @@ try {
       await client.connect();
       try {
         await client.query(schema);
-        await client.query("CREATE SEQUENCE quote_number_seq START 1");
         await client.query("CREATE TABLE isolated_test_marker (run_id text NOT NULL)");
         await client.query("INSERT INTO isolated_test_marker VALUES ($1)", [runId]);
       } finally { await client.end(); }

@@ -1,3 +1,11 @@
+# Superseded first-launch procedure
+
+Use `fresh-launch-runbook.md` for the current setup-only/new-account launch.
+Initial-copy/final-customer-sync assumptions below are historical and must not
+be executed. Compiled staging evidence predates managed Clerk; it is not proof of
+current provider signup/recovery. Separate approval is still required for Publish,
+an empty-target setup import, outbound activation and domain cutover.
+
 # Current protected-staging gate — 2026-10-12
 
 No publication or data-copy approval was exercised. Official metadata reports

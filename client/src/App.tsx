@@ -1,8 +1,12 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
+import { ClerkShell } from "@/components/ClerkShell";
+import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
+import ManagedSignIn from "@/pages/ManagedSignIn";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { queryClient } from "./lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -20,12 +24,9 @@ const Quote = lazy(() => import("@/pages/Quote"));
 const QRLanding = lazy(() => import("@/pages/QRLanding"));
 const MudanzaReserva = lazy(() => import("@/pages/MudanzaReserva"));
 const About = lazy(() => import("@/pages/About"));
-const Login = lazy(() => import("@/pages/Login"));
-
 const PartnersLanding = lazy(() => import("@/pages/PartnersLanding"));
 const PartnerOnboarding = lazy(() => import("@/pages/PartnerOnboarding"));
-const AdminLanding = lazy(() => import("@/pages/AdminLanding"));
-const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
+const ManagedAccount = lazy(() => import("@/pages/ManagedAccount"));
 
 const ClientOverview = lazy(() => import("@/pages/client/ClientOverview"));
 const ClientQuotes = lazy(() => import("@/pages/client/ClientQuotes"));
@@ -148,13 +149,16 @@ function Router() {
     <Switch>
       {/* Public routes */}
       <Route path="/" component={Home} />
+      <Route path="/sign-in/*?">{() => <ManagedSignIn />}</Route>
+      <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
+      <Route path="/account/*?" component={ManagedAccount} />
       {/* Permanent printed-QR entry point; all case/slash variants share this page. */}
       <Route path={/^\/qr\/?$/i} component={QRLanding} />
       {/* Canonical, embeddable u-storage experience (single source of truth). */}
       <Route path="/embed/u-storage" component={UStorageEmbed} />
       {/* Demo of the embed hosted inside a recreation of the real u-storage.com.mx page. */}
       <Route path="/u-storage" component={UStorageHostDemo} />
-      <Route path="/login" component={Login} />
+      <Route path="/login">{() => <Redirect to="/sign-in" />}</Route>
       <Route path="/quote" component={Quote} />
       <Route path="/mudanza/reserva" component={MudanzaReserva} />
       <Route path="/about" component={About} />
@@ -163,8 +167,8 @@ function Router() {
       <Route path="/mover" component={PartnersLanding} />
       <Route path="/mover/onboarding" component={PartnerOnboarding} />
       <Route path="/mover/invitations/:token" component={AcceptCompanyInvitation} />
-      <Route path="/admin" component={AdminLanding} />
-      <Route path="/reset-password" component={ResetPassword} />
+      <Route path="/admin">{() => <Redirect to="/sign-in" />}</Route>
+      <Route path="/reset-password">{() => <Redirect to="/sign-in" />}</Route>
       <Route path="/accept-company-invitation/:token" component={AcceptClientCompanyInvitation} />
       <Route path="/pitch/slide4" component={PitchSlide4} />
       <Route path="/presentation" component={Presentation} />
@@ -237,6 +241,14 @@ function PageTracker() {
   return null;
 }
 
+function IdentityGate({ children }: { children: ReactNode }) {
+  const [location] = useLocation();
+  const { clerkSignedIn, identityError } = useAuth();
+  const isAccountManagement = location === "/account" || location.startsWith("/account/");
+  if (clerkSignedIn && identityError && !isAccountManagement) return <IdentityAccessStatus />;
+  return <>{children}</>;
+}
+
 function ConditionalAnalytics() {
   const [location] = useLocation();
   // Never fire analytics on the password-reset page — the URL may still
@@ -247,15 +259,19 @@ function ConditionalAnalytics() {
 
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <ConditionalAnalytics />
-        <PageTracker />
-        <PartnerCompanyProvider><Router /></PartnerCompanyProvider>
-        <MobileBottomNav />
-      </TooltipProvider>
-    </QueryClientProvider>
+    <ClerkShell>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Toaster />
+          <ConditionalAnalytics />
+          <PageTracker />
+          <IdentityGate>
+            <PartnerCompanyProvider><Router /></PartnerCompanyProvider>
+            <MobileBottomNav />
+          </IdentityGate>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </ClerkShell>
   );
 }
 

@@ -18,6 +18,9 @@ if (!process.env.DATABASE_URL) {
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  // The restored source remains read-only even for incidental public telemetry.
+  ...(process.env.FRESH_LAUNCH_MODE !== "true" &&
+      process.env.NODE_ENV !== "test" ? { options: "-c default_transaction_read_only=on" } : {}),
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),

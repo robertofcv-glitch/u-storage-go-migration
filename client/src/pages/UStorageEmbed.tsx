@@ -26,10 +26,12 @@ import {
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { isEmbedded, useEmbedResize } from "@/lib/embed";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
+import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 
 const PARTNER_ID = "u-storage";
 const PRIMARY = "#FF6C00";
 const SECONDARY = "#4E2069";
+const signupPath = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/sign-up`;
 
 export default function UStorageEmbed() {
   const { i18n } = useTranslation();
@@ -51,6 +53,9 @@ export default function UStorageEmbed() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [wizardStarted, setWizardStarted] = useState(false);
+  const [signupNotice, setSignupNotice] = useState("");
+  const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
+  const resumedSignup = useRef(false);
 
   const wizardRef = useRef<HTMLDivElement>(null);
 
@@ -116,6 +121,8 @@ export default function UStorageEmbed() {
 
   const onSuccess = () => {
     cleanupQuoteSession();
+    clearManagedQuoteDraft();
+    setSignupNotice("");
     setSubmitted(true);
     scrollParentTop();
     // Height changes drastically when the success screen replaces the wizard.
@@ -160,65 +167,27 @@ export default function UStorageEmbed() {
   };
 
   const handleGuestSubmit = async (data: QuoteFormData) => {
-    setIsSubmitting(true);
-    try {
-      const quoteSessionIdForRegister = sessionStorage.getItem('ruku_quote_session_id');
-      const registerRes = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          email: data.email,
-          password: data.password,
-          fullName: data.name || data.contactName,
-          userType: "client",
-          phone: data.contactPhone,
-          quoteSessionId: quoteSessionIdForRegister || undefined,
-        }),
-      });
-      if (!registerRes.ok) {
-        const error = await registerRes.json().catch(() => ({}));
-        throw new Error(
-          error.message ||
-            t("Error al crear la cuenta", "Failed to create account"),
-        );
-      }
-
-      if (!data.partialQuoteId) {
-        throw new Error(
-          t(
-            "No se encontró la cotización. Por favor intenta de nuevo.",
-            "Quote not found. Please try again.",
-          ),
-        );
-      }
-      const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
-      const linkRes = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ isPartial: false, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined }),
-      });
-      if (!linkRes.ok) {
-        const error = await linkRes.json().catch(() => ({}));
-        throw new Error(
-          error.message ||
-            t("Error al enviar la cotización", "Failed to submit quote"),
-        );
-      }
-      onSuccess();
-    } catch (error: any) {
-      toast({
-        title: t("Error", "Error"),
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
+    const opened = beginManagedSignup(
+      data as unknown as Record<string, unknown>,
+      window.location.pathname + window.location.search,
+    );
+    setSignupNotice(opened ? "" : t(
+      "Tu navegador bloqueó la nueva ventana. Permite ventanas emergentes para continuar con tu cuenta; tu cotización quedó guardada.",
+      "Your browser blocked the sign-in window. Allow pop-ups to continue securely; your quote has been saved.",
+    ));
   };
 
   const handleSubmit = isAuthenticated ? handleLoggedInSubmit : handleGuestSubmit;
+
+  useEffect(() => {
+    if (!isAuthenticated || resumedSignup.current) return;
+    const draft = takeManagedQuoteDraft(window.location.pathname + window.location.search);
+    if (!draft) return;
+    resumedSignup.current = true;
+    setRestoredDraft(draft);
+    setWizardStarted(true);
+    void handleLoggedInSubmit(draft as unknown as QuoteFormData);
+  }, [isAuthenticated]);
 
   const benefits = [
     {
@@ -472,6 +441,14 @@ export default function UStorageEmbed() {
                 </p>
               </div>
               <div className="max-w-4xl mx-auto">
+                {signupNotice && (
+                  <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    {signupNotice}
+                    <a href={signupPath} target="_blank" className="ml-2 font-semibold underline">
+                      {t("Abrir registro", "Open sign up")}
+                    </a>
+                  </div>
+                )}
                 {isSubmitting && (
                   <div className="text-center text-sm text-slate-500 mb-4">
                     {t("Enviando tu cotización…", "Submitting your quote…")}
@@ -488,6 +465,7 @@ export default function UStorageEmbed() {
                   initialContactName={user?.fullName || ""}
                   initialContactEmail={user?.email || ""}
                   partnerTheme={theme}
+                  initialDraftData={restoredDraft}
                 />
               </div>
             </section>

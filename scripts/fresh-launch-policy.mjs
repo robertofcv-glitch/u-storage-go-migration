@@ -1,0 +1,59 @@
+// Deliberately exhaustive. Never infer a new table's classification from its name.
+export const keepTables = [
+  "add_ons", "ai_agent_config", "ai_models", "ai_pricing_prompts", "cities",
+  "city_truck_pricing", "countries", "document_types", "email_event_types",
+  "email_senders", "email_templates", "email_triggers", "inventory_catalog_items",
+  "inventory_categories", "inventory_category_keywords", "inventory_room_keywords",
+  "inventory_rooms", "preset_inventory_items", "preset_inventory_sets",
+  "pricing_defaults", "pricing_formula_parameters", "pricing_templates",
+  "quote_workflow_statuses", "services", "truck_types", "ustorage_branches", "ustorage_settings",
+];
+export const transformTables = [
+  "admin_workspace_sections", "platform_roles", "platform_role_modules",
+  "blog_posts", "website_config", "seo_settings", "email_config", "whatsapp_config",
+  "platform_secrets",
+];
+export const excludeTables = [
+  "activity_logs", "admin_access_requests", "admin_permissions",
+  "assignment_crews", "assignment_reservations", "assignment_vehicles",
+  "companies", "company_memberships", "company_migration_markers",
+  "conversation_assignments", "conversations", "crew_assignment_reservations",
+  "crew_availability_windows", "crm_outbox", "dispatch_assignments", "email_campaigns",
+  "email_logs", "inventory_items", "marketing_page_views", "messages", "mover_profiles",
+  "operational_services", "partner_calendar_exceptions", "partner_company_memberships",
+  "partner_crews", "partner_documents", "partner_operating_schedules", "partner_status_history",
+  "partner_vehicles", "password_reset_tokens", "quote_activity_log",
+  "quote_add_ons", "quote_bids", "quote_customer_decisions", "quote_documents",
+  "quote_intake_attachments", "quote_invitations", "quote_offer_revisions", "quote_services",
+  "quote_status_history", "quotes", "rating_ai_tags", "rating_comments", "rating_requests",
+  "ratings", "saved_addresses", "service_activity_log", "service_checklist_items",
+  "service_collection_events", "service_collections", "service_feedback_requests",
+  "service_timeline_events", "sessions", "stripe_profiles", "user_roles", "users",
+  "vehicle_availability_windows", "whatsapp_conversations", "whatsapp_messages",
+  "delivery_operations", "crm_release_approvals", "whatsapp_status_receipts", "worker_runs",
+  "auth_identities", "initial_admin_claims",
+  "fresh_launch_state",
+];
+export function classifyTable(schema, table) {
+  if (schema === "drizzle" && table === "__drizzle_migrations") return "keep-schema-history";
+  if (schema !== "public") return "BLOCKED";
+  if (keepTables.includes(table)) return "keep";
+  if (transformTables.includes(table)) return "transform";
+  if (excludeTables.includes(table)) return "exclude";
+  return "BLOCKED";
+}
+export const redactedColumns = {
+  email_config: ["provider_settings"],
+};
+export const overrides = {
+  email_triggers: { metadata: null },
+  blog_posts: { author: "U-Storage Go", view_count: 0 },
+  email_config: {
+    is_configured: false, functional_emails_enabled: false,
+    transactional_emails_enabled: false, marketing_emails_enabled: false, provider_settings: null,
+  },
+  whatsapp_config: {
+    is_active: false, last_connection_check: null, connection_status: "disconnected",
+  },
+  seo_settings: { google_analytics_id: null, google_tag_manager_id: null, facebook_pixel_id: null },
+};

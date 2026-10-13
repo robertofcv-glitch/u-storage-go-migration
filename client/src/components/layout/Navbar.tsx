@@ -1,10 +1,12 @@
 import { Link, useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Globe, Menu, ChevronDown, User, Truck, Shield, LogOut, LayoutDashboard, Home, UserCircle } from "lucide-react";
+import { Globe, Menu, ChevronDown, User, Truck, Shield, LogOut, UserCircle } from "lucide-react";
 import { useState } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useClerk } from "@clerk/react";
+import { useAuth } from "@/hooks/useAuth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -17,13 +19,11 @@ import {
 import { cn } from "@/lib/utils";
 
 interface UserRole {
-  id: number;
-  userId: number;
   role: string;
 }
 
 interface CurrentUser {
-  id: number;
+  id: string;
   email: string;
   firstName?: string;
   lastName?: string;
@@ -35,24 +35,8 @@ export function Navbar() {
   const { t, i18n } = useTranslation();
   const [location, setLocation] = useLocation();
   const queryClient = useQueryClient();
-
-  const { data: sessionData, isLoading } = useQuery<{ user: CurrentUser | null; isImpersonated: boolean } | null>({
-    queryKey: ["/api/impersonate/current"],
-    queryFn: async () => {
-      try {
-        const res = await fetch("/api/impersonate/current", { credentials: "include" });
-        if (!res.ok) return null;
-        return res.json();
-      } catch {
-        return null;
-      }
-    },
-    staleTime: 30000,
-  });
-  
-  const currentUser = sessionData?.user || null;
-
-  const isLoggedIn = !!currentUser;
+  const { signOut } = useClerk();
+  const { user: currentUser, isAuthenticated: isLoggedIn } = useAuth();
   const userRoles = currentUser?.roles?.map(r => r.role) || [];
 
   const toggleLanguage = () => {
@@ -103,14 +87,9 @@ export function Navbar() {
 
   const handleLogout = async () => {
     try {
-      const res = await fetch("/api/auth/email-logout", {
-        method: "POST",
-        credentials: "include",
-      });
-      if (res.ok) {
-        queryClient.clear();
-        window.location.href = "/";
-      }
+      queryClient.clear();
+      await signOut({ redirectUrl: "/" });
+      queryClient.clear();
     } catch (error) {
       console.error("Logout failed:", error);
     }
@@ -217,7 +196,7 @@ export function Navbar() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem onSelect={() => setLocation('/login')} className="cursor-pointer">
+                  <DropdownMenuItem onSelect={() => setLocation('/sign-in')} className="cursor-pointer">
                     <UserCircle className="mr-2 h-4 w-4" />
                     {i18n.language === 'es' ? 'Cliente' : 'Client'}
                   </DropdownMenuItem>
@@ -225,7 +204,7 @@ export function Navbar() {
                     <Truck className="mr-2 h-4 w-4" />
                     {i18n.language === 'es' ? 'Socio' : 'Partner'}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setLocation('/admin')} className="cursor-pointer">
+                  <DropdownMenuItem onSelect={() => setLocation('/sign-in')} className="cursor-pointer">
                     <Shield className="mr-2 h-4 w-4" />
                     Admin
                   </DropdownMenuItem>
@@ -314,13 +293,13 @@ export function Navbar() {
                       <div className="text-sm font-semibold text-muted-foreground px-2">
                         {i18n.language === 'es' ? 'Acceso' : 'Access'}
                       </div>
-                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/login')}>
+                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/sign-in')}>
                         <UserCircle className="mr-2 h-4 w-4" /> {i18n.language === 'es' ? 'Cliente' : 'Client'}
                       </Button>
                       <Button variant="ghost" className="justify-start" onClick={() => setLocation('/mover')}>
                         <Truck className="mr-2 h-4 w-4" /> {i18n.language === 'es' ? 'Socio' : 'Partner'}
                       </Button>
-                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/admin')}>
+                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/sign-in')}>
                         <Shield className="mr-2 h-4 w-4" /> Admin
                       </Button>
                     </>

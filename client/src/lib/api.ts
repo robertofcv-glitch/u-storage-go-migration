@@ -64,45 +64,6 @@ async function handleResponse<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-// Auth API
-export const authAPI = {
-  register: async (data: {
-    email: string;
-    password: string;
-    fullName: string;
-    userType: string;
-    phone?: string;
-  }): Promise<{ user: User }> => {
-    const response = await fetch(`${API_BASE}/auth/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    return handleResponse(response);
-  },
-
-  login: async (email: string, password: string): Promise<{ user: User }> => {
-    const response = await fetch(`${API_BASE}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    return handleResponse(response);
-  },
-
-  logout: async (): Promise<{ message: string }> => {
-    const response = await fetch(`${API_BASE}/auth/logout`, {
-      method: "POST",
-    });
-    return handleResponse(response);
-  },
-
-  me: async (): Promise<{ user: User }> => {
-    const response = await fetch(`${API_BASE}/auth/me`);
-    return handleResponse(response);
-  },
-};
-
 // Quotes API
 export const quotesAPI = {
   create: async (quote: {

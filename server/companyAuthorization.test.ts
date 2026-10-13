@@ -48,12 +48,12 @@ test("active company selection is membership-scoped and falls back safely", asyn
       { companyId: companyIds[1], userId, role: "dispatcher", status: "active", acceptedAt: new Date() },
     ]).returning();
 
-    const selected = await resolveActiveCompany({ user: { claims: { sub: userId } }, session: { activePartnerCompanyId: companyIds[1] } } as any);
+    const selected = await resolveActiveCompany({ clerkLocalUserId: userId, session: { activePartnerCompanyId: companyIds[1] } } as any);
     assert.equal(selected?.company.id, companyIds[1]);
     assert.equal(selected?.membership.role, "dispatcher");
 
     await db.update(partnerCompanyMemberships).set({ status: "suspended" }).where(eq(partnerCompanyMemberships.id, memberships[1].id));
-    const fallback = await resolveActiveCompany({ user: { claims: { sub: userId } }, session: { activePartnerCompanyId: companyIds[1] } } as any);
+    const fallback = await resolveActiveCompany({ clerkLocalUserId: userId, session: { activePartnerCompanyId: companyIds[1] } } as any);
     assert.equal(fallback?.company.id, companyIds[0]);
     assert.equal(fallback?.membership.role, "owner");
   } finally {
@@ -75,7 +75,7 @@ test("operational company permissions require completed onboarding", async () =>
     let responseCode = 0;
     const middleware = requireCompanyPermission("dispatch:manage");
     await middleware(
-      { user: { claims: { sub: userId } }, session: {} } as any,
+      { clerkLocalUserId: userId, session: {} } as any,
       { status(code: number) { responseCode = code; return { json() { return this; } }; } } as any,
       () => { nextCalled = true; },
     );
@@ -101,6 +101,7 @@ test("partner company PATCH persists onboarding readiness and unlocks operations
     app.use(express.json());
     app.use((req, _res, next) => {
       (req as any).user = { claims: { sub: userId } };
+      (req as any).clerkLocalUserId = userId;
       (req as any).session = { activePartnerCompanyId: companyId };
       next();
     });
@@ -133,7 +134,7 @@ test("partner company PATCH persists onboarding readiness and unlocks operations
     const middleware = requireCompanyPermission("dispatch:manage");
     let nextCalled = false;
     await middleware(
-      { user: { claims: { sub: userId } }, session: { activePartnerCompanyId: companyId } } as any,
+      { clerkLocalUserId: userId, session: { activePartnerCompanyId: companyId } } as any,
       { status() { return { json() { return this; } }; } } as any,
       () => { nextCalled = true; },
     );
@@ -190,7 +191,7 @@ test("client company conversion preserves owner identity and enables partner acc
     });
 
     const selected = await resolveActiveCompany({
-      user: { claims: { sub: userId } },
+      clerkLocalUserId: userId,
       session: { activePartnerCompanyId: companyId },
     } as any);
     assert.equal(selected?.company.id, companyId);

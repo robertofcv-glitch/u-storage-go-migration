@@ -1,0 +1,117 @@
+import type { Express, RequestHandler } from "express";
+import { clerkClient, getAuth } from "@clerk/express";
+import session from "express-session";
+import connectPg from "connect-pg-simple";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { freshLaunchState } from "@shared/schema";
+import { provisionVerifiedIdentity } from "./clerkIdentity";
+import { storage } from "./storage";
+declare global {
+  namespace Express {
+    interface Request { user?: { claims: { sub: string } } }
+  }
+}
+
+export const isAuthenticated: RequestHandler = (req, res, next) => {
+  if (!(req as any).clerkLocalUserId) return res.status(401).json({ message: "Verified sign-in required" });
+  next();
+};
+export async function setupAuth(app: Express) {
+  const freshLaunchMode = process.env.FRESH_LAUNCH_MODE === "true";
+  app.set("trust proxy", 1);
+  if (freshLaunchMode) {
+    const [state] = await db.select().from(freshLaunchState).where(eq(freshLaunchState.key, "setup-imported"));
+    if (!state) throw new Error("Fresh launch requires an approved setup-only database import");
+    const Store = connectPg(session);
+    app.use(session({
+      name: "launch.preferences", secret: process.env.SESSION_SECRET!,
+      store: new Store({ conString: process.env.DATABASE_URL, tableName: "sessions", createTableIfMissing: false }),
+      resave: false, saveUninitialized: false,
+      cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 86400000 },
+    }));
+  }
+  app.use("/api", async (req, res, next) => {
+    let step = "provider-session";
+    try {
+      const auth = getAuth(req);
+      if (!auth.userId) return next();
+      if (!freshLaunchMode) return res.status(503).json({ code: "SOURCE_READ_ONLY", message: "Sign-in is paused until an isolated launch database is prepared." });
+      // Reject revoked sessions rather than accepting an old, still-valid cookie.
+      const providerSession = await clerkClient.sessions.getSession(auth.sessionId!);
+      if (providerSession.status !== "active" || providerSession.userId !== auth.userId) return res.status(401).json({ message: "Session revoked" });
+      step = "provider-user";
+      const providerUser = await clerkClient.users.getUser(auth.userId);
+      if (providerUser.id !== auth.userId) return res.status(401).json({ message: "Identity mismatch" });
+      const email = providerUser.emailAddresses.find(e => e.id === providerUser.primaryEmailAddressId);
+      if (!email || email.verification?.status !== "verified") return res.status(403).json({ code: "EMAIL_VERIFICATION_REQUIRED", message: "Verify your email before continuing." });
+      step = "local-identity";
+      const user = await provisionVerifiedIdentity({
+        subject: providerUser.id, email: email.emailAddress, verified: true,
+        firstName: providerUser.firstName, lastName: providerUser.lastName,
+      });
+      step = "preferences";
+      const preferences = (req as any).session;
+      if (preferences.clerkSessionId !== auth.sessionId) {
+        for (const key of ["impersonatedUser", "originalAdminUser", "emailUser", "activePlatformRole", "activePartnerCompanyId"]) delete preferences[key];
+        preferences.clerkSessionId = auth.sessionId;
+      }
+      (req as any).clerkLocalUserId = user.id;
+      (req as any).user = { claims: { sub: user.id } };
+      // Compatibility methods cannot authenticate a legacy Passport session.
+      (req as any).isAuthenticated = () => true;
+      step = "client-company";
+      await storage.ensureClientCompany(user.id);
+      next();
+    } catch { res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable" }); }
+  });
+  for (const path of ["/api/auth/register", "/api/auth/email-login", "/api/auth/forgot-password",
+    "/api/auth/reset-password", "/api/auth/verify-reset-token", "/api/login", "/api/callback",
+    "/api/logout", "/api/auth/email-logout", "/api/auth/email-user"]) {
+    app.all(path, (_req, res) => res.status(410).json({ code: "CLERK_ONLY", message: "Use the new sign-in page.", signInUrl: "/sign-in" }));
+  }
+  app.get("/api/impersonate/current", isAuthenticated, async (req, res) => {
+    const id = (req as any).clerkLocalUserId;
+    const user = await storage.getUser(id);
+    if (!user) return res.status(401).json({ message: "Account unavailable" });
+    const { password: _, ...safe } = user;
+    const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
+    const { getPlatformAdminAccess } = await import("./authMiddleware");
+    res.json({ user: { ...safe, roles, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
+      isImpersonated: false, authType: "clerk" });
+  });
+  // Impersonation mutation is disabled until it is migrated to a Clerk-bound
+  // audited operator session; never recreate an email session as an alternative.
+  app.use("/api/impersonate", (req, res, next) => {
+    if (req.method !== "GET") return res.status(403).json({ message: "Impersonation is disabled for fresh launch" });
+    next();
+  });
+  app.post("/api/auth/partner-register", isAuthenticated, async (req, res) => {
+    try {
+      const userId = (req as any).clerkLocalUserId;
+      const input = req.body.profile || {};
+      const { companyName } = input;
+      if (typeof companyName !== "string" || !companyName.trim() || companyName.length > 200) return res.status(400).json({ message: "Company name required" });
+      const text = (key: string, max = 2000) => typeof input[key] === "string" ? input[key].trim().slice(0, max) : undefined;
+      const integer = (key: string) => {
+        const n = Number(input[key]);
+        return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : undefined;
+      };
+      const strings = (key: string) => Array.isArray(input[key])
+        ? input[key].filter((v: unknown) => typeof v === "string" && v.length < 100).slice(0, 30) : undefined;
+      // Identity/owner/status/verification/grants are not browser inputs.
+      const existing = await storage.ensureMoverProfile(userId, { companyName: companyName.trim() });
+    const profile = await storage.updateMoverProfile(userId, {
+        companyName: companyName.trim(), description: text("description"), taxId: text("taxId",100),
+        yearsInBusiness: integer("yearsInBusiness"), fleetSize: integer("fleetSize"), crewSize: integer("crewSize"),
+        moveTypes: strings("moveTypes"), vehicleTypes: strings("vehicleTypes"),
+        serviceAreas: Array.isArray(input.serviceAreas) ? strings("serviceAreas") : text("serviceAreas")?.split(",").map(s => s.trim()).filter(Boolean),
+        operatingHours: text("operatingHours"), contactPhone: text("contactPhone",100),
+        businessEmail: text("businessEmail",254), website: text("website",500), onboardingComplete: true,
+      });
+      if (!(await storage.hasRole(userId, "mover"))) await storage.addUserRole({ userId, role: "mover" });
+      await storage.ensureCompanyOwnerMembership(profile.id, userId);
+      res.json({ profile, success: true });
+    } catch { res.status(500).json({ message: "Partner onboarding failed" }); }
+  });
+}

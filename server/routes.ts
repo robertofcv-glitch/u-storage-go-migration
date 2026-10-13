@@ -6,11 +6,10 @@ import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, plat
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
-import { seedDatabase } from "./seed";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
 import { audioConfigured, getServiceReadiness } from "./services/serviceReadiness";
 import { probeStripeProducts } from "./services/providerTransports";
-import { setupAuth, isAuthenticated } from "./replitAuth";
+import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -221,7 +220,7 @@ export async function registerRoutes(
     } catch { res.status(503).json({ state: "failed", message: "Worker failed; review durable state before retry" }); }
   });
   // Seed database on startup
-  if (!migrationMode) await seedDatabase();
+  // Launch configuration is imported once; startup must never reseed it.
 
   // Start CRM outbox worker (Salesforce lead mirroring for partner leads)
   if (!migrationMode) startCrmOutboxWorker();
@@ -300,7 +299,8 @@ export async function registerRoutes(
       if (!user) {
         return res.status(404).json({ message: "User not found" });
       }
-      res.json(user);
+      const { password: _, ...safeUser } = user;
+      res.json(safeUser);
     } catch (error: any) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -1181,7 +1181,7 @@ export async function registerRoutes(
       if (!quote) {
         return res.status(404).json({ message: "Quote not found" });
       }
-      
+
       // Verify ownership
       if (quote.userId !== userId) {
         return res.status(403).json({ message: "Access denied" });
@@ -2727,7 +2727,8 @@ export async function registerRoutes(
         // Create new partial quote
         let userId = activeUserId;
         
-        // For non-logged users, require at least email or phone to create placeholder user
+        // Guest drafts have no local identity. Clerk verification creates the
+        // account later; contact fields alone never create or claim a user.
         if (!userId) {
           if (!contactEmail && !contactPhone) {
             return res.status(400).json({ 
@@ -2735,20 +2736,6 @@ export async function registerRoutes(
             });
           }
           
-          // Find or create a placeholder user
-          const placeholderUser = await storage.findOrCreatePlaceholderUser(
-            contactEmail || undefined,
-            contactPhone || undefined,
-            contactName || undefined
-          );
-          userId = placeholderUser.id;
-        }
-        
-        // Ensure we always have a userId before creating the quote
-        if (!userId) {
-          return res.status(400).json({ 
-            message: "Unable to link quote to a user" 
-          });
         }
         
         const newQuote = await storage.createQuote({
@@ -2847,26 +2834,22 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Quote not found" });
       }
 
-      // Only allow claiming a quote that is:
-      //   (a) unclaimed (no userId), or
-      //   (b) already owned by this user (re-entrant / idempotent), or
-      //   (c) owned by a placeholder account (no password set) — the intended
-      //       flow when a guest fills the wizard and then registers/logs in.
-      //       In this case the caller must also prove session possession by
-      //       supplying the quoteSessionId that was bound at quote creation.
-      // Any other case is a hijacking attempt and must be rejected.
-      if (quote.userId && quote.userId !== activeUserId) {
-        const existingOwner = await storage.getUser(quote.userId);
-        const isPlaceholder = existingOwner && !existingOwner.password;
-        if (!isPlaceholder) {
-          return res.status(403).json({ message: "Quote already belongs to another user" });
-        }
-        // Placeholder transfer: require the session token to prove the caller
-        // was the browser session that originally created this quote.
-        if (!quoteSessionId || quote.quoteSessionId !== quoteSessionId) {
-          return res.status(403).json({ message: "Access denied: valid quote session required to claim this quote" });
-        }
+      if (!quote.userId && (!quoteSessionId || quote.quoteSessionId !== quoteSessionId)) {
+        return res.status(403).json({ message: "Guest quote session proof required" });
       }
+
+      // A password-less Clerk account is never a guest placeholder. An
+      // unclaimed guest draft needs capability proof; an existing owner cannot
+      // be replaced by another authenticated account.
+      if (quote.userId && quote.userId !== activeUserId) {
+        return res.status(403).json({ message: "Quote already belongs to another user" });
+      }
+      // Atomic ownership acquisition: concurrent claimers cannot overwrite the
+      // first verified owner, including accounts without a local password.
+      const claimed = await db.update(quotes).set({ userId: activeUserId })
+        .where(and(eq(quotes.id, quoteId), sql`(${quotes.userId} IS NULL OR ${quotes.userId} = ${activeUserId})`))
+        .returning({ id: quotes.id });
+      if (!claimed.length) return res.status(403).json({ message: "Quote already belongs to another user" });
 
       // Update the quote to link it to the authenticated user
       // Keep workflowStatus as 'intake' (displays as 'Recibido') - don't change to invalid status
@@ -4148,19 +4131,11 @@ export async function registerRoutes(
       const branchSelection = endpointSelection(req.body);
       const { customerName, customerEmail, customerPhone, fromAddress, toAddress, moveDate, homeSize, storageOption, notes } = req.body;
       
-      // Create or find user for this quote
+      // Intake contacts are not local authentication accounts.
       let userId: string | undefined;
       if (customerEmail) {
-        let user = await storage.getUserByEmail(customerEmail);
-        if (!user) {
-          user = await storage.createUser({
-            email: customerEmail,
-            fullName: customerName,
-            phone: customerPhone,
-            userType: 'client',
-          });
-        }
-        userId = user.id;
+        const user = await storage.getUserByEmail(customerEmail);
+        userId = user?.id;
       }
 
       const quote = await storage.createQuote({
@@ -4215,31 +4190,8 @@ export async function registerRoutes(
 
   // Create user (admin)
   app.post("/api/admin/users", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { fullName, email, phone, userType } = req.body;
-
-      if (!email || !fullName) {
-        return res.status(400).json({ message: "Email and full name are required" });
-      }
-
-      // Check if user exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(400).json({ message: "User with this email already exists" });
-      }
-
-      const user = await storage.createUser({
-        email,
-        fullName,
-        phone,
-        userType: userType || 'client',
-      });
-
-      res.json({ user, success: true });
-    } catch (error: any) {
-      console.error("Error creating user:", error);
-      res.status(500).json({ message: error.message });
-    }
+    res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED",
+      message: "New users must complete verified Clerk signup. Then manage their profile and roles here; no preset account or password is created." });
   });
 
   // Get single user details (admin)
@@ -4351,13 +4303,8 @@ export async function registerRoutes(
           return res.status(400).json({ message: "This user already has a partner profile" });
         }
       } else {
-        // Create new user
-        user = await storage.createUser({
-          email,
-          fullName,
-          phone,
-          userType: 'mover',
-        });
+        return res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED",
+          message: "The partner must complete verified Clerk signup before its profile can be created." });
       }
 
       // Create mover profile
@@ -10165,9 +10112,11 @@ Return the response as JSON with this exact format:
   // ---------- ADMIN ACCESS REQUESTS (Public + Super Admin) ----------
 
   // Submit admin access request (public)
-  app.post("/api/admin/access-requests", async (req: Request, res: Response) => {
+  app.post("/api/admin/access-requests", isAuthenticated, async (req: Request, res: Response) => {
     try {
-      const { email, fullName, phone, company, justification } = req.body;
+      const caller = await storage.getUser(getCallerUserId(req)!);
+      const email = caller?.email;
+      const { fullName, phone, company, justification } = req.body;
 
       if (!email || !fullName) {
         return res.status(400).json({ message: "Email and full name are required" });
@@ -10238,16 +10187,10 @@ Return the response as JSON with this exact format:
         return res.status(400).json({ message: "Request has already been processed" });
       }
 
-      // Create or find user
-      let user = await storage.getUserByEmail(request.email);
+      // Only a previously verified local Clerk identity can receive a grant.
+      const user = await storage.getUserByEmail(request.email);
       if (!user) {
-        user = await storage.createUser({
-          email: request.email,
-          fullName: request.fullName,
-          phone: request.phone,
-          userType: 'admin',
-          isActive: true,
-        });
+        return res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED", message: "The applicant must complete verified Clerk signup first." });
       }
 
       // Add admin role
@@ -10272,13 +10215,6 @@ Return the response as JSON with this exact format:
         updatedBy: reviewerId,
       });
 
-      // Generate password reset token
-      const { randomBytes } = await import('crypto');
-      const token = randomBytes(32).toString('hex');
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + 7); // 7 days to set password
-      await storage.createPasswordResetToken(user.id, token, expiresAt);
-
       // Update request
       await storage.updateAdminAccessRequest(id, {
         status: 'approved',
@@ -10296,11 +10232,11 @@ Return the response as JSON with this exact format:
         details: { approvedEmail: request.email, newUserId: user.id },
       });
 
-      // Send approval email with password setup link
-      const resetLink = `${process.env.REPLIT_DEV_DOMAIN || process.env.REPLIT_DOMAINS?.split(',')[0] || 'http://localhost:5000'}/reset-password?token=${token}`;
+      // Native signup/recovery owns credentials; no local reset token or password.
+      const resetLink = `${req.protocol}://${req.get('host')}/sign-in`;
       const emailSent = await sendAdminApprovalEmail(request.email, request.fullName, resetLink, 'es');
       if (!emailSent) {
-        console.log(`[EMAIL FALLBACK] Admin access approved for ${request.email}. Password setup link: ${resetLink}`);
+        console.log("Admin approval delivery remains paused");
       }
 
       res.json({ 

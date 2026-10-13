@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
@@ -10,9 +10,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { ArrowRight, ArrowLeft, Building2, Truck, MapPin, Phone, UserPlus, Check, LogIn } from "lucide-react";
+import { ArrowRight, ArrowLeft, Building2, Truck, MapPin, Phone, UserPlus, Check } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 
 const MOVE_TYPES = [
   { id: "local", labelKey: "onboarding.moveTypes.local" },
@@ -45,6 +47,12 @@ export default function PartnerOnboarding() {
   const { t } = useTranslation();
   const [_, setLocation] = useLocation();
   const { toast } = useToast();
+  const { user, isAuthenticated, isLoading: authLoading, clerkSignedIn, identityError } = useAuth();
+  useEffect(() => {
+    if (isAuthenticated && sessionStorage.getItem("launch_return_to") === "/mover/onboarding") {
+      sessionStorage.removeItem("launch_return_to");
+    }
+  }, [isAuthenticated]);
   
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -63,10 +71,6 @@ export default function PartnerOnboarding() {
     contactPhone: "",
     businessEmail: "",
     website: "",
-    fullName: "",
-    email: "",
-    password: "",
-    confirmPassword: "",
   });
 
   const updateField = (field: string, value: string | string[]) => {
@@ -92,18 +96,10 @@ export default function PartnerOnboarding() {
       case 4:
         return true;
       case 5:
-        return formData.fullName.trim() !== "" && 
-               formData.email.trim() !== "" && 
-               formData.password.length >= 6 &&
-               formData.password === formData.confirmPassword;
+        return true;
       default:
         return true;
     }
-  };
-
-  const handleSocialLogin = () => {
-    localStorage.setItem('partnerOnboardingData', JSON.stringify(formData));
-    window.location.href = "/api/login";
   };
 
   const handleSubmit = async () => {
@@ -114,10 +110,8 @@ export default function PartnerOnboarding() {
       const response = await fetch('/api/auth/partner-register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: "include",
         body: JSON.stringify({
-          fullName: formData.fullName,
-          email: formData.email,
-          password: formData.password,
           profile: {
             companyName: formData.companyName,
             description: formData.description,
@@ -129,7 +123,7 @@ export default function PartnerOnboarding() {
             serviceAreas: formData.serviceAreas.split(',').map(s => s.trim()),
             operatingHours: formData.operatingHours,
             contactPhone: formData.contactPhone,
-            businessEmail: formData.businessEmail || formData.email,
+            businessEmail: formData.businessEmail || user?.email || "",
             website: formData.website,
             taxId: formData.taxId,
           }
@@ -387,88 +381,76 @@ export default function PartnerOnboarding() {
         return (
           <div className="space-y-5">
             <div className="text-center mb-6">
-              <h3 className="text-xl font-bold text-[#1A1A1A]">{t('onboarding.account.title')}</h3>
-              <p className="text-slate-500 text-sm">{t('onboarding.account.subtitle')}</p>
+              <h3 className="text-xl font-bold text-[#24152e]">
+                {t('onboarding.account.title', { defaultValue: 'Your partner application' })}
+              </h3>
+              <p className="text-slate-500 text-sm">
+                {t('onboarding.account.subtitle', { defaultValue: 'Review the signed-in profile connected to this application.' })}
+              </p>
             </div>
-
-            <Button 
-              variant="outline"
-              className="w-full h-11 gap-2 border-slate-200 hover:bg-slate-50" 
-              onClick={handleSocialLogin}
-              data-testid="button-social-signup"
-            >
-              <LogIn className="h-4 w-4" />
-              {t('login.signupWith')}
-            </Button>
-
-            <div className="relative my-4">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-2 text-slate-500">{t('login.or')}</span>
-              </div>
+            <div className="rounded-xl border border-[#e5dce9] bg-[#f4eff7] p-4">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6d6075]">
+                {t('onboarding.account.signedInAs', { defaultValue: 'Signed in as' })}
+              </p>
+              <p className="mt-1 font-semibold text-[#24152e]">{user?.fullName || user?.email}</p>
+              <p className="text-sm text-[#6d6075]">{user?.email}</p>
             </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="fullName">{t('login.fullName')} *</Label>
-              <Input 
-                id="fullName"
-                value={formData.fullName}
-                onChange={(e) => updateField('fullName', e.target.value)}
-                placeholder="Juan García"
-                className="h-11"
-                data-testid="input-full-name"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="email">{t('common.email')} *</Label>
-              <Input 
-                id="email"
-                type="email"
-                value={formData.email}
-                onChange={(e) => updateField('email', e.target.value)}
-                placeholder="tu@email.com"
-                className="h-11"
-                data-testid="input-email"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="password">{t('common.password')} *</Label>
-                <Input 
-                  id="password"
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) => updateField('password', e.target.value)}
-                  placeholder="••••••••"
-                  className="h-11"
-                  data-testid="input-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirmPassword">{t('onboarding.account.confirm')} *</Label>
-                <Input 
-                  id="confirmPassword"
-                  type="password"
-                  value={formData.confirmPassword}
-                  onChange={(e) => updateField('confirmPassword', e.target.value)}
-                  placeholder="••••••••"
-                  className="h-11"
-                  data-testid="input-confirm-password"
-                />
-              </div>
-            </div>
-            {formData.password && formData.confirmPassword && formData.password !== formData.confirmPassword && (
-              <p className="text-xs text-red-500">{t('onboarding.account.mismatch')}</p>
-            )}
-            <p className="text-xs text-slate-400">{t('login.passwordHint')}</p>
+            <p className="text-sm leading-relaxed text-slate-600">
+              {t('onboarding.account.verifiedNote', { defaultValue: 'Your account email has been verified by U-Storage Go. We will attach this application to your signed-in profile.' })}
+            </p>
           </div>
         );
     }
   };
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--usg-paper)]">
+        <div className="w-full max-w-sm space-y-3 p-6">
+          <div className="h-5 w-40 animate-pulse rounded bg-[#eee5f0]" />
+          <div className="h-12 animate-pulse rounded-xl bg-[#eee5f0]" />
+          <div className="h-12 animate-pulse rounded-xl bg-[#eee5f0]" />
+        </div>
+      </div>
+    );
+  }
+
+  if (clerkSignedIn && identityError) {
+    return <IdentityAccessStatus />;
+  }
+
+  if (!isAuthenticated) {
+    const openAuth = (path: "/sign-in" | "/sign-up") => {
+      sessionStorage.setItem("launch_return_to", "/mover/onboarding");
+      setLocation(path);
+    };
+    return (
+      <div className="min-h-[100dvh] bg-[var(--usg-paper)] font-sans">
+        <Navbar />
+        <main className="mx-auto flex min-h-[65vh] max-w-2xl flex-col items-center justify-center px-5 py-16 text-center">
+          <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-[#f4eff7] text-[#4e2069]">
+            <UserPlus className="h-7 w-7" />
+          </div>
+          <p className="workspace-kicker">{t('onboarding.account.partnerAccess', { defaultValue: 'PARTNER APPLICATION' })}</p>
+          <h1 className="mt-3 text-3xl font-bold text-[#24152e] sm:text-4xl">
+            {t('onboarding.account.signInFirst', { defaultValue: 'Start with your U-Storage Go account.' })}
+          </h1>
+          <p className="mt-4 max-w-lg text-[#6d6075]">
+            {t('onboarding.account.signInDescription', { defaultValue: 'Sign in or create an account to submit a moving-partner application. Your verified profile will be attached automatically.' })}
+          </p>
+          <div className="mt-8 flex w-full max-w-sm flex-col gap-3 sm:flex-row">
+            <Button className="h-12 flex-1 bg-[#4e2069] text-white hover:bg-[#3f1957]" onClick={() => openAuth("/sign-up")}>
+              {t('onboarding.account.createAccount', { defaultValue: 'Create account' })}
+            </Button>
+            <Button variant="outline" className="h-12 flex-1 border-[#d9d0df] text-[#4e2069]" onClick={() => openAuth("/sign-in")}>
+              {t('login.tabLogin', { defaultValue: 'Sign in' })}
+            </Button>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-[#F8D9BF]/30 font-sans">

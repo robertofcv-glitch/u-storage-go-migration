@@ -2,30 +2,19 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { TrendingUp, ShieldCheck, Smartphone, ArrowRight, Truck, Mail } from "lucide-react";
+import { TrendingUp, ShieldCheck, Smartphone, ArrowRight, Truck, UserRound } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/hooks/useAuth";
-import { useState, useEffect } from "react";
-import { useToast } from "@/hooks/use-toast";
+import { useEffect } from "react";
 import { SEO } from "@/components/SEO";
 
 export default function PartnersLanding() {
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language === 'es';
   const [_, setLocation] = useLocation();
-  const { user, isLoading, isAuthenticated, refetch } = useAuth();
-  const { toast } = useToast();
-  
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [companyName, setCompanyName] = useState("");
-  const [loading, setLoading] = useState(false);
+  const { user, isAuthenticated } = useAuth();
 
   useEffect(() => {
     if (isAuthenticated && user) {
@@ -38,103 +27,9 @@ export default function PartnersLanding() {
     }
   }, [isAuthenticated, user, setLocation]);
 
-  const handleEmailLogin = async () => {
-    if (!email || !password) {
-      toast({
-        title: t('common.error'),
-        description: t('login.error.required'),
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const response = await fetch('/api/auth/email-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      
-      const data = await response.json();
-      
-      if (!response.ok) {
-        throw new Error(data.message || t('login.error.invalid'));
-      }
-
-      toast({
-        title: t('common.success'),
-        description: t('login.success'),
-      });
-      
-      // Refetch auth state - the useEffect will handle redirect once authenticated
-      await refetch();
-    } catch (error: any) {
-      toast({
-        title: t('common.error'),
-        description: error.message || t('login.error.invalid'),
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSignup = async () => {
-    if (!email || !password || !fullName) {
-      toast({
-        title: t('common.error'),
-        description: t('login.error.allFieldsRequired'),
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (password.length < 6) {
-      toast({
-        title: t('common.error'),
-        description: t('login.error.passwordLength'),
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
-      const response = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          email, 
-          password, 
-          fullName,
-          userType: 'mover',
-          quoteSessionId: quoteSessionId || undefined,
-        }),
-      });
-      
-      const data = await response.json();
-      
-      if (!response.ok) {
-        throw new Error(data.message || t('login.error.registration'));
-      }
-
-      toast({
-        title: t('common.success'),
-        description: t('login.signupSuccess'),
-      });
-      
-      setLocation('/mover/dashboard');
-    } catch (error: any) {
-      toast({
-        title: t('common.error'),
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
+  const openPartnerAuth = (path: "/sign-in" | "/sign-up") => {
+    sessionStorage.setItem("launch_return_to", "/mover/onboarding");
+    setLocation(path);
   };
 
   return (
@@ -219,116 +114,24 @@ export default function PartnersLanding() {
               className="relative"
               id="auth-card"
             >
-              <div className="relative rounded-2xl overflow-hidden shadow-2xl">
-                <div className="relative p-6 md:p-8 bg-white/95 backdrop-blur-md rounded-xl shadow-lg">
-                  <Tabs defaultValue="login" className="w-full">
-                    <TabsList className="grid w-full grid-cols-2 mb-6">
-                      <TabsTrigger value="login" data-testid="tab-mover-login">{t('login.tabLogin')}</TabsTrigger>
-                      <TabsTrigger value="signup" data-testid="tab-mover-signup">{t('login.tabSignup')}</TabsTrigger>
-                    </TabsList>
-                    
-                    <TabsContent value="login" className="space-y-4">
-                      <div className="text-center mb-4">
-                         <h3 className="text-xl font-bold text-go-ink">{t('partners.login.welcome')}</h3>
-                        <p className="text-slate-500 text-sm">{t('partners.login.subtitle')}</p>
-                      </div>
-
-                      {/* Email/Password Login */}
-                      <div className="space-y-3">
-                        <div className="space-y-1">
-                          <Label htmlFor="mover-login-email" className="text-sm">{t('common.email')}</Label>
-                          <Input 
-                            id="mover-login-email" 
-                            type="email" 
-                            placeholder="contact@empresa.com" 
-                            className="h-10 bg-slate-50"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && handleEmailLogin()}
-                            data-testid="input-mover-login-email"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="mover-login-password" className="text-sm">{t('common.password')}</Label>
-                          <Input 
-                            id="mover-login-password" 
-                            type="password" 
-                            placeholder="••••••••" 
-                            className="h-10 bg-slate-50"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && handleEmailLogin()}
-                            data-testid="input-mover-login-password"
-                          />
-                        </div>
-                        <Button 
-                           className="w-full bg-go-orange hover:bg-go-orange/85 text-go-ink h-12 font-bold gap-2" 
-                          onClick={handleEmailLogin}
-                          disabled={loading}
-                          data-testid="button-mover-email-login"
-                        >
-                          <Mail className="h-4 w-4" />
-                          {loading ? t('common.loading') : t('login.signInEmail')}
-                        </Button>
-                      </div>
-                    </TabsContent>
-
-                    <TabsContent value="signup" className="space-y-4">
-                      <div className="text-center mb-4">
-                         <h3 className="text-xl font-bold text-go-ink">{t('partners.signup.title')}</h3>
-                        <p className="text-slate-500 text-sm">{t('partners.signup.subtitle')}</p>
-                      </div>
-
-                      {/* Email/Password Signup */}
-                      <div className="space-y-3">
-                        <div className="space-y-1">
-                          <Label htmlFor="mover-signup-name" className="text-sm">{t('login.fullName')}</Label>
-                          <Input 
-                            id="mover-signup-name" 
-                            type="text" 
-                            placeholder="Juan García" 
-                            className="h-10 bg-slate-50"
-                            value={fullName}
-                            onChange={(e) => setFullName(e.target.value)}
-                            data-testid="input-mover-signup-name"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="mover-signup-email" className="text-sm">{t('common.email')}</Label>
-                          <Input 
-                            id="mover-signup-email" 
-                            type="email" 
-                            placeholder="contact@empresa.com" 
-                            className="h-10 bg-slate-50"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            data-testid="input-mover-signup-email"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="mover-signup-password" className="text-sm">{t('common.password')}</Label>
-                          <Input 
-                            id="mover-signup-password" 
-                            type="password" 
-                            placeholder="••••••••" 
-                            className="h-10 bg-slate-50"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            data-testid="input-mover-signup-password"
-                          />
-                          <p className="text-xs text-slate-400">{t('login.passwordHint')}</p>
-                        </div>
-                        <Button 
-                           className="w-full bg-go-orange hover:bg-go-orange/85 text-go-ink h-12 font-bold" 
-                          onClick={handleSignup}
-                          disabled={loading}
-                          data-testid="button-mover-signup"
-                        >
-                          {loading ? t('common.loading') : t('partners.signup.button')}
-                        </Button>
-                      </div>
-                    </TabsContent>
-                  </Tabs>
+              <div className="rounded-2xl border border-white/20 bg-[#fbf9f6] p-7 shadow-2xl md:p-9">
+                <div className="mb-7 grid h-12 w-12 place-items-center rounded-xl bg-[#f4eff7] text-[#4e2069]">
+                  <UserRound className="h-6 w-6" />
+                </div>
+                <h2 className="text-2xl font-bold text-[#24152e]">
+                  {t('partners.login.welcome', { defaultValue: 'Grow your moving business with us.' })}
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-[#6d6075]">
+                  {t('partners.login.subtitle', { defaultValue: 'Sign in or create an account to complete your verified partner application.' })}
+                </p>
+                <div className="mt-7 grid gap-3">
+                  <Button className="h-12 bg-go-orange font-bold text-go-ink hover:bg-go-orange/85" onClick={() => openPartnerAuth("/sign-up")}>
+                    {t('partners.signup.button', { defaultValue: 'Create an account' })}
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                  <Button variant="outline" className="h-12 border-[#d9d0df] text-[#4e2069]" onClick={() => openPartnerAuth("/sign-in")}>
+                    {t('login.tabLogin', { defaultValue: 'Sign in' })}
+                  </Button>
                 </div>
               </div>
             </motion.div>

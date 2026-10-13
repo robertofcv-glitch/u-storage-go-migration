@@ -18,10 +18,12 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useClerk } from "@clerk/react";
 import { getSwitchableDashboardRoles, groupLinksByWorkspace, isNavigationLinkActive, resolveWorkspaceKey, type WorkspaceKey } from "@/lib/workspaceCatalog";
 import { runGuardedNavigation } from "@/lib/navigationGuard";
 import type { AdminWorkspaceLayoutItem } from "@shared/adminWorkspaces";
 import { canSeeAdminLink } from "@shared/adminPageAccess";
+import { useCurrentIdentity } from "@/hooks/useAuth";
 
 function useNoIndex() {
   useEffect(() => {
@@ -92,7 +94,9 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [selectedAdminWorkspace, setSelectedAdminWorkspace] = useState<WorkspaceKey>();
   const queryClient = useQueryClient();
+  const { signOut } = useClerk();
   const companyContext = usePartnerCompany();
+  const identity = useCurrentIdentity();
 
   const { data: whatsappUnread } = useQuery<{ count: number }>({
     queryKey: ['/api/admin/whatsapp/unread-count'],
@@ -119,13 +123,11 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   };
 
   // Fetch current logged-in user (includes isImpersonated flag)
-  const { data: currentUserData } = useQuery<{
+  const currentUserData = identity.data as {
     user: ImpersonateUser | null;
     operatorAccess?: Pick<ImpersonateUser, "availablePlatformRoles" | "activePlatformRole" | "effectivePermissions"> | null;
     isImpersonated: boolean;
-  }>({
-    queryKey: ['/api/impersonate/current'],
-  });
+  } | undefined;
 
   const currentUser = currentUserData?.user;
   const isImpersonated = currentUserData?.isImpersonated || false;
@@ -137,7 +139,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       return res.json();
     },
     onSuccess: async (data: { effectivePermissions?: string[] }) => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
+      await queryClient.invalidateQueries({ queryKey: identity.queryKey });
       const permittedLinks = links.filter((link) =>
         canSeeAdminLink(link, data.effectivePermissions || [])
       );
@@ -153,7 +155,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/impersonate/current'] });
+      queryClient.invalidateQueries({ queryKey: identity.queryKey });
       setLocation('/admin/dashboard');
       window.location.reload();
     },
@@ -162,12 +164,9 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   // Logout handler
   const handleLogout = async () => {
     try {
-      await Promise.all([
-        fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {}),
-        fetch("/api/auth/email-logout", { method: "POST", credentials: "include" }).catch(() => {}),
-      ]);
       queryClient.clear();
-      window.location.href = "/";
+      await signOut({ redirectUrl: "/" });
+      queryClient.clear();
     } catch (error) {
       console.error("Logout failed:", error);
     }

@@ -1,57 +1,133 @@
+import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth as useClerkAuth, useClerk } from "@clerk/react";
 
-interface UserWithRoles {
+export interface UserWithRoles {
   id: string;
   email: string;
   fullName?: string;
   userType?: string;
-  roles: { role: string }[];
+  roles: { role: string; isActive?: boolean }[];
+  platformRoles?: string[];
+  effectivePermissions?: string[];
+  activePlatformRole?: string | null;
+  availablePlatformRoles?: string[];
 }
 
-async function fetchCurrentSession(): Promise<{ user: UserWithRoles | null; isImpersonated: boolean } | null> {
+export interface CurrentIdentity {
+  user: UserWithRoles | null;
+  isImpersonated: boolean;
+  operatorAccess?: {
+    platformRoles?: string[];
+    effectivePermissions?: string[];
+    activePlatformRole?: string | null;
+    availablePlatformRoles?: string[];
+  } | null;
+}
+
+export const currentIdentityQueryKey = (sessionId: string | null) =>
+  ["/api/impersonate/current", sessionId ?? "signed-out"] as const;
+
+let lastObservedSessionId: string | null | undefined;
+
+async function fetchCurrentIdentity(): Promise<CurrentIdentity> {
+  let response: Response;
   try {
-    const response = await fetch("/api/impersonate/current", { credentials: "include" });
-    if (response.ok) {
-      return response.json();
-    }
-    return null;
+    response = await fetch("/api/impersonate/current", { credentials: "include" });
   } catch {
-    return null;
+    const error = new Error("The account connection is temporarily unavailable.") as Error & { status: number; code: string };
+    error.status = 503;
+    error.code = "IDENTITY_BRIDGE_UNAVAILABLE";
+    throw error;
   }
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as {
+      message?: string;
+      error?: string | { code?: string; message?: string };
+      code?: string;
+      errorCode?: string;
+    };
+    const payloadMessage = payload.message || (typeof payload.error === "string" ? payload.error : payload.error?.message);
+    const error = new Error(payloadMessage || `Account connection failed (${response.status}).`) as Error & {
+      status: number;
+      code: string;
+    };
+    error.status = response.status;
+    error.code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code) || (response.status === 403 ? "EMAIL_VERIFICATION_REQUIRED" : "IDENTITY_BRIDGE_UNAVAILABLE");
+    throw error;
+  }
+
+  const identity = await response.json() as CurrentIdentity;
+  if (!identity?.user) {
+    const error = new Error("The signed-in account is not available to the app yet.") as Error & { status: number; code: string };
+    error.status = 503;
+    error.code = "IDENTITY_BRIDGE_UNAVAILABLE";
+    throw error;
+  }
+  return identity;
+}
+
+export function useCurrentIdentity() {
+  const queryClient = useQueryClient();
+  const { isLoaded, isSignedIn, sessionId } = useClerkAuth();
+  const activeSessionId = isSignedIn ? (sessionId ?? null) : null;
+  const queryKey = currentIdentityQueryKey(activeSessionId);
+  const identityQuery = useQuery({
+    queryKey,
+    queryFn: fetchCurrentIdentity,
+    retry: false,
+    staleTime: 30000,
+    enabled: isLoaded && !!isSignedIn,
+  });
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const nextSessionId = sessionId ?? null;
+    if (lastObservedSessionId === undefined) {
+      lastObservedSessionId = nextSessionId;
+      return;
+    }
+    if (lastObservedSessionId === nextSessionId) return;
+    lastObservedSessionId = nextSessionId;
+    queryClient.clear();
+    if (isSignedIn) void identityQuery.refetch();
+  }, [isLoaded, isSignedIn, sessionId, queryClient, identityQuery.refetch]);
+
+  return {
+    ...identityQuery,
+    data: isSignedIn ? identityQuery.data : undefined,
+    isLoaded,
+    isSignedIn: !!isSignedIn,
+    sessionId: activeSessionId,
+    queryKey,
+  };
 }
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  
-  const { data: sessionData, isLoading, error, refetch } = useQuery({
-    queryKey: ["/api/impersonate/current"],
-    queryFn: fetchCurrentSession,
-    retry: false,
-    staleTime: 30000,
-  });
-  
-  const user = sessionData?.user || null;
-  const isImpersonated = sessionData?.isImpersonated || false;
+  const { signOut } = useClerk();
+  const identity = useCurrentIdentity();
+  const user = identity.data?.user || null;
 
   const logout = async () => {
-    // Try both logout endpoints
-    await Promise.all([
-      fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {}),
-      fetch("/api/auth/email-logout", { method: "POST", credentials: "include" }).catch(() => {}),
-    ]);
-    queryClient.setQueryData(["/api/impersonate/current"], null);
-    queryClient.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
-    // Redirect to landing page
-    window.location.href = "/";
+    queryClient.clear();
+    await signOut({ redirectUrl: "/" });
+    queryClient.clear();
   };
 
   return {
     user,
-    isLoading,
+    sessionData: identity.data,
+    isLoading: !identity.isLoaded || (identity.isSignedIn && identity.isLoading),
     isAuthenticated: !!user,
-    isImpersonated,
-    error,
+    clerkSignedIn: identity.isSignedIn,
+    isImpersonated: identity.data?.isImpersonated || false,
+    error: identity.error,
+    identityError: identity.error,
+    retryIdentity: identity.refetch,
+    identityQueryKey: identity.queryKey,
     logout,
-    refetch,
+    refetch: identity.refetch,
   };
 }

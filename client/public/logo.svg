@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-labelledby="title">
+  <title id="title">U-Storage Go</title>
+  <rect x="3" y="3" width="114" height="114" rx="32" fill="#4e2069"/>
+  <path d="M34 33v31c0 17 10 27 26 27s26-10 26-27V33H71v31c0 8-4 13-11 13s-11-5-11-13V33H34Z" fill="#fbf9f6"/>
+  <path d="M83 24h12v12H83z" rx="4" fill="#ff6c00"/>
+  <circle cx="88.5" cy="29.5" r="2" fill="#fbf9f6"/>
+</svg>

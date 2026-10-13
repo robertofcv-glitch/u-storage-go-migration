@@ -94,7 +94,6 @@ export function useTimezoneDetection(
     },
     onSuccess: () => {
       localStorage.setItem(DETECTION_THROTTLE_KEY, new Date().toISOString());
-      queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
       queryClient.invalidateQueries({ queryKey: ['/api/impersonate/current'] });
     },
     onError: () => {

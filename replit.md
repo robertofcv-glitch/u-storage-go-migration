@@ -1,20 +1,21 @@
 # Ruku Move - Moving Services Marketplace
 
-## Imported workspace: safe development startup
+## Fresh launch: source-preserving development
 
-- Latest readiness audit: `docs/publish-readiness.md`. Build and compiled startup pass, but live publication is not yet approved; see the permission/workflow tests, service setup, and sensitive-logging blockers there.
+- Current policy/runbook: `docs/fresh-launch-data-policy.md`, `docs/fresh-launch-runbook.md` and `docs/publish-readiness.md`. Launch with reusable setup and new accounts only; no historical users, customers, partners or commercial operations. No production writes/publication/outbound/domain cutover are approved.
 - Connection inventory: `docs/service-connections.md`. Gmail passed a read-only connectivity check; delivery remains blocked. Google Places autocomplete/details and Routes API driving distance/time passed live checks. Managed Anthropic/OpenAI setup remains pending.
 - Media readiness: `docs/media-file-readiness.md`. Local image/audio/video/document processing and deterministic CSV/Excel imports passed focused checks. Live AI perception/transcription remain unverified until managed providers are provisioned.
 
-- Run with the **Run** button / **Start application** workflow (`npm run dev`). Express and Vite share port 5000.
-- Dependencies are installed with the existing npm lockfile. `npm run build` passes. `npm run check` currently reports existing imported TypeScript errors; these need a separate cleanup.
+- Run with **Start application** (`npm run dev:launch`). Express/Vite share port 5000, backed by a separately initialized loopback clean launch database. Missing private preparation/rehearsal evidence fails closed, not back to the restored source. Nonlaunch application connections are read-only; never enable FRESH_LAUNCH_MODE on the restored source.
+- Dependencies use the existing npm lockfile. Type checking/build pass; browser checks distinguish controlled-provider evidence from actual Clerk inbox verification/recovery.
 - The encrypted database backup was authenticated and restored into this workspace's previously empty **development** database. All 95 public-table row counts matched the backup before testing.
 - PostgreSQL connections use the standard `pg` driver, compatible with both this workspace's local PostgreSQL and the original remote PostgreSQL service.
 - Keep `MIGRATION_MODE=true` in shared environment configuration. It skips startup seeding and CRM/collection-expiry workers, blocks Stripe API routes, and prevents email, WhatsApp, and CRM delivery. Do not disable it before a coordinated cutover review.
 - Original assets, brand sources, documentation, and QR exports have been recovered from the authenticated supporting archive. Decrypted backups stay in ignored `.migration-private/`; private production configuration and historical agent/task files were not extracted.
 - Salesforce and managed AI providers have not been reconnected/configured here. Direct Claude is configured using the workspace-scoped Anthropic credential in Secrets and the shared AI adapter. Google Places and Routes are configured; routing sends an explicit traffic-reference departure time (see `docs/service-connections.md`), not necessarily the customer's move date. Request secrets securely and prefer available Replit integrations; never invent credentials.
-- Existing email/password accounts were preserved. Authentication remains enabled; no new admin account or replacement password was created.
-- Deployment still deliberately runs the safety gate. This is a development setup, **not** a completed production migration. Keep the original site/domain untouched. Follow `START_HERE.md` for final synchronization, role/service testing, publishing, and domain cutover.
+- Historical accounts remain only in the preserved source/archives, not in the launch dataset. Fresh Replit-managed Clerk is installed without identity copying; legacy OAuth/password/cookie paths are retired. Only the designated provider-verified address in the operator runbook can claim the transactional one-time initial admin grant. No preset account/password is created.
+- Startup seeding is retired and post-merge setup never migrates the source. The clean export is private/ignored; production initialization is data-only, exact-digest approved and refuses populated/unknown targets. Publish owns production schema changes and must use an empty production database, never wholesale dirty development-data copying.
+- Keep the original site/domain intact. Separate owner approvals are mandatory for production initialization, publication, outbound activation and domain cutover.
 
 ## Overview
 
@@ -37,7 +38,7 @@ Preferred communication style: Simple, everyday language.
 
 ### Backend
 - **Runtime & Framework:** Node.js with Express.js for REST API, TypeScript, ESM modules.
-- **Authentication:** Dual system: Replit OAuth (OpenID Connect) and email/password (bcrypt). Express sessions stored in PostgreSQL. Role-based access control (client, mover, admin). Security features include session regeneration on login, centralized middleware (`authMiddleware.ts`) with `requireAuth`, `requireRole`, `requireMover`, `requireClient`, `requireAdmin`, and `verifyResourceOwnership` helpers. Frontend route protection via `ProtectedRoute` component. Impersonation endpoints restricted to admin users only.
+- **Authentication:** Replit-managed Clerk, same-origin cookie requests, trusted provider-verified email and active-session checks; local UUID/roles/company memberships remain database-backed. App preference sessions are bound to the Clerk session and cannot authenticate users. Legacy passwords/OAuth/cookies are not alternatives. Initial-admin claims are durable and never auto-regrant after revocation. Impersonation mutation is disabled for fresh launch.
 - **API Design:** RESTful endpoints, Zod for schema validation, middleware for authentication.
 - **Database Layer:** Drizzle ORM for type-safe operations, Neon serverless PostgreSQL driver.
 - **Core Features:**

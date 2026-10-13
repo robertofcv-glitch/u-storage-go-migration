@@ -225,6 +225,11 @@ export function AdminUsersContent() {
 
         <Card className="bg-blue-50 border-blue-200">
           <CardContent className="pt-6">
+            <p className="mb-4 text-sm text-muted-foreground">
+              {i18n.language === "es"
+                ? "Las nuevas cuentas deben registrarse y verificar su correo en U-Storage Go. Después puedes administrar su perfil y permisos aquí."
+                : "New accounts must sign up and verify their email in U-Storage Go. Then manage their profile and permissions here."}
+            </p>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-blue-200 flex items-center justify-center">
                 <User className="h-5 w-5 text-blue-700" />

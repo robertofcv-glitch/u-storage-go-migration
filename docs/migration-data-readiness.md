@@ -1,3 +1,10 @@
+# Superseded launch assumptions
+
+The active launch is setup-only with fresh Clerk accounts. Historical row parity
+and customer-history copying below are source-preservation evidence, **not**
+destination requirements or approved copy instructions. Follow
+`fresh-launch-runbook.md`; do not copy restored development rows at Publish.
+
 # Current preparation update — 2026-10-12
 
 See [`release-blockers-2026-10-12.md`](release-blockers-2026-10-12.md) for the

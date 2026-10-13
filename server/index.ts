@@ -6,8 +6,12 @@ import { beginWorkerShutdown, drainWorkers } from "./services/workerExecution";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { logEvent, normalizedRoute, requestLogging } from "./privateLogging";
+import { clerkMiddleware } from "@clerk/express";
+import { publishableKeyFromHost } from "@clerk/shared/keys";
+import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
 
 const app = express();
+app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 const httpServer = createServer(app);
 app.use(requestLogging);
 
@@ -27,6 +31,14 @@ app.use(
 );
 
 app.use(express.urlencoded({ extended: false, limit: '15mb' }));
+app.use(
+  clerkMiddleware((req) => ({
+    publishableKey: publishableKeyFromHost(
+      getClerkProxyHost(req) ?? "",
+      process.env.CLERK_PUBLISHABLE_KEY,
+    ),
+  })),
+);
 
 // Rate limiting for expensive public endpoints.
 // These endpoints trigger paid third-party API calls (OpenAI, Google) or heavy

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
@@ -7,6 +7,7 @@ import { captureAttribution, mergeAttributionParams } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
+import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 
 type ExchangeState = "loading" | "ready" | "manual" | "submitted";
 
@@ -29,6 +30,8 @@ export default function MudanzaReserva() {
   const [manualUnitSize, setManualUnitSize] = useState("");
   const [manualRentalStart, setManualRentalStart] = useState("");
   const [, setIsSubmitting] = useState(false);
+  const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
+  const resumedSignup = useRef(false);
   const { isAuthenticated } = useAuth();
   const { toast } = useToast();
   const { i18n } = useTranslation();
@@ -151,23 +154,17 @@ export default function MudanzaReserva() {
     sessionStorage.removeItem(`ruku_partial_quote_${quoteSessionId}`);
     sessionStorage.removeItem("ruku_reservation_quote_session_id");
   };
-  const finish = async (data: QuoteFormData) => {
+  const finish = async (data: QuoteFormData, resumedContext = manualContext) => {
+    if (!isAuthenticated) {
+      beginManagedSignup(
+        { ...data, reservationContext: resumedContext },
+        window.location.pathname + window.location.search,
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
       if (data.partialQuoteId) {
-        if (!isAuthenticated) {
-          const register = await fetch("/api/auth/register", {
-            method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-            body: JSON.stringify({
-              email: data.email, password: data.password, fullName: data.name || data.contactName,
-              userType: "client", phone: data.contactPhone, quoteSessionId,
-            }),
-          });
-          if (!register.ok) {
-            const error = await register.json().catch(() => ({}));
-            throw new Error(error.message || "No pudimos crear tu cuenta.");
-          }
-        }
         const link = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
           method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
           body: JSON.stringify({ isPartial: false, partner: "u-storage", quoteSessionId }),
@@ -178,13 +175,28 @@ export default function MudanzaReserva() {
         }
       } else throw new Error("No encontramos tu cotización. Intenta de nuevo.");
       cleanup();
+      clearManagedQuoteDraft();
       toast({ title: "¡Cotización enviada!", description: "Nuestro equipo revisará tu mudanza y te contactará pronto." });
-      track("quote_submitted", { verified: context?.confirmed === true });
+      track("quote_submitted", { verified: resumedContext?.confirmed === true });
       setState("submitted");
     } catch (error) {
       toast({ title: "No pudimos enviar la cotización", description: error instanceof Error ? error.message : "Intenta de nuevo.", variant: "destructive" });
     } finally { setIsSubmitting(false); }
   };
+
+  useEffect(() => {
+    if (!isAuthenticated || state === "loading" || resumedSignup.current) return;
+    const draft = takeManagedQuoteDraft(window.location.pathname + window.location.search);
+    if (!draft) return;
+    resumedSignup.current = true;
+    setRestoredDraft(draft);
+    const restoredContext = draft.reservationContext as ReservationContext | undefined;
+    if (restoredContext) {
+      setContext(restoredContext);
+      setState("ready");
+    }
+    void finish(draft as unknown as QuoteFormData, restoredContext);
+  }, [isAuthenticated, state]);
 
   return (
     <div className="min-h-screen bg-[#FBF9F6] font-sans">
@@ -251,6 +263,7 @@ export default function MudanzaReserva() {
             initialContactEmail={context?.contact?.email || ""}
             initialContactPhone={context?.contact?.phone || ""}
             reservationContext={manualContext}
+            initialDraftData={restoredDraft}
           />
           </>
         )}

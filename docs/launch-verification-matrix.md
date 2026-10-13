@@ -1,3 +1,11 @@
+# Fresh-account verification supersedes legacy login evidence
+
+The active evidence and remaining actual Clerk/production checks are recorded in
+`publish-readiness.md` and `fresh-launch-runbook.md`. Current isolated journeys use
+a controlled Clerk provider, real app role checks, synthetic DB records and actual
+frontend pages. Earlier email/password evidence below is historical only; legacy
+credentials, old-cookie authentication and customer-history copying are retired.
+
 # Current release preparation — 2026-10-12
 
 The current release decisions, schema dispositions, complete count-difference

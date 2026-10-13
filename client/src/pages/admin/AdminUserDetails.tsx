@@ -24,6 +24,7 @@ import {
   ArrowLeft, User, Mail, Phone, Globe, Calendar, Shield, Building2,
   Save, Loader2, FileText, Activity, MapPin, Star, MessageCircle, Lock, Truck, ChevronRight
 } from "lucide-react";
+import { useCurrentIdentity } from "@/hooks/useAuth";
 
 interface UserDetails {
   id: string;
@@ -137,6 +138,7 @@ export default function AdminUserDetails() {
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const identity = useCurrentIdentity();
   const [isEditing, setIsEditing] = useState(false);
   const [activeProfile, setActiveProfile] = useState<'client' | 'mover' | 'admin'>('client');
   const [adminRoleDraft, setAdminRoleDraft] = useState('');
@@ -162,12 +164,10 @@ export default function AdminUserDetails() {
     enabled: !!userId,
   });
 
-  const { data: currentUserData } = useQuery<{
+  const currentUserData = identity.data as {
     user: ({ platformRoles?: string[]; activePlatformRole?: string | null } & Record<string, unknown>) | null;
     operatorAccess?: PlatformAccess | null;
-  }>({
-    queryKey: ['/api/impersonate/current'],
-  });
+  } | undefined;
   const { data: workspaceLayoutData } = useQuery<{ layout: AdminWorkspaceLayoutItem[] }>({
     queryKey: ['/api/admin/workspace-layout'],
   });
@@ -360,7 +360,7 @@ export default function AdminUserDetails() {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/admins'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/impersonate/current'] });
+      queryClient.invalidateQueries({ queryKey: identity.queryKey });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/workspace-layout'] });
       toast({
         title: lang === 'es' ? 'Rol administrativo actualizado' : 'Admin role updated',

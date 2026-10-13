@@ -77,6 +77,7 @@ async function startPermissionServer(userId: string, activePlatformRole?: string
   const app = express();
   app.use((req, _res, next) => {
     (req as any).user = { claims: { sub: userId } };
+    (req as any).clerkLocalUserId = userId;
     if (activePlatformRole !== undefined) (req as any).session = { activePlatformRole };
     next();
   });
@@ -104,6 +105,8 @@ async function startPermissionServer(userId: string, activePlatformRole?: string
 async function startImpersonatedPermissionServer(operatorId: string, impersonatedUserId: string) {
   const app = express();
   app.use((req, _res, next) => {
+    // A stale impersonation preference cannot replace the trusted operator.
+    (req as any).clerkLocalUserId = operatorId;
     (req as any).session = {
       originalAdminUser: { id: operatorId },
       impersonatedUser: { id: impersonatedUserId },
@@ -125,6 +128,7 @@ async function startOrganizationPermissionServer(userId: string) {
   const app = express();
   app.use((req, _res, next) => {
     (req as any).user = { claims: { sub: userId } };
+    (req as any).clerkLocalUserId = userId;
     next();
   });
   app.use("/api", registerCompanyRouter());
@@ -302,7 +306,7 @@ test("active role switching uses the real operator while impersonating", async (
     ]);
     await db.insert(adminPermissions).values({ userId: operatorId, isSuperAdmin: true });
     const req = {
-      session: {
+      clerkLocalUserId: operatorId, session: {
         originalAdminUser: { id: operatorId },
         impersonatedUser: { id: impersonatedUserId },
         activePlatformRole: scopedSlug,

@@ -13,3 +13,4 @@
 - [Task approval boundary](task-approval-boundary.md) — chat plan approval is not background-task acceptance; do not claim launch controls appeared without evidence.
 - [Native AI provisioning](native-ai-provisioning.md) — use setupReplitAIIntegrations for native OpenAI setup; connector discovery is not native provisioning.
 - [Durable delivery policy](durable-delivery-policy.md) — ambiguous messaging acceptance requires review; CRM replay needs unique identity and exact-payload approval.
+- [Clerk fixture boundaries](clerk-fixture-boundaries.md) — isolated SDK mocks need stable synthetic configuration; separate test Vite caches and real provider evidence.

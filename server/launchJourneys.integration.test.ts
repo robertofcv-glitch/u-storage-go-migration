@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -8,23 +8,29 @@ import path from "node:path";
 import express from "express";
 import { createServer } from "node:http";
 import { chromium, type BrowserContext } from "playwright";
-import bcrypt from "bcryptjs";
+import { clerkClient } from "@clerk/express";
 import sharp from "sharp";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
 import { storage } from "./storage";
 import { users, userRoles, moverProfiles, aiAgentConfig, ustorageBranches, quotes, inventoryCategories,
-  quoteOfferRevisions, partnerVehicles, vehicleAvailabilityWindows, truckTypes, assignmentReservations, adminPermissions } from "../shared/schema";
+  quoteOfferRevisions, partnerVehicles, vehicleAvailabilityWindows, truckTypes, assignmentReservations, adminPermissions,
+  authIdentities, freshLaunchState } from "../shared/schema";
 import { DEFAULT_AI_MODEL } from "./aiProvider";
 import { registerRoutes } from "./routes";
 
 // Only the guarded npm-test runner can import db. All providers below are
-// synthetic; email/password login, sessions, routes and DB persistence are real.
+// synthetic; Clerk is controlled, app routes/authorization/DB are real.
+// This does NOT demonstrate actual Clerk email verification or recovery.
 test("signed-in launch journeys on desktop and mobile with controlled providers", { timeout: 180_000 }, async (t) => {
   process.env.SESSION_SECRET = randomBytes(32).toString("hex");
   process.env.REPL_ID = "synthetic-launch-client";
   process.env.ANTHROPIC_API_KEY = "synthetic-not-a-provider-credential";
   process.env.GOOGLE_PLACES_API_KEY = "synthetic-not-a-google-credential";
+  process.env.FRESH_LAUNCH_MODE = "true";
+  // The SDK caches its client only when a secret is configured. A non-working
+  // fixture value stabilizes the mocked client; no real credential is inherited.
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   const localFetch = globalThis.fetch;
   let providerCalls = 0;
   globalThis.fetch = async (input, init) => {
@@ -63,15 +69,41 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
   const server = createServer(app);
   app.use(express.json({ limit: "15mb" }));
   app.use(express.urlencoded({ extended: false }));
+  const providerSessions = new Map<string,string>();
+  app.use((req, _res, next) => {
+    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+    const subject = sessionId && providerSessions.get(sessionId);
+    // SDK brand is fixture-only; production is branded by clerkMiddleware.
+    (req as any).auth = Object.assign(
+      () => ({ tokenType: "session_token", userId: subject || null, sessionId: subject ? sessionId : null }),
+      { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  app.get("/__fixture/provider-session", (req,res) => {
+    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+    res.json({isLoaded:true,isSignedIn:!!sessionId && providerSessions.has(sessionId),sessionId:sessionId || null});
+  });
+  app.post("/__fixture/sign-out", (req,res) => {
+    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+    if (sessionId) providerSessions.delete(sessionId);
+    res.clearCookie("fixture_provider").sendStatus(204);
+  });
+  mock.method(clerkClient.sessions,"getSession",async(sessionId:string) => ({
+    status:providerSessions.has(sessionId)?"active":"revoked",userId:providerSessions.get(sessionId),
+  }));
+  mock.method(clerkClient.users,"getUser",async(subject:string) => ({
+    id:subject,
+    primaryEmailAddressId:"primary",emailAddresses:[{id:"primary",emailAddress:`${subject}@example.test`,verification:{status:"verified"}}],
+  }));
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   let vite: Awaited<ReturnType<typeof import("vite")["createServer"]>> | undefined;
   try {
-    const password = randomBytes(20).toString("hex");
-    const hash = await bcrypt.hash(password, 10);
     const accounts = await db.insert(users).values(["client", "mover", "admin", "client"].map((role, index) => ({
       email: `launch-${index}@example.test`, fullName: `Synthetic ${role} ${index}`,
-      userType: role, password: hash,
+      userType: role, password: null,
     }))).returning();
+    await db.insert(authIdentities).values(accounts.map((a,i)=>({subject:`launch-${i}`,userId:a.id,initialVerifiedEmail:a.email!})));
+    await db.insert(freshLaunchState).values({key:"setup-imported",manifestDigest:"synthetic-fixture-only"});
     await db.insert(userRoles).values(accounts.flatMap((account, index) => [
       { userId: account.id, role: account.userType! },
       ...(index === 2 ? [{ userId: account.id, role: "operations" }] : []),
@@ -91,7 +123,15 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
     await registerRoutes(server, app);
     // Serve real frontend source, not a test replacement for protected pages.
     const { createServer: createVite } = await import("vite");
-    vite = await createVite({ server: { middlewareMode: true, hmr: false }, appType: "spa" });
+    const packageInfo = JSON.parse(await readFile("package.json","utf8"));
+    const browserDeps = Object.keys(packageInfo.dependencies).filter(name =>
+      name.startsWith("@radix-ui/") || ["react","react-dom","wouter","@tanstack/react-query",
+        "react-hook-form","zod","sonner","date-fns","react-day-picker","lucide-react",
+        "i18next","react-i18next","i18next-browser-languagedetector","recharts"].includes(name));
+    vite = await createVite({ cacheDir:path.join(directory,"vite-cache"),
+      optimizeDeps:{include:[...browserDeps,"@hookform/resolvers/zod","date-fns/locale","react/jsx-runtime","react-dom/client"]},
+      resolve:{alias:[{find:/^@clerk\/react$/,replacement:path.resolve("server/testSupport/clerkBrowserFixture.tsx")}]},
+      server: { middlewareMode: true, hmr: false }, appType: "spa" });
     app.use(vite.middlewares);
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
@@ -113,13 +153,12 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       page.on("pageerror", error => browserErrors.push(error.message));
-      await page.goto("/login");
-      await page.getByTestId("input-login-email").fill(accounts[index].email!);
-      await page.getByTestId("input-login-password").fill(password);
-      const response = page.waitForResponse(r => r.url().endsWith("/api/auth/email-login"));
-      await page.getByTestId("button-email-login").click();
-      assert.equal((await response).status(), 200);
-      assert.equal((await context.request.get("/api/auth/email-user")).status(), 200);
+      const providerSessionId = randomBytes(32).toString("hex");
+      providerSessions.set(providerSessionId,`launch-${index}`);
+      await context.addCookies([{name:"fixture_provider",value:providerSessionId,url:baseURL,httpOnly:true,sameSite:"Lax"}]);
+      await page.goto("/dashboard/quotes");
+      const verified = await context.request.get("/api/auth/user");
+      assert.equal(verified.status(), 200, await verified.text());
       return { context, page };
     }
     const branch = (await db.select().from(ustorageBranches))[0];
@@ -353,8 +392,8 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         await customer.page.reload();
         await customer.page.getByText("Servicio confirmado", { exact: true }).waitFor();
         assert.equal(await customer.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        await mkdir("reports/launch-verification", { recursive: true });
-        await customer.page.screenshot({ path: `reports/launch-verification/customer-confirmed-${width}.png`, fullPage: true });
+        await mkdir("generated-artifacts/launch-verification", { recursive: true });
+        await customer.page.screenshot({ path: `generated-artifacts/launch-verification/customer-confirmed-${width}.png`, fullPage: true });
       });
     }
     await t.test("real image, document, CSV and video upload routes; audio unavailable; failed file recovery", async () => {
@@ -393,12 +432,14 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
       for (const feature of ["payments", "email", "whatsapp", "crm"]) {
         assert.equal(readiness.features[feature].available, false);
       }
-      await customer.request.post("/api/auth/email-logout");
-      assert.equal((await customer.request.get("/api/auth/email-user")).status(), 401);
+      assert.equal((await customer.request.post("/api/auth/email-logout")).status(),410);
+      await customer.request.post("/__fixture/sign-out");
+      assert.equal((await customer.request.get("/api/auth/user")).status(), 401);
     });
     assert.deepEqual(browserErrors, [], "no uncaught browser exceptions in signed-in journeys");
   } finally {
     await browser?.close();
+    server.closeAllConnections();
     await vite?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await pool.end();

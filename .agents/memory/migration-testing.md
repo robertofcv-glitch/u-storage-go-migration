@@ -7,7 +7,7 @@ Keep the destination in safe migration-testing mode until a coordinated producti
 
 **Why:** The original site can continue receiving records after the export, and restored configuration can contain live service credentials. Running both sites' workers or outbound services can duplicate messages and processing.
 
-**How to apply:** Preserve the original site and require final synchronization and role/service checks before cutover. Retain the independent deployment safety gate as a recovery option when preparing the built app for protected staging. Follow the migration runbook rather than treating the restored snapshot as current production data.
+**How to apply:** Preserve the original site and require clean-launch role/service checks before cutover. Historical customer synchronization is superseded by the fresh-launch policy. Follow the fresh-launch runbook rather than treating the restored snapshot as intended production data.
 
 The original production backup is staged in destination development, but the current launch policy is a separate catalog/configuration-only dataset. Do not copy historical customer rows wholesale at first publish or point development at the original live database.
 
@@ -15,11 +15,11 @@ The original production backup is staged in destination development, but the cur
 
 **How to apply:** Verify preserved setup in a separate clean dataset before production initialization. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
 
-Prefer an isolated test database for database-writing integration tests instead of the restored dataset intended for first-publish copying.
+Prefer an isolated test database for database-writing integration tests; the restored dataset must never be copied wholesale at first Publish.
 
 **Why:** Temporary test records may be cleaned up while audit records, sessions, telemetry, and advanced sequences remain. Those changes can be unintentionally included in the initial production copy.
 
-**How to apply:** Inspect tests for database writes before running them. Use isolation or transaction rollback where supported, and compare the destination against the verified backup baseline before the initial copy.
+**How to apply:** Inspect tests for database writes before running them. Use isolation or transaction rollback where supported, and compare retained clean setup against its approved fingerprints before initialization.
 
 Use a fresh local PostgreSQL cluster with separate databases for independently run test files rather than schema-only isolation or cleanup inside the staged customer database.
 
@@ -33,18 +33,17 @@ Treat provider attachment and synthetic transport success as preparation, not ap
 
 **How to apply:** Require provider-specific owner approval and reconciliation of ambiguous/restored operations before coordinated activation; keep the original site's delivery ownership separate.
 
-For signed-in launch evidence, prefer ordinary email/password sign-in and real
-database-backed sessions in a fresh synthetic database over browser-only auth
-stubs. Control provider boundaries within the test process, not authentication
-or persisted business decisions.
+For signed-in launch evidence, use disposable fresh identities and real app
+authorization/database-backed business decisions. With managed Clerk, keep
+provider mocks explicitly separate from actual inbox verification and recovery.
 
-**Why:** A rendered protected page alone does not prove session persistence,
+**Why:** Legacy password login is no longer an accepted launch path. A rendered protected page alone does not prove session persistence,
 ownership checks or commercial transitions. Restored accounts must not become
 test fixtures just to obtain stronger evidence.
 
 **How to apply:** Keep fixture identities disposable and outbound calls blocked;
-label controlled-provider results separately from published-origin, existing
-account and live-provider verification.
+label controlled-provider results separately from published-origin and real
+Clerk verification. No temporary test-auth bypass belongs in application code.
 
 Treat task-environment publishing configuration and compiled synthetic startup
 as preparation, not proof that the main project's configuration is reconciled

@@ -6,22 +6,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { PLATFORM_ADMIN_ALL_MODULES, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
 
 export function getActiveUserId(req: Request): string | undefined {
-  const impersonatedUser = (req as any).session?.impersonatedUser;
-  if (impersonatedUser?.id) {
-    return impersonatedUser.id;
-  }
-  
-  const emailUser = (req as any).session?.emailUser;
-  if (emailUser?.id) {
-    return emailUser.id;
-  }
-  
-  const oauthUser = (req as any).user;
-  if (oauthUser?.claims?.sub) {
-    return oauthUser.claims.sub;
-  }
-  
-  return undefined;
+  if (!(req as any).clerkLocalUserId) return undefined;
+  return (req as any).clerkLocalUserId;
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -181,11 +167,7 @@ export function isAdminImpersonating(req: Request): boolean {
  * actual caller's privileges and not the target account's privileges.
  */
 export function getCallerUserId(req: Request): string | undefined {
-  const originalAdminUser = (req as any).session?.originalAdminUser;
-  if (originalAdminUser?.id) {
-    return originalAdminUser.id;
-  }
-  return getActiveUserId(req);
+  return (req as any).clerkLocalUserId;
 }
 
 /**

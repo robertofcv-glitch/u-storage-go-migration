@@ -35,6 +35,7 @@ import {
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { cn } from "@/lib/utils";
 import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
+import { useAuth } from "@/hooks/useAuth";
 
 interface Conversation {
   id: string;
@@ -109,16 +110,14 @@ export default function AdminWhatsAppInbox() {
   const [newConvName, setNewConvName] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const { data: currentUser } = useQuery<{ user: any }>({
-    queryKey: ["/api/impersonate/current"],
-  });
+  const { user: currentUser } = useAuth();
 
   const { data: conversations = [], isLoading } = useQuery<Conversation[]>({
     queryKey: ["/api/admin/whatsapp/conversations", filterTab],
     queryFn: async () => {
       const params = new URLSearchParams();
-      if (filterTab === "mine" && currentUser?.user?.id) {
-        params.set("assignedAgentId", currentUser.user.id);
+      if (filterTab === "mine" && currentUser?.id) {
+        params.set("assignedAgentId", currentUser.id);
       } else if (filterTab === "unassigned") {
         params.set("unassigned", "true");
       } else if (filterTab === "open") {

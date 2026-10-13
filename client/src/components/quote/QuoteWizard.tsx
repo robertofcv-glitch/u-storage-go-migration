@@ -51,7 +51,6 @@ export interface QuoteFormData {
   contactPhone?: string;
   name?: string;
   email?: string;
-  password?: string;
   partialQuoteId?: string;
   partner?: string;
   fromBranchId?: string | null;
@@ -409,7 +408,6 @@ export function QuoteWizard({
     contactPhone: z.string().optional(),
     name: z.string().optional(),
     email: z.string().email(t('quote.form.validation.email')).optional().or(z.literal('')),
-    password: z.string().min(8, t('quote.form.validation.minChars', { count: 8 })).optional().or(z.literal('')),
   }).superRefine((values, context) => {
     const result = moveDatePreferencesSchema.safeParse({
       availabilityStart: values.availabilityStart,
@@ -450,7 +448,6 @@ export function QuoteWizard({
       contactPhone: initialContactPhone,
       name: initialContactName,
       email: initialContactEmail,
-      password: "",
     },
     mode: "onSubmit"
   });
@@ -498,7 +495,6 @@ export function QuoteWizard({
       contactPhone: initialDraftData.contactPhone || initialContactPhone,
       name: initialDraftData.contactName || initialContactName,
       email: initialDraftData.contactEmail || initialContactEmail,
-      password: "",
     });
     setInventoryItems((initialDraftData.inventoryItems || []).map((item: any) => ({
       id: item.id,
@@ -994,12 +990,6 @@ export function QuoteWizard({
       const hasContactEmail = values.contactEmail && values.contactEmail.length > 0;
       if (!hasContactEmail && !values.email) {
         form.setError("email", { type: "manual", message: t('quote.form.validation.required') });
-        hasError = true;
-      }
-      
-      // Password is always required
-      if (!values.password) {
-        form.setError("password", { type: "manual", message: t('quote.form.validation.required') });
         hasError = true;
       }
       
@@ -2254,12 +2244,12 @@ export function QuoteWizard({
                   >
                     <div className="text-center mb-8">
                       <h3 className="text-xl font-bold mb-2" style={{ color: primaryColor }}>
-                        {isSpanish ? "Crea tu cuenta" : "Create your account"}
+                        {isSpanish ? "Continúa al registro seguro" : "Continue to secure sign-up"}
                       </h3>
                       <p className="text-slate-500">
                         {isSpanish 
-                          ? "Completa tu información para acceder a tu cuenta y dar seguimiento a tu mudanza" 
-                          : "Complete your info to access your account and track your move"}
+                          ? "Confirma el correo de tu cuenta. Después continuarás en el registro seguro de U-Storage Go."
+                          : "Confirm your account email, then continue to secure sign-up with U-Storage Go."}
                       </p>
                     </div>
 
@@ -2301,7 +2291,7 @@ export function QuoteWizard({
                               />
                             </FormControl>
                             <p className="text-xs text-slate-500 mt-1">
-                              {isSpanish ? "Necesario para crear tu cuenta" : "Required to create your account"}
+                              {isSpanish ? "Usaremos este correo para iniciar tu registro seguro" : "We’ll use this email to start your secure sign-up"}
                             </p>
                             <FormMessage />
                           </FormItem>
@@ -2309,30 +2299,6 @@ export function QuoteWizard({
                       />
                     )}
 
-                    <FormField
-                      control={form.control}
-                      name="password"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className="text-base font-semibold">
-                            {isSpanish ? "Contraseña" : "Password"} *
-                          </FormLabel>
-                          <FormControl>
-                            <Input 
-                              placeholder="••••••••" 
-                              type="password" 
-                              className="h-12 text-lg"
-                              {...field} 
-                              data-testid="input-password"
-                            />
-                          </FormControl>
-                          <p className="text-xs text-slate-500 mt-1">
-                            {isSpanish ? "Mínimo 8 caracteres" : "Minimum 8 characters"}
-                          </p>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
                   </motion.div>
                 )}
               </AnimatePresence>

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Building2, Eye, Search, Shield, Users, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
@@ -13,6 +12,7 @@ import {
   normalizeCompanies, normalizeUsers, OrganizationCompany, OrganizationUser,
   useCreateOrganization, useInviteOrganizationUser, useOrganizationQueries,
 } from "@/lib/organization";
+import { useCurrentIdentity } from "@/hooks/useAuth";
 
 const PAGE_SIZE = 10;
 const display = (u: OrganizationUser) => u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "—";
@@ -34,9 +34,10 @@ export function AdminCompaniesUsers() {
   const [name, setName] = useState(""); const [kind, setKind] = useState("client"); const [ownerUserId, setOwnerUserId] = useState("");
   const [email, setEmail] = useState(""); const [memberRole, setMemberRole] = useState("member"); const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
   const [inviteLinks, setInviteLinks] = useState<string[]>([]);
-  const active = useQuery<{ user?: { effectivePermissions?: string[]; platformRoles?: string[] } }>({ queryKey: ["/api/impersonate/current"] });
-  const permissions = active.data?.user?.effectivePermissions || [];
-  const superAdmin = permissions.includes("*") || active.data?.user?.platformRoles?.includes("super_admin") || false;
+  const active = useCurrentIdentity();
+  const activeUser = active.data?.user;
+  const permissions = active.data?.operatorAccess?.effectivePermissions || activeUser?.effectivePermissions || [];
+  const superAdmin = permissions.includes("*") || active.data?.operatorAccess?.platformRoles?.includes("super_admin") || activeUser?.platformRoles?.includes("super_admin") || false;
   const canManageCompanies = superAdmin || permissions.includes("module:companies");
   const canManageUsers = superAdmin || permissions.includes("module:users");
   const { companies, users } = useOrganizationQueries(query, {

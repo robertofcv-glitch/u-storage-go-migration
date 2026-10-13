@@ -1,0 +1,63 @@
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
+import pg from "pg";
+import { initializeSetup } from "./initialize-fresh-launch.mjs";
+
+// A durable local rehearsal database, not the workspace/source or production
+// database. The source DATABASE_URL is never written or copied into a file.
+const root = resolve(".migration-private/fresh-launch/preview");
+const port = 55439;
+let url;
+let child;
+function run(bin,args) {
+  const result = spawnSync(bin,args,{encoding:"utf8"});
+  if (result.status !== 0) throw new Error(`${bin} failed; preview remains isolated`);
+  return result.stdout;
+}
+try {
+  process.umask(0o077);
+  const bundle = JSON.parse(await readFile(".migration-private/fresh-launch/dataset.json","utf8"));
+  const manifest = JSON.parse(await readFile(".migration-private/fresh-launch/manifest.json","utf8"));
+  const rehearsal = JSON.parse(await readFile(".migration-private/fresh-launch/rehearsal.json","utf8"));
+  if (!/^[a-f0-9]{64}$/.test(bundle.datasetDigest) || rehearsal.manifestDigest !== bundle.manifestDigest ||
+      rehearsal.datasetDigest !== bundle.datasetDigest || !rehearsal.initialized) throw new Error("Rehearsal proof required");
+  // New reviewed snapshots get a new disposable database. Never reseed or
+  // overwrite a previous snapshot's accounts or business records on restart.
+  const database = `launch_${bundle.datasetDigest.slice(0,16)}`;
+  url = `postgresql://launch_preview@127.0.0.1:${port}/${database}`;
+  await mkdir(root,{recursive:true,mode:0o700});
+  let exists = true;
+  try { await stat(`${root}/pg/PG_VERSION`); } catch { exists = false; }
+  if (!exists) run("initdb",["-D",`${root}/pg`,"-A","trust","-U","launch_preview","--no-locale"]);
+  if (spawnSync("pg_ctl",["-D",`${root}/pg`,"status"],{stdio:"ignore"}).status !== 0) {
+    run("pg_ctl",["-D",`${root}/pg`,"-l",`${root}/postgres.log`,"-o",`-h 127.0.0.1 -p ${port} -k ${root}`,"-w","start"]);
+  }
+  const admin = new pg.Client({connectionString:`postgresql://launch_preview@127.0.0.1:${port}/postgres`});
+  await admin.connect();
+  const result = await admin.query("SELECT 1 FROM pg_database WHERE datname=$1",[database]);
+  if (!result.rows.length) {
+    await admin.query(`CREATE DATABASE "${database}"`);
+    const client = new pg.Client({connectionString:url});
+    await client.connect();
+    await client.query(run(process.execPath,["node_modules/drizzle-kit/bin.cjs","export","--dialect","postgresql","--schema","./shared/schema.ts"]));
+    await initializeSetup(client,bundle,manifest,{
+      manifestDigest:manifest.digest,datasetDigest:bundle.datasetDigest,initializationApproved:true});
+    await client.end();
+  }
+  await admin.end();
+  const verification = new pg.Client({connectionString:url});
+  await verification.connect();
+  const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
+  await verification.end();
+  if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
+  // Outbound boundaries remain enabled regardless of parent environment.
+  child = spawn(process.execPath,["--import","tsx","server/index.ts"],{
+    stdio:"inherit",env:{...process.env,NODE_ENV:"development",MIGRATION_MODE:"true",FRESH_LAUNCH_MODE:"true",DATABASE_URL:url},
+  });
+  for(const signal of ["SIGINT","SIGTERM"]) process.once(signal,()=>child.kill(signal));
+  child.once("exit",code=>{process.exitCode=code ?? 1;});
+} catch {
+  console.error("Clean preview could not start. Prepare and rehearse the private setup-only dataset first. Restored source was not used.");
+  process.exitCode=1;
+}

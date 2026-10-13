@@ -6,7 +6,11 @@ import type { AiModel } from "@shared/schema";
 import { moverProfiles } from "@shared/schema";
 import { seedBranchesIfEmpty } from "./services/ustorageBranchService";
 
+function refuseStartupSeeding(): void {
+  throw new Error("Startup seeding retired. Import the reviewed setup-only dataset; never create convenience accounts.");
+}
 export async function seedDatabase() {
+  refuseStartupSeeding();
   console.log("Seeding database...");
 
   // Create quote number sequence if it doesn't exist

@@ -2,12 +2,13 @@ import { Navbar } from "@/components/layout/Navbar";
 import { QuoteWizard, QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useTranslation } from "react-i18next";
 import { useLocation, Link } from "wouter";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { captureAttribution } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { SEO, structuredData } from "@/components/SEO";
+import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 
 export default function Quote() {
   const { t, i18n } = useTranslation();
@@ -66,6 +67,7 @@ export default function Quote() {
 
       // Clean up session storage after successful submission
       cleanupQuoteSession();
+      clearManagedQuoteDraft();
 
       toast({
         title: isSpanish ? "¡Cotización enviada!" : "Quote submitted!",
@@ -87,78 +89,21 @@ export default function Quote() {
   };
 
   const handleGuestSubmit = async (data: QuoteFormData) => {
-    setIsSubmitting(true);
-    
-    try {
-      const quoteSessionIdForRegister = sessionStorage.getItem('ruku_quote_session_id');
-      const registerResponse = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          email: data.email,
-          password: data.password,
-          fullName: data.name || data.contactName,
-          userType: 'client',
-          phone: data.contactPhone,
-          quoteSessionId: quoteSessionIdForRegister || undefined,
-        }),
-      });
-
-      if (!registerResponse.ok) {
-        const error = await registerResponse.json();
-        throw new Error(error.message || (isSpanish ? 'Error al crear la cuenta' : 'Failed to create account'));
-      }
-
-      if (data.partialQuoteId) {
-        const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
-        const linkResponse = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            isPartial: false,
-            partner: partner || undefined,
-            quoteSessionId: quoteSessionId || undefined,
-          }),
-        });
-
-        if (!linkResponse.ok) {
-          const error = await linkResponse.json();
-          throw new Error(error.message || (isSpanish ? 'Error al vincular la cotización' : 'Failed to link quote'));
-        }
-      } else {
-        // For guest users, we should also have a partialQuoteId from the wizard (created at contact step)
-        // If missing, log an error and throw - don't create a duplicate quote
-        console.error('[Quote] Missing partialQuoteId for guest user submission. This indicates a state management issue.');
-        throw new Error(isSpanish 
-          ? 'Error interno: no se encontró la cotización. Por favor intenta de nuevo.' 
-          : 'Internal error: quote not found. Please try again.');
-      }
-
-      // Clean up session storage after successful submission
-      cleanupQuoteSession();
-
-      toast({
-        title: isSpanish ? "¡Cuenta creada!" : "Account created!",
-        description: isSpanish 
-          ? "Tu cuenta ha sido creada y tu cotización enviada." 
-          : "Your account has been created and quote submitted.",
-      });
-
-      setLocation('/dashboard');
-    } catch (error: any) {
-      toast({
-        title: isSpanish ? "Error" : "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
+    beginManagedSignup(data as unknown as Record<string, unknown>, window.location.pathname + window.location.search);
   };
 
   const handleSubmit = isAuthenticated ? handleLoggedInSubmit : handleGuestSubmit;
+  const resumedSignup = useRef(false);
+  const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
+
+  useEffect(() => {
+    if (!isAuthenticated || resumedSignup.current) return;
+    const draft = takeManagedQuoteDraft(window.location.pathname + window.location.search);
+    if (!draft) return;
+    resumedSignup.current = true;
+    setRestoredDraft(draft);
+    void handleLoggedInSubmit(draft as unknown as QuoteFormData);
+  }, [isAuthenticated]);
 
   if (isLoading) {
     return (
@@ -208,6 +153,7 @@ export default function Quote() {
             initialContactName={user?.fullName || ""}
             initialContactEmail={user?.email || ""}
             partnerTheme={partnerTheme}
+            initialDraftData={restoredDraft}
           />
         </div>
       </div>
@@ -256,6 +202,7 @@ export default function Quote() {
           initialToBranchId={params.get('toBranchId') || undefined}
           initialContactName={user?.fullName || ""}
           initialContactEmail={user?.email || ""}
+          initialDraftData={restoredDraft}
         />
       </div>
     </div>
