@@ -18,6 +18,22 @@ const literal = value => `'${String(value).replaceAll("'", "''")}'`;
 const fingerprint = (table, scope = "TRUE") =>
   `(SELECT md5(COALESCE(string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),'')) FROM public.${ident(table)} t WHERE ${scope})`;
 
+// A single PostgreSQL statement for editors that do not submit full SQL batches.
+// The DO statement is atomic: a failing guard rolls back every enclosed write.
+export function asSingleStatementCleanup(sql) {
+  const start = sql.indexOf("\nBEGIN;\n");
+  if (start < 0 || !sql.endsWith("COMMIT;\n")) throw new Error("Expected complete cleanup transaction");
+  let body = sql.slice(start + "\nBEGIN;\n".length, -"COMMIT;\n".length);
+  for (const tag of ["review", "empty", "protected"]) {
+    const opening = `DO $${tag}$ BEGIN\n`, closing = `END $${tag}$;`;
+    if (body.split(opening).length !== 2 || body.split(closing).length !== 2) {
+      throw new Error("Unexpected cleanup block");
+    }
+    body = body.replace(opening, "BEGIN\n").replace(closing, "END;");
+  }
+  return `DO $approved_quote_cleanup$\nBEGIN\n${body}END;\n$approved_quote_cleanup$;\n`;
+}
+
 export function reviewQuoteDependencies(edges) {
   const tables = new Set(["quotes"]);
   let changed = true;

@@ -6,7 +6,7 @@ import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "@shared/schema";
 // The file generator is intentionally plain JS and has no DB execution path.
 // @ts-ignore
-import { buildQuoteCleanup, reviewQuoteDependencies, INVENTORY_SETUP_TABLES } from "../scripts/prepare-production-quote-cleanup.mjs";
+import { buildQuoteCleanup, reviewQuoteDependencies, INVENTORY_SETUP_TABLES, asSingleStatementCleanup } from "../scripts/prepare-production-quote-cleanup.mjs";
 
 test("quote cleanup: approval lock, snapshot guard, rollback rehearsal and exact synthetic recovery", async () => {
   // Declarative metadata only, never production backup rows or private files.
@@ -49,17 +49,17 @@ test("quote cleanup: approval lock, snapshot guard, rollback rehearsal and exact
     }
     assert.ok(generated.cleanup.includes("NOT-APPROVED"));
     assert.ok(!generated.cleanup.includes("TRUNCATE") && !generated.cleanup.includes("RESTART") && !generated.cleanup.includes("DISABLE TRIGGER"));
-    await assert.rejects(client.query(generated.cleanup), /Deletion not approved/);
+    await assert.rejects(client.query(asSingleStatementCleanup(generated.cleanup)), /Deletion not approved/);
     await client.query("ROLLBACK");
     await client.query(generated.dryRun);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM quotes")).rows[0].n, 1);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM inventory_items")).rows[0].n, 1);
     await client.query("UPDATE quotes SET admin_notes='Changed after snapshot' WHERE id=$1", [quote.id]);
     const approved = generated.cleanup.replace("'NOT-APPROVED'", `'${generated.approval}'`);
-    await assert.rejects(client.query(approved), /Snapshot changed/);
+    await assert.rejects(client.query(asSingleStatementCleanup(approved)), /Snapshot changed/);
     await client.query("ROLLBACK");
     await client.query("UPDATE quotes SET admin_notes=NULL WHERE id=$1", [quote.id]);
-    await client.query(approved);
+    await client.query(asSingleStatementCleanup(approved));
     assert.equal((await client.query("SELECT count(*)::int AS n FROM quotes")).rows[0].n, 0);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM inventory_items")).rows[0].n, 0);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM inventory_catalog_items WHERE key='synthetic-chair'")).rows[0].n, 1);
