@@ -21,7 +21,8 @@ export function MobileBottomNav() {
   const [location] = useLocation();
   const { t } = useTranslation();
 
-  if (HIDDEN_PREFIXES.some((p) => location.startsWith(p))) return null;
+  // Printed QR visitors stay on the pre-launch page, not the live quote flow.
+  if (/^\/qr\/?$/i.test(location) || HIDDEN_PREFIXES.some((p) => location.startsWith(p))) return null;
 
   const items = [
     { href: "/", icon: Home, label: t("nav.home"), active: location === "/" },

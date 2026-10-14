@@ -28,3 +28,31 @@ mtime_ms = 1792017707531
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/487ca903-8ff5-400e-af05-a4d219229724/b571058b-50a4-4c76-812e-4a42b83055e6"
 storage_version_token = "1792017717574286"
 content_type = "text/html"
+
+[[outputs]]
+id = "xA3pA2w2TN2Dmuzd7bNup"
+uri = "file://generated-artifacts/flagship-truck/usg-flagship-realistic-transparent.png"
+type = "image"
+title = "Flagship truck — realistic"
+description = "1024 × 1024 transparent PNG. Studio-style AI-retouched promotional asset based on your actual truck, ready to place over other backgrounds."
+logical_id = "48606053-1199-4ba2-ab64-a0311885638b"
+content_hash = "sha256:7bbd586489b4c05d5512b8ea2c4042be9134dbf76896c7c2afcdceee29931bd0"
+size = 1279705
+mtime_ms = 1792020035791
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/48606053-1199-4ba2-ab64-a0311885638b/34a4d483-28a5-4e83-8916-4874d8ee3146"
+storage_version_token = "1792020092878763"
+content_type = "image/png"
+
+[[outputs]]
+id = "V8dE89x_8LdL_ayA-Zc_z"
+uri = "file://generated-artifacts/flagship-truck/usg-flagship-cartoon-transparent.png"
+type = "image"
+title = "Flagship truck — cartoon"
+description = "1024 × 1024 transparent PNG. Friendly purple-and-orange branded illustration for web, social media, stickers and marketing."
+logical_id = "04c57f0c-ae20-412a-bf6f-2cd95b28d65d"
+content_hash = "sha256:0cb83ba024604363f7c687925d99dd8beb08d62014774c49743042fd2f95562b"
+size = 1242293
+mtime_ms = 1792020036279
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/04c57f0c-ae20-412a-bf6f-2cd95b28d65d/6c7805e4-5093-41ea-b066-a23031c8af97"
+storage_version_token = "1792020093789347"
+content_type = "image/png"

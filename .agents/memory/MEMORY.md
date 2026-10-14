@@ -16,3 +16,5 @@
 - [Customer service inbox](customer-service-inbox.md) — show automated email and human replies together; build toward a unified support inbox and ticketing system.
 - [Clerk fixture boundaries](clerk-fixture-boundaries.md) — isolated SDK mocks need stable synthetic configuration; separate test Vite caches and real provider evidence.
 - [SQL console cleanup](sql-console-cleanup.md) — owner-run cleanup needs an atomic guarded statement; verify saved contents and production results, not editor appearance.
+- [Printed QR pre-launch](qr-prelaunch-policy.md) — keep /QR stable for materials being printed; branded Próximamente until launch, without quotation navigation.
+- [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
