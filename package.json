@@ -93,6 +93,7 @@
     "http-proxy-middleware": "^3.0.7",
     "i18next": "^25.6.3",
     "input-otp": "^1.4.2",
+    "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.545.0",
     "mailparser": "^3.9.38",
