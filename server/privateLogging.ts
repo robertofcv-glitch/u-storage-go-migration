@@ -5,7 +5,7 @@ import type { Request, Response, NextFunction } from "express";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
-  "auth.reset_delivery_failed" | "email.sent" | "email.failed" |
+  "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
@@ -50,13 +50,15 @@ let output: (line: string) => void = line => process.stdout.write(`${line}\n`);
 
 export function logEvent(event: Event, metadata: {
   error?: unknown; method?: string; route?: string; status?: number;
-  durationMs?: number; requestId?: string; port?: number;
+  durationMs?: number; requestId?: string; port?: number; stage?: string;
 } = {}, level: "info" | "warn" | "error" = "info"): void {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
   if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
+  if (metadata.stage && ["schema-readiness", "provider-session", "provider-user",
+    "local-identity", "preferences", "client-company"].includes(metadata.stage)) record.stage = metadata.stage;
   for (const key of ["status", "durationMs", "port"] as const) {
     const value = metadata[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;

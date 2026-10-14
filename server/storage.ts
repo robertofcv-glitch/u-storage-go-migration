@@ -220,7 +220,7 @@ export interface IStorage {
   getCompanyMemberships(userId: string): Promise<PartnerCompanyMembership[]>;
   ensureCompanyOwnerMembership(companyId: string, userId: string): Promise<PartnerCompanyMembership>;
   ensureMoverCompanyMemberships(): Promise<number>;
-  ensureClientCompany(userId: string): Promise<import("@shared/schema").Company>;
+  ensureClientCompany(userId: string, accountDatabase?: typeof db): Promise<import("@shared/schema").Company>;
   
   // Partner status operations
   updatePartnerStatus(moverProfileId: string, status: string, actorType: string, actorId?: string, actorName?: string, note?: string): Promise<MoverProfile>;
@@ -756,8 +756,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   /** Returns the user's durable personal client company, creating it once. */
-  async ensureClientCompany(userId: string): Promise<import("@shared/schema").Company> {
-    return db.transaction(async tx => {
+  async ensureClientCompany(userId: string, accountDatabase = db): Promise<import("@shared/schema").Company> {
+    return accountDatabase.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${userId}))`);
       const existing = await tx.select({ company: companies }).from(companyMemberships)
         .innerJoin(companies, eq(companyMemberships.companyId, companies.id))

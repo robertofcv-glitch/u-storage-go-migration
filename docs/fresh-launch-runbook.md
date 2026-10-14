@@ -2,11 +2,11 @@
 
 ## Scope and approval ledger
 
-Preparation is not initialization of production. This workspace now has a
-published app and an existing production database, but neither its managed
-development nor production database is the clean launch target. Both contain
-historical users and quotes and lack the fresh-launch identity/marker tables.
-The original site and its data must remain intact.
+Preparation is not initialization of production. This workspace has a
+published app and populated managed development/production databases. The owner
+now requires Clerk account access on this existing platform, not a separate
+workspace. Authentication repair must preserve historical records and must not
+be confused with an optional future setup-only clean launch.
 
 | Action | Authority now |
 |---|---|
@@ -19,7 +19,7 @@ The original site and its data must remain intact.
 Record approvals with operator, time, target and dataset digest; do not include
 credentials. An asset/export approval.json is NOT approval for any production action.
 
-## Preparation and rehearsal
+## Optional clean-launch preparation and rehearsal
 
 1. Preserve the restored source DB and authenticated archives. Never rerun source
    restore, backfills, destructive cleanup, wholesale copy or legacy seeding.
@@ -37,39 +37,55 @@ credentials. An asset/export approval.json is NOT approval for any production ac
    previous snapshots are preserved. Missing rehearsal evidence or an
    initialization-marker mismatch stops startup without using the source.
 
-## Separate clean workspace selected for launch
+## Approved in-place Clerk authentication repair
 
-The owner selected a separate clean workspace, not replacement of this
-project's existing production data. The published app's Clerk login currently
-fails at the account bridge because fresh-launch mode is off and the managed
-production database has no fresh-launch tables. The managed development
-database also lacks these tables, so its current Publish schema diff is empty:
-republishing this project or enabling fresh-launch mode here will **not** fix
-login and must not be used as a shortcut.
+The owner superseded the separate-workspace prerequisite and approved two
+additive development tables plus a restricted binding for the existing
+designated operator. No historical-data import, reset or outbound activation
+is authorized by this repair.
 
-1. Create a separate project from the committed application code (Replit
-   Remix); do not copy development or production database data. Verify that the
-   new project has its own **empty** managed database before any schema changes.
-   Git-ignored private archives and setup assets are not part of a code-only
-   remix; do not transfer the historical source backup to the launch project.
-2. Configure the new project's managed Clerk integration and required secrets
-   through Replit's secure flows. Never copy Clerk keys or accounts from this
-   project. Keep outbound services off and `MIGRATION_MODE=true`.
-3. Apply the reviewed Drizzle schema only to that confirmed-empty new
-   development database. Transfer only the approved setup-only bundle and
-   referenced public assets through a private, reviewed transfer; run the
-   data-only initializer there after explicit target/digest approval. Rehearse
-   sign-in and the operator bootstrap against the new Clerk development tenant.
-4. Publish the separate project with an empty production database (no
-   development-data copy). Review the schema diff; after schema application
-   obtain separate approval for data-only initialization of its named empty
-   production target, including exact manifest and dataset digests. Only once
-   the setup marker is verified should `FRESH_LAUNCH_MODE=true` be enabled in
-   that project's production environment and the project republished.
-5. Verify production sign-in and role access before any domain/cutover decision.
-   The old published app, source database and original site stay unchanged.
+1. Add only `auth_identities` and `initial_admin_claims` to the approved managed
+   development database, matching the declarative schema. Review Publish's
+   actual diff: the expected changes are these tables and their user references,
+   with no deletes, truncation, historical-row copying or column replacements.
+2. Stage production-only `CLERK_ACCOUNT_MODE=existing-platform`. Keep
+   `MIGRATION_MODE=true` and leave fresh-launch mode disabled. Existing-platform
+   readiness checks required account/session/company columns and identity
+   uniqueness read-only; it does not manufacture a setup-import marker.
+3. The explicitly approved operator binding is
+   `CLERK_INITIAL_ADMIN_BIND_USER_ID=b1cd044f-5413-4fcf-896f-5f3fbc189977`.
+   It applies only to the designated provider-verified primary address and
+   validates the exact active local user and absence of a competing subject
+   mapping before binding. Never change the binding as a convenience recovery
+   step or point a different provider account at that user.
+4. General application database connections stay read-only during migration.
+   Only the Clerk provisioning path, its personal client-company creation and
+   provider-bound preference sessions use explicitly writable connections.
+   Existing provider keys and public/site/domain configuration are unchanged.
+5. The owner clicks Publish to apply the managed production schema and new
+   code/settings. **Do not select development-data overwrite.** Do not run DDL
+   in production, change the build to migrate, or add startup table creation.
+6. Verify actual production sign-in, local-account HTTP 200 and protected
+   operator/client dashboard access. Then verify session revocation, explicit
+   retry and persistence across an approved republish. Publication and live
+   acceptance must be recorded separately from isolated test success.
 
-## Before first Publish — approval required
+Ordinary same-email historical collisions return HTTP 409 with
+`ACCOUNT_LINK_REVIEW_REQUIRED`; they never inherit historical roles by email.
+A missing reviewed schema returns HTTP 503 `ACCOUNT_SCHEMA_NOT_READY`, while
+safe diagnostics record authored failure stages without provider payloads.
+An already claimed/revoked bootstrap is not reset or re-granted. Existing
+partner profiles remain unchanged; newly created profiles remain pending.
+
+## Optional future clean launch
+
+The remaining clean-dataset instructions are for a separately approved fresh
+launch, not a prerequisite for this existing-platform authentication repair.
+Do not use the clean initializer against the populated database. Any future
+clean launch must refresh its manifest/rehearsal against the changed schema and
+receive new destination/data approval before import.
+
+## Before a separately approved clean-launch Publish
 
 1. Refresh official deployment/database status. Select **start with an empty
    production database** in Publish. Do not select development-data seeding:

@@ -26,3 +26,25 @@ export const pool = new Pool({
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
 });
 export const db = drizzle({ client: pool, schema });
+
+// In-place Clerk provisioning gets its own narrowly used connection pool.
+// The general application pool above remains read-only during migration.
+let accountPool: Pool | undefined;
+let accountDb: typeof db | undefined;
+export function getAccountDatabase(): typeof db {
+  if (process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return db;
+  if (!accountDb) {
+    accountPool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
+      ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
+    });
+    accountDb = drizzle({ client: accountPool, schema });
+  }
+  return accountDb;
+}
+export async function closeAccountDatabase() {
+  await accountPool?.end();
+  accountPool = undefined;
+  accountDb = undefined;
+}

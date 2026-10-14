@@ -1,10 +1,15 @@
 import { and, eq, sql } from "drizzle-orm";
-import { db } from "./db";
+import { getAccountDatabase } from "./db";
 import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, partnerCompanyMemberships, companyMemberships } from "@shared/schema";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 
 export const INITIAL_ADMIN_EMAIL = "moof@u-storagelogistics.com";
 export type VerifiedIdentity = { subject: string; email: string; verified: boolean; firstName?: string | null; lastName?: string | null };
+export class IdentityProvisioningError extends Error {
+  constructor(public code: "ACCOUNT_LINK_REVIEW_REQUIRED" | "ACCOUNT_UNAVAILABLE") {
+    super(code);
+  }
+}
 export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: string) {
   return identity.verified && identity.email.toLowerCase() === INITIAL_ADMIN_EMAIL &&
     initialEmail.toLowerCase() === INITIAL_ADMIN_EMAIL;
@@ -12,22 +17,39 @@ export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: s
 // Only the server-side Clerk adapter calls this; no public request fields enter it.
 export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
   if (!identity.verified || !identity.subject || !identity.email) throw new Error("Verified email required");
-  return db.transaction(async tx => {
+  return getAccountDatabase().transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk:${identity.subject}`}))`);
+    // Serialize same-email claims as well as same-subject retries. This does
+    // not authorize email-based linking to historical users.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk-email:${identity.email.toLowerCase()}`}))`);
     let [mapping] = await tx.select().from(authIdentities).where(eq(authIdentities.subject, identity.subject));
     if (!mapping) {
-      const [user] = await tx.insert(users).values({
-        email: identity.email.toLowerCase(), firstName: identity.firstName, lastName: identity.lastName,
-        fullName: [identity.firstName, identity.lastName].filter(Boolean).join(" ") || null,
-        userType: "client", password: null,
-      }).returning();
+      const boundId = process.env.CLERK_ACCOUNT_MODE === "existing-platform" &&
+        eligibleInitialAdmin(identity, identity.email) ? process.env.CLERK_INITIAL_ADMIN_BIND_USER_ID : undefined;
+      let user;
+      if (boundId) {
+        [user] = await tx.select().from(users).where(eq(users.id, boundId));
+        const [boundIdentity] = await tx.select().from(authIdentities).where(eq(authIdentities.userId, boundId));
+        if (!user?.isActive || user.email?.toLowerCase() !== INITIAL_ADMIN_EMAIL || boundIdentity) {
+          throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
+        }
+      } else {
+        const [collision] = await tx.select({id: users.id}).from(users)
+          .where(sql`lower(${users.email}) = ${identity.email.toLowerCase()}`);
+        if (collision) throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
+        [user] = await tx.insert(users).values({
+          email: identity.email.toLowerCase(), firstName: identity.firstName, lastName: identity.lastName,
+          fullName: [identity.firstName, identity.lastName].filter(Boolean).join(" ") || null,
+          userType: "client", password: null,
+        }).returning();
+        await tx.insert(userRoles).values({ userId: user.id, role: "client" });
+      }
       [mapping] = await tx.insert(authIdentities).values({
         subject: identity.subject, userId: user.id, initialVerifiedEmail: identity.email.toLowerCase(),
       }).returning();
-      await tx.insert(userRoles).values({ userId: user.id, role: "client" });
     }
     const [user] = await tx.select().from(users).where(eq(users.id, mapping.userId));
-    if (!user?.isActive) throw new Error("Account unavailable");
+    if (!user?.isActive) throw new IdentityProvisioningError("ACCOUNT_UNAVAILABLE");
     if (eligibleInitialAdmin(identity, mapping.initialVerifiedEmail)) {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('initial-super-admin'))`);
       const [existing] = await tx.select().from(initialAdminClaims).where(eq(initialAdminClaims.key, "initial-super-admin"));

@@ -62,3 +62,7 @@ timeoutMs = 180000
 
 [userenv.shared]
 MIGRATION_MODE = "true"
+
+[userenv.production]
+CLERK_ACCOUNT_MODE = "existing-platform"
+CLERK_INITIAL_ADMIN_BIND_USER_ID = "b1cd044f-5413-4fcf-896f-5f3fbc189977"

@@ -1,6 +1,6 @@
 - [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
-- [Fresh launch policy](fresh-launch-policy.md) — launch with setup data and new accounts only; preserve restored source data and exclude partner operations.
+- [Launch and authentication scope](fresh-launch-policy.md) — repair Clerk on the existing platform without a separate workspace; clean-data launch remains separately approved.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
 - [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.
 - [Traffic estimation policy](traffic-estimation-policy.md) — use 8 am on a weekday as the default time to calculate traffic.

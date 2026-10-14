@@ -3,10 +3,12 @@ import { clerkClient, getAuth } from "@clerk/express";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
 import { eq } from "drizzle-orm";
-import { db } from "./db";
+import { db, getAccountDatabase } from "./db";
 import { freshLaunchState } from "@shared/schema";
-import { provisionVerifiedIdentity } from "./clerkIdentity";
+import { provisionVerifiedIdentity, IdentityProvisioningError } from "./clerkIdentity";
 import { storage } from "./storage";
+import { existingAccountSchemaReady } from "./accountReadiness";
+import { logEvent } from "./privateLogging";
 declare global {
   namespace Express {
     interface Request { user?: { claims: { sub: string } } }
@@ -19,10 +21,19 @@ export const isAuthenticated: RequestHandler = (req, res, next) => {
 };
 export async function setupAuth(app: Express) {
   const freshLaunchMode = process.env.FRESH_LAUNCH_MODE === "true";
+  const existingPlatformMode = process.env.CLERK_ACCOUNT_MODE === "existing-platform";
+  let schemaReady = false;
+  if (existingPlatformMode && !freshLaunchMode) {
+    try { schemaReady = await existingAccountSchemaReady(); }
+    catch (error) { logEvent("auth.identity_failed", { error, stage: "schema-readiness" }, "error"); }
+  }
+  const accountsEnabled = freshLaunchMode || (existingPlatformMode && schemaReady);
   app.set("trust proxy", 1);
   if (freshLaunchMode) {
     const [state] = await db.select().from(freshLaunchState).where(eq(freshLaunchState.key, "setup-imported"));
     if (!state) throw new Error("Fresh launch requires an approved setup-only database import");
+  }
+  if (accountsEnabled) {
     const Store = connectPg(session);
     app.use(session({
       name: "launch.preferences", secret: process.env.SESSION_SECRET!,
@@ -36,7 +47,11 @@ export async function setupAuth(app: Express) {
     try {
       const auth = getAuth(req);
       if (!auth.userId) return next();
-      if (!freshLaunchMode) return res.status(503).json({ code: "SOURCE_READ_ONLY", message: "Sign-in is paused until an isolated launch database is prepared." });
+      if (!accountsEnabled) return res.status(503).json({
+        code: existingPlatformMode ? "ACCOUNT_SCHEMA_NOT_READY" : "SOURCE_READ_ONLY",
+        message: existingPlatformMode ? "Account access is paused until the reviewed authentication schema is published." :
+          "Account access is paused pending approved authentication setup.",
+      });
       // Reject revoked sessions rather than accepting an old, still-valid cookie.
       const providerSession = await clerkClient.sessions.getSession(auth.sessionId!);
       if (providerSession.status !== "active" || providerSession.userId !== auth.userId) return res.status(401).json({ message: "Session revoked" });
@@ -61,9 +76,17 @@ export async function setupAuth(app: Express) {
       // Compatibility methods cannot authenticate a legacy Passport session.
       (req as any).isAuthenticated = () => true;
       step = "client-company";
-      await storage.ensureClientCompany(user.id);
+      await storage.ensureClientCompany(user.id, getAccountDatabase());
       next();
-    } catch { res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable" }); }
+    } catch (error) {
+      logEvent("auth.identity_failed", {error, stage: step}, "error");
+      if (error instanceof IdentityProvisioningError) {
+        return res.status(error.code === "ACCOUNT_UNAVAILABLE" ? 401 : 409).json({
+          code: error.code, message: "This account requires an operator review before it can be connected.",
+        });
+      }
+      res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable" });
+    }
   });
   for (const path of ["/api/auth/register", "/api/auth/email-login", "/api/auth/forgot-password",
     "/api/auth/reset-password", "/api/auth/verify-reset-token", "/api/login", "/api/callback",

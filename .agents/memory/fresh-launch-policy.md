@@ -1,6 +1,6 @@
 ---
 name: Fresh launch policy
-description: Approved scope for a new launch without historical customers, quotes or partner operations.
+description: Existing-platform authentication repair versus separately approved clean-data launch.
 ---
 
 Restore Clerk authentication on the existing production platform; do not require a separate workspace. Preserve existing data unless the user separately authorizes a reset or clean-data cutover. Earlier clean-launch preparation is separate from this authentication repair.
