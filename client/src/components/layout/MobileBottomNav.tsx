@@ -11,6 +11,10 @@ const HIDDEN_PREFIXES = [
   "/presentation",
   "/pitch",
   "/reset-password",
+  // Keep fixed navigation clear of multi-step auth and account controls.
+  "/sign-in",
+  "/sign-up",
+  "/account",
 ];
 
 export function MobileBottomNav() {

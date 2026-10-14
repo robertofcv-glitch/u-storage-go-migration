@@ -25,3 +25,13 @@ no-network startup.
 **How to apply:** Keep the real middleware and synthetic-only credentials in
 fixtures, and update network expectations when changing providers. No old-provider
 request is not an error when that provider has intentionally been removed.
+
+Verify appearance overrides in the real anonymous provider as well as typed
+fixtures; hosted variant rules can override a valid base field style.
+
+**Why:** Typed border overrides passed synthetic checks but the real hosted
+input variant still reset border width, making fields almost invisible.
+
+**How to apply:** Assert computed field borders, focus, and button contrast
+in anonymous live UI without submitting credentials or sending email.
+Keep account fixtures explicitly synthetic when no authorized session exists.

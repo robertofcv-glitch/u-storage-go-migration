@@ -210,6 +210,69 @@
     @apply animate-pulse rounded-xl;
     background: color-mix(in srgb, var(--usg-purple) 10%, var(--usg-paper));
   }
+
+  .usg-account-page,
+  .usg-access-page {
+    min-height: 100dvh;
+    overflow-x: hidden;
+    color: var(--usg-ink);
+    background: var(--usg-paper);
+    font-family: Montserrat, system-ui, sans-serif;
+  }
+  .usg-account-page { overflow-y: auto; padding: clamp(22px, 4vw, 54px) 20px 60px; }
+  .usg-account-container { width: min(100%, 1180px); margin-inline: auto; }
+  .usg-account-header { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: clamp(28px, 6vw, 82px); align-items: center; margin-bottom: 30px; }
+  .usg-account-brand { display: inline-flex; width: min(100%, 210px); align-items: center; }
+  .usg-account-brand img { display: block; width: 100%; height: auto; }
+  .usg-account-brand:focus-visible,
+  .usg-access-header a:focus-visible {
+    outline: 3px solid var(--usg-purple);
+    outline-offset: 5px;
+    border-radius: 3px;
+  }
+  .usg-account-intro { max-width: 680px; }
+  .usg-account-eyebrow,
+  .usg-access-eyebrow { color: var(--usg-purple); font-size: 11px; font-weight: 700; letter-spacing: .16em; }
+  .usg-account-intro h1 { margin: 7px 0 8px; color: var(--usg-ink); font-size: clamp(26px, 4vw, 36px); line-height: 1.15; }
+  .usg-account-intro > p:last-child { max-width: 590px; margin: 0; color: var(--usg-muted); font-size: 14px; line-height: 1.7; }
+  .usg-account-profile { min-width: 0; width: 100%; }
+  .usg-account-loading { width: min(100%, 1180px); margin-inline: auto; }
+  .usg-account-skeleton { animation: usg-brand-pulse 1.6s ease-in-out infinite; border-radius: 14px; background: var(--usg-lavender); }
+  .usg-account-skeleton-logo { width: 200px; height: 30px; margin-bottom: 42px; }
+  .usg-account-skeleton-title { width: min(380px, 78%); height: 34px; margin: 0 0 22px; }
+  .usg-account-skeleton-panel { width: 100%; min-height: 380px; border: 1px solid color-mix(in srgb, var(--usg-purple) 12%, transparent); background: color-mix(in srgb, var(--usg-lavender) 72%, var(--usg-paper)); }
+  .usg-access-page { display: flex; flex-direction: column; padding: 24px clamp(20px, 5vw, 68px) 42px; }
+  .usg-access-header { width: min(100%, 1180px); margin: 0 auto; }
+  .usg-access-header img { display: block; width: clamp(175px, 21vw, 228px); height: auto; }
+  .usg-access-card { width: min(100%, 640px); margin: auto; padding: clamp(26px, 5vw, 46px); border: 1px solid color-mix(in srgb, var(--usg-purple) 13%, var(--usg-border)); border-radius: 22px; background: var(--usg-paper); box-shadow: 0 18px 52px color-mix(in srgb, var(--usg-purple) 7%, transparent); }
+  .usg-access-rule { width: 42px; height: 4px; margin-bottom: 24px; border-radius: 999px; background: var(--usg-orange); }
+  .usg-access-eyebrow { margin: 0; }
+  .usg-access-card h1 { margin: 10px 0 0; color: var(--usg-ink); font-size: clamp(28px, 5vw, 40px); line-height: 1.12; }
+  .usg-access-description { margin: 17px 0 0; color: var(--usg-muted); font-size: 14px; line-height: 1.8; }
+  .usg-access-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+  .usg-access-primary { border-color: var(--usg-orange); background: var(--usg-orange); color: var(--usg-ink); }
+  .usg-access-primary:hover { background: color-mix(in srgb, var(--usg-orange) 88%, var(--usg-ink)); }
+  .usg-access-primary:focus-visible,
+  .usg-access-account:focus-visible,
+  .usg-access-signout:focus-visible { outline: 3px solid var(--usg-purple); outline-offset: 3px; }
+  .usg-access-account { border-color: var(--usg-border); color: var(--usg-purple); }
+  .usg-access-signout { color: var(--usg-muted); }
+}
+
+@keyframes usg-brand-pulse {
+  0%, 100% { opacity: .62; }
+  50% { opacity: 1; }
+}
+
+@media (max-width: 700px) {
+  .usg-account-page { padding: 20px 14px 42px; }
+  .usg-account-header { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-bottom: 22px; }
+  .usg-account-brand { width: 176px; }
+  .usg-access-page { padding: 18px 16px 28px; }
+  .usg-access-card { margin-block: auto; padding: 26px 22px; border-radius: 18px; }
+  .usg-access-actions { flex-direction: column; }
+  .usg-access-actions > * { width: 100%; }
+  .usg-access-actions a { width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -219,4 +282,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  .usg-account-skeleton { animation: none; }
 }

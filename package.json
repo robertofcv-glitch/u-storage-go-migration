@@ -18,6 +18,7 @@
     "check": "tsc",
     "test": "node scripts/run-isolated-tests.mjs",
     "check:brand": "node scripts/check-brand-foundation.mjs",
+    "test:clerk-branding": "node scripts/test-clerk-branding.mjs",
     "check:brand-source": "node scripts/validate-brand-package.mjs",
     "db:push": "drizzle-kit push",
     "db:migrate": "tsx scripts/run-migrations.ts"

@@ -2,10 +2,12 @@ import { SignIn, SignUp } from "@clerk/react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
+import { clerkAuthAppearance } from "@/components/clerkAppearance";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const signInPath = `${basePath}/sign-in`;
 const signUpPath = `${basePath}/sign-up`;
+const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
 
 function getSafeReturnUrl(): string {
   const fallback = "/dashboard";
@@ -67,9 +69,8 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   return (
     <main className="usg-auth-page">
       <div className="usg-auth-topline">
-        <a className="usg-auth-brand" href={`${basePath}/`}>
-          <img src={`${basePath}/logo.svg`} alt="U-Storage Go" />
-          <span>U-Storage <b>Go</b></span>
+         <a className="usg-auth-brand" href={`${basePath}/`}>
+          <img src={brandLogoPath} alt="U-Storage Go" />
         </a>
         <div className="usg-auth-top-actions">
           <span className="usg-auth-topnote">{copy.secureAccess}</span>
@@ -99,12 +100,6 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               ? copy.signupDescription
               : copy.signinDescription}
           </p>
-          <div className="usg-auth-orbit" aria-hidden="true">
-            <span className="usg-auth-orbit-ring usg-auth-orbit-ring-one" />
-            <span className="usg-auth-orbit-ring usg-auth-orbit-ring-two" />
-            <span className="usg-auth-orbit-dot" />
-            <span className="usg-auth-orbit-label">U·S</span>
-          </div>
           <div className="usg-auth-caption">
             <span className="usg-auth-caption-mark" />
             <span>{copy.tagline}</span>
@@ -125,6 +120,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               path={signUpPath}
               signInUrl={signInPath}
               forceRedirectUrl={forceRedirectUrl}
+              appearance={clerkAuthAppearance}
             />
           ) : (
             <SignIn
@@ -132,25 +128,26 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               path={signInPath}
               signUpUrl={signUpPath}
               forceRedirectUrl={forceRedirectUrl}
+              appearance={clerkAuthAppearance}
             />
           )}
         </div>
       </section>
 
       <footer className="usg-auth-footer">
-        <span>U-Storage Go</span>
         <span>{copy.footer}</span>
       </footer>
 
       <style>{`
         .usg-auth-page {
-          --auth-purple: #4e2069;
-          --auth-ink: #24152e;
-          --auth-paper: #fbf9f6;
-          --auth-lavender: #f4eff7;
-          --auth-orange: #ff6c00;
+          --auth-purple: var(--usg-purple);
+          --auth-ink: var(--usg-ink);
+          --auth-paper: var(--usg-paper);
+          --auth-lavender: var(--usg-lavender);
+          --auth-orange: var(--usg-orange);
           min-height: 100dvh;
-          overflow: hidden;
+          overflow-x: hidden;
+          overflow-y: auto;
           position: relative;
           padding: 28px clamp(22px, 6.3vw, 92px) 20px;
           color: var(--auth-ink);
@@ -166,21 +163,25 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           top: 13%;
           left: -34%;
           border-radius: 50%;
-          background: radial-gradient(circle, #f4eff7 0 42%, transparent 42.4%);
+          background: radial-gradient(circle, var(--usg-lavender) 0 42%, transparent 42.4%);
           pointer-events: none;
         }
         .usg-auth-topline, .usg-auth-grid, .usg-auth-footer { position: relative; z-index: 1; }
         .usg-auth-top-actions { display: flex; align-items: center; gap: 18px; }
         .usg-auth-language {
-          border: 1px solid #d9d0df;
+          border: 1px solid var(--usg-border);
           border-radius: 999px;
           padding: 7px 12px;
           color: var(--auth-purple);
-          background: #fffdfa;
+          background: var(--usg-paper);
           font: inherit;
           font-size: 11px;
           font-weight: 700;
           cursor: pointer;
+        }
+        .usg-auth-language:focus-visible, .usg-auth-brand:focus-visible {
+          outline: 3px solid var(--usg-purple);
+          outline-offset: 4px;
         }
         .usg-auth-language:hover { background: var(--auth-lavender); }
         .usg-auth-topline {
@@ -191,19 +192,14 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           margin: 0 auto;
         }
         .usg-auth-brand {
-          color: var(--auth-ink);
           display: inline-flex;
           align-items: center;
-          gap: 10px;
-          font-size: 17px;
-          font-weight: 700;
-          letter-spacing: -0.045em;
+          width: clamp(168px, 21vw, 232px);
           text-decoration: none;
         }
-        .usg-auth-brand img { width: 38px; height: 38px; }
-        .usg-auth-brand b { color: var(--auth-orange); }
+        .usg-auth-brand img { display: block; width: 100%; height: auto; }
         .usg-auth-topnote {
-          color: #6d6075;
+          color: var(--usg-muted);
           font-size: 11px;
           font-weight: 600;
           letter-spacing: .12em;
@@ -243,55 +239,9 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           z-index: 1;
           max-width: 390px;
           margin: 24px 0 0;
-          color: #6d6075;
+          color: var(--usg-muted);
           font-size: 15px;
           line-height: 1.8;
-        }
-        .usg-auth-orbit {
-          position: absolute;
-          z-index: 0;
-          width: min(29vw, 340px);
-          height: min(29vw, 340px);
-          right: -4%;
-          bottom: 12%;
-          display: grid;
-          place-items: center;
-          opacity: .82;
-          pointer-events: none;
-        }
-        .usg-auth-orbit-ring {
-          position: absolute;
-          inset: 0;
-          border: 1px solid #d9d0df;
-          border-radius: 50%;
-          transform: rotate(-28deg) scaleY(.64);
-        }
-        .usg-auth-orbit-ring-two {
-          transform: rotate(42deg) scaleY(.64);
-          border-color: #e7dfe9;
-        }
-        .usg-auth-orbit-label {
-          display: grid;
-          place-items: center;
-          width: 94px;
-          height: 94px;
-          border: 1px solid #e0d4e6;
-          border-radius: 50%;
-          background: var(--auth-paper);
-          color: var(--auth-purple);
-          font-size: 24px;
-          font-weight: 700;
-          letter-spacing: -.08em;
-        }
-        .usg-auth-orbit-dot {
-          position: absolute;
-          top: 19%;
-          right: 18%;
-          width: 13px;
-          height: 13px;
-          border-radius: 50%;
-          background: var(--auth-orange);
-          box-shadow: 0 0 0 8px #ff6c001a;
         }
         .usg-auth-caption {
           display: flex;
@@ -310,10 +260,10 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           position: relative;
           width: 100%;
           padding: 18px 18px 20px;
-          border: 1px solid #e6dfea;
+          border: 1px solid color-mix(in srgb, var(--usg-purple) 12%, var(--usg-border));
           border-radius: 22px;
-          background: #fffdfa;
-          box-shadow: 0 22px 65px #4e20690e, 0 3px 10px #4e20690a;
+          background: var(--usg-paper);
+          box-shadow: 0 22px 65px color-mix(in srgb, var(--usg-purple) 8%, transparent), 0 3px 10px color-mix(in srgb, var(--usg-purple) 6%, transparent);
           animation: usg-auth-arrive .55s cubic-bezier(.2,.8,.2,1) both;
         }
         .usg-auth-form-heading {
@@ -334,11 +284,10 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           justify-content: space-between;
           max-width: 1320px;
           margin: 0 auto;
-          color: #817688;
+          color: color-mix(in srgb, var(--usg-muted) 76%, var(--usg-paper));
           font-size: 10px;
           letter-spacing: .02em;
         }
-        .usg-auth-footer span:first-child { color: var(--auth-purple); font-weight: 700; }
         @keyframes usg-auth-arrive {
           from { opacity: 0; transform: translateY(12px); }
           to { opacity: 1; transform: translateY(0); }
@@ -356,12 +305,10 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
           .usg-auth-story { min-height: auto; padding-bottom: 14px; }
           .usg-auth-story h1 { max-width: 500px; font-size: clamp(39px, 11vw, 58px); }
           .usg-auth-story > p { max-width: 440px; margin-top: 14px; font-size: 14px; }
-          .usg-auth-orbit { width: 150px; height: 150px; right: -3px; bottom: -17px; opacity: .5; }
-          .usg-auth-orbit-label { width: 54px; height: 54px; font-size: 17px; }
+          .usg-auth-brand { width: 176px; }
           .usg-auth-caption { position: relative; bottom: auto; margin-top: 21px; }
           .usg-auth-form { padding: 13px 10px 15px; border-radius: 18px; }
-          .usg-auth-footer { gap: 12px; font-size: 9px; }
-          .usg-auth-footer span:last-child { text-align: right; }
+          .usg-auth-footer { justify-content: flex-end; gap: 12px; font-size: 9px; }
         }
         @media (prefers-reduced-motion: reduce) {
           .usg-auth-form { animation: none; }

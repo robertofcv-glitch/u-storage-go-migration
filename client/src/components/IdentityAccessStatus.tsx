@@ -3,98 +3,120 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
+
 export function IdentityAccessStatus() {
   const { i18n } = useTranslation();
-  const isSpanish = (i18n.resolvedLanguage || i18n.language).toLowerCase().startsWith("es");
+  const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { identityError, retryIdentity, logout } = useAuth();
   const isEmbedded = window.top !== window.self;
   const [retrying, setRetrying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const errorInfo = identityError as (Error & { status?: number; code?: string }) | null;
   const requiresVerification = errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED" || errorInfo?.status === 403;
-  const bridgeUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
+  const connectionUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
   const copy = isSpanish
     ? requiresVerification
       ? {
-          eyebrow: "VERIFICACIÓN REQUERIDA",
+          eyebrow: "CONFIRMACIÓN PENDIENTE",
           title: "Confirma tu correo para continuar.",
-          description: "La sesión está activa, pero la aplicación todavía no puede habilitar tu cuenta. Verifica el correo desde la página segura de tu perfil y vuelve a intentarlo.",
-          retry: "Ya lo verifiqué · Reintentar",
-          account: "Abrir cuenta segura",
+          description: "Tu sesión está activa, pero aún no podemos habilitar tu cuenta. Confirma tu correo desde la configuración segura y vuelve a intentarlo.",
+          retry: "Ya lo confirmé · Reintentar",
+          account: "Abrir mi cuenta",
         }
-      : bridgeUnavailable
+      : connectionUnavailable
         ? {
-            eyebrow: "CONEXIÓN DE CUENTA",
-            title: "No pudimos conectar tu cuenta todavía.",
-            description: "Tu sesión de Clerk sigue activa, pero el servicio de cuenta no respondió. Inténtalo de nuevo en un momento o cierra sesión.",
+            eyebrow: "NO PUDIMOS CONECTAR",
+            title: "Tu cuenta no está disponible por ahora.",
+            description: "No pudimos recuperar los datos de tu cuenta. Inténtalo de nuevo en un momento o vuelve a iniciar sesión.",
             retry: "Reintentar conexión",
-            account: "Abrir cuenta segura",
+            account: "Abrir mi cuenta",
           }
         : {
-            eyebrow: "ACCESO A LA CUENTA",
+            eyebrow: "ACCESO A TU CUENTA",
             title: "No pudimos cargar tu perfil.",
-            description: "La sesión sigue activa. Reintenta la conexión o abre la configuración segura de tu cuenta.",
-            retry: "Reintentar",
-            account: "Abrir cuenta segura",
+            description: "Tu sesión sigue activa. Vuelve a intentarlo o abre la configuración segura de tu cuenta.",
+            retry: "Volver a intentar",
+            account: "Abrir mi cuenta",
           }
     : requiresVerification
       ? {
-          eyebrow: "VERIFICATION REQUIRED",
+          eyebrow: "CONFIRMATION NEEDED",
           title: "Confirm your email to continue.",
-          description: "Your session is active, but the app cannot enable your account yet. Verify your email on the secure profile page, then retry.",
-          retry: "I verified it · Retry",
-          account: "Open secure account",
+          description: "Your session is active, but we can’t enable your account yet. Confirm your email in secure account settings, then try again.",
+          retry: "Confirmed · Try again",
+          account: "Open my account",
         }
-      : bridgeUnavailable
+      : connectionUnavailable
         ? {
-            eyebrow: "ACCOUNT CONNECTION",
-            title: "We couldn't connect your account yet.",
-            description: "Your Clerk session is active, but the account service did not respond. Retry in a moment or sign out.",
+            eyebrow: "CONNECTION UNAVAILABLE",
+            title: "Your account isn’t available right now.",
+            description: "We couldn’t retrieve your account details. Try again in a moment or sign in again.",
             retry: "Retry connection",
-            account: "Open secure account",
+            account: "Open my account",
           }
         : {
             eyebrow: "ACCOUNT ACCESS",
-            title: "We couldn't load your profile.",
-            description: "Your session is still active. Retry the connection or open your secure account settings.",
-            retry: "Retry",
-            account: "Open secure account",
+            title: "We couldn’t load your profile.",
+            description: "Your session is still active. Try again or open your secure account settings.",
+            retry: "Try again",
+            account: "Open my account",
           };
 
   const handleRetry = async () => {
+    setActionError(null);
     setRetrying(true);
     try {
       await retryIdentity();
+    } catch {
+      setActionError(isSpanish ? "No pudimos conectar tu cuenta. Vuelve a intentarlo." : "We couldn’t connect your account. Please try again.");
     } finally {
       setRetrying(false);
     }
   };
 
   const handleSignOut = async () => {
+    setActionError(null);
     setSigningOut(true);
     try {
       await logout();
+    } catch {
+      setActionError(isSpanish ? "No pudimos cerrar tu sesión. Vuelve a intentarlo." : "We couldn’t sign you out. Please try again.");
     } finally {
       setSigningOut(false);
     }
   };
 
   return (
-    <main className="flex min-h-[100dvh] items-center justify-center bg-[#fbf9f6] px-5 py-12 text-[#24152e]">
-      <section role="alert" className="w-full max-w-xl rounded-3xl border border-[#e6dfea] bg-[#fffdfa] p-7 shadow-[0_22px_65px_#4e20690e] sm:p-10">
-        <div className="mb-5 h-1 w-12 rounded-full bg-[#ff6c00]" />
-        <p className="text-xs font-bold tracking-[.18em] text-[#4e2069]">{copy.eyebrow}</p>
-        <h1 className="mt-3 text-3xl font-bold tracking-tight text-[#4e2069]">{copy.title}</h1>
-        <p className="mt-4 text-sm leading-7 text-[#6d6075]">{copy.description}</p>
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <Button onClick={handleRetry} disabled={retrying || signingOut} className="h-11 bg-[#4e2069] text-white hover:bg-[#3f1957]">
-            {retrying ? (isSpanish ? "Conectando…" : "Retrying…") : copy.retry}
+    <main className="usg-access-page">
+      <header className="usg-access-header">
+        <a href={`${basePath}/`} aria-label={isSpanish ? "Ir al inicio de U-Storage Go" : "U-Storage Go home"}>
+          <img src={brandLogoPath} alt="U-Storage Go" />
+        </a>
+      </header>
+      <section role="alert" className="usg-access-card">
+        <div className="usg-access-rule" />
+        <p className="usg-access-eyebrow">{copy.eyebrow}</p>
+        <h1>{copy.title}</h1>
+        <p className="usg-access-description">{copy.description}</p>
+        {actionError && <p role="status" className="mt-4 text-sm text-destructive">{actionError}</p>}
+        <div className="usg-access-actions">
+          <Button onClick={handleRetry} disabled={retrying || signingOut} className="usg-access-primary">
+            {retrying ? (isSpanish ? "Conectando…" : "Connecting…") : copy.retry}
           </Button>
-          <Button asChild variant="outline" disabled={retrying || signingOut} className="h-11 border-[#d9d0df] text-[#4e2069]">
-            <a href="/account" target={isEmbedded ? "_blank" : undefined} rel={isEmbedded ? "noreferrer" : undefined}>{copy.account}</a>
+          <Button asChild variant="outline" className="usg-access-account">
+            <a
+              href={`${basePath}/account`}
+              target={isEmbedded ? "_blank" : undefined}
+              rel={isEmbedded ? "noreferrer" : undefined}
+            >
+              {copy.account}
+            </a>
           </Button>
-          <Button onClick={handleSignOut} disabled={retrying || signingOut} variant="ghost" className="h-11 text-[#6d6075]">
+          <Button onClick={handleSignOut} disabled={retrying || signingOut} variant="ghost" className="usg-access-signout">
             {signingOut ? (isSpanish ? "Cerrando sesión…" : "Signing out…") : (isSpanish ? "Cerrar sesión" : "Sign out")}
           </Button>
         </div>
