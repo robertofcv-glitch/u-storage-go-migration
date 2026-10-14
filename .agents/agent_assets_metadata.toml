@@ -14,3 +14,17 @@ mtime_ms = 1791492662286
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/b8657b7b-53f8-4552-b723-2dcce0724295/139fff17-4837-4dd9-a161-b107ed840a05"
 storage_version_token = "1791492676347747"
 content_type = "text/html"
+
+[[outputs]]
+id = "xNEN9pzLcTSXTmZjQTs4X"
+uri = "file://generated-artifacts/quote-cleanup-review.html"
+type = "html"
+title = "Quotes-only cleanup — sample inventories protected"
+description = "Keeps 53 catalog items, 5 sample inventory templates and 130 sample items. Encrypted backup verified; no production deletion performed."
+logical_id = "487ca903-8ff5-400e-af05-a4d219229724"
+content_hash = "sha256:9f3b435c1cd4a21f86da49fa76347b0781becccd6e27c9d18eac8394e6857053"
+size = 4889
+mtime_ms = 1792013902086
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/487ca903-8ff5-400e-af05-a4d219229724/09f4f82d-feaa-4c75-bf53-0342ec00d799"
+storage_version_token = "1792014026293020"
+content_type = "text/html"

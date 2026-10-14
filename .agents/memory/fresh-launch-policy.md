@@ -29,3 +29,18 @@ development and on the first verified production sign-in.
 **How to apply:** Use the exact designated address in the operator runbook, not a
 remembered address. This access request does not authorize restoring historical
 partner operations or bypassing partner business approval/onboarding.
+
+For a quotes-only fresh start, prepare a backup before permanent removal and
+preserve accounts, platform configuration, sample inventories and inventory
+catalog items used to calculate inventories. The current production quotes are
+test quotes; the user is preparing to go live.
+
+**Why:** The user selected backed-up permanent quote removal rather than
+archiving, then emphasized keeping sample inventories and catalog items:
+“what i want to delete are the qutes”; “the current data is all test data of test uqotes.”
+
+**How to apply:** Treat quote cleanup separately from full clean-launch import.
+Preparation approval is not deletion approval; review the exact dependent
+records and obtain explicit authorization before production execution.
+Quote-specific entered inventory is distinct from the reusable sample inventories
+and catalog; never interpret this cleanup as permission to remove the latter.
