@@ -48,6 +48,7 @@ import {
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { AdminServiceReadiness } from "@/components/admin/AdminServiceReadiness";
 import { usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
+import { EmailInbox } from "@/components/admin/email-inbox/EmailInbox";
 
 interface EmailConfig {
   id: string;
@@ -892,8 +893,12 @@ export default function AdminCommunications() {
         </div>
         <AdminServiceReadiness />
 
-        <Tabs defaultValue="connection" className="space-y-4">
-          <TabsList className="grid grid-cols-6 w-full max-w-3xl min-w-max overflow-x-auto">
+        <Tabs defaultValue="inbox" className="space-y-4">
+          <TabsList className="grid grid-cols-7 w-full max-w-4xl">
+            <TabsTrigger value="inbox" className="gap-2">
+              <Mail className="w-4 h-4" />
+              <span className="hidden sm:inline">{isEs ? 'Bandeja' : 'Inbox'}</span>
+            </TabsTrigger>
             <TabsTrigger value="connection" className="gap-2">
               <Plug className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Conexión' : 'Connection'}</span>
@@ -919,6 +924,10 @@ export default function AdminCommunications() {
               <span className="hidden sm:inline">{isEs ? 'Estadísticas' : 'Stats'}</span>
             </TabsTrigger>
           </TabsList>
+
+          <TabsContent value="inbox" className="space-y-4">
+            <EmailInbox />
+          </TabsContent>
 
           <TabsContent value="connection" className="space-y-4">
             <Card className="border-2 border-[hsl(var(--success)/.2)]">

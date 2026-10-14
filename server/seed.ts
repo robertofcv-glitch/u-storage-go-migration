@@ -1418,12 +1418,12 @@ async function seedEmailSenders() {
   const existingSenders = await storage.getEmailSenders();
   if (existingSenders.length === 0) {
     await storage.createEmailSender({
-      displayName: "Clara",
-      email: "hola@rukumove.com",
+      displayName: "U-Storage Go",
+      email: "hola-go@u-storagelogistics.com",
       isDefault: true,
       isActive: true,
     });
-    console.log("Default email sender created: Clara <hola@rukumove.com>");
+    console.log("Default dedicated email sender created; provider remains unapproved");
   }
 }
 

@@ -5,6 +5,7 @@ import { platformSecrets, stripeProfiles, emailConfig as emailConfigTable } from
 import { migrationMode } from "../migrationSafety";
 import { getAiProviderStatus } from "../aiProvider";
 import { serviceReadiness, type CredentialPresence, type ServiceId, type ServiceReadiness } from "@shared/serviceReadiness";
+import { mailboxStatus } from "./supportMailboxControl";
 
 export function audioConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!(env.AI_INTEGRATIONS_OPENAI_API_KEY && env.AI_INTEGRATIONS_OPENAI_BASE_URL);
@@ -45,9 +46,11 @@ export async function getServiceReadiness() {
     db.select().from(emailConfigTable).limit(1).then(rows => rows[0]), storage.getAiAgentConfig(),
   ]);
   const envCrm = !!(process.env.SALESFORCE_INSTANCE_URL && process.env.SALESFORCE_CLIENT_ID && process.env.SALESFORCE_CLIENT_SECRET);
+  const mailbox = await mailboxStatus();
   const services: Record<ServiceId, ServiceReadiness> = {
     payments: serviceReadiness(profiles[0]?.configured || (!profiles.length && process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PUBLISHABLE_KEY) ? "present" : "missing", "active_stripe_profile_or_env", migrationMode),
-    email: serviceReadiness(gmail, "replit_google_mail", migrationMode, !!(emailConfig?.functionalEmailsEnabled || emailConfig?.transactionalEmailsEnabled || emailConfig?.marketingEmailsEnabled)),
+    email: serviceReadiness(mailbox.identityVerified ? gmail : mailbox.configured ? "unknown" : "missing",
+      "approved_dedicated_workspace_mailbox", migrationMode, mailbox.sendEnabled),
     whatsapp: serviceReadiness(twilio.length === 2 ? "present" : "missing", "platform_secret_store", migrationMode, !!waConfig?.isActive),
     crm: serviceReadiness(envCrm ? "present" : salesforce, salesforce === "present" ? "replit_salesforce"
       : envCrm ? "env_secrets" : "replit_salesforce", migrationMode),
@@ -59,5 +62,7 @@ export async function getServiceReadiness() {
   services.audio.reason = !aiConfig?.active ? "disabled" : !audioConfigured() ? "not_configured"
     : !getAiProviderStatus().connected ? "not_configured" : "configured_unverified";
   if (!migrationMode && !waConfig?.whatsappNumber) services.whatsapp.reason = "not_configured";
+  services.email.available = mailbox.sendReady;
+  services.email.reason = mailbox.reason;
   return { migrationBlocked: migrationMode, services };
 }

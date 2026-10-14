@@ -7,6 +7,11 @@ import { assertIsolatedTestTarget } from "../server/testSupport/databaseTarget.t
 // Test-only preload, never part of the deployment command or compiled bundle.
 assertIsolatedTestTarget({ ...process.env, NODE_ENV: "test" });
 if (process.env.NODE_ENV !== "production") throw new Error("Smoke child must be production");
+// Native Clerk middleware still validates configuration for anonymous requests.
+// Never inherit real credentials; these nonworking fixture keys do not grant
+// sign-in, and all external SDK requests remain blocked below.
+process.env.CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from("clerk.synthetic.test$").toString("base64")}`;
+process.env.CLERK_SECRET_KEY = "sk_test_synthetic_smoke_not_a_credential";
 const manifest = JSON.parse(await readFile(process.env.ISOLATED_TEST_MANIFEST, "utf8"));
 const client = new pg.Client({ connectionString: manifest.url });
 try {

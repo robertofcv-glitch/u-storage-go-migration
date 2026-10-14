@@ -14,3 +14,14 @@ These caused misleading auth/browser failures rather than application failures.
 never inherited real credentials. Prefer the installed SDK's current contract
 over guessing its internals, isolate test optimizer output, and do not claim
 mocked signup/revocation checks prove hosted verification or email recovery.
+
+Credential-free anonymous compiled fixtures still need nonworking synthetic
+Clerk configuration; never remove authentication to make startup checks pass.
+
+**Why:** Native middleware validates configuration before sign-in. A provider
+migration can also make a legacy discovery-request assertion reject correct
+no-network startup.
+
+**How to apply:** Keep the real middleware and synthetic-only credentials in
+fixtures, and update network expectations when changing providers. No old-provider
+request is not an error when that provider has intentionally been removed.

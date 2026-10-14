@@ -95,6 +95,8 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
+import { registerSupportInboxRouter } from "./supportInboxRouter";
+import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
 import {
   isClaraResponse,
@@ -252,6 +254,13 @@ export async function registerRoutes(
     catch { res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Service readiness could not be checked" }); }
   });
   app.use("/api", registerCompanyRouter());
+  app.use("/api", registerSupportInboxRouter());
+  // New support mail has exactly one approved primary sender. Legacy sender
+  // management cannot introduce aliases or bypass the inbox approval gates.
+  app.use("/api/admin/email-senders", (req, res, next) => {
+    if (req.method === "GET") return next();
+    res.status(409).json({ message: "Sender identity is managed by the approved dedicated mailbox switch. Additional aliases are not enabled." });
+  });
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
   app.use("/api", registerServiceOperationsRouter());
@@ -3739,7 +3748,8 @@ export async function registerRoutes(
         getStorageMoveContext(quote),
         req.get("idempotency-key") || `quote-pdf:${JSON.stringify([
           id, offerIdentity, quote.quoteReviewVersion, quote.priceProposalVersion, targetEmail, lang,
-        ])}`
+        ])}`,
+        id,
       );
       
       if (success) {
@@ -8936,7 +8946,8 @@ Return [] if no items found. Return ONLY the JSON array.`;
   // Update email config
   app.put("/api/admin/email-config", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
     try {
-      const config = await storage.updateEmailConfig(req.body);
+      const config = await storage.updateEmailConfig({ ...req.body, senderName: SUPPORT_SENDER_NAME,
+        senderEmail: SUPPORT_MAILBOX, replyToEmail: SUPPORT_MAILBOX, isConfigured: false, providerSettings: null });
       res.json(config);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -9195,7 +9206,8 @@ Return the response as JSON with this exact format:
           body = body.replace(/{{userEmail}}/g, recipient.email);
           
           const accepted = await sendEmail(recipient.email, subject, body,
-            req.get("idempotency-key") ? `${req.get("idempotency-key")}:${recipient.email}` : undefined);
+            req.get("idempotency-key") ? `${req.get("idempotency-key")}:${recipient.email}` : undefined,
+            { templateKey: template.templateKey, policy: template.category === "functional" || template.category === "transactional" ? "transactional" : "conversational" });
           if (!accepted) throw new Error("Email acceptance unconfirmed; check durable operation before retry");
           
           // Log the email

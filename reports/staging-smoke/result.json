@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-10-12T01:50:59.438Z",
+  "checkedAt": "2026-10-13T22:47:23.552Z",
   "mode": "compiled-production",
   "migrationMode": true,
   "data": "fresh guarded synthetic cluster",
@@ -8,6 +8,9 @@
     "unauthorized worker denied",
     "unauthorized worker denied",
     "authenticated worker remains migration-blocked",
+    "unauthorized email worker denied",
+    "unauthorized email worker denied",
+    "email intake worker requires its approved mailbox",
     "SPA shell + production headers /",
     "built JavaScript and CSS assets",
     "SPA shell + production headers /QR",
@@ -19,6 +22,10 @@
     "anonymous denied /api/quotes/synthetic",
     "anonymous denied /api/admin/users",
     "anonymous denied /api/admin/service-readiness",
+    "anonymous denied /api/admin/email-inbox/status",
+    "anonymous denied /api/admin/email-inbox/tickets",
+    "anonymous denied /api/admin/email-inbox/staff",
+    "anonymous denied /api/admin/email-inbox/messages/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000",
     "essential read /api/website-config",
     "essential read /api/ustorage/branches",
     "essential read /api/inventory-categories",
@@ -37,7 +44,7 @@
     "outbound blocked POST /api/auth/forgot-password",
     "production cross-origin write rejected",
     "no startup user seeding or outbox writes",
-    "controlled OIDC metadata only; no external transport attempts"
+    "anonymous Clerk startup; no external provider or transport attempts"
   ],
   "limits": [
     "OIDC discovery metadata controlled; no OAuth live verification",

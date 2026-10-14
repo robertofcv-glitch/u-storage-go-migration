@@ -1,0 +1,483 @@
+import test, { beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import express from "express";
+import { simpleParser } from "mailparser";
+import { pool } from "../db";
+import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
+import type { GmailProvider, ProviderMessage } from "./supportGmailProvider";
+
+// Only this disposable runner process allows fixture dispatch. External network
+// remains denied by test-preload, and every provider operation below is injected.
+assert.equal(process.env.NODE_ENV, "test");
+assert.ok(process.env.ISOLATED_TEST_MANIFEST);
+process.env.MIGRATION_MODE = "false";
+const { sendAutomatedSupportEmail, sendStaffEmail, replyRecipients } = await import("./supportInboxSend");
+const { syncSupportInbox, intakeQuery, intakeAllowed } = await import("./supportInboxSync");
+const { mailboxStatus, createSwitchPreview, applySwitch, pauseMailbox, activateMailbox, OLD_GMAIL_CONNECTION } = await import("./supportMailboxControl");
+const { activeMailbox, mailboxTransaction, mailboxRead, ensureSharedMailbox, staffIdentity, ticketTransaction, ticketForMailbox } = await import("./supportInboxRepository");
+const { InboxError, verifyBoundProvider } = await import("./supportGmailProvider");
+const { buildMime, parseProviderRaw, validateAttachments } = await import("./supportInboxMime");
+const { registerSupportInboxRouter } = await import("../supportInboxRouter");
+const { fingerprint } = await import("./durableDelivery");
+const { sharedStoreBinding } = await import("./supportInboxStore");
+
+test("Replit storage requires explicit prelaunch or shared-production mode; production never accepts a development store", () => {
+  assert.equal(sharedStoreBinding({ NODE_ENV: "production" }), "missing");
+  assert.equal(sharedStoreBinding({ NODE_ENV: "development", SUPPORT_INBOX_DATABASE_URL: "fixture-only" }), "missing");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "production", SUPPORT_INBOX_STORE_MODE: "external", SUPPORT_INBOX_DATABASE_URL: "fixture-only",
+  }), "missing");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "development", SUPPORT_INBOX_STORE_MODE: "replit-production",
+  }), "missing");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "development", SUPPORT_INBOX_STORE_MODE: "replit-production", SUPPORT_INBOX_DATABASE_URL: "fixture-only",
+  }), "production-remote");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "production", SUPPORT_INBOX_STORE_MODE: "replit-production", SUPPORT_INBOX_DATABASE_URL: "stale-fixture-only",
+  }), "production-local");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "development", SUPPORT_INBOX_STORE_MODE: "replit-development", SUPPORT_INBOX_DATABASE_URL: "ignored-fixture-only",
+  }), "development-local");
+  assert.equal(sharedStoreBinding({
+    NODE_ENV: "production", SUPPORT_INBOX_STORE_MODE: "replit-development", SUPPORT_INBOX_DATABASE_URL: "ignored-fixture-only",
+  }), "missing");
+});
+
+const newConnection = "fixture_new_dedicated_mailbox", customer = "customer@example.test", staffId = randomUUID();
+class FakeGmail implements GmailProvider {
+  primary = SUPPORT_MAILBOX;
+  binding = newConnection;
+  messages = new Map<string, ProviderMessage>();
+  bodiesFetched: string[] = [];
+  sends: Array<{ raw: string; threadId?: string }> = [];
+  queries: string[] = [];
+  historyArgs: unknown[] = [];
+  historyPage: any = { historyId: "h2" };
+  listPage: any = undefined;
+  error?: InboxError;
+  sendError?: Error;
+  async connections() { return [{ id: this.binding, name: "Fixture Gmail" }]; }
+  async profile() { return { emailAddress: this.primary, historyId: "h1" }; }
+  async list(p: any) {
+    this.queries.push(p.q);
+    if (this.error) throw this.error;
+    return this.listPage ?? { messages: [...this.messages.keys()].map(id => ({ id })) };
+  }
+  async history(p: any) { this.historyArgs.push(p); if (this.error) throw this.error; return this.historyPage; }
+  async get(id: string, format: "metadata" | "raw") {
+    if (this.error) throw this.error;
+    const m = this.messages.get(id)!;
+    if (format === "raw") this.bodiesFetched.push(id);
+    return format === "raw" ? m : { ...m, raw: undefined };
+  }
+  async send(raw: string, threadId?: string) {
+    this.sends.push({ raw, threadId });
+    if (this.sendError) throw this.sendError;
+    const id = `sent-${this.sends.length}`;
+    const thread = threadId ?? `thread-${id}`;
+    const parsed = await parseProviderRaw(raw);
+    this.messages.set(id, { id, threadId: thread, internalDate: String(Date.now()), labelIds: ["SENT"], raw,
+      payload: { headers: [{ name: "From", value: parsed.from }, { name: "To", value: parsed.to.join(",") }] } });
+    return { id, threadId: thread };
+  }
+  add(id = randomUUID(), opts: { thread?: string; from?: string; to?: string; at?: number; labels?: string[]; html?: string; subject?: string; replyTo?: string } = {}) {
+    const from = opts.from ?? customer, to = opts.to ?? SUPPORT_MAILBOX;
+    const raw = Buffer.from(`From: Fixture Customer <${from}>\r\nTo: ${to}\r\nCc: cc@example.test\r\nSubject: ${opts.subject ?? "Support request"}\r\nMessage-ID: <${id}@example.test>\r\n${opts.replyTo ? `Reply-To: ${opts.replyTo}\r\n` : ""}MIME-Version: 1.0\r\nContent-Type: ${opts.html ? "text/html" : "text/plain"}; charset=utf-8\r\n\r\n${opts.html ?? "Fixture reply"}`).toString("base64url");
+    this.messages.set(id, { id, threadId: opts.thread ?? `thread-${id}`, internalDate: String(opts.at ?? Date.now()),
+      raw, labelIds: opts.labels ?? ["INBOX"], payload: { headers: [
+        { name: "From", value: from }, { name: "To", value: to },
+      ] } });
+    return id;
+  }
+}
+beforeEach(async () => {
+  await pool.query(`TRUNCATE support_email_messages,support_private_notes,support_tickets,support_mailboxes,
+    support_switch_previews,support_inbox_audit,support_sync_exclusions,support_staff,delivery_operations CASCADE`);
+  await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
+    read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
+    VALUES('email:development',$1,$2,$3,'development',now()-interval '1 hour',true,true,now(),'allow',$4,'fixture-owner','fixture-digest')`,
+    [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, newConnection, customer]);
+  await mailboxTransaction(async (client, mailbox) => ensureSharedMailbox(client, mailbox!));
+});
+async function importedTicket(p: FakeGmail) {
+  await syncSupportInbox(p);
+  return (await pool.query("SELECT * FROM support_tickets ORDER BY updated_at LIMIT 1")).rows[0];
+}
+async function recipientPreview(ticketId: string, mode: "reply" | "replyAll" = "reply") {
+  return mailboxTransaction(async (c, m) => replyRecipients(c, m!, ticketId, mode));
+}
+test("prelaunch mode blocks intake, automated sends and activation despite stale enabled mailbox rows", async () => {
+  const prior = process.env.SUPPORT_INBOX_STORE_MODE;
+  process.env.SUPPORT_INBOX_STORE_MODE = "replit-development";
+  try {
+    const p = new FakeGmail(); p.add("prelaunch-must-not-import");
+    const status = await mailboxStatus(true);
+    assert.equal(status.readReady, false);
+    assert.equal(status.sendReady, false);
+    assert.equal(status.reason, "prelaunch_paused");
+    await assert.rejects(syncSupportInbox(p), { code: "PRELAUNCH_PAUSED" });
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Prelaunch", "<p>Must not send</p>",
+      undefined, "prelaunch_blocked_intent", { policy: "transactional" }, p), { code: "PRELAUNCH_PAUSED" });
+    await assert.rejects(activateMailbox({ generation: 1, readEnabled: true, sendEnabled: true }, staffId, p),
+      { code: "PRELAUNCH_PAUSED" });
+    assert.equal(p.sends.length, 0);
+    assert.equal(p.queries.length, 0);
+    assert.equal(p.bodiesFetched.length, 0);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM support_email_messages")).rows[0].n, 0);
+  } finally {
+    if (prior === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
+    else process.env.SUPPORT_INBOX_STORE_MODE = prior;
+  }
+});
+test("approved identity is fenced by primary account and singleton connection, without old fallback", async () => {
+  const p = new FakeGmail(), mailbox = (await activeMailbox())!;
+  p.binding = OLD_GMAIL_CONNECTION;
+  await assert.rejects(verifyBoundProvider(mailbox, p), { code: "CONNECTION_CHANGED" });
+  p.binding = newConnection; p.primary = "employee@example.test";
+  await assert.rejects(syncSupportInbox(p), { code: "WRONG_MAILBOX" });
+  assert.equal(p.bodiesFetched.length, 0);
+  assert.equal((await mailboxStatus()).identityVerified, false);
+  assert.equal((await mailboxStatus()).sendReady, false);
+});
+test("mailbox intake checks exact cutoff, primary recipients, label and read state without fetching unrelated bodies", async () => {
+  const p = new FakeGmail();
+  p.add("fresh"); p.add("old", { at: Date.now() - 2 * 3600_000 });
+  p.add("other", { to: "personal@example.test" }); p.add("spam", { labels: ["SPAM"] }); p.add("draft", { labels: ["DRAFT"] });
+  await importedTicket(p);
+  assert.deepEqual(p.bodiesFetched, ["fresh"]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM support_email_messages")).rows[0].n, 1);
+  assert.match(p.queries[0], /after:\d+/);
+  const m = (await activeMailbox())!;
+  assert.equal(intakeAllowed(p.messages.get("old")!, m), false);
+  await pool.query("UPDATE support_mailboxes SET label_id='Label_support',history_id=NULL,bootstrap_history_id=NULL");
+  p.add("nolabel"); p.add("label", { labels: ["Label_support"] });
+  await syncSupportInbox(p);
+  assert.ok(p.bodiesFetched.includes("label"));
+  assert.ok(!p.bodiesFetched.includes("nolabel"));
+});
+test("same address and subject do not merge different provider threads; duplicate customer refresh does not reopen", async () => {
+  const p = new FakeGmail(); p.add("one"); p.add("two");
+  await syncSupportInbox(p);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_tickets")).rows[0].n, 2);
+  await pool.query("UPDATE support_tickets SET status='resolved'");
+  p.historyPage = { historyId: "h3", history: [{ messagesAdded: [{ message: { id: "one" } }] }] };
+  await syncSupportInbox(p);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_tickets WHERE status='resolved'")).rows[0].n, 2);
+  p.add("three", { thread: "thread-one" });
+  p.historyPage = { historyId: "h4", history: [{ messagesAdded: [{ message: { id: "three" } }] }] };
+  await syncSupportInbox(p);
+  assert.equal((await pool.query("SELECT status FROM support_tickets WHERE provider_thread_id='thread-one'")).rows[0].status, "open");
+});
+test("automated send, customer reply and human reply share provider identity; native Gmail sends deduplicate", async () => {
+  const p = new FakeGmail();
+  const system = await sendAutomatedSupportEmail(customer, "Preserved subject", "<b>Fixture notice</b>", undefined, "fixture-automated", { policy: "transactional" }, p);
+  assert.equal(system.origin, "system"); assert.equal(system.state, "accepted");
+  p.add("customer-reply", { thread: "thread-sent-1", subject: "Preserved subject" });
+  await syncSupportInbox(p);
+  const preview = await recipientPreview(system.ticketId);
+  const input = { body: "Fixture staff answer", mode: "reply", to: preview.to, cc: preview.cc, parentId: preview.parentId, attachments: [] };
+  const human = await sendStaffEmail(input, "fixture-human-intent", staffId, system.ticketId, p);
+  assert.equal(human.origin, "human"); assert.equal(p.sends[1].threadId, "thread-sent-1");
+  const parsed = await simpleParser(Buffer.from(p.sends[1].raw, "base64url"));
+  assert.equal(parsed.from?.value[0].address, SUPPORT_MAILBOX);
+  assert.equal(parsed.from?.value[0].name, SUPPORT_SENDER_NAME);
+  assert.equal(parsed.replyTo?.value[0].address, SUPPORT_MAILBOX);
+  assert.equal(parsed.subject, "Preserved subject");
+  assert.equal(parsed.inReplyTo, "<customer-reply@example.test>");
+  assert.ok(parsed.references?.includes("<customer-reply@example.test>"));
+  const repeat = await sendStaffEmail(input, "fixture-human-intent", staffId, system.ticketId, p);
+  assert.equal(repeat.id, human.id); assert.equal(p.sends.length, 2);
+  p.add("outside", { thread: "thread-sent-1", from: SUPPORT_MAILBOX, to: customer, labels: ["SENT"] });
+  p.historyPage = { historyId: "h4", history: [{ messagesAdded: ["sent-1", "sent-2", "outside"].map(id => ({ message: { id } })) }] };
+  await syncSupportInbox(p); await syncSupportInbox(p);
+  const rows = (await pool.query("SELECT origin FROM support_email_messages WHERE ticket_id=$1", [system.ticketId])).rows;
+  assert.deepEqual(rows.map(x => x.origin).sort(), ["customer", "human", "mailbox", "system"]);
+  // A recorded round-trip unlocks the owner evidence action, not recipient
+  // delivery claims or automatic/general sending approval.
+  const status = await mailboxStatus();
+  assert.equal(status.roundTripVerified, true);
+  assert.equal(status.generalReleaseApproved, false);
+  assert.equal(status.controlledRecipient, customer);
+});
+test("recipient preview uses customer Reply-To, excludes self and checks changes; private notes never enter raw MIME", async () => {
+  const p = new FakeGmail(); p.add("replyto", { replyTo: customer });
+  const ticket = await importedTicket(p);
+  const all = await recipientPreview(ticket.id, "replyAll");
+  assert.deepEqual(all.to, [customer]); assert.deepEqual(all.cc, ["cc@example.test"]);
+  await pool.query("UPDATE support_mailboxes SET activation_recipient=NULL");
+  await pool.query("INSERT INTO support_private_notes(ticket_id,actor_id,body) VALUES($1,$2,'SECRET INTERNAL NOTE')", [ticket.id, staffId]);
+  await assert.rejects(sendStaffEmail({ body: "Safe", mode: "replyAll", to: ["attacker@example.test"], cc: all.cc,
+    parentId: all.parentId }, "fixture-bad-recipients", staffId, ticket.id, p), { code: "RECIPIENT_PREVIEW_CHANGED" });
+  await sendStaffEmail({ body: "Safe", mode: "replyAll", to: all.to, cc: all.cc, parentId: all.parentId },
+    "fixture-safe-reply", staffId, ticket.id, p);
+  assert.ok(!Buffer.from(p.sends[0].raw, "base64url").toString().includes("SECRET INTERNAL NOTE"));
+  assert.equal((await pool.query("SELECT human_takeover FROM support_tickets WHERE id=$1", [ticket.id])).rows[0].human_takeover, true);
+});
+test("persisted handoff blocks conversational automation including stored intents; transactional policy is separate", async () => {
+  const p = new FakeGmail(); p.add("takeover");
+  const ticket = await importedTicket(p);
+  await pool.query("UPDATE support_tickets SET human_takeover=true WHERE id=$1", [ticket.id]);
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Conversation", "Hello", undefined, "fixture-conversational",
+    { policy: "conversational", ticketId: ticket.id }, p), { code: "HUMAN_TAKEOVER" });
+  assert.equal(p.sends.length, 0);
+  assert.equal((await pool.query("SELECT state FROM support_email_messages WHERE origin='system'")).rows[0].state, "cancelled");
+  await sendAutomatedSupportEmail(customer, "Receipt", "Mandatory", undefined, "fixture-mandatory", { policy: "transactional" }, p);
+  assert.equal(p.sends.length, 1);
+  await pool.query("UPDATE support_mailboxes SET transactional_policy='pause'");
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Another receipt", "Mandatory", undefined, "fixture-paused",
+    { policy: "transactional" }, p), { code: "TRANSACTIONAL_POLICY_PAUSED" });
+  assert.equal(p.sends.length, 1);
+});
+test("ambiguous send is review; same stable legacy identity cannot send again; exact SENT evidence recovers", async () => {
+  const p = new FakeGmail(); p.sendError = new Error("fixture socket outcome unknown");
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Unknown", "Fixture", undefined, undefined, { policy: "transactional" }, p));
+  const { rows: [message] } = await pool.query("SELECT * FROM support_email_messages WHERE origin='system'");
+  assert.equal(message.state, "review");
+  p.sendError = undefined;
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Unknown", "Fixture", undefined, undefined, { policy: "transactional" }, p), { code: "SEND_REVIEW_REQUIRED" });
+  assert.equal(p.sends.length, 1);
+  // Provider fixtures represent real provider evidence, not a guessed delivery.
+  const parsed = await parseProviderRaw(p.sends[0].raw);
+  p.messages.set("recovered", { id: "recovered", threadId: "recovered-thread", internalDate: String(Date.now()),
+    raw: p.sends[0].raw, labelIds: ["SENT"], payload: { headers: [{ name: "From", value: SUPPORT_MAILBOX }, { name: "To", value: customer }] } });
+  await syncSupportInbox(p);
+  assert.equal((await pool.query("SELECT state FROM support_email_messages WHERE id=$1", [message.id])).rows[0].state, "accepted");
+  assert.equal(parsed.rfcMessageId, message.rfc_message_id);
+  assert.equal((await pool.query("SELECT state FROM delivery_operations WHERE key=$1", [message.intent_key])).rows[0].state, "accepted");
+});
+test("accepted provider/local timeline write failure parks review and cannot replay", async () => {
+  const p = new FakeGmail();
+  await pool.query(`CREATE FUNCTION fixture_timeline_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.state='accepted' THEN RAISE EXCEPTION 'fixture'; END IF; RETURN NEW; END $$;
+    CREATE TRIGGER fixture_timeline_failure BEFORE UPDATE ON support_email_messages FOR EACH ROW EXECUTE FUNCTION fixture_timeline_failure()`);
+  try {
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Local fail", "Fixture", undefined, "fixture-local-fail", { policy: "transactional" }, p));
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Local fail", "Fixture", undefined, "fixture-local-fail", { policy: "transactional" }, p));
+    assert.equal(p.sends.length, 1);
+    assert.equal((await pool.query("SELECT state FROM support_email_messages")).rows[0].state, "review");
+  } finally {
+    await pool.query("DROP TRIGGER fixture_timeline_failure ON support_email_messages; DROP FUNCTION fixture_timeline_failure()");
+  }
+  await syncSupportInbox(p);
+  assert.equal((await pool.query("SELECT state FROM support_email_messages")).rows[0].state, "accepted");
+});
+test("expired cursor resets to scoped cutoff, paginated bootstrap survives restart and rate limits back off", async () => {
+  const p = new FakeGmail(); p.add("page1"); p.add("page2");
+  p.listPage = { messages: [{ id: "page1" }], nextPageToken: "next-page" };
+  assert.equal((await syncSupportInbox(p)).state, "more");
+  assert.equal((await activeMailbox())!.pageToken, "next-page");
+  assert.equal((await activeMailbox())!.bootstrapHistoryId, "h1");
+  p.listPage = { messages: [{ id: "page2" }] };
+  await syncSupportInbox(p);
+  assert.equal((await activeMailbox())!.historyId, "h1");
+  p.error = new InboxError("CURSOR_EXPIRED", "fixture", 404);
+  assert.equal((await syncSupportInbox(p)).state, "scoped_resync_required");
+  assert.equal((await activeMailbox())!.historyId, null);
+  p.error = new InboxError("RATE_LIMITED", "fixture", 429);
+  await assert.rejects(syncSupportInbox(p));
+  assert.ok((await activeMailbox())!.retryAt);
+  assert.equal((await syncSupportInbox(p)).state, "backoff");
+  assert.ok(intakeQuery((await activeMailbox())!).includes(SUPPORT_MAILBOX));
+});
+test("read intake remains paused independently of send readiness", async () => {
+  const p = new FakeGmail(); p.add("paused");
+  await pool.query("UPDATE support_mailboxes SET read_enabled=false");
+  await assert.rejects(syncSupportInbox(p), { code: "INTAKE_PAUSED" });
+  assert.equal(p.bodiesFetched.length, 0);
+  assert.equal((await mailboxStatus()).sendReady, true);
+});
+test("controlled recipient, new-account switch, operation fencing, generation and rollback never replay old mail", async () => {
+  const p = new FakeGmail();
+  await pool.query("INSERT INTO delivery_operations(key,provider,payload_hash,state) VALUES($1,'gmail','fixture','pending')", [`gmail:${fingerprint("fixture-old")}`]);
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Old", "Fixture", undefined, "fixture-old", { policy: "transactional" }, p), { code: "OLD_INTENT_DENIED" });
+  await assert.rejects(sendAutomatedSupportEmail("other@example.test", "Wrong test", "Fixture", undefined, "fixture-recipient", { policy: "transactional" }, p), { code: "CONTROLLED_TEST_ONLY" });
+  const base = { connectionId: newConnection, cutoff: (await activeMailbox())!.cutoff.toISOString(),
+    affectedBindings: [{ app: "fixture-app", environment: "development" }], sharingEvidence: "Fixture evidence of app-only binding review",
+    bindingIsolationVerified: true };
+  await assert.rejects(createSwitchPreview({ ...base, connectionId: OLD_GMAIL_CONNECTION }, staffId), { code: "OLD_CONNECTION_DENIED" });
+  await assert.rejects(createSwitchPreview({ ...base, cutoff: new Date(Date.now() - 60_000).toISOString() }, staffId), { code: "FRESH_CUTOFF_REQUIRED" });
+  const preview = await createSwitchPreview(base, staffId);
+  assert.ok(preview.oldOperations.some(x => x.state === "pending"));
+  await pauseMailbox(staffId);
+  await assert.rejects(applySwitch({ previewId: preview.id, digest: preview.digest, impactApproved: true }, randomUUID(), p), { code: "PREVIEW_EXPIRED" });
+  await applySwitch({ previewId: preview.id, digest: preview.digest, impactApproved: true }, staffId, p);
+  const status = await mailboxStatus(true);
+  assert.equal(status.generation, 2); assert.equal(status.readEnabled, false); assert.equal(status.sendEnabled, false);
+  assert.equal((await pool.query("SELECT state FROM delivery_operations")).rows[0].state, "pending");
+  assert.equal(p.sends.length, 0); assert.equal(p.bodiesFetched.length, 0);
+  await assert.rejects(activateMailbox({ generation: 1, readEnabled: true, sendEnabled: true,
+    transactionalPolicy: "allow", controlledRecipient: customer, approvalConfirmed: true }, staffId, p), { code: "STALE_APPROVAL" });
+});
+test("HTML is inert plaintext, MIME uses primary identity, headers and attachment limits reject unsafe input", async () => {
+  const p = new FakeGmail(); p.add("html", { html: `<script>alert(1)</script><style>secret</style><p>Hello</p><img src="https://tracker.invalid/pixel">` });
+  await importedTicket(p);
+  const { rows: [message] } = await pool.query("SELECT * FROM support_email_messages");
+  assert.equal(message.body, "Hello");
+  assert.throws(() => validateAttachments([{ filename: "../bad", mimeType: "application/pdf", data: "eA==" }]));
+  assert.throws(() => validateAttachments([{ filename: "bad.pdf", mimeType: "application/pdf", data: "eA==" }]));
+  assert.throws(() => validateAttachments([{ filename: "big.txt", mimeType: "text/plain", data: Buffer.alloc(5 * 1024 * 1024 + 1, 65).toString("base64") }]));
+  await assert.rejects(buildMime({ to: [customer + "\r\nBcc: stolen@example.test"], cc: [], subject: "Safe", body: "Safe",
+    messageId: "<fixture@example.test>", references: [], attachments: [] }));
+  await assert.rejects(buildMime({ to: [customer], cc: [], subject: "Injected\r\nFrom: wrong", body: "Safe",
+    messageId: "<fixture@example.test>", references: [], attachments: [] }));
+});
+test("mailbox lock prevents overlapping send/sync/switch and releases after failure", async () => {
+  const p = new FakeGmail();
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>(r => { entered = r; }), gate = new Promise<void>(r => { release = r; });
+  const locked = mailboxTransaction(async () => { entered(); await gate; });
+  await ready;
+  const reads = await Promise.all(Array.from({ length: 4 }, () => mailboxRead(async (_c, m) => m.id)));
+  assert.deepEqual(reads, Array(4).fill("email:shared"));
+  await assert.rejects(syncSupportInbox(p), { code: "MAILBOX_BUSY" });
+  await assert.rejects(pauseMailbox(staffId), { code: "MAILBOX_BUSY" });
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Overlap", "Fixture", undefined, "fixture-overlap", { policy: "transactional" }, p), { code: "MAILBOX_BUSY" });
+  release(); await locked;
+  await pauseMailbox(staffId);
+  assert.equal(p.sends.length, 0);
+});
+test("all content, attachment, reply, assignment and notes routes deny customers, missing identity and restricted admins", async () => {
+  const ordinary = randomUUID(), restricted = randomUUID(), comms = randomUUID();
+  for (const [uid, role] of [[ordinary, "client"], [restricted, "accounting"], [comms, "customer_service"]]) {
+    await pool.query("INSERT INTO users(id,email,password,is_active,full_name) VALUES($1,$2,'fixture',true,'Fixture')", [uid, `${uid}@example.test`]);
+    await pool.query("INSERT INTO user_roles(user_id,role,is_active) VALUES($1,$2,true)", [uid, role]);
+  }
+  const p = new FakeGmail(); p.add("permission"); const ticket = await importedTicket(p);
+  const app = express();
+  // This is an isolated test server, not a route or bypass installed in the app.
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerSupportInboxRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(r => server.once("listening", r));
+  const root = `http://127.0.0.1:${(server.address() as any).port}/api/admin/email-inbox`;
+  try {
+    for (const user of [null, ordinary, restricted]) {
+      for (const [method, path, body] of [
+        ["GET", "/tickets", null], ["GET", `/tickets/${ticket.id}`, null],
+        ["GET", `/messages/${randomUUID()}/attachments/${randomUUID()}`, null],
+        ["POST", `/tickets/${ticket.id}/notes`, { body: "Private" }],
+        ["PATCH", `/tickets/${ticket.id}`, { status: "resolved" }],
+        ["POST", `/tickets/${ticket.id}/reply`, {}],
+      ] as const) {
+        const response = await fetch(root + path, { method, headers: { ...(user ? { "x-fixture-user": user } : {}),
+          "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+        assert.equal(response.status, user ? 403 : 401, `${method} ${path} must deny ${user}`);
+        assert.ok(!(await response.text()).includes("Fixture reply"));
+      }
+    }
+    const authorized = await fetch(root + `/tickets/${ticket.id}`, { headers: { "x-fixture-user": comms } });
+    assert.equal(authorized.status, 200);
+    assert.equal((await authorized.json()).messages[0].body, "Fixture reply");
+    const note = await fetch(root + `/tickets/${ticket.id}/notes`, { method: "POST", headers: { "x-fixture-user": comms,
+      "Content-Type": "application/json" }, body: JSON.stringify({ body: "Fixture private note" }) });
+    assert.equal(note.status, 201);
+    const status = await fetch(root + "/status", { headers: { "x-fixture-user": comms } });
+    assert.equal((await status.json()).ownerCanConfigure, false);
+    const switchDenied = await fetch(root + "/switch-preview", { method: "POST", headers: { "x-fixture-user": comms, "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(switchDenied.status, 403);
+  } finally {
+    server.closeAllConnections(); await new Promise<void>(r => server.close(() => r()));
+  }
+});
+test("migration is idempotent and support approvals/content are excluded from restored fresh-launch data", async () => {
+  await pool.query(await readFile("migrations/0015_shared_email_inbox.sql", "utf8"));
+  await pool.query(await readFile("migrations/0015_shared_email_inbox.sql", "utf8"));
+  await pool.query(await readFile("migrations/0016_shared_inbox_environments.sql", "utf8"));
+  await pool.query(await readFile("migrations/0016_shared_inbox_environments.sql", "utf8"));
+  const { classifyTable } = await import("../../scripts/fresh-launch-policy.mjs");
+  for (const table of ["support_mailboxes", "support_tickets", "support_email_messages", "support_private_notes",
+    "support_switch_previews", "support_inbox_audit", "support_sync_exclusions", "support_staff", "support_store_identity"])
+    assert.equal(classifyTable("public", table), "exclude");
+});
+test("shared ticket state and takeover survive viewing from production without borrowing development send approval", async () => {
+  const p = new FakeGmail(); p.add("shared");
+  const ticket = await importedTicket(p);
+  const developmentStaff = staffIdentity(staffId);
+  await ticketTransaction(async client => {
+    await client.query("UPDATE support_tickets SET status='resolved',assigned_to=$2,human_takeover=true WHERE id=$1", [ticket.id, developmentStaff]);
+    await client.query("INSERT INTO support_private_notes(ticket_id,actor_id,body) VALUES($1,$2,'Shared private context')", [ticket.id, developmentStaff]);
+  });
+  const original = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    const detail = await mailboxRead(async (client, mailbox) => ({
+      ticket: await ticketForMailbox(client, mailbox, ticket.id, false),
+      notes: (await client.query("SELECT body,actor_id FROM support_private_notes WHERE ticket_id=$1", [ticket.id])).rows,
+    }));
+    assert.equal(detail.ticket.status, "resolved");
+    assert.equal(detail.ticket.assigned_to, developmentStaff);
+    assert.equal(detail.ticket.human_takeover, true);
+    assert.equal(detail.notes[0].body, "Shared private context");
+    assert.notEqual(staffIdentity(staffId), developmentStaff, "equal business UUIDs are not equal staff identities");
+    assert.equal((await mailboxStatus()).sendReady, false);
+    await assert.rejects(sendAutomatedSupportEmail(customer, "No borrowed approval", "Fixture", undefined, "fixture-no-borrow", { policy: "transactional" }, p),
+      { code: "MAILBOX_NOT_CONFIGURED" });
+    await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
+      read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
+      SELECT 'email:production',address,sender_name,connection_id,'production',cutoff,true,true,verified_at,
+        transactional_policy,activation_recipient,approved_by,approval_digest FROM support_mailboxes WHERE id='email:development'`);
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Persisted across environments", "Fixture", undefined, "fixture-prod-takeover",
+      { policy: "conversational", ticketId: ticket.id }, p), { code: "HUMAN_TAKEOVER" });
+    await syncSupportInbox(p);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM support_email_messages WHERE provider_id='shared'")).rows[0].n, 1);
+    assert.equal(p.bodiesFetched.filter(id => id === "shared").length, 1, "second environment deduplicates before body fetch");
+    const approved = (await activeMailbox())!;
+    await pool.query("UPDATE support_mailboxes SET cutoff=cutoff-interval '1 day' WHERE id='email:production'");
+    await assert.rejects(syncSupportInbox(p), { code: "SHARED_SCOPE_CONFLICT" });
+    assert.equal(approved.environment, "production");
+    assert.equal(p.sends.length, 0);
+  } finally { process.env.NODE_ENV = original; }
+});
+test("environment is trusted only on approved SENT messages; parent identity and mixed-thread ambiguity survive out-of-order sync", async () => {
+  const p = new FakeGmail();
+  p.add("spoof");
+  const forged = p.messages.get("spoof")!;
+  forged.raw = Buffer.from(Buffer.from(forged.raw!, "base64url").toString().replace("MIME-Version:", "X-UStorage-Environment: production\r\nMIME-Version:")).toString("base64url");
+  await importedTicket(p);
+  assert.equal((await pool.query("SELECT source_environment FROM support_email_messages WHERE provider_id='spoof'")).rows[0].source_environment, "unclassified");
+  // Customer arrives before an app-tagged parent, then another environment joins.
+  const thread = "mixed-authoritative-thread";
+  p.add("child-first", { thread });
+  const child = p.messages.get("child-first")!;
+  child.raw = Buffer.from(Buffer.from(child.raw!, "base64url").toString().replace("MIME-Version:", "In-Reply-To: <source-prod@example.test>\r\nMIME-Version:")).toString("base64url");
+  const addSent = async (id: string, environment: string) => {
+    const raw = await buildMime({ to: [customer], cc: [], subject: "Mixed", body: "Fixture",
+      messageId: `<${id}@example.test>`, references: [], attachments: [], environment });
+    p.messages.set(id, { id, threadId: thread, internalDate: String(Date.now()), raw, labelIds: ["SENT"],
+      payload: { headers: [{ name: "From", value: SUPPORT_MAILBOX }, { name: "To", value: customer }] } });
+  };
+  await addSent("source-prod", "production");
+  p.add("no-parent", { thread });
+  p.historyPage = { historyId: "h3", history: [{ messagesAdded: ["child-first", "source-prod", "no-parent"].map(id => ({ message: { id } })) }] };
+  await syncSupportInbox(p);
+  assert.deepEqual((await pool.query("SELECT source_environment FROM support_email_messages WHERE provider_id IN ('child-first','no-parent')")).rows.map(r => r.source_environment), ["production", "production"]);
+  await addSent("source-dev", "development");
+  p.historyPage = { historyId: "h4", history: [{ messagesAdded: [{ message: { id: "source-dev" } }] }] };
+  await syncSupportInbox(p);
+  const rows = (await pool.query("SELECT provider_id,source_environment FROM support_email_messages WHERE provider_id IN ('child-first','no-parent','source-dev')")).rows;
+  assert.equal(rows.find(r => r.provider_id === "child-first").source_environment, "production");
+  assert.equal(rows.find(r => r.provider_id === "no-parent").source_environment, "unclassified");
+  assert.equal(rows.find(r => r.provider_id === "source-dev").source_environment, "development");
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_tickets WHERE provider_thread_id=$1", [thread])).rows[0].n, 1);
+});
+test("new generations preserve accepted evidence and never promote prior ambiguous operations", async () => {
+  const p = new FakeGmail();
+  const accepted = await sendAutomatedSupportEmail(customer, "Stable generation", "Fixture", undefined, "fixture-generations-accepted",
+    { policy: "transactional" }, p);
+  p.sendError = new Error("fixture ambiguous");
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Unknown generation", "Fixture", undefined, "fixture-generations-review",
+    { policy: "transactional" }, p));
+  await pool.query("UPDATE support_mailboxes SET generation=generation+1 WHERE id='email:development'");
+  p.sendError = undefined;
+  const same = await sendAutomatedSupportEmail(customer, "Stable generation", "Fixture", undefined, "fixture-generations-accepted",
+    { policy: "transactional" }, p);
+  assert.equal(same.id, accepted.id);
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Unknown generation", "Fixture", undefined, "fixture-generations-review",
+    { policy: "transactional" }, p), { code: "OLD_INTENT_DENIED" });
+  assert.equal(p.sends.length, 2);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_email_messages")).rows[0].n, 2);
+});

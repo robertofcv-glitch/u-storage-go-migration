@@ -1,9 +1,7 @@
-import { google } from 'googleapis';
-import { assertOutboundAllowed } from './migrationSafety';
-import { connectorPresence } from './services/serviceReadiness';
-import { deliverGmailRaw } from './services/providerTransports';
 import { logEvent } from './privateLogging';
-import { durableDelivery, fingerprint, classifyProviderCall } from './services/durableDelivery';
+import { sendAutomatedSupportEmail, type AutomationContext } from './services/supportInboxSend';
+import { mailboxStatus } from './services/supportMailboxControl';
+import { SUPPORT_MAILBOX } from '@shared/emailInbox';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
 /** Shared operational context rendered in every quote-related message. */
@@ -21,59 +19,6 @@ export function renderStorageMoveContext(context: StorageMoveContext | undefined
       <strong>Google Place ID:</strong> ${branch.googlePlaceId}` : ''}
   </div>`;
 }
-
-let connectionSettings: any;
-
-async function getAccessToken() {
-  if (connectionSettings && connectionSettings.settings.expires_at && new Date(connectionSettings.settings.expires_at).getTime() > Date.now()) {
-    return connectionSettings.settings.access_token;
-  }
-  
-  const hostname = process.env.REPLIT_CONNECTORS_HOSTNAME;
-  const xReplitToken = process.env.REPL_IDENTITY 
-    ? 'repl ' + process.env.REPL_IDENTITY 
-    : process.env.WEB_REPL_RENEWAL 
-    ? 'depl ' + process.env.WEB_REPL_RENEWAL 
-    : null;
-
-  if (!xReplitToken) {
-    throw new Error('X_REPLIT_TOKEN not found for repl/depl');
-  }
-
-  connectionSettings = await fetch(
-    'https://' + hostname + '/api/v2/connection?include_secrets=true&connector_names=google-mail',
-    {
-      headers: {
-        'Accept': 'application/json',
-        'X_REPLIT_TOKEN': xReplitToken
-      }
-    }
-  ).then(res => res.json()).then(data => data.items?.[0]);
-
-  const accessToken = connectionSettings?.settings?.access_token || connectionSettings?.settings?.oauth?.credentials?.access_token;
-
-  if (!connectionSettings || !accessToken) {
-    throw new Error('Gmail not connected');
-  }
-  return accessToken;
-}
-
-async function getGmailClient() {
-  assertOutboundAllowed("Email");
-  const accessToken = await getAccessToken();
-
-  const oauth2Client = new google.auth.OAuth2();
-  oauth2Client.setCredentials({
-    access_token: accessToken
-  });
-
-  return google.gmail({ version: 'v1', auth: oauth2Client });
-}
-
-// Email sender alias - must be configured in Gmail account settings
-// NOTE: keep hola@rukumove.com until the U-Storage Go domain alias is verified in Gmail
-const SENDER_EMAIL = 'hola@rukumove.com';
-const SENDER_NAME = 'Clara de U-Storage Go';
 
 export function applyUStorageGoEmailBrand(html: string): string {
   return html
@@ -94,28 +39,13 @@ export interface GmailConnectionStatus {
 }
 
 export async function checkGmailConnectionStatus(): Promise<GmailConnectionStatus> {
-  const credentials = await connectorPresence("google-mail");
+  const status = await mailboxStatus();
   return {
-    isConnected: false, primaryEmail: null, sendAsAddresses: [],
-    error: credentials === "present"
-      ? "Authorization attached; sender alias and delivery are unverified. Sending remains paused during migration."
-      : credentials === "missing" ? "Gmail authorization is missing"
-      : "Gmail authorization could not be checked",
+    isConnected: status.identityVerified, primaryEmail: status.identityVerified ? status.from : null,
+    sendAsAddresses: status.identityVerified
+      ? [{ email: status.from, displayName: status.senderName, isDefault: true, isPrimary: true }] : [],
+    error: status.sendReady ? "Gmail acceptance does not prove delivery or reading." : status.reason,
   };
-}
-
-function createEmailMessage(to: string, subject: string, htmlBody: string, fromName: string = SENDER_NAME): string {
-  const message = [
-    `From: ${fromName} <${SENDER_EMAIL}>`,
-    `To: ${to}`,
-    `Subject: ${subject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=utf-8',
-    '',
-    applyUStorageGoEmailBrand(htmlBody)
-  ].join('\r\n');
-
-  return Buffer.from(message).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export interface EmailAttachment {
@@ -124,55 +54,16 @@ export interface EmailAttachment {
   data: string; // Base64 encoded
 }
 
-function createEmailMessageWithAttachment(
-  to: string, 
-  subject: string, 
-  htmlBody: string, 
-  attachment: EmailAttachment,
-  fromName: string = SENDER_NAME
-): string {
-  const boundary = `boundary_${Date.now()}_${Math.random().toString(36).substring(2)}`;
-  
-  const message = [
-    `From: ${fromName} <${SENDER_EMAIL}>`,
-    `To: ${to}`,
-    `Subject: ${subject}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/mixed; boundary="${boundary}"`,
-    '',
-    `--${boundary}`,
-    'Content-Type: text/html; charset=utf-8',
-    'Content-Transfer-Encoding: 7bit',
-    '',
-    applyUStorageGoEmailBrand(htmlBody),
-    '',
-    `--${boundary}`,
-    `Content-Type: ${attachment.mimeType}; name="${attachment.filename}"`,
-    'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; filename="${attachment.filename}"`,
-    '',
-    attachment.data,
-    '',
-    `--${boundary}--`
-  ].join('\r\n');
-
-  return Buffer.from(message).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 export async function sendEmailWithAttachment(
   to: string, 
   subject: string, 
   htmlBody: string, 
   attachment: EmailAttachment,
-  operationId?: string
+  operationId?: string,
+  context: AutomationContext = { policy: "conversational" },
 ): Promise<boolean> {
   try {
-    const gmail = await getGmailClient();
-    const raw = createEmailMessageWithAttachment(to, subject, htmlBody, attachment);
-    
-    const payload = [SENDER_EMAIL, to, subject, applyUStorageGoEmailBrand(htmlBody), attachment];
-    await durableDelivery("gmail", `gmail:${operationId ? fingerprint(operationId) : fingerprint(payload)}`, payload,
-      () => classifyProviderCall(() => deliverGmailRaw(gmail, raw)));
+    await sendAutomatedSupportEmail(to, subject, applyUStorageGoEmailBrand(htmlBody), attachment, operationId, context);
     
     logEvent("email.attachment_sent");
     return true;
@@ -182,14 +73,10 @@ export async function sendEmailWithAttachment(
   }
 }
 
-export async function sendEmail(to: string, subject: string, htmlBody: string, operationId?: string): Promise<boolean> {
+export async function sendEmail(to: string, subject: string, htmlBody: string, operationId?: string,
+  context: AutomationContext = { policy: "conversational" }): Promise<boolean> {
   try {
-    const gmail = await getGmailClient();
-    const raw = createEmailMessage(to, subject, htmlBody);
-    
-    const payload = [SENDER_EMAIL, to, subject, applyUStorageGoEmailBrand(htmlBody)];
-    await durableDelivery("gmail", `gmail:${operationId ? fingerprint(operationId) : fingerprint(payload)}`, payload,
-      () => classifyProviderCall(() => deliverGmailRaw(gmail, raw)));
+    await sendAutomatedSupportEmail(to, subject, applyUStorageGoEmailBrand(htmlBody), undefined, operationId, context);
     
     logEvent("email.sent");
     return true;
@@ -248,7 +135,7 @@ export async function sendPasswordResetEmail(to: string, resetLink: string, lang
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "password_reset" });
 }
 
 export async function sendAdminApprovalEmail(to: string, fullName: string, passwordSetupLink: string, language: string = 'es'): Promise<boolean> {
@@ -302,7 +189,7 @@ export async function sendAdminApprovalEmail(to: string, fullName: string, passw
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "admin_approval" });
 }
 
 export async function sendAdminAccessDeniedEmail(to: string, fullName: string, reason: string | null, language: string = 'es'): Promise<boolean> {
@@ -354,13 +241,12 @@ export async function sendAdminAccessDeniedEmail(to: string, fullName: string, r
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "admin_access_denied" });
 }
 
 export async function isEmailServiceAvailable(): Promise<boolean> {
   try {
-    await getGmailClient();
-    return true;
+    return (await mailboxStatus()).sendReady;
   } catch {
     return false;
   }
@@ -434,7 +320,7 @@ export async function sendWelcomeEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "welcome" });
 }
 
 // ============================================
@@ -520,7 +406,7 @@ export async function sendQuoteConfirmationEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "quote_received" });
 }
 
 // ============================================
@@ -608,7 +494,7 @@ export async function sendQuoteInvitationEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "conversational", templateKey: "quote_invitation" });
 }
 
 // ============================================
@@ -680,7 +566,7 @@ export async function sendBidReceivedEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "bid_received" });
 }
 
 // ============================================
@@ -772,7 +658,7 @@ export async function sendBidAcceptedEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "bid_accepted" });
 }
 
 // ============================================
@@ -886,7 +772,7 @@ export async function sendQuoteStatusUpdateEmail(
     </html>
   `;
   
-  return sendEmail(to, subject, htmlBody);
+  return sendEmail(to, subject, htmlBody, undefined, { policy: "transactional", templateKey: "quote_status_update" });
 }
 
 export async function sendQuotePdfEmail(
@@ -898,7 +784,8 @@ export async function sendQuotePdfEmail(
   dashboardLink: string,
   language: string = 'es',
   moveContext?: StorageMoveContext,
-  operationId?: string
+  operationId?: string,
+  quoteId?: string,
 ): Promise<boolean> {
   const isSpanish = language === 'es';
   
@@ -962,7 +849,7 @@ export async function sendQuotePdfEmail(
         </div>
         <div class="footer">
           <p>&copy; ${new Date().getFullYear()} U-Storage Go. ${isSpanish ? 'Todos los derechos reservados.' : 'All rights reserved.'}</p>
-          <p>${isSpanish ? '¿Preguntas? Escríbenos a' : 'Questions? Email us at'} hola@rukumove.com</p>
+          <p>${isSpanish ? '¿Preguntas? Escríbenos a' : 'Questions? Email us at'} ${SUPPORT_MAILBOX}</p>
         </div>
       </div>
     </body>
@@ -975,5 +862,5 @@ export async function sendQuotePdfEmail(
     data: pdfData,
   };
   
-  return sendEmailWithAttachment(to, subject, htmlBody, attachment, operationId);
+  return sendEmailWithAttachment(to, subject, htmlBody, attachment, operationId, { policy: "transactional", templateKey: "quote_pdf", quoteId });
 }

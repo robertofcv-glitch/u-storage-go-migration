@@ -33,6 +33,9 @@ export const excludeTables = [
   "delivery_operations", "crm_release_approvals", "whatsapp_status_receipts", "worker_runs",
   "auth_identities", "initial_admin_claims",
   "fresh_launch_state",
+  "support_store_identity", "support_staff",
+  "support_mailboxes", "support_switch_previews", "support_tickets", "support_email_messages",
+  "support_private_notes", "support_inbox_audit", "support_sync_exclusions",
 ];
 export function classifyTable(schema, table) {
   if (schema === "drizzle" && table === "__drizzle_migrations") return "keep-schema-history";

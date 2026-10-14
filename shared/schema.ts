@@ -5,6 +5,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 export * from "./releaseOperations";
 export * from "./freshLaunch";
+export * from "./emailInboxSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(

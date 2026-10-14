@@ -64,6 +64,13 @@ try {
     assert.equal(response.status, expected);
     checks.push(expected === 423 ? "authenticated worker remains migration-blocked" : "unauthorized worker denied");
   }
+  for (const [token, expected] of [[undefined, 401], ["wrong", 401], [syntheticWorkerToken, 423]]) {
+    const response = await fetch(base + "/api/internal/workers/email-sync", {
+      method: "POST", headers: token ? { "X-Worker-Authorization": `Bearer ${token}` } : {},
+    });
+    assert.equal(response.status, expected);
+    checks.push(expected === 423 ? "email intake worker requires its approved mailbox" : "unauthorized email worker denied");
+  }
   for (const path of ["/", "/QR", "/login", "/admin/dashboard", "/mover/dashboard"]) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200, path);
@@ -85,7 +92,9 @@ try {
       checks.push("built JavaScript and CSS assets");
     }
   }
-  for (const path of ["/api/auth/user", "/api/client/quotes", "/api/quotes/synthetic", "/api/admin/users", "/api/admin/service-readiness"]) {
+  for (const path of ["/api/auth/user", "/api/client/quotes", "/api/quotes/synthetic", "/api/admin/users", "/api/admin/service-readiness",
+    "/api/admin/email-inbox/status", "/api/admin/email-inbox/tickets", "/api/admin/email-inbox/staff",
+    "/api/admin/email-inbox/messages/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"]) {
     assert.equal((await fetch(base + path)).status, 401, path);
     checks.push(`anonymous denied ${path}`);
   }
@@ -127,9 +136,11 @@ try {
   const after = await database.query("SELECT (SELECT count(*)::int FROM users) AS users, (SELECT count(*)::int FROM crm_outbox) AS outbox");
   assert.deepEqual(after.rows, before.rows, "no startup user seeding or outbox writes");
   checks.push("no startup user seeding or outbox writes");
-  const network = (await readFile(evidencePath, "utf8")).trim().split("\n");
-  assert.deepEqual(network, ["controlled_oidc_discovery"], "no attempted external delivery or provider calls");
-  checks.push("controlled OIDC metadata only; no external transport attempts");
+  const network = (await readFile(evidencePath, "utf8")).trim().split("\n").filter(Boolean);
+  // Clerk anonymous startup requires configured synthetic SDK keys, not the
+  // removed Replit Auth discovery or any external authentication/delivery call.
+  assert.deepEqual(network, [], "no attempted external authentication, delivery or provider calls");
+  checks.push("anonymous Clerk startup; no external provider or transport attempts");
   await mkdir("reports/staging-smoke", { recursive: true });
   await writeFile("reports/staging-smoke/result.json", JSON.stringify({
     checkedAt: new Date().toISOString(), mode: "compiled-production", migrationMode: true,

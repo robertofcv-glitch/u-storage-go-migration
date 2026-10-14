@@ -5,8 +5,6 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { spawnSync } from "node:child_process";
 import { installPrivateConsole, logEvent, normalizedRoute, requestLogging, safeErrorMetadata } from "./privateLogging";
-import { deliverGmailRaw } from "./services/providerTransports";
-import { classifyProviderCall, fingerprint } from "./services/durableDelivery";
 
 const privateValues = ["fixture-password", "fixture-reset-token", "fixture-auth-key",
   "fixture-person@example.invalid", "Fixture Customer", "Fixture Private Address",
@@ -193,16 +191,8 @@ test("actual email provider failures omit SDK headers, MIME content, subject and
     });
     for (const name of ["sendEmail", "sendEmailWithAttachment"]) {
       const send = emailHandler(name, {
-        deliverGmailRaw,
-        getGmailClient: async () => ({ users: { messages: { send: async () => { throw error; } } } }),
-        createEmailMessage: () => Buffer.from(JSON.stringify(sensitive)).toString("base64"),
-        createEmailMessageWithAttachment: () => Buffer.from(JSON.stringify(sensitive)).toString("base64"),
-        SENDER_EMAIL: "synthetic-sender@example.invalid",
+        sendAutomatedSupportEmail: async () => { throw error; },
         applyUStorageGoEmailBrand: (html: string) => html,
-        fingerprint, classifyProviderCall,
-        // Persistence/concurrency have their own guarded fixture tests. This
-        // focused harness verifies the real provider-failure logging boundary.
-        durableDelivery: async (_provider: string, _key: string, _payload: unknown, send: () => Promise<string>) => send(),
         logEvent,
       });
       assert.equal(await send(privateValues[3], privateValues[7], sensitive.resetUrl, {

@@ -25,8 +25,14 @@ export function workerAuthorized(header: string | undefined, token = process.env
  * releases on disconnect/crash. Job runs must themselves be bounded; never race
  * a timeout then release while an effect can still be executing. */
 export function exclusiveWorker<T>(name: string, run: () => Promise<T>) {
+  return trackWorker(() => runExclusiveWorker(name, run));
+}
+/** Track bounded work for graceful shutdown without writing business-db leases.
+ * Services with their own shared-datastore lock must not create a second,
+ * environment-local delivery ownership or require business write readiness. */
+export function trackWorker<T>(run: () => Promise<T>) {
   if (shuttingDown) return Promise.reject(new Error("Worker shutdown in progress"));
-  const operation = runExclusiveWorker(name, run);
+  const operation = run();
   activeRuns.add(operation);
   operation.then(() => activeRuns.delete(operation), () => activeRuns.delete(operation));
   return operation;

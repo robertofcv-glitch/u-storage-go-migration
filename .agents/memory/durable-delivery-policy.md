@@ -18,3 +18,13 @@ their eligibility. Include provider target/mapping scope in CRM identity, requir
 a reviewed unique External ID, and bind release approval to exact payloads.
 Credentials, new creation dates and successful synthetic transports are not
 release authorization. Retain durable operation/callback evidence on rollback.
+
+Keep exclusive provider-dispatch/switch locks separate from ordinary inbox reads.
+
+**Why:** Concurrent staff refetches and read-only API requests can otherwise
+produce transient lock errors that remain cached as an unusable conversation,
+even after the successful staff action has committed.
+
+**How to apply:** Serialize effectful dispatch, handoff, synchronization and
+binding changes; allow authorized snapshot reads concurrently. Revalidate the
+selected parent/recipients at the actual mutation boundary.

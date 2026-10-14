@@ -28,6 +28,7 @@ const capability = (
 
 /** The route prefixes guarded by the server and their audit contract. */
 export const ADMIN_CAPABILITY_MATRIX = [
+  capability("/api/admin/email-inbox", ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS, ["read", "create", "update", "manage", "lifecycle"], ["mailbox.switch", "mailbox.activate", "email.send"], ["email.intent_created", "email.gmail_accepted", "ticket.updated", "ticket.private_note_added", "mailbox.switch_approved"]),
   capability("/api/admin/organization/companies", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["organization.companies.viewed"]),
   capability("/api/admin/organization/users", ADMIN_MODULE_PERMISSIONS.USERS, ["read", "lifecycle"], ["user.suspend", "user.delete"], ["organization.users.viewed", "user.status_changed"]),
   capability("/api/admin/organization/reconciliation", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["organization.reconciliation.viewed"]),

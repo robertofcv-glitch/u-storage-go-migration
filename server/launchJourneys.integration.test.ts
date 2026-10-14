@@ -321,6 +321,84 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         }
         assert.equal(await admin.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       });
+      await t.test(`${width}px paused email inbox: real admin UI, private notes and persisted handoff`, async () => {
+        const priorStoreMode = process.env.SUPPORT_INBOX_STORE_MODE;
+        process.env.SUPPORT_INBOX_STORE_MODE = "replit-development";
+        try {
+        // Synthetic records only; no Gmail authorization, intake or real sends.
+        await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,approved_by,approval_digest)
+          VALUES('email:development','hola-go@u-storagelogistics.com','U-Storage Go','fixture-mailbox','development',now(),'fixture','fixture')
+          ON CONFLICT DO NOTHING`);
+        await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,approved_by,approval_digest)
+          SELECT 'email:shared',address,sender_name,'canonical-content-only','shared',cutoff,approved_by,approval_digest
+          FROM support_mailboxes WHERE id='email:development' ON CONFLICT DO NOTHING`);
+        const subject = `Fixture email support ${width}`;
+        const { rows: [ticket] } = await pool.query(`INSERT INTO support_tickets(mailbox_id,provider_thread_id,subject,participants)
+          VALUES('email:shared',$1,$2,'["customer@example.test"]') RETURNING *`, [`fixture-thread-${width}`, subject]);
+        await pool.query(`INSERT INTO support_email_messages(mailbox_id,generation,ticket_id,provider_id,rfc_message_id,origin,
+          direction,from_address,to_addresses,subject,body,state) VALUES('email:shared',1,$1,$2,$3,'customer',
+          'inbound','customer@example.test','["hola-go@u-storagelogistics.com"]',$4,'Fixture customer reply','received')`,
+          [ticket.id, `fixture-message-${width}`, `<fixture-${width}@example.test>`, subject]);
+        await pool.query(`INSERT INTO support_email_messages(mailbox_id,generation,ticket_id,provider_id,rfc_message_id,origin,
+          direction,from_address,to_addresses,subject,body,state,source_environment,dispatch_environment)
+          VALUES('email:shared',1,$1,$2,$3,'system','outbound','hola-go@u-storagelogistics.com','["customer@example.test"]',
+            $4,'Fixture development update','accepted','development','development')`,
+          [ticket.id, `fixture-development-${width}`, `<fixture-development-${width}@example.test>`, subject]);
+        await pool.query("DELETE FROM support_mailboxes WHERE id='email:development'");
+        const admin = await login(2, width);
+        await admin.page.goto("/admin/dashboard/communications");
+        await admin.page.getByRole("heading", { name: /Support inbox|Bandeja de soporte/ }).waitFor();
+        await admin.page.getByText("U-Storage Go · hola-go@u-storagelogistics.com", { exact: true }).waitFor();
+        await admin.page.getByText(/Development only · email inactive|Solo desarrollo · correo inactivo/, { exact: true }).waitFor();
+        await admin.page.getByRole("button").filter({ hasText: subject }).click();
+        await admin.page.getByText("Fixture customer reply", { exact: true }).waitFor();
+        await admin.page.getByRole("button", { name: /Take over|Tomar control/, exact: true }).click();
+        await admin.page.getByRole("button", { name: /Human takeover|Control humano/, exact: true }).waitFor();
+        const note = `Private fixture note ${width}`;
+        await admin.page.getByPlaceholder(/Add context for staff only|Añade contexto solo para el equipo/).fill(note);
+        const noteSaved = admin.page.waitForResponse(response =>
+          response.request().method() === "POST" && response.url().endsWith(`/tickets/${ticket.id}/notes`));
+        await admin.page.getByRole("button", { name: /Add note|Añadir nota/, exact: true }).click();
+        assert.equal((await noteSaved).status(), 201);
+        await admin.page.getByText(note, { exact: true }).waitFor();
+        const detail = await admin.context.request.get(`/api/admin/email-inbox/tickets/${ticket.id}`);
+        assert.equal(detail.status(), 200);
+        const data = await detail.json();
+        assert.equal(data.ticket.humanTakeover, true);
+        assert.equal(data.notes[0].body, note);
+        assert.equal(data.messages.length, 2);
+        const classified = admin.page.waitForResponse(response =>
+          response.request().method() === "PATCH" && response.url().endsWith(`/tickets/${ticket.id}`));
+        await admin.page.getByRole("button", { name: /Classify as production|Clasificar como producción/, exact: true }).click();
+        assert.equal((await classified).status(), 200);
+        const classifiedDetail = await (await admin.context.request.get(`/api/admin/email-inbox/tickets/${ticket.id}`)).json();
+        assert.equal(classifiedDetail.messages.find((m: any) => m.direction === "inbound").environment, "production");
+        assert.equal(classifiedDetail.messages.find((m: any) => m.direction === "outbound").environment, "development");
+        for (const environment of ["development", "production"]) {
+          const list = await (await admin.context.request.get(`/api/admin/email-inbox/tickets?environment=${environment}`)).json();
+          assert.ok(list.tickets.some((t: any) => t.id === ticket.id), "mixed thread is discoverable from either environment filter");
+        }
+        if (width < 1024) await admin.page.getByRole("button", { name: /Back to list|Volver a la lista/, exact: true }).click();
+        const [filtered] = await Promise.all([
+          admin.page.waitForResponse(response =>
+            response.url().includes("/api/admin/email-inbox/tickets?") && response.url().includes("environment=production")),
+          admin.page.getByRole("button", { name: /^(Production|Producción)$/ }).click(),
+        ]);
+        assert.equal(filtered.status(), 200);
+        await admin.page.getByRole("button").filter({ hasText: subject }).click();
+        await admin.page.getByText("Fixture customer reply", { exact: true }).waitFor();
+        await admin.page.getByText("Fixture development update", { exact: true }).waitFor();
+        assert.equal(await admin.page.getByRole("button", { name: /Send reply|Enviar respuesta/, exact: true }).isDisabled(), true);
+        assert.equal(await admin.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await mkdir("generated-artifacts", { recursive: true });
+        await admin.page.screenshot({ path: `generated-artifacts/email-inbox-${width}.jpg`, type: "jpeg", quality: 70 });
+        const customer = await login(0, width);
+        assert.equal((await customer.context.request.get(`/api/admin/email-inbox/tickets/${ticket.id}`)).status(), 403);
+        } finally {
+          if (priorStoreMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
+          else process.env.SUPPORT_INBOX_STORE_MODE = priorStoreMode;
+        }
+      });
       await t.test(`${width}px customer acceptance, admin dispatch, mover acceptance and booking gate`, async () => {
         const customer = await login(0, width);
         const admin = await login(2, width);

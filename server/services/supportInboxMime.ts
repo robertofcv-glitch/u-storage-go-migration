@@ -1,0 +1,87 @@
+import MailComposer from "nodemailer/lib/mail-composer";
+import { simpleParser } from "mailparser";
+import sanitizeHtml from "sanitize-html";
+import { randomUUID } from "node:crypto";
+import { emailAddress, SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, type InboxAttachment } from "@shared/emailInbox";
+import { InboxError } from "./supportGmailProvider";
+
+export const safeMailText = (html: string) => sanitizeHtml(html, {
+  allowedTags: [], allowedAttributes: {}, nonTextTags: ["script", "style", "textarea", "iframe", "object"],
+}).slice(0, 100_000);
+export type StoredAttachment = InboxAttachment & { data?: string };
+export function validateAttachments(input: Array<{ filename: string; mimeType: string; data: string }>): StoredAttachment[] {
+  let bytes = 0;
+  return input.map(a => {
+    const buffer = Buffer.from(a.data, "base64");
+    bytes += buffer.length;
+    if (bytes > 5 * 1024 * 1024 || buffer.length === 0)
+      throw new InboxError("ATTACHMENT_LIMIT", "Attachments must be nonempty and total at most 5 MB", 400);
+    const signatures: Record<string, boolean> = {
+      "application/pdf": buffer.subarray(0, 5).toString() === "%PDF-",
+      "image/png": buffer.subarray(0, 8).toString("hex") === "89504e470d0a1a0a",
+      "image/jpeg": buffer.subarray(0, 3).toString("hex") === "ffd8ff",
+      "text/plain": !buffer.includes(0),
+    };
+    if (!signatures[a.mimeType]) throw new InboxError("ATTACHMENT_TYPE", "Attachment contents do not match an allowed type", 400);
+    return { id: randomUUID(), ...a, data: buffer.toString("base64"), size: buffer.length, downloadable: true };
+  });
+}
+export function validateRfcId(value: string): string {
+  if (!/^<[^<>\s\x00-\x1f]{1,200}>$/.test(value))
+    throw new InboxError("INVALID_THREAD_HEADERS", "Message cannot be safely threaded", 400);
+  return value;
+}
+export async function buildMime(input: {
+  to: string[]; cc: string[]; subject: string; body: string; html?: string;
+  messageId: string; parentRfcId?: string; references: string[]; attachments: StoredAttachment[];
+  environment?: string;
+}) {
+  if (/[\r\n]/.test(input.subject) || input.subject.length > 998)
+    throw new InboxError("INVALID_HEADER", "Invalid email subject", 400);
+  const mime = new MailComposer({
+    from: { name: SUPPORT_SENDER_NAME, address: SUPPORT_MAILBOX },
+    replyTo: SUPPORT_MAILBOX,
+    to: input.to.map(address => ({ address: emailAddress.parse(address), name: "" })),
+    cc: input.cc.map(address => ({ address: emailAddress.parse(address), name: "" })),
+    subject: input.subject, text: input.body, html: input.html,
+    messageId: validateRfcId(input.messageId),
+    inReplyTo: input.parentRfcId ? validateRfcId(input.parentRfcId) : undefined,
+    references: input.references.map(validateRfcId),
+    headers: input.environment && ["development", "production"].includes(input.environment)
+      ? { "X-UStorage-Environment": input.environment } : undefined,
+    attachments: input.attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: Buffer.from(a.data!, "base64") })),
+    disableFileAccess: true, disableUrlAccess: true,
+  }).compile();
+  const raw = await new Promise<Buffer>((resolve, reject) => mime.build((error, bytes) => error ? reject(error) : resolve(bytes)));
+  return raw.toString("base64url");
+}
+export async function parseProviderRaw(raw: string) {
+  const bytes = Buffer.from(raw, "base64url");
+  if (bytes.length > 10 * 1024 * 1024) throw new InboxError("MESSAGE_TOO_LARGE", "Message exceeds the safe import limit", 400);
+  const parsed = await simpleParser(bytes, { skipImageLinks: true, skipHtmlToText: true, skipTextToHtml: true });
+  const addresses = (field: any): string[] => {
+    const values = (Array.isArray(field) ? field : field ? [field] : []).flatMap(x => x.value ?? []);
+    return [...new Set<string>(values.flatMap((x: any) => {
+      const result = emailAddress.safeParse(x.address);
+      return result.success ? [result.data] : [];
+    }))].slice(0, 40);
+  };
+  const attachments: StoredAttachment[] = parsed.attachments.slice(0, 20).map(a => {
+    const allowed = ["application/pdf", "image/png", "image/jpeg", "text/plain"].includes(a.contentType) &&
+      a.size <= 5 * 1024 * 1024;
+    return { id: randomUUID(), filename: (a.filename || "attachment").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 150),
+      mimeType: a.contentType, size: a.size, downloadable: allowed,
+      ...(allowed ? { data: a.content.toString("base64") } : {}) };
+  });
+  return {
+    from: addresses(parsed.from)[0] ?? "", senderName: parsed.from?.value[0]?.name ?? null,
+    to: addresses(parsed.to), cc: addresses(parsed.cc), replyTo: addresses(parsed.replyTo),
+    subject: (parsed.subject || "(No subject)").replace(/[\r\n]/g, " ").slice(0, 998),
+    rfcMessageId: parsed.messageId && /^<[^<>\s\x00-\x1f]{1,200}>$/.test(parsed.messageId) ? parsed.messageId : null,
+    parentRfcId: parsed.inReplyTo ?? null,
+    references: Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [],
+    environment: ["development", "production"].includes(String(parsed.headers.get("x-ustorage-environment")))
+      ? String(parsed.headers.get("x-ustorage-environment")) : null,
+    body: (parsed.text || safeMailText(parsed.html || "")).slice(0, 100_000), attachments,
+  };
+}
