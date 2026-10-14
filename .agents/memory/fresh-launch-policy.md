@@ -3,9 +3,9 @@ name: Fresh launch policy
 description: Approved scope for a new launch without historical customers, quotes or partner operations.
 ---
 
-Prepare a separate clean launch dataset; do not clean the restored workspace database or change the original live site. Include reusable catalog, inventory, pricing, content and platform configuration, but exclude old users, quotes, customer history and queued operations.
+Prepare the clean launch in a separate workspace with its own empty database; do not replace this project's existing production data, clean the restored workspace database or change the original live site. Include reusable catalog, inventory, pricing, content and platform configuration, but exclude old users, quotes, customer history and queued operations.
 
-**Why:** The user chose a separate clean launch dataset and wants the published app to start “from scratch.” This supersedes the earlier intention to copy historical customer records into the destination production database.
+**Why:** The user wants the published app to start “from scratch” and explicitly selected a separate clean workspace rather than replacing the current deployment's data after backup. This supersedes the earlier intention to copy historical customer records into the destination production database.
 
 **How to apply:** Review a complete keep/exclude/transform manifest, including mixed tables and non-database storage. Keep source backups intact and require separate approval for production initialization, publishing, outbound activation and domain cutover.
 

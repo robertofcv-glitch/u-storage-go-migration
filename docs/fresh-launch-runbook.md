@@ -2,8 +2,11 @@
 
 ## Scope and approval ledger
 
-Preparation is not initialization of production. This workspace currently has
-no deployed app or production database. The original site/domain remains live.
+Preparation is not initialization of production. This workspace now has a
+published app and an existing production database, but neither its managed
+development nor production database is the clean launch target. Both contain
+historical users and quotes and lack the fresh-launch identity/marker tables.
+The original site and its data must remain intact.
 
 | Action | Authority now |
 |---|---|
@@ -33,6 +36,38 @@ credentials. An asset/export approval.json is NOT approval for any production ac
    Every newly reviewed dataset gets its own disposable snapshot database;
    previous snapshots are preserved. Missing rehearsal evidence or an
    initialization-marker mismatch stops startup without using the source.
+
+## Separate clean workspace selected for launch
+
+The owner selected a separate clean workspace, not replacement of this
+project's existing production data. The published app's Clerk login currently
+fails at the account bridge because fresh-launch mode is off and the managed
+production database has no fresh-launch tables. The managed development
+database also lacks these tables, so its current Publish schema diff is empty:
+republishing this project or enabling fresh-launch mode here will **not** fix
+login and must not be used as a shortcut.
+
+1. Create a separate project from the committed application code (Replit
+   Remix); do not copy development or production database data. Verify that the
+   new project has its own **empty** managed database before any schema changes.
+   Git-ignored private archives and setup assets are not part of a code-only
+   remix; do not transfer the historical source backup to the launch project.
+2. Configure the new project's managed Clerk integration and required secrets
+   through Replit's secure flows. Never copy Clerk keys or accounts from this
+   project. Keep outbound services off and `MIGRATION_MODE=true`.
+3. Apply the reviewed Drizzle schema only to that confirmed-empty new
+   development database. Transfer only the approved setup-only bundle and
+   referenced public assets through a private, reviewed transfer; run the
+   data-only initializer there after explicit target/digest approval. Rehearse
+   sign-in and the operator bootstrap against the new Clerk development tenant.
+4. Publish the separate project with an empty production database (no
+   development-data copy). Review the schema diff; after schema application
+   obtain separate approval for data-only initialization of its named empty
+   production target, including exact manifest and dataset digests. Only once
+   the setup marker is verified should `FRESH_LAUNCH_MODE=true` be enabled in
+   that project's production environment and the project republished.
+5. Verify production sign-in and role access before any domain/cutover decision.
+   The old published app, source database and original site stay unchanged.
 
 ## Before first Publish — approval required
 
