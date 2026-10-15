@@ -16,6 +16,7 @@
     "start:safety-gate": "node scripts/migration-gate.mjs",
     "test:staging": "node scripts/run-isolated-tests.mjs --production-smoke",
     "check": "tsc",
+    "check:move-dates": "node scripts/check-move-date-ui.mjs",
     "test": "node scripts/run-isolated-tests.mjs",
     "check:brand": "node scripts/check-brand-foundation.mjs",
     "test:clerk-branding": "node scripts/test-clerk-branding.mjs",

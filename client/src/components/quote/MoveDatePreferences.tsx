@@ -1,7 +1,7 @@
 import { differenceInCalendarDays, eachDayOfInterval, format, getISODay, parseISO, startOfMonth, startOfToday } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { CalendarDays, Star, Ban, Check } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -39,8 +39,11 @@ export function MoveDatePreferences({
   error,
 }: MoveDatePreferencesProps) {
   const locale = isSpanish ? es : enUS;
+  const calendarTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreCalendarFocus = useRef(false);
   const [activeDate, setActiveDate] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [rangeError, setRangeError] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() =>
     startOfMonth(availabilityStart ? parseISO(availabilityStart) : startOfToday()));
   const selectedRange: DateRange | undefined = availabilityStart
@@ -52,6 +55,106 @@ export function MoveDatePreferences({
   const availableDays = availabilityStart && availabilityEnd
     ? eachDayOfInterval({ start: parseISO(availabilityStart), end: parseISO(availabilityEnd) }).map(toIsoDate)
     : [];
+  const hasCompleteRange = Boolean(availabilityStart && availabilityEnd);
+  const pendingRange = Boolean(availabilityStart && !availabilityEnd);
+  const guidance = rangeError
+    ? (isSpanish
+      ? "Ese rango supera 14 días. Elige una fecha que quede a no más de 13 días del inicio."
+      : "That range is longer than 14 days. Choose a date no more than 13 days from the start.")
+    : pendingRange
+      ? (isSpanish
+        ? "Ahora toca otro día para completar tu rango — máximo 14 días."
+        : "Now choose another day to complete your range — up to 14 days.")
+      : hasCompleteRange
+        ? (isSpanish
+          ? "Tus fechas están listas. Confirma tu selección o toca otro día para empezar de nuevo."
+          : "Your dates are ready. Confirm your selection or choose another day to start again.")
+        : (isSpanish
+          ? "Primero elige el día de inicio de tu rango — máximo 14 días."
+          : "First choose the start date of your range — up to 14 days.");
+
+  const formatFullDate = (value: string) => format(
+    parseISO(value),
+    isSpanish ? "d 'de' MMMM 'de' yyyy" : "MMMM d, yyyy",
+    { locale },
+  );
+  const formatActionDate = (value: string) => format(
+    parseISO(value),
+    isSpanish ? "d 'de' MMMM" : "MMMM d",
+    { locale },
+  );
+
+  const getConfirmLabel = () => {
+    if (!availabilityStart || !availabilityEnd) return isSpanish ? "Confirmar" : "Confirm";
+    const start = parseISO(availabilityStart);
+    const end = parseISO(availabilityEnd);
+    if (availabilityStart === availabilityEnd) {
+      return isSpanish
+        ? `Confirmar el ${formatActionDate(availabilityStart)}`
+        : `Confirm ${formatActionDate(availabilityStart)}`;
+    }
+    if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+      return isSpanish
+        ? `Confirmar del ${format(start, "d", { locale })} al ${formatActionDate(availabilityEnd)}`
+        : `Confirm ${formatActionDate(availabilityStart)}–${format(end, "d", { locale })}`;
+    }
+    if (start.getFullYear() === end.getFullYear()) {
+      return isSpanish
+        ? `Confirmar del ${formatActionDate(availabilityStart)} al ${formatActionDate(availabilityEnd)}`
+        : `Confirm ${formatActionDate(availabilityStart)} – ${formatActionDate(availabilityEnd)}`;
+    }
+    return isSpanish
+      ? `Confirmar del ${formatFullDate(availabilityStart)} al ${formatFullDate(availabilityEnd)}`
+      : `Confirm ${formatFullDate(availabilityStart)} – ${formatFullDate(availabilityEnd)}`;
+  };
+
+  const handleCalendarDayClick = (clickedDate: Date) => {
+    const clicked = toIsoDate(clickedDate);
+    setRangeError(false);
+
+    if (!availabilityStart) {
+      onAvailabilityStartChange(clicked);
+      onAvailabilityEndChange("");
+      onPreferredDatesChange([]);
+      onBlockedDatesChange([]);
+      setCalendarMonth(startOfMonth(clickedDate));
+      return;
+    }
+
+    if (hasCompleteRange) {
+      if (availabilityStart === availabilityEnd && clicked === availabilityStart) {
+        onAvailabilityStartChange("");
+        onAvailabilityEndChange("");
+        onPreferredDatesChange([]);
+        onBlockedDatesChange([]);
+        return;
+      }
+      onAvailabilityStartChange(clicked);
+      onAvailabilityEndChange("");
+      onPreferredDatesChange([]);
+      onBlockedDatesChange([]);
+      setCalendarMonth(startOfMonth(clickedDate));
+      return;
+    }
+
+    if (clicked === availabilityStart) {
+      onAvailabilityEndChange(availabilityStart);
+      updateRange(availabilityStart, availabilityStart);
+      return;
+    }
+
+    const clickedDiff = differenceInCalendarDays(clickedDate, parseISO(availabilityStart));
+    if (Math.abs(clickedDiff) > 13) {
+      setRangeError(true);
+      return;
+    }
+
+    const start = clickedDiff < 0 ? clicked : availabilityStart;
+    const end = clickedDiff < 0 ? availabilityStart : clicked;
+    onAvailabilityStartChange(start);
+    onAvailabilityEndChange(end);
+    updateRange(start, end);
+  };
 
   const updateRange = (start: string, end: string) => {
     const nextBlocked = blockedDates.filter((date) => (!start || date >= start) && (!end || date <= end));
@@ -96,11 +199,13 @@ export function MoveDatePreferences({
         <Popover open={calendarOpen} onOpenChange={(open) => {
           setCalendarOpen(open);
           if (open) {
+            setRangeError(false);
             setCalendarMonth(startOfMonth(availabilityStart ? parseISO(availabilityStart) : startOfToday()));
           }
         }}>
           <PopoverTrigger asChild>
             <Button
+              ref={calendarTriggerRef}
               type="button"
               variant="outline"
               className={cn(
@@ -118,18 +223,54 @@ export function MoveDatePreferences({
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            onEscapeKeyDown={() => { restoreCalendarFocus.current = true; }}
+            onCloseAutoFocus={(event) => {
+              if (restoreCalendarFocus.current) {
+                event.preventDefault();
+                calendarTriggerRef.current?.focus();
+                restoreCalendarFocus.current = false;
+              }
+            }}
             className="w-[min(44rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border-slate-200 bg-white p-0 shadow-2xl shadow-slate-900/10"
             align="start"
             collisionPadding={12}
-            style={{ maxHeight: "min(44rem, var(--radix-popover-content-available-height))" }}
+            style={{
+              maxHeight: "min(44rem, var(--radix-popover-content-available-height))",
+              "--move-date-brand": primaryColor,
+              "--move-date-range": `${primaryColor}18`,
+            } as Record<string, string>}
           >
             <div
               className="overflow-hidden px-3 py-3 sm:px-5 sm:py-4"
-              style={{
-                "--move-date-brand": primaryColor,
-                "--move-date-range": `${primaryColor}18`,
-              } as Record<string, string>}
             >
+              <div className="move-date-range-summary" aria-label={isSpanish ? "Resumen del rango" : "Date range summary"}>
+                <div className="move-date-summary-item" data-testid="move-date-from">
+                  <span className="move-date-summary-label">{isSpanish ? "Desde" : "From"}</span>
+                  <span className={cn("move-date-summary-value", !availabilityStart && "is-empty")}>
+                    {availabilityStart
+                      ? formatFullDate(availabilityStart)
+                      : (isSpanish ? "Elige el día de inicio" : "Choose a start date")}
+                  </span>
+                </div>
+                <div className={cn("move-date-summary-item", pendingRange && "is-pending")} data-testid="move-date-to">
+                  <span className="move-date-summary-label">{isSpanish ? "Hasta" : "To"}</span>
+                  <span className={cn("move-date-summary-value", !availabilityEnd && "is-empty")}>
+                    {availabilityEnd
+                      ? formatFullDate(availabilityEnd)
+                      : pendingRange
+                        ? (isSpanish ? "Pendiente: elige el día final" : "Pending: choose an end date")
+                        : (isSpanish ? "Elige el día final" : "Choose an end date")}
+                  </span>
+                </div>
+              </div>
+              <p
+                className={cn("move-date-guidance", rangeError && "is-error")}
+                data-testid="move-date-guidance"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {guidance}
+              </p>
               <Calendar
                 mode="range"
                 numberOfMonths={2}
@@ -138,35 +279,8 @@ export function MoveDatePreferences({
                 showOutsideDays={false}
                 fixedWeeks
                 selected={selectedRange}
-                onSelect={(range) => {
-                  if (!range?.from) {
-                    onAvailabilityStartChange("");
-                    onAvailabilityEndChange("");
-                    onPreferredDatesChange([]);
-                    onBlockedDatesChange([]);
-                    return;
-                  }
-
-                  const start = toIsoDate(range.from);
-                  const isStartingNewRange = !availabilityStart || Boolean(availabilityEnd);
-                  if (isStartingNewRange) {
-                    onAvailabilityStartChange(start);
-                    onAvailabilityEndChange("");
-                    onPreferredDatesChange([]);
-                    onBlockedDatesChange([]);
-                    setCalendarMonth(startOfMonth(range.from));
-                    return;
-                  }
-
-                  const end = range.to ? toIsoDate(range.to) : "";
-                  if (range.to && differenceInCalendarDays(range.to, range.from) > 13) return;
-
-                  onAvailabilityStartChange(start);
-                  onAvailabilityEndChange(end);
-                  updateRange(start, end);
-                }}
+                onSelect={(_range, clickedDate) => handleCalendarDayClick(clickedDate)}
                 disabled={{ before: startOfToday() }}
-                max={14}
                 locale={locale}
                 initialFocus
                 className="move-booking-calendar"
@@ -195,23 +309,36 @@ export function MoveDatePreferences({
             </div>
             {availabilityStart && (
               <div className="border-t border-slate-100 bg-slate-50/60 p-3 sm:px-5">
-                <Button
-                  type="button"
-                  className="w-full text-white hover:text-white shadow-sm"
-                  style={{ backgroundColor: primaryColor, color: "#ffffff" }}
-                  onClick={() => {
-                    if (!availabilityEnd) {
-                      onAvailabilityEndChange(availabilityStart);
-                      onPreferredDatesChange([availabilityStart]);
-                      onBlockedDatesChange([]);
-                    }
-                    setCalendarOpen(false);
-                  }}
-                >
-                  {availabilityEnd
-                    ? (isSpanish ? "Confirmar fechas" : "Confirm dates")
-                    : (isSpanish ? "Usar solo este día" : "Use only this day")}
-                </Button>
+                <div className="move-date-actions">
+                  {hasCompleteRange ? (
+                    <Button
+                      type="button"
+                      className="move-date-action-button w-full text-white shadow-sm hover:text-white"
+                      style={{ backgroundColor: primaryColor, color: "#ffffff" }}
+                      data-testid="button-move-date-confirm"
+                      onClick={() => setCalendarOpen(false)}
+                    >
+                      {getConfirmLabel()}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="move-date-action-button w-full border-slate-300 bg-white"
+                      data-testid="button-move-date-single"
+                      onClick={() => {
+                        onAvailabilityEndChange(availabilityStart);
+                        onPreferredDatesChange([availabilityStart]);
+                        onBlockedDatesChange([]);
+                        setCalendarOpen(false);
+                      }}
+                    >
+                      {isSpanish
+                        ? `Usar solo el ${formatActionDate(availabilityStart)}`
+                        : `Use only ${formatActionDate(availabilityStart)}`}
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
             <p className="border-t border-slate-100 bg-slate-50/50 px-5 py-3 text-center text-xs leading-relaxed text-slate-500">

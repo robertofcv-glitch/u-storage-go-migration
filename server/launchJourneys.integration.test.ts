@@ -171,7 +171,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         await page.getByTestId("button-move-availability-calendar").click();
         await page.locator(".move-booking-calendar nav button").last().click();
         await page.locator(".move-booking-calendar td button:not(:disabled)").nth(10).click();
-        await page.getByRole("button", { name: "Usar solo este día", exact: true }).click();
+        await page.getByRole("button", { name: /^Usar solo el \d+ de / }).click();
         await page.getByTestId("button-next").click();
         await page.locator('input[type=file]').first().waitFor({ state: "attached" });
         const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: "#987654" } }).png().toBuffer();
