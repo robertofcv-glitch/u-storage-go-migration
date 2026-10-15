@@ -17,6 +17,19 @@ approved. When adding audit/idempotency/approval history, classify those tables
 as excluded from clean-launch exports; the export inventory deliberately fails
 closed on unclassified tables.
 
+Verify authentication schema prerequisites against production read-only before
+publishing changes that expand account-readiness checks.
+
+**Why:** A new staff-policy table existed in schema-generated fixtures and the
+local launch database but not production. The global readiness gate consequently
+blocked all signed-in accounts, despite working Clerk credentials. Publishing
+application code alone did not install the prerequisite migration.
+
+**How to apply:** Coordinate the reviewed additive migration with the release;
+do not weaken the readiness gate or replace provider keys to mask missing
+schema. Preserve the original one-time staff cohort on retries, and restart
+production after a repair when readiness was captured at startup.
+
 Preserve database-generated immutable timestamps without round-tripping them
 through JavaScript, and use transaction time for an authorization checked against
 the database transaction clock.
