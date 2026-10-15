@@ -21,3 +21,4 @@
 - [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
+- [Commercial lifecycle intent](commercial-lifecycle-intent.md) — six sales stages, evidence-gated sending/payment, stage-focused views; TOKU is separate scope.
