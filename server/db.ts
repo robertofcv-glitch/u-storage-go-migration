@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from "@shared/schema";
 import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { hasQuoteWriteScope } from "./quotePersistenceContext";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -28,7 +29,8 @@ export const pool = new Pool({
 });
 // Attach request identity to a transaction, not to a pooled session. Never put
 // request data/credentials in SQL text or leave identity on a reused connection.
-pool.on("connect", client => {
+function attachQuoteAuditContext(targetPool: Pool) {
+targetPool.on("connect", client => {
   const query = client.query.bind(client) as any;
   let inTransaction = false;
   (client as any).query = (config: any, ...args: any[]) => {
@@ -63,7 +65,37 @@ pool.on("connect", client => {
     return run();
   };
 });
-export const db = drizzle({ client: pool, schema });
+}
+attachQuoteAuditContext(pool);
+const readOnlyDb = drizzle({ client: pool, schema });
+let quotePool: Pool | undefined;
+let quoteDb: typeof readOnlyDb | undefined;
+function getQuoteDatabase(): typeof readOnlyDb {
+  if (!quoteDb) {
+    quotePool = new Pool({
+      connectionString: process.env.DATABASE_URL, max: 4,
+      connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
+      ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
+    });
+    attachQuoteAuditContext(quotePool);
+    quoteDb = drizzle({ client: quotePool, schema });
+  }
+  return quoteDb;
+}
+// Existing services continue to use db; only an approved, active quote request
+// can select the dedicated writer. General application writes stay read-only.
+export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
+  get(target, property) {
+    const selected = hasQuoteWriteScope() ? getQuoteDatabase() : target;
+    const value = Reflect.get(selected, property);
+    return typeof value === "function" ? value.bind(selected) : value;
+  },
+});
+export async function closeQuoteDatabase() {
+  await quotePool?.end();
+  quotePool = undefined;
+  quoteDb = undefined;
+}
 
 // In-place Clerk provisioning gets its own narrowly used connection pool.
 // The general application pool above remains read-only during migration.

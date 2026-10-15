@@ -10,6 +10,7 @@ import { isAuthenticated } from "./clerkAuth";
 import { storage } from "./storage";
 import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
 import { prepareQuoteIdentity } from "./quoteAccessIdentity";
+import { logEvent } from "./privateLogging";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -45,7 +46,8 @@ export const lockQuoteDraft: RequestHandler = async (req, res, next) => {
     // the handler explicitly finishes, not merely until the browser disconnects.
     (res.locals as any).releaseQuoteDraft = release;
     next();
-  } catch {
+  } catch (error) {
+    logEvent("quote.persistence_failed", { error, quoteStage: "draft-lock", status: 503 }, "error");
     client?.release(true);
     res.status(503).json({ message: copyFor(req).unavailable });
   }
@@ -61,7 +63,8 @@ export const resolvePartialQuoteRetry: RequestHandler = async (req, res, next) =
     }
     if (bySession) req.body.id = bySession.id;
     next();
-  } catch {
+  } catch (error) {
+    logEvent("quote.persistence_failed", { error, quoteStage: "draft-lookup", status: 503 }, "error");
     (res.locals as any).releaseQuoteDraft?.();
     res.status(503).json({ message: copyFor(req).unavailable });
   }
@@ -105,6 +108,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
     res.set("Cache-Control", "no-store").json(receipt);
   } catch (error) {
     const invalid = error instanceof QuoteEligibilityError || (error instanceof Error && error.message === "INVALID_SUBMISSION");
+    if (!invalid) logEvent("quote.persistence_failed", { error, quoteStage: "submit", status: 503 }, "error");
     res.status(invalid ? 422 : 503).json({ message: invalid ? copyFor(req).invalid : copyFor(req).unavailable });
   } finally {
     (res.locals as any).releaseQuoteDraft?.();
@@ -141,7 +145,8 @@ export function quoteAccessRouter() {
       });
       if (!quoteId) { res.status(403).json({ message: copyFor(req).denied }); return; }
       res.json({ quoteId });
-    } catch {
+    } catch (error) {
+      logEvent("quote.persistence_failed", { error, quoteStage: "claim", status: 503 }, "error");
       res.status(503).json({ message: copyFor(req).unavailable });
     }
   });

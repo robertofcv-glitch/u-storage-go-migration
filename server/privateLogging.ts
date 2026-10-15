@@ -8,6 +8,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" |
   "catalog.branches_loaded" | "catalog.branches_failed" |
+  "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
@@ -62,6 +63,7 @@ const schemaComponents = new Set([
   "initial_admin_claims", "platform_roles", "platform_role_modules", "mover_profiles",
   "companies", "company_memberships", "partner_company_memberships", "existing_staff_signup_exemptions",
   "auth_identities.subject", "auth_identities.user_id", "initial_admin_claims.key",
+  "quotes", "guest_quote_submissions", "quote_access_rate_limits",
 ]);
 const authReasons = new Set([
   "schema-not-ready", "account-mode-disabled", "session-revoked", "identity-mismatch",
@@ -75,6 +77,7 @@ export function logEvent(event: Event, metadata: {
   result?: string; reason?: string; component?: string; missingCount?: number;
   accountMode?: string;
   resultCount?: number; catalogMode?: string;
+  quoteStage?: string;
 } = {}, level: "info" | "warn" | "error" = "info"): void {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
@@ -88,6 +91,7 @@ export function logEvent(event: Event, metadata: {
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
   if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;
+  if (metadata.quoteStage && ["readiness", "draft-lock", "draft-lookup", "draft-save", "submit", "claim"].includes(metadata.quoteStage)) record.quoteStage = metadata.quoteStage;
   for (const key of ["status", "durationMs", "port", "missingCount", "resultCount"] as const) {
     const value = metadata[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;

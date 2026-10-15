@@ -62,6 +62,7 @@ async function buildAll() {
   // Keep the exact reviewed one-purpose repair with the server build as well
   // as at the repository root. Missing source must fail the build, not login.
   await copyFile("staff-signin-repair.sql", "dist/staff-signin-repair.sql");
+  await copyFile("quote-saving-repair.sql", "dist/quote-saving-repair.sql");
 }
 
 buildAll().catch((err) => {

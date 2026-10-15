@@ -11,6 +11,8 @@ import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
 import { audioConfigured, getServiceReadiness } from "./services/serviceReadiness";
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
+import { initializeQuotePersistence } from "./quotePersistenceRepair";
+import { quotePersistenceAccess } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -248,6 +250,8 @@ export async function registerRoutes(
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  await initializeQuotePersistence();
+  app.use("/api", quotePersistenceAccess);
   app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
@@ -2818,7 +2822,7 @@ export async function registerRoutes(
       }
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
-      console.error("Partial quote error:", error);
+      logEvent("quote.persistence_failed", { error, quoteStage: "draft-save", status: 500 }, "error");
       res.status(500).json({ message: req.get("accept-language")?.startsWith("en")
         ? "We couldn't save your quote. Please try again."
         : "No pudimos guardar tu cotización. Intenta de nuevo." });

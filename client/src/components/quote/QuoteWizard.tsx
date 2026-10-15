@@ -253,7 +253,7 @@ export function QuoteWizard({
   const [toLocation, setToLocation] = useState<{ lat: number; lng: number } | null>(null);
   const { policy: servicePolicy, state: policyState, retry: retryPolicy } = useStorageServicePolicy();
   const [branchHydrationAttempt, setBranchHydrationAttempt] = useState(0);
-  const [persistenceError, setPersistenceError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [persistenceError, setPersistenceError] = useState<{ message: string; retryable: boolean; reference?: string } | null>(null);
   const [addressValidating, setAddressValidating] = useState(false);
   const [addressValidationError, setAddressValidationError] = useState<{
     message?: string;
@@ -570,6 +570,10 @@ export function QuoteWizard({
         es: "No pudimos verificar la cobertura. Intenta de nuevo.",
         en: "We couldn't verify coverage. Please try again.",
       },
+      QUOTE_SAVING_UNAVAILABLE: {
+        es: "No podemos guardar tu cotización temporalmente. Tus datos siguen en este formulario. Intenta de nuevo.",
+        en: "Quote saving is temporarily unavailable. Your details are still in this form. Please try again.",
+      },
     };
     const localized = code ? messages[code] : undefined;
     return localized
@@ -668,7 +672,7 @@ export function QuoteWizard({
             ? `/api/admin/assisted-quotes/drafts/${assistedSessionId}`
             : assistedMode ? "/api/admin/assisted-quotes/drafts" : "/api/quotes/partial", {
            method: assistedMode && assistedSessionId ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Accept-Language": isSpanish ? "es" : "en" },
           credentials: "include",
            body: JSON.stringify({ ...requestBody, id, assistedSessionId: assistedSessionId || undefined }),
         });
@@ -686,6 +690,7 @@ export function QuoteWizard({
         setPersistenceError({
           message: eligibilityMessage(code, data.message),
           retryable: res.status >= 500 || code === "ELIGIBILITY_UNAVAILABLE",
+          reference: res.headers.get("X-Request-ID") || undefined,
         });
         if (["BRANCH_UNAVAILABLE", "BRANCH_NOT_FOUND", "DIRECTION_DISABLED", "GENERAL_MOVES_DISABLED", "BRANCH_MOVES_DISABLED"].includes(code)) {
           setSelectedBranches({ from: null, to: null });
@@ -1251,7 +1256,14 @@ export function QuoteWizard({
                   role="alert"
                   data-testid="alert-quote-save-error"
                 >
-                  <p>{persistenceError.message}</p>
+                  <div>
+                    <p>{persistenceError.message}</p>
+                    {persistenceError.reference && (
+                      <p className="mt-1 text-xs">
+                        {isSpanish ? "Referencia de soporte" : "Support reference"}: {persistenceError.reference}
+                      </p>
+                    )}
+                  </div>
                   {persistenceError.retryable && (
                     <Button type="button" variant="outline" size="sm" onClick={retryAvailability}>
                       {isSpanish ? "Reintentar" : "Try again"}
