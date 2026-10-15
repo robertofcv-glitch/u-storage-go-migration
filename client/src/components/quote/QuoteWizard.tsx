@@ -24,6 +24,7 @@ import { UsgIcon } from "@/components/brand/UsgIcon";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
+import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -662,7 +663,7 @@ export function QuoteWizard({
              storageAvailabilityCheckedAt: storageAvailability?.checkedAt || null,
              storageSelectedUnitSnapshot: selectedStorageOption || null,
              storageSelectedUnitCode: selectedStorageOption?.code || null,
-             storageRentalIntent: storageContractStatus === 'needs_unit' ? (selectedStorageOption ? 'reserve' : null) : 'no_reservation',
+             storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
              storageReservationStatus: selectedStorageOption ? 'not_started' : null,
           } : {}),
           ...overrides,
@@ -885,7 +886,7 @@ export function QuoteWizard({
       if (partialQuoteId) {
         if (!await savePartialQuote({
           storageContractStatus,
-          storageRentalIntent: storageContractStatus === 'needs_unit' ? (selectedStorageOption ? 'reserve' : null) : 'no_reservation',
+          storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
           storageSelectedUnitCode: selectedStorageOption?.code || null,
           storageSelectedUnitSnapshot: selectedStorageOption || null,
         })) return;
@@ -907,7 +908,7 @@ export function QuoteWizard({
       if (partialQuoteId) {
         if (!await savePartialQuote({
           storageContractStatus: storageContractStatus || (storageRec?.moveType === 'out_of_storage' ? 'existing' : null),
-          storageRentalIntent: storageContractStatus === 'needs_unit' ? (selectedStorageOption ? 'reserve' : null) : 'no_reservation',
+          storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
           storageSelectedUnitCode: selectedStorageOption?.code || null,
           storageSelectedUnitSnapshot: selectedStorageOption || null,
         })) return;
@@ -1002,7 +1003,7 @@ export function QuoteWizard({
       date: legacyMoveDate,
       ...eligibilitySelection,
       storageContractStatus,
-      storageRentalIntent: storageContractStatus === 'needs_unit' ? (selectedStorageOption ? 'reserve' : null) : 'no_reservation',
+      storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
       storageSelectedUnitCode: selectedStorageOption?.code || null,
       storageSelectedUnitSnapshot: selectedStorageOption || null,
       storageAvailabilityStatus: storageAvailability?.status || null,

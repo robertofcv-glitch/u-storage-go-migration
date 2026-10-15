@@ -10,6 +10,7 @@ import { initializeQuotePersistence, inspectQuotePersistenceSchema, QUOTE_SAVING
 import { isQuotePersistenceRoute, setQuotePersistenceReady } from "./quotePersistenceContext";
 import { registerRoutes } from "./routes";
 import { requestLogging, installPrivateConsole } from "./privateLogging";
+import { storageRentalIntentForQuote } from "../shared/storageRentalIntent";
 
 test("approved quote repair preserves legacy data and enables only quote requests, not general writes or outbound", { timeout: 90_000 }, async () => {
   process.env.NODE_ENV = "production";
@@ -94,6 +95,20 @@ test("approved quote repair preserves legacy data and enables only quote request
     const retry = await post("/api/quotes/partial", input);
     assert.equal(retry.status, 200, await retry.clone().text());
     assert.equal((await retry.json()).quote.id, quote.id);
+    // Reproduce the wizard's needs-unit path: an unset decision is rejected,
+    // then explicitly continuing without reserving permits the same draft.
+    const undecided = await post("/api/quotes/partial", {
+      ...input, storageContractStatus: "needs_unit", storageRentalIntent: null,
+    });
+    assert.equal(undecided.status, 200, await undecided.clone().text());
+    const incomplete = await post(`/api/quotes/${quote.id}/submit`, input);
+    assert.equal(incomplete.status, 422);
+    const continued = await post("/api/quotes/partial", {
+      ...input, storageContractStatus: "needs_unit",
+      storageRentalIntent: storageRentalIntentForQuote("needs_unit", null),
+    });
+    assert.equal(continued.status, 200, await continued.clone().text());
+    assert.equal((await continued.json()).quote.id, quote.id);
     const receipt = await post(`/api/quotes/${quote.id}/submit`, input);
     assert.equal(receipt.status, 200, await receipt.clone().text());
     assert.deepEqual(Object.keys(await receipt.json()), ["reference"]);
