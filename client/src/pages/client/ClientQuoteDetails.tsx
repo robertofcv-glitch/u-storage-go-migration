@@ -15,12 +15,14 @@ import { useEffect, useState } from "react";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS } from "@shared/workflowStages";
 import { PublicFeatureNotice } from "@/components/availability/PublicFeatureNotice";
+import { customerQuoteStageLabel, customerOfferItemName, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 
 interface QuoteDetails {
   id: string; quoteNumber: string | null; fromAddress: string | null; toAddress: string | null;
   moveDate: string | null; homeSize: string | null; workflowStatus: string | null; status: string | null;
   workflowMode?: string | null; isPartial: boolean | null; estimatedCost: string | null; estimatedCostHigh: string | null;
   commercialStage?: string | null;
+  commercialState?: import("@shared/quoteLifecycle").CommercialState;
   estimatedCurrency: string | null; needsInsurance: boolean | null; needsPacking: boolean | null;
   needsUnpacking: boolean | null; needsBox: boolean | null; storageOption: string | null; createdAt: string | null;
   updatedAt: string | null; assignedMoverProfileId: string | null;
@@ -197,15 +199,21 @@ export default function ClientQuoteDetails() {
       priceProposalNote: activeOffer.note,
       paymentDeadline: activeOffer.deadline,
     } : {}),
+    // A frozen offer describes scope, not the live commercial/payment state.
+    commercialStage: data.quote.commercialStage,
+    commercialState: data.quote.commercialState,
+    workflowStatus: data.quote.workflowStatus,
+    isPartial: data.quote.isPartial,
   };
   const status = quote.workflowStatus || "intake";
-  const canonicalStage = quoteStageForRecord(quote);
-  const statusLabel = quote.commercialStage ? QUOTE_STAGE_LABELS[canonicalStage][lang] : statusLabels[status]?.[lang] || status;
+  const liveCommercialStage = quoteWorkspaceStage(quote);
+  const canonicalStage = quoteStageForRecord({ ...quote, commercialStage: liveCommercialStage === "needs_review" ? "under_review" : liveCommercialStage });
+  const statusLabel = customerQuoteStageLabel(quote, lang);
   const isPriceAwaiting = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse;
   const isOfferVisible = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
   const isPriceRejected = isDispatch && !finalOffer && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
   const isAssignmentPending = isDispatch && status === "assignment_pending_partner";
-  const isConfirmed = isDispatch && quote.commercialStage === "confirmed";
+  const isConfirmed = isDispatch && liveCommercialStage === "confirmed";
   const assignment = dispatchData?.assignment;
   const assignedPartner = quote.assignedMover;
   const collection = quote.collection;
@@ -227,9 +235,9 @@ export default function ClientQuoteDetails() {
   const cancellationStatus = typeof cancellationStatusValue === "string" ? cancellationStatusValue : cancellationStatusValue?.status || "";
   const refundStatus = typeof refundStatusValue === "string" ? refundStatusValue : refundStatusValue?.status || "";
   const offerCancelled = canonicalStage === QUOTE_STAGE.CANCELLED || ["cancelled", "canceled"].includes((finalOffer?.status || "").toLowerCase()) || (cancellationStatus || "").toLowerCase() === "cancelled";
-  const offerExpired = canonicalStage === QUOTE_STAGE.EXPIRED || (finalOffer?.status || "").toLowerCase() === "expired" || (!!finalOffer?.deadline && new Date(finalOffer.deadline).getTime() <= Date.now());
-  const offerPayable = (finalOffer?.payable ?? !!finalOffer?.paymentRequest?.hostedUrl) && !offerCancelled && !offerExpired;
-  const canRespondToFinalOffer = !offerCancelled && !offerExpired;
+  const offerExpired = !isConfirmed && (canonicalStage === QUOTE_STAGE.EXPIRED || (finalOffer?.status || "").toLowerCase() === "expired" || (!!finalOffer?.deadline && new Date(finalOffer.deadline).getTime() <= Date.now()));
+  const offerPayable = (finalOffer?.payable === true) && !isConfirmed && !offerCancelled && !offerExpired;
+  const canRespondToFinalOffer = !isConfirmed && !offerCancelled && !offerExpired;
 
   return <DashboardLayout links={sidebarLinks} userType="client">
     <div className="mx-auto flex max-w-6xl flex-col gap-5">
@@ -249,7 +257,7 @@ export default function ClientQuoteDetails() {
               {refundStatus && <p>{copy(lang, "Estado del reembolso", "Refund status")}: <b>{refundStatus}</b>{finalOffer.refundAmount || finalOffer.cancellation?.refundAmount ? ` · ${Number(finalOffer.refundAmount || finalOffer.cancellation?.refundAmount).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} ${finalOffer.currency}` : ""}</p>}
             </div>}
            <div className="grid gap-3 md:grid-cols-2">
-             <div className="rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Alcance congelado", "Frozen scope")}</p><p className="mt-2 text-sm font-medium">{quote.inventoryItems?.length || 0} {copy(lang, "grupos de inventario", "inventory groups")}</p><ul className="mt-2 space-y-1 text-sm text-[#644f59]">{quote.inventoryItems?.map((item, index) => <li key={item.id || index}>{item.quantity} × {item.itemName}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>{finalOffer.snapshot.services?.length ? <p className="mt-3 text-sm"><b>{copy(lang, "Servicios", "Services")}:</b> {finalOffer.snapshot.services.map(item => typeof item === "string" ? item : (item as any)?.name || (item as any)?.nameEn || (item as any)?.service?.nameEn || JSON.stringify(item)).join(", ")}</p> : null}{finalOffer.snapshot.addOns?.length ? <p className="mt-2 text-sm"><b>{copy(lang, "Adicionales", "Add-ons")}:</b> {finalOffer.snapshot.addOns.map(item => typeof item === "string" ? item : (item as any)?.name || (item as any)?.nameEn || (item as any)?.addOn?.nameEn || JSON.stringify(item)).join(", ")}</p> : null}</div>
+             <div className="rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Alcance congelado", "Frozen scope")}</p><p className="mt-2 text-sm font-medium">{quote.inventoryItems?.length || 0} {copy(lang, "grupos de inventario", "inventory groups")}</p><ul className="mt-2 space-y-1 text-sm text-[#644f59]">{quote.inventoryItems?.map((item, index) => <li key={item.id || index}>{item.quantity} × {item.itemName}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>{finalOffer.snapshot.services?.length ? <p className="mt-3 text-sm"><b>{copy(lang, "Servicios", "Services")}:</b> {finalOffer.snapshot.services.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}{finalOffer.snapshot.addOns?.length ? <p className="mt-2 text-sm"><b>{copy(lang, "Adicionales", "Add-ons")}:</b> {finalOffer.snapshot.addOns.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}</div>
              <div className="space-y-3 rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Ruta y horario acordado", "Route & agreed timing")}</p><div><p className="text-xs text-muted-foreground">{copy(lang, "Origen", "Origin")}</p><p className="text-sm">{quote.fromAddress || "—"}</p></div><div><p className="text-xs text-muted-foreground">{copy(lang, "Destino", "Destination")}</p><p className="text-sm">{quote.toAddress || "—"}</p></div><p className="text-sm"><b>{copy(lang, "Fecha", "Move date")}:</b> {quote.moveDate ? format(new Date(quote.moveDate), "PPP", { locale }) : "—"}</p><p className="text-sm"><b>{copy(lang, "Horas acordadas", "Agreed hours")}:</b> {finalOffer.snapshot.details?.agreedHours || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en origen", "Origin access")}:</b> {finalOffer.snapshot.details?.originAccess || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en destino", "Destination access")}:</b> {finalOffer.snapshot.details?.destinationAccess || "—"}</p>{finalOffer.snapshot.details?.specialRequirements && <p className="text-sm"><b>{copy(lang, "Requisitos especiales", "Special requirements")}:</b> {finalOffer.snapshot.details.specialRequirements}</p>}</div>
            </div>
            <div className="grid gap-3 md:grid-cols-2">

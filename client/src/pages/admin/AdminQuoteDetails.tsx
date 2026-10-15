@@ -41,12 +41,13 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
-import { AdminDispatchConsole } from "@/components/dispatch/AdminDispatchConsole";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
+import { quoteDeadlineOverdue, quotePendingAction, quoteWorkspaceStage } from "@shared/quoteWorkspace";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 
 interface CrmOutboxEntry {
   id: string;
@@ -88,6 +89,7 @@ interface QuoteDetails {
   status: string | null;
   workflowStatus: string | null;
   commercialStage?: string | null;
+  commercialState?: import("@shared/quoteLifecycle").CommercialState;
   estimatedCost: string | null;
   estimatedCostHigh: string | null;
   estimatedCurrency: string | null;
@@ -327,7 +329,22 @@ export default function AdminQuoteDetails() {
   const [closeBiddingNote, setCloseBiddingNote] = useState('');
   const [selectedFollowUpOwner, setSelectedFollowUpOwner] = useState('');
   const [selectedServiceOwner, setSelectedServiceOwner] = useState<Record<string, string>>({});
+  const [quoteWorkspaceTab, setQuoteWorkspaceTab] = useState<"stage" | "details" | "activity" | "finance">("stage");
+  useEffect(() => {
+    const navigate = (event: Event) => {
+      const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
+      const mapping: Record<string, "stage" | "details" | "activity" | "finance"> = {
+        workspace: "stage", details: "details", activity: "activity", offers: "finance",
+      };
+      if (tab && mapping[tab]) setQuoteWorkspaceTab(mapping[tab]);
+    };
+    window.addEventListener("quote-workspace-navigate", navigate);
+    return () => window.removeEventListener("quote-workspace-navigate", navigate);
+  }, []);
   const { statuses, getStatusLabel, getStatusColor, getStatusDescription } = useWorkflowStatuses();
+  const commercialStateQuery = useQuery<{ stage: import("@shared/quoteLifecycle").CommercialState }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/commercial`], enabled: !!quoteId,
+  });
 
   const { data: quoteData, isLoading, refetch } = useQuery<{ quote?: QuoteDetails } | QuoteDetails>({
     queryKey: [`/api/admin/quotes/${quoteId}`],
@@ -798,6 +815,9 @@ export default function AdminQuoteDetails() {
   const currentStatus = quoteStageForRecord(quote);
   const isWon = currentStatus === QUOTE_STAGE.CLOSED_WON;
   const statusLabel = lang === "es" ? QUOTE_STAGE_LABELS[currentStatus].es : QUOTE_STAGE_LABELS[currentStatus].en;
+  const commercialStage = commercialStateQuery.data?.stage || quoteWorkspaceStage(quote);
+  const commercialStageLabel = lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en;
+  const pendingQuoteAction = quotePendingAction({ ...quote, commercialState: commercialStage }, lang);
   const { color: statusTextColor, bgColor: statusBgColor } = getStatusColor(currentStatus);
   const homeLabel = homeSizeLabels[quote.homeSize]?.[lang] || quote.homeSize;
   
@@ -814,7 +834,7 @@ export default function AdminQuoteDetails() {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
                   {quote.quoteNumber || quote.id.slice(0, 8)}
                 </h1>
-                <Badge style={{ backgroundColor: statusBgColor, color: statusTextColor }}>{statusLabel}</Badge>
+                <Badge style={{ backgroundColor: statusBgColor, color: statusTextColor }}>{commercialStageLabel}</Badge>
                  <Badge className="border-0 bg-[#351d3d] text-[#fff8f2]" data-testid="badge-service-type">
                    {lang === 'es' ? getStorageMoveContext(quote).labels.serviceEs : getStorageMoveContext(quote).labels.serviceEn}
                  </Badge>
@@ -841,9 +861,9 @@ export default function AdminQuoteDetails() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {!isWon && <Button variant="outline" size="sm" onClick={() => recordFollowUpMutation.mutate()} disabled={recordFollowUpMutation.isPending || !quote.followUpOwnerId} data-testid="button-record-follow-up">
+            {<Button variant="outline" size="sm" onClick={() => { setQuoteWorkspaceTab("stage"); setTimeout(() => document.querySelector('[data-testid="commercial-guard-controls"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} data-testid="button-record-follow-up">
               <Clock className="h-4 w-4 mr-2" />
-              {lang === 'es' ? 'Registrar primera atención' : 'Record first follow-up'}
+              {lang === 'es' ? 'Registrar contacto' : 'Record contact'}
             </Button>}
             {isWon && (
               <Button onClick={() => setLocation('/admin/dashboard/services')} data-testid="button-manage-service">
@@ -865,9 +885,7 @@ export default function AdminQuoteDetails() {
           </div>
         </div>
 
-        <CommercialGuardControls quoteId={quote.id} lang={lang} />
-
-        <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
+        {quoteWorkspaceTab === "details" && <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
           <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Cliente' : 'Customer'}</p>
@@ -898,7 +916,48 @@ export default function AdminQuoteDetails() {
               </p>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
+
+        <section aria-label={lang === 'es' ? 'Resumen permanente de cotización' : 'Persistent quote summary'} className="sticky top-0 z-20 -mx-1 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa]/95 px-3 py-3 shadow-sm backdrop-blur sm:mx-0 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{lang === 'es' ? 'Referencia' : 'Reference'}</p>
+              <p className="truncate text-sm font-bold text-[#24152e]">{quote.quoteNumber || quote.id.slice(0, 8)} <span className="font-normal text-[#6d6075]">· {quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === 'es' ? 'Cliente sin nombre' : 'Unnamed customer')}</span></p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <span><b>{lang === 'es' ? 'Etapa' : 'Stage'}:</b> {commercialStageLabel}</span>
+              <span><b>{lang === 'es' ? 'Responsable' : 'Owner'}:</b> {quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || (lang === 'es' ? 'Sin asignar' : 'Unassigned')}</span>
+              <span><b>{lang === 'es' ? 'Importe' : 'Amount'}:</b> {quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</span>
+              {quote.paymentDeadline && <span className={quoteDeadlineOverdue(quote) ? "font-semibold text-[#a52b3b]" : ""}><b>{lang === 'es' ? 'Fecha límite' : 'Deadline'}:</b> {format(new Date(quote.paymentDeadline), 'PP p', { locale })}{quoteDeadlineOverdue(quote) ? ` · ${lang === 'es' ? 'Vencida' : 'Overdue'}` : ''}</span>}
+            </div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#4e2069]/10 pt-2 text-xs text-[#6d6075]"><p><b>{lang === 'es' ? 'Siguiente acción' : 'Next action'}:</b> {pendingQuoteAction}</p><Button size="sm" variant="outline" onClick={() => setQuoteWorkspaceTab(!quote.followUpOwnerId ? "stage" : ["sent", "confirmed", "cancelled"].includes(commercialStage) ? "finance" : commercialStage === "lost" ? "activity" : "details")}>{lang === 'es' ? 'Abrir acción' : 'Open action'}</Button></div>
+        </section>
+
+        <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
+          {([
+            ["stage", lang === 'es' ? "Espacio de etapa" : "Stage workspace"],
+            ["details", lang === 'es' ? "Todos los detalles" : "All details"],
+            ["activity", lang === 'es' ? "Actividad e historial" : "Activity / history"],
+            ["finance", lang === 'es' ? "Ofertas y pagos" : "Offers / payments"],
+          ] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" data-quote-tab={key} tabIndex={quoteWorkspaceTab === key ? 0 : -1} aria-selected={quoteWorkspaceTab === key} aria-controls={`quote-workspace-${key}`} onClick={() => setQuoteWorkspaceTab(key)} onKeyDown={event => {
+              const tabKeys = ["stage", "details", "activity", "finance"] as const;
+              const current = tabKeys.indexOf(key);
+              const nextIndex = event.key === "ArrowRight" ? (current + 1) % tabKeys.length
+                : event.key === "ArrowLeft" ? (current + tabKeys.length - 1) % tabKeys.length
+                  : event.key === "Home" ? 0 : event.key === "End" ? tabKeys.length - 1 : -1;
+              if (nextIndex >= 0) {
+                event.preventDefault();
+                const next = tabKeys[nextIndex];
+                setQuoteWorkspaceTab(next);
+                (event.currentTarget.parentElement?.querySelector(`[data-quote-tab="${next}"]`) as HTMLButtonElement | null)?.focus();
+              }
+            }} className={`min-h-10 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6c00] ${quoteWorkspaceTab === key ? "bg-white text-[#351d3d] shadow-sm" : "text-[#6d6075] hover:bg-white/70"}`}>
+              {label}
+            </button>
+          ))}
+        </nav>
 
         <AdminCommercialLifecycle
           quoteId={quote.id}
@@ -907,17 +966,11 @@ export default function AdminQuoteDetails() {
           onSendPdf={handleSendPdf}
           sendingPdf={sendingPdf}
           statusHistory={history}
+          activeTab={quoteWorkspaceTab}
+          onNavigate={setQuoteWorkspaceTab}
         />
 
-        {quote.workflowMode === 'dispatch' && !isWon && (
-          <AdminDispatchConsole
-            quoteId={quote.id}
-            quote={quote}
-            lang={lang}
-          />
-        )}
-
-        <div className="grid gap-4 lg:grid-cols-3">
+        {quoteWorkspaceTab === "details" && <div id="quote-workspace-details" role="tabpanel" className="grid gap-4 lg:grid-cols-3">
           <Card className="lg:col-span-2">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -1040,8 +1093,9 @@ export default function AdminQuoteDetails() {
               </div>
             </CardContent>
           </Card>
-        </div>
+        </div>}
 
+        {quoteWorkspaceTab === "details" && <>
         {/* Lead Attribution Section */}
         {(quote.partner || quote.utmSource || quote.utmCampaign || quote.landingPage) && (
           <Card>
@@ -1242,7 +1296,7 @@ export default function AdminQuoteDetails() {
             room: item.room,
             quantity: item.quantity,
           }))}
-          isLocked={isWon || ['bidding_open', 'bidding_closed', 'selection', 'confirmed', 'scheduled', 'in_progress', 'completed', 'cancelled'].includes(quote.workflowStatus || '')}
+          isLocked={true}
           onItemsChange={() => refetch()}
           onRecalculate={() => refetch()}
           defaultCollapsed={true}
@@ -1840,8 +1894,9 @@ export default function AdminQuoteDetails() {
             </CardContent>
           </Card>
         </div>}
+        </>}
 
-        <div className="grid gap-4 lg:grid-cols-2">
+        {quoteWorkspaceTab === "activity" && <div id="quote-workspace-activity" role="tabpanel" className="grid gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -2058,8 +2113,9 @@ export default function AdminQuoteDetails() {
               )}
             </CardContent>
           </Card>
-        </div>
+        </div>}
 
+        {quoteWorkspaceTab === "details" && <>
         {quote.adminNotes && (
           <Card>
             <CardHeader>
@@ -2375,6 +2431,7 @@ export default function AdminQuoteDetails() {
             )}
           </CardContent>
         </Card>
+        </>}
       </div>
     </DashboardLayout>
   );

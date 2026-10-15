@@ -1739,13 +1739,16 @@ export class DatabaseStorage implements IStorage {
       .leftJoin(users, eq(quotes.userId, users.id))
       .orderBy(desc(quotes.createdAt));
     
-    const results = status 
-      ? await baseQuery.where(eq(quotes.workflowStatus, status))
-      : await baseQuery;
+    // Commercial filters must not silently select a legacy operational label.
+    // Drafts and unreconciled records remain separately reachable.
+    const results = await baseQuery;
+    const { commercialQuoteState } = await import("./services/quoteLifecycle");
     
     const quotesWithDetails: QuoteWithDetails[] = [];
     
     for (const r of results) {
+      const commercialState = await commercialQuoteState(r.quote);
+      if (status && status !== "all" && commercialState !== status) continue;
       const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
         this.getInventoryByQuote(r.quote.id),
         this.getQuoteServiceAssignments(r.quote.id),
@@ -1767,6 +1770,7 @@ export class DatabaseStorage implements IStorage {
       
       quotesWithDetails.push({
         ...r.quote,
+        commercialState,
         user: r.user,
         creator,
         followUpOwner,

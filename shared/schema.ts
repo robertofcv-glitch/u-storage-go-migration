@@ -2327,6 +2327,8 @@ export interface ResolvedPricing {
 
 // Quote with full details for admin view
 export interface QuoteWithDetails extends Quote {
+  /** Read-only commercial projection; not a persisted column. */
+  commercialState?: import("./quoteLifecycle").CommercialState;
   user?: User | null;
   creator?: User | null;
   followUpOwner?: User | null;

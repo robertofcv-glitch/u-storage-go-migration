@@ -49,16 +49,25 @@ export function registerServiceOperationsRouter() {
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
         fullyPaid: evidence.fullyPaid,
         transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
+        safeguards: {
+          currentSend: evidence.currentSend,
+          fullyPaid: evidence.fullyPaid,
+          hasFundsOrUncertainty: evidence.hasFundsOrUncertainty,
+        },
+        reopenBlockedReason: evidence.hasFundsOrUncertainty || evidence.service
+          ? "Financial or operational obligations must be resolved before reopening" : null,
         paidCancellationAuthorization: approval ? { id: approval.id, policyVersion: approval.policyVersion } : null,
         audit });
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
     try {
-      const body = z.object({ command: z.enum(["transition", "assign", "reopen", "cancel_paid"]),
+      const body = z.object({ command: z.enum(["transition", "assign", "reopen", "cancel_paid", "followup"]),
         expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150),
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
+        channel: z.enum(["email", "phone", "sms", "whatsapp"]).optional(),
+        evidenceReference: z.string().trim().min(1).max(2000).optional(),
         reason: z.string().trim().min(1).max(2000),
       }).strict().parse(req.body);
       res.json(await quoteCommand({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)! }));

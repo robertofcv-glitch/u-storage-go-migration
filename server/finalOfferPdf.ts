@@ -22,6 +22,10 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     doc.fontSize(10);
     line(es ? "Versión" : "Version", `${s.quote.quoteNumber || s.quote.id} / v${offer.version}`);
     line(es ? "Preparada" : "Prepared", new Date(offer.preparedAt).toISOString());
+    line(es ? "Etapa al preparar" : "Stage when prepared", es ? "En revisión" : "In review");
+    line(es ? "Estado actual" : "Current status", es
+      ? "Consulta tu cotización en línea para conocer la etapa y el pago actuales. Este PDF conserva la oferta preparada y no acredita pago ni confirmación."
+      : "View your quote online for the current stage and payment status. This PDF preserves the prepared offer and is not payment or confirmation evidence.");
     line(es ? "Vence" : "Expires", new Date(offer.deadline).toISOString());
     if (s.paymentPolicy) {
       line(es ? "Zona horaria del servicio" : "Service timezone", s.serviceTimezone);

@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import { GripVertical, Plus, Pencil, Trash2, Check, X } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
 import { getAdminSidebarLinks } from '@/lib/adminSidebar';
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from '@shared/quoteLifecycle';
 
 interface WorkflowStatus {
   id: string;
@@ -231,6 +232,16 @@ export function WorkflowStatusesContent() {
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader><CardTitle>{lang === 'es' ? 'Etapas comerciales protegidas' : 'Protected commercial stages'}</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap gap-2">{COMMERCIAL_STAGES.map(stage => <span key={stage} className="rounded-md bg-primary/10 px-3 py-2 text-sm font-medium">{COMMERCIAL_LABELS[stage][lang]}</span>)}</div>
+          <p className="text-sm text-muted-foreground">{lang === 'es'
+            ? 'Enviar requiere evidencia de entrega de la oferta vigente. Confirmar requiere pago verificado del 100% en la moneda cotizada. Los borradores están fuera del embudo y el vencimiento es una alerta de Enviada. La configuración histórica de abajo no cambia estas reglas ni las etapas comerciales.'
+            : 'Sending requires delivery evidence for the current offer. Confirmation requires 100% verified payment in the quoted currency. Drafts are outside the funnel and expiry is a Sent alert. Historical configuration below cannot change these rules or commercial stages.'}</p>
+        </CardContent>
+      </Card>
+      <details><summary className="cursor-pointer font-medium">{lang === 'es' ? 'Configuración histórica (no cambia el embudo comercial)' : 'Historical configuration (does not change the sales funnel)'}</summary>
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold" data-testid="text-workflow-statuses-title">
@@ -349,6 +360,7 @@ export function WorkflowStatusesContent() {
         </CardContent>
       </Card>
 
+      </details>
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>

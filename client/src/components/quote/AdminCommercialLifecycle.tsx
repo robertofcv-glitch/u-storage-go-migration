@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
+import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
+import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
 
 type Props = {
@@ -20,6 +23,7 @@ type Props = {
   quote?: {
     id?: string;
     commercialStage?: string | null; isPartial?: boolean | null;
+    commercialClosedReason?: string | null;
     workflowMode?: string | null; workflowStatus?: string | null; priceProposalAmount?: string | null;
     finalPrice?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null;
     priceClientResponse?: string | null; priceClientChangeRequest?: string | null; paymentDeadline?: string | null;
@@ -44,6 +48,8 @@ type Props = {
     note: string | null;
     createdAt: string;
   }>;
+  activeTab?: "stage" | "details" | "activity" | "finance";
+  onNavigate?: (tab: "stage" | "details" | "activity" | "finance") => void;
 };
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
@@ -57,7 +63,7 @@ async function call(url: string, body: unknown) {
   return response.json();
 }
 
-export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [] }: Props) {
+export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate }: Props) {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
@@ -102,6 +108,24 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   }});
   const serviceCatalog = useQuery({ queryKey: ["/api/services"], queryFn: async () => (await fetch("/api/services", { credentials: "include" })).json() });
   const addOnCatalog = useQuery({ queryKey: ["/api/addons"], queryFn: async () => (await fetch("/api/addons", { credentials: "include" })).json() });
+  const commercial = useQuery<{ stage: CommercialState }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/commercial`],
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/commercial`, { credentials: "include" });
+      if (!response.ok) throw new Error("Commercial stage unavailable");
+      return response.json();
+    },
+    enabled: !!quoteId,
+  });
+  const reviewDetails = useQuery<{ details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string }; contactOutcome?: string }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/final-review`, { credentials: "include" });
+      if (!response.ok) throw new Error("Review details unavailable");
+      return response.json();
+    },
+    enabled: !!quoteId && activeTab === "details" && quote?.workflowMode === "dispatch",
+  });
   useEffect(() => {
     if (!quote) return;
     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
@@ -260,10 +284,114 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     setSelectedAddOnIds(quote.quoteAddOns?.map(item => item.addOn?.id).filter(Boolean) as string[] || []);
     setWorkspaceReason("");
   };
+  const commercialStage = commercial.data?.stage || "needs_review";
+  const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
+    draft: {
+      title: t(lang, "Completar borrador", "Complete draft"),
+      summary: t(lang, "Falta completar la solicitud antes de entrar al flujo comercial.", "Complete the request before it enters the commercial flow."),
+      action: t(lang, "Completar datos", "Complete intake"),
+    },
+    needs_review: {
+      title: t(lang, "Conciliar registro histórico", "Reconcile historical record"),
+      summary: t(lang, "La etapa no se puede inferir de etiquetas históricas. Revisa la evidencia antes de cambiar el estado.", "The stage cannot be inferred from historical labels. Review evidence before changing state."),
+      action: t(lang, "Ver todos los detalles", "Review all details"),
+    },
+    submitted_new: {
+      title: t(lang, "Nueva solicitud", "New request"),
+      summary: t(lang, "Asigna una persona responsable y comienza la revisión del contacto, ruta y alcance.", "Assign an owner, then begin reviewing contact, route, and scope."),
+      action: t(lang, "Revisar intake", "Review intake"),
+    },
+    under_review: {
+      title: t(lang, "Validar y preparar propuesta", "Validate and prepare proposal"),
+      summary: t(lang, "Confirma contacto, disponibilidad e inventario. La revisión final conserva los términos de la oferta.", "Validate contact, availability, and inventory. Final review preserves the offer terms."),
+      action: t(lang, "Ver datos y validación", "Open details and validation"),
+    },
+    sent: {
+      title: t(lang, "Seguimiento de oferta", "Offer follow-up"),
+      summary: t(lang, "Consulta vencimiento, pagos recibidos, recordatorios y solicitudes de cambio en Finanzas.", "Review expiry, receipts, reminders, and change requests in Finance."),
+      action: t(lang, "Abrir ofertas y pagos", "Open offers and payments"),
+    },
+    confirmed: {
+      title: t(lang, "Venta confirmada", "Sale confirmed"),
+      summary: t(lang, "Conserva evidencia de pago y obligaciones. La ejecución operativa se entrega en Servicios.", "Retain payment evidence and obligations. Operational execution is handed off in Services."),
+      action: t(lang, "Ver evidencia y pagos", "Review evidence and payments"),
+    },
+    cancelled: {
+      title: t(lang, "Cancelación y obligaciones", "Cancellation and obligations"),
+      summary: t(lang, "Revisa la política aplicada, obligaciones pendientes y evidencia de reembolso en Finanzas.", "Review the applied policy, outstanding obligations, and refund evidence in Finance."),
+      action: t(lang, "Revisar política y reembolso", "Review policy and refund"),
+    },
+    lost: {
+      title: t(lang, "Resultado perdido", "Lost outcome"),
+      summary: t(lang, "El motivo y el seguimiento permanecen en el historial; revisa la oportunidad antes de reabrirla.", "The reason and follow-up remain in history; review the opportunity before reopening."),
+      action: t(lang, "Ver seguimiento y reapertura", "Review follow-up and reopen"),
+    },
+  };
+  const workspaceStageMessage = stageMessages[commercialStage];
+  const paymentDeadline = quote?.paymentDeadline ? new Date(quote.paymentDeadline) : null;
+  const deadlineExpired = !!quote && quoteDeadlineOverdue({ commercialStage, paymentDeadline: quote.paymentDeadline });
 
   return (
     <>
-      <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
+      {activeTab === "stage" && <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} className="space-y-4">
+        <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+          <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{t(lang, "Siguiente acción", "Next action")}</p>
+                <CardTitle className="mt-1 text-[#24152e]">{workspaceStageMessage.title}</CardTitle>
+                <CardDescription className="mt-1 max-w-2xl">{workspaceStageMessage.summary}</CardDescription>
+              </div>
+              <Badge className="bg-[#4e2069] text-white">{commercial.isLoading ? t(lang, "Verificando etapa…", "Checking stage…") : (lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en)}</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            {commercial.isError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{t(lang, "No se pudo verificar la etapa comercial. Los cambios permanecen bloqueados.", "Commercial stage could not be verified. Changes remain blocked.")}</div>}
+            {paymentDeadline && ["sent", "confirmed", "cancelled"].includes(commercialStage) && <div role={deadlineExpired ? "alert" : "status"} className={`flex items-start gap-3 rounded-xl border p-3 ${deadlineExpired ? "border-[#e6b4ac] bg-[#fff3f0] text-[#8e352c]" : "border-[#d9d0df] bg-white text-[#514657]"}`}>
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{paymentDeadline.toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div>
+            </div>}
+            {commercialStage === "submitted_new" && <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Contacto", "Contact")}</p><p className="mt-1 font-semibold text-[#24152e]">{quote?.contactName || quote?.user?.fullName || t(lang, "Sin nombre", "No name")}</p><p className="text-sm text-[#6d6075]">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p></div>
+              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Ruta solicitada", "Requested route")}</p><p className="mt-1 text-sm font-semibold text-[#24152e]">{quote?.fromAddress || "—"}</p><p className="text-sm text-[#6d6075]">{quote?.toAddress || "—"}</p></div>
+            </div>}
+            {commercialStage === "submitted_new" && <div className="rounded-xl border bg-white p-4 text-sm">
+              <h3 className="mb-2 font-semibold">{t(lang, "Completitud de la solicitud", "Intake completeness")}</h3>
+              <ul className="grid gap-2 sm:grid-cols-2">{[
+                [t(lang, "Nombre y contacto", "Name and contact"), !!(quote?.contactName || quote?.user?.fullName) && !!(quote?.contactEmail || quote?.user?.email) && !!(quote?.contactPhone || quote?.user?.phone)],
+                [t(lang, "Origen y destino", "Origin and destination"), !!quote?.fromAddress && !!quote?.toAddress],
+                [t(lang, "Fecha o disponibilidad", "Date or availability"), !!quote?.moveDate || !!(quote?.moveAvailabilityStart && quote?.moveAvailabilityEnd) || !!quote?.preferredMoveDates?.length],
+                [t(lang, "Inventario", "Inventory"), !!quote?.inventoryItems?.length],
+              ].map(([label, complete]) => <li key={String(label)} className={complete ? "text-muted-foreground" : "font-medium text-amber-800"}>{complete ? <CheckCircle2 aria-hidden="true" className="mr-2 inline h-4 w-4" /> : <AlertCircle aria-hidden="true" className="mr-2 inline h-4 w-4" />}{label} · {complete ? t(lang, "Registrado", "Recorded") : t(lang, "Falta revisar", "Needs review")}</li>)}</ul>
+              <p className="mt-2 text-xs text-muted-foreground">{t(lang, "La revisión final valida los accesos, horario, alcance y precio antes del envío.", "Final review validates access, timing, scope, and price before sending.")}</p>
+            </div>}
+            {commercialStage === "under_review" && <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Validación de solicitud", "Request validation")}</p><p className="mt-1 text-sm">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p><p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p></div>
+              <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Precio de referencia", "Reference estimate")}</p><p className="mt-1 text-xl font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
+            </div>}
+            {commercialStage === "confirmed" && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4">
+              <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
+              <p className="mt-1 text-sm text-[#355b43]">{t(lang, "La confirmación exige pago verificado del total cotizado en la moneda de la oferta. Revisa evidencia y saldos en Finanzas.", "Confirmation requires verified payment of the quoted total in the offer currency. Review evidence and balances in Finance.")}</p>
+            </div>}
+            {commercialStage === "cancelled" && <div className="rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#6f2631]"><b>{t(lang, "Obligaciones preservadas", "Obligations retained")}.</b> {t(lang, "La cancelación no elimina pagos ni ejecuta automáticamente un reembolso. Usa Finanzas para revisar política y evidencia.", "Cancellation does not erase payments or execute a refund automatically. Use Finance to review policy and evidence.")}</div>}
+            {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
+            {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}
+            <div className="flex flex-wrap gap-2">
+              {commercialStage === "confirmed" ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => onNavigate?.(commercialStage === "under_review" || commercialStage === "submitted_new" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "sent" || commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details")}>
+                {commercialStage === "sent" || commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                {workspaceStageMessage.action}
+              </Button>}
+              {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Ver ofertas y pagos", "View offers and payments")}</Button>}
+              {commercialStage === "confirmed" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir evidencia financiera", "Open finance evidence")}</Button>}
+            </div>
+          </CardContent>
+        </Card>
+        <CommercialGuardControls quoteId={quoteId} lang={lang} />
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
+        {["sent", "confirmed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel quoteId={quoteId} lang={lang} />}
+      </section>}
+
+      {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
         <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8] pb-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
@@ -285,6 +413,18 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </div>
         </CardHeader>
         <CardContent className="space-y-4 p-4 sm:p-5">
+          {quote?.workflowMode === "dispatch" && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
+            <h3 className="mb-2 font-semibold">{t(lang, "Accesos y horario acordados", "Agreed access and timing")}</h3>
+            {reviewDetails.isLoading ? <p>{t(lang, "Cargando…", "Loading…")}</p> : reviewDetails.isError ? <p role="alert">{t(lang, "No se pudieron cargar los detalles de acceso.", "Access details could not be loaded.")} <Button variant="link" onClick={() => reviewDetails.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></p> : <dl className="grid gap-3 sm:grid-cols-2">
+              {([
+                [t(lang, "Acceso en origen", "Origin access"), reviewDetails.data?.details?.originAccess],
+                [t(lang, "Acceso en destino", "Destination access"), reviewDetails.data?.details?.destinationAccess],
+                [t(lang, "Horario acordado", "Agreed hours"), reviewDetails.data?.details?.agreedHours],
+                [t(lang, "Requisitos especiales", "Special requirements"), reviewDetails.data?.details?.specialRequirements],
+                [t(lang, "Resultado del contacto", "Contact outcome"), reviewDetails.data?.contactOutcome],
+              ]).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{value || t(lang, "No documentado", "Not documented")}</dd></div>)}
+            </dl>}
+          </section>}
            <div className="flex flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
              <div className="min-w-0">
                <p className="text-sm font-bold text-[#24152e]">{t(lang, "Espacio de revisión", "Reviewer workspace")}</p>
@@ -353,9 +493,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="mb-3 flex items-center gap-2 text-sm font-bold text-[#24152e]"><CheckCircle2 className="h-4 w-4 text-[#1e6b50]" />{t(lang, "Estimación IA", "AI estimate")}</p><div className="flex items-end gap-2"><span className="text-2xl font-bold tracking-tight text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}</span>{quote?.estimatedCostHigh && <span className="pb-1 text-sm text-[#6d6075]">— {money(quote.estimatedCostHigh, quote.estimatedCurrency || "MXN")}</span>}</div><p className="mt-2 text-xs text-[#6d6075]">{quote?.estimatedCost ? t(lang, "Rango sugerido por los datos de intake; validar antes de formalizar.", "Suggested from intake data; validate before formalizing.") : t(lang, "El inventario cambió. Recalcula antes de preparar una nueva oferta.", "Inventory changed. Recalculate before preparing a new offer.")}</p>{stage === QUOTE_STAGE.UNDER_REVIEW && !quote?.estimatedCost && <><Button className="mt-3 w-full sm:w-auto" size="sm" onClick={() => recalculateMutation.mutate()} disabled={recalculateMutation.isPending}><RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />{recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Recalcular estimado", "Recalculate estimate")}</Button>{recalculateMutation.error && <p role="alert" className="mt-2 text-xs text-[#a52b3b]">{(recalculateMutation.error as Error).message}</p>}</>}<div className="mt-3 flex flex-wrap gap-1.5">{quote?.quoteServices?.map((serviceItem, index) => <Badge key={index} variant="secondary" className="bg-[#eee6f0] text-[#4e2069]">{lang === "es" ? serviceItem.service?.nameEs : serviceItem.service?.nameEn}</Badge>)}</div></div>
           </div>}
 
-          {quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
-          <QuoteFinancePanel quoteId={quoteId} lang={lang} />
-
           {stage === QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><p className="font-semibold">{t(lang, "Términos acordados e inmutables", "Agreed terms are immutable")}</p><p className="mt-1">{service.data?.collection?.status || quote?.collectionStatus || t(lang, "Reserva y pago pendientes", "Booking and payment pending")} {(service.data?.collection?.deadline || quote?.paymentDeadline) ? `· ${date(service.data?.collection?.deadline || quote?.paymentDeadline)}` : ""}</p></div>}
           {stage === QUOTE_STAGE.CLOSED_WON && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4 text-sm"><p className="font-semibold text-[#1e6b50]"><CheckCircle2 className="mr-1 inline h-4 w-4" />{t(lang, "Venta ganada y términos bloqueados", "Won sale with locked terms")}</p><p className="mt-1">{money(quote?.finalPrice || quote?.priceProposalAmount, quote?.priceProposalCurrency || "MXN")} · {quote?.collectionStatus || t(lang, "Pago registrado", "Payment recorded")}</p>{service.data?.id && <Button variant="link" className="h-auto px-0 text-[#4e2069]" onClick={() => setLocation(`/admin/dashboard/services/${service.data.id}`)}>{t(lang, "Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>}
           {terminalStages.includes(stage) && <div className="rounded-xl border border-[#a52b3b]/20 bg-[#fff0f1] p-4 text-sm text-[#a52b3b]">
@@ -366,7 +503,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           {service.isLoading && <p className="text-xs text-[#6d6075]"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{t(lang, "Verificando servicio vinculado…", "Checking linked service…")}</p>}
           {transition.error && <p className="text-sm text-[#a52b3b]">{(transition.error as Error).message}</p>}
         </CardContent>
-      </Card>
+      </Card>}
+      {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">{quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}<QuoteFinancePanel quoteId={quoteId} lang={lang} /></section>}
        <Dialog open={workspaceOpen} onOpenChange={open => { if (!open) resetWorkspaceDraft(); setWorkspaceOpen(open); }}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
            <DialogHeader><DialogTitle>{t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle><DialogDescription>{t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>

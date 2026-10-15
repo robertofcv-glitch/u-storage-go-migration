@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
-import { quotes, users, userRoles, adminPermissions, quoteCancellationAuthorizations, quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, quoteAuditEvents, quoteBusinessActions, inventoryItems } from "@shared/schema";
+import { quotes, users, userRoles, adminPermissions, quoteCancellationAuthorizations, quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, quoteAuditEvents, quoteBusinessActions, inventoryItems, quoteActivityLog } from "@shared/schema";
 import { quoteCommand, commercialEvidence } from "./quoteLifecycle";
 import { markQuoteOfferDelivered, recordCustomerDecision, updateCollection } from "./serviceOperations";
 after(async () => { await pool.end(); });
@@ -130,6 +130,13 @@ test("commercial foundation guards all writers and atomically appends audit", as
   });
   const cancelled = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
   assert.equal(cancelled?.commercialStage, "cancelled");
+  const followup = { quoteId: q.id, actorId: actor.id, command: "followup" as const, expectedVersion: cancelled!.commercialVersion,
+    key: "cancelled-followup-contact", reason: "Customer contacted about remaining refund obligations", channel: "phone" as const, evidenceReference: "synthetic-contact-reference" };
+  await Promise.all([quoteCommand(followup), quoteCommand(followup)]);
+  const contacts = await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id), eq(quoteActivityLog.actionType, "followup")));
+  assert.equal(contacts.length, 1, "follow-up is usable after cancellation and idempotent");
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "cancelled", "contact never changes financial or commercial truth");
+  await assert.rejects(quoteCommand({ ...followup, key: "invalid-followup-contact", evidenceReference: "" }), /contact evidence/);
   await assert.rejects(db.update(serviceCollections).set({ status: "refunded" }).where(eq(serviceCollections.id, collection.id)), dbError(/immutable/));
   await assert.rejects(updateCollection(service.id, { actorId: actor.id, status: "refunded", notes: "synthetic refund" }), /refund workflow/);
   await updateCollection(service.id, { actorId: actor.id, status: "verified", notes: "synthetic verification note" });

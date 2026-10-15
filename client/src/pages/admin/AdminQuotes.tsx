@@ -17,8 +17,22 @@ import { useLocation } from "wouter";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
 import { WorkflowStatusesContent } from "./AdminWorkflowStatuses";
 import { getStorageMoveContext, type StorageMoveQuoteLike } from "@shared/storageMoveContext";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
+import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadlineOverdue } from "@shared/quoteWorkspace";
+import { useAuth } from "@/hooks/useAuth";
 
 interface Quote extends StorageMoveQuoteLike {
+  commercialStage?: string | null;
+  commercialState?: CommercialState;
+  isPartial?: boolean | null;
+  followUpOwnerId?: string | null;
+  paymentDeadline?: string | null;
+  priceClientResponse?: string | null;
+  priceProposalAmount?: string | null;
+  priceProposalCurrency?: string | null;
+  estimatedCurrency?: string | null;
+  contactName?: string | null;
+  contactEmail?: string | null;
   id: string;
   quoteNumber: string | null;
   userId: string | null;
@@ -84,9 +98,13 @@ export default function AdminQuotes() {
   const locale = i18n.language === 'es' ? es : enUS;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const { getStatusLabel, getStatusColor, getStatusOptions } = useWorkflowStatuses();
+  const [ownerFilter, setOwnerFilter] = useState('all');
+  const { user } = useAuth();
+  const lang = i18n.language === 'es' ? 'es' : 'en';
+  const { data: ownerData } = useQuery<{ teamMembers: Array<{ id: string; fullName: string | null }> }>({ queryKey: ['/api/admin/quotes/eligible-owners'] });
+  const { getCommercialStatusLabel: getStatusLabel, getStatusColor, getCommercialStatusOptions: getStatusOptions } = useWorkflowStatuses();
 
-  const { data: quotesData, isLoading } = useQuery<{ quotes?: Quote[] } | Quote[]>({
+  const { data: quotesData, isLoading, isError, refetch } = useQuery<{ quotes?: Quote[] } | Quote[]>({
     queryKey: ['/api/admin/quotes'],
   });
   const { data: assistedData, isLoading: assistedLoading } = useQuery<{ drafts: Array<{ id: string; customerName?: string; customerEmail?: string; customerPhone?: string; status?: string; createdAt?: string; updatedAt?: string; createdBy?: { fullName?: string; email?: string }; followUpOwner?: { fullName?: string; email?: string } }>; summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null } }>({
@@ -166,20 +184,22 @@ export default function AdminQuotes() {
   const filteredQuotes = quotes.filter(quote => {
     const matchesSearch = searchQuery === '' || 
       quote.quoteNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      quote.fromAddress.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      quote.toAddress.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      quote.fromAddress?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      quote.toAddress?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       quote.user?.fullName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      quote.user?.email?.toLowerCase().includes(searchQuery.toLowerCase());
+      quote.user?.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      quote.contactName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      quote.contactEmail?.toLowerCase().includes(searchQuery.toLowerCase());
     
-    const matchesStatus = statusFilter === 'all' || quote.workflowStatus === statusFilter;
+    const matchesStatus = statusFilter === 'all' || quoteWorkspaceStage(quote) === statusFilter;
     
-    return matchesSearch && matchesStatus;
+    return matchesSearch && matchesStatus && matchesQuoteOwner(quote, ownerFilter, user?.id);
   });
 
   const getStatusCounts = () => {
     const counts: Record<string, number> = {};
-    quotes.forEach(quote => {
-      const status = quote.workflowStatus || 'pending';
+    quotes.filter(quote => matchesQuoteOwner(quote, ownerFilter, user?.id)).forEach(quote => {
+      const status = quoteWorkspaceStage(quote);
       counts[status] = (counts[status] || 0) + 1;
     });
     return counts;
@@ -239,54 +259,54 @@ export default function AdminQuotes() {
               </CardContent>
             </Card>
             <div className="grid gap-4 md:grid-cols-4">
-          <Card className="bg-blue-50 border-blue-200 cursor-pointer hover:shadow-md transition-shadow" onClick={() => setStatusFilter('intake')}>
+            <Card className="bg-blue-50 border-blue-200 cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStatusFilter('submitted_new'); } }} onClick={() => setStatusFilter('submitted_new')}>
             <CardContent className="pt-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-blue-200 flex items-center justify-center">
                   <FileText className="h-5 w-5 text-blue-700" />
                 </div>
                 <div>
-                  <div className="text-2xl font-bold text-blue-900">{statusCounts['intake'] || 0}</div>
+                  <div className="text-2xl font-bold text-blue-900">{statusCounts['submitted_new'] || 0}</div>
                   <div className="text-sm text-blue-700">{i18n.language === 'es' ? 'Nuevas' : 'New'}</div>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card className="bg-amber-50 border-amber-200 cursor-pointer hover:shadow-md transition-shadow" onClick={() => setStatusFilter('triage')}>
+          <Card className="bg-amber-50 border-amber-200 cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStatusFilter('under_review'); } }} onClick={() => setStatusFilter('under_review')}>
             <CardContent className="pt-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-amber-200 flex items-center justify-center">
                   <Clock className="h-5 w-5 text-amber-700" />
                 </div>
                 <div>
-                  <div className="text-2xl font-bold text-amber-900">{statusCounts['triage'] || 0}</div>
+                  <div className="text-2xl font-bold text-amber-900">{statusCounts['under_review'] || 0}</div>
                   <div className="text-sm text-amber-700">{i18n.language === 'es' ? 'En Revisión' : 'Under Review'}</div>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card className="bg-green-50 border-green-200 cursor-pointer hover:shadow-md transition-shadow" onClick={() => setStatusFilter('bidding_open')}>
+          <Card className="bg-green-50 border-green-200 cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStatusFilter('sent'); } }} onClick={() => setStatusFilter('sent')}>
             <CardContent className="pt-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-green-200 flex items-center justify-center">
                   <DollarSign className="h-5 w-5 text-green-700" />
                 </div>
                 <div>
-                  <div className="text-2xl font-bold text-green-900">{statusCounts['bidding_open'] || 0}</div>
-                  <div className="text-sm text-green-700">{i18n.language === 'es' ? 'Abierto a Ofertas' : 'Open for Bids'}</div>
+                  <div className="text-2xl font-bold text-green-900">{statusCounts['sent'] || 0}</div>
+                  <div className="text-sm text-green-700">{COMMERCIAL_LABELS.sent[lang]}</div>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card className="bg-emerald-50 border-emerald-200 cursor-pointer hover:shadow-md transition-shadow" onClick={() => setStatusFilter('completed')}>
+          <Card className="bg-emerald-50 border-emerald-200 cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStatusFilter('confirmed'); } }} onClick={() => setStatusFilter('confirmed')}>
             <CardContent className="pt-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-emerald-200 flex items-center justify-center">
                   <Truck className="h-5 w-5 text-emerald-700" />
                 </div>
                 <div>
-                  <div className="text-2xl font-bold text-emerald-900">{statusCounts['completed'] || 0}</div>
-                  <div className="text-sm text-emerald-700">{i18n.language === 'es' ? 'Completadas' : 'Completed'}</div>
+                  <div className="text-2xl font-bold text-emerald-900">{statusCounts['confirmed'] || 0}</div>
+                  <div className="text-sm text-emerald-700">{COMMERCIAL_LABELS.confirmed[lang]}</div>
                 </div>
               </div>
             </CardContent>
@@ -294,6 +314,14 @@ export default function AdminQuotes() {
         </div>
 
         <div className="flex flex-wrap items-center gap-4">
+          <label className="text-sm">{lang === 'es' ? 'Responsable' : 'Owner'}
+            <select aria-label={lang === 'es' ? 'Filtrar por responsable' : 'Filter by owner'} className="ml-2 max-w-full rounded-md border bg-background p-2" value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)}>
+              <option value="all">{lang === 'es' ? 'Todos' : 'All'}</option>
+              <option value="mine">{lang === 'es' ? 'Mías' : 'Mine'}</option>
+              <option value="unassigned">{lang === 'es' ? 'Sin asignar' : 'Unassigned'}</option>
+              {ownerData?.teamMembers.map(owner => <option key={owner.id} value={owner.id}>{owner.fullName || owner.id}</option>)}
+            </select>
+          </label>
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -310,8 +338,10 @@ export default function AdminQuotes() {
             </SelectTrigger>
             <SelectContent>
               {getStatusOptions(true).map((option) => (
-                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                <SelectItem key={option.value} value={option.value}>{option.label}{option.value !== 'all' ? ` (${statusCounts[option.value] || 0})` : ''}</SelectItem>
               ))}
+              <SelectItem value="draft">{COMMERCIAL_LABELS.draft[lang]} ({statusCounts.draft || 0})</SelectItem>
+              <SelectItem value="needs_review">{COMMERCIAL_LABELS.needs_review[lang]} ({statusCounts.needs_review || 0})</SelectItem>
             </SelectContent>
           </Select>
           {statusFilter !== 'all' && (
@@ -338,7 +368,7 @@ export default function AdminQuotes() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {isLoading ? (
+            {isError ? <div role="alert" className="space-y-3"><p>{lang === 'es' ? 'No se pudieron cargar las cotizaciones.' : 'Could not load quotes.'}</p><Button variant="outline" onClick={() => refetch()}>{lang === 'es' ? 'Reintentar' : 'Retry'}</Button></div> : isLoading ? (
               <div className="flex items-center justify-center h-64 text-slate-400">
                 {i18n.language === 'es' ? 'Cargando...' : 'Loading...'}
               </div>
@@ -351,7 +381,7 @@ export default function AdminQuotes() {
             ) : (
               <div className="space-y-4">
                 {filteredQuotes.map((quote) => {
-                  const status = quote.workflowStatus || 'intake';
+                  const status = quoteWorkspaceStage(quote);
                   const statusLabel = getStatusLabel(status);
                   const { color: statusTextColor, bgColor: statusBgColor } = getStatusColor(status);
                   const homeLabel = homeSizeLabels[quote.homeSize]?.[i18n.language === 'es' ? 'es' : 'en'] || quote.homeSize;
@@ -368,13 +398,13 @@ export default function AdminQuotes() {
                       className="p-4 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
                       data-testid={`quote-row-${quote.id}`}
                     >
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-start gap-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex min-w-0 items-start gap-4">
                           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
                             <FileText className="h-6 w-6 text-primary" />
                           </div>
                           <div className="space-y-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-semibold text-foreground">
                                 {quote.quoteNumber || quote.id.slice(0, 8)}
                               </span>
@@ -394,16 +424,18 @@ export default function AdminQuotes() {
                             <div className="text-xs text-muted-foreground">
                               {i18n.language === 'es' ? 'Creador' : 'Creator'}: {quote.creator?.fullName || quote.creator?.email || '—'} · {i18n.language === 'es' ? 'Seguimiento' : 'Follow-up'}: {quote.followUpOwner?.fullName || quote.followUpOwner?.email || '—'}
                             </div>
+                            <p className="text-sm font-medium">{quotePendingAction(quote, lang)}</p>
+                            {quote.paymentDeadline && <p className={`text-xs ${quoteDeadlineOverdue(quote) ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>{lang === 'es' ? 'Límite de pago' : 'Payment deadline'}: {new Date(quote.paymentDeadline).toLocaleString(lang === 'es' ? 'es-MX' : 'en-US')}{quoteDeadlineOverdue(quote) ? (lang === 'es' ? ' · Vencida' : ' · Overdue') : ''}</p>}
                             
                             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                               <span className="flex items-center gap-1">
                                 <MapPin className="h-3 w-3" />
-                                {quote.fromAddress.length > 30 ? quote.fromAddress.slice(0, 30) + '...' : quote.fromAddress}
+                                {(quote.fromAddress || '—').length > 30 ? quote.fromAddress.slice(0, 30) + '...' : quote.fromAddress || '—'}
                               </span>
                               <span className="text-action">→</span>
                               <span className="flex items-center gap-1">
                                 <MapPin className="h-3 w-3" />
-                                {quote.toAddress.length > 30 ? quote.toAddress.slice(0, 30) + '...' : quote.toAddress}
+                                {(quote.toAddress || '—').length > 30 ? quote.toAddress.slice(0, 30) + '...' : quote.toAddress || '—'}
                               </span>
                             </div>
 
@@ -483,10 +515,10 @@ export default function AdminQuotes() {
                         </div>
                         
                         <div className="flex flex-col items-end gap-2">
-                          {(quote.finalPrice || quote.suggestedPrice || quote.estimatedCost) && (
+                          {(quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost) && (
                             <div className="text-right">
                               <div className="text-2xl font-bold text-foreground">
-                                ${parseFloat(quote.finalPrice || quote.suggestedPrice || quote.estimatedCost || '0').toLocaleString()}
+                                {parseFloat(quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost || '0').toLocaleString()} {quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}
                               </div>
                               <div className="text-xs text-muted-foreground">
                                 {quote.finalPrice 

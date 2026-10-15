@@ -96,7 +96,7 @@ import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAuditContext } from "./quoteAuditContext";
-import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
@@ -1089,7 +1089,7 @@ export async function registerRoutes(
   // ---------- CLIENT ROUTES ----------
 
   // Sanitize quote data for client - only expose safe fields
-  const sanitizeQuoteForClient = (quote: any) => ({
+  const sanitizeQuoteForClient = async (quote: any) => ({
     id: quote.id,
     quoteNumber: quote.quoteNumber,
     workflowMode: quote.workflowMode,
@@ -1099,9 +1099,26 @@ export async function registerRoutes(
     homeSize: quote.homeSize,
     storageOption: quote.storageOption,
     workflowStatus: quote.workflowStatus,
+    commercialStage: quote.commercialStage,
+    commercialState: await commercialQuoteState(quote),
+    isPartial: quote.isPartial,
+    paymentDeadline: quote.paymentDeadline,
+    priceProposalCurrency: quote.priceProposalCurrency,
+    moveAvailabilityStart: quote.moveAvailabilityStart,
+    moveAvailabilityEnd: quote.moveAvailabilityEnd,
+    preferredMoveDates: quote.preferredMoveDates,
+    blockedMoveDates: quote.blockedMoveDates,
+    needsInsurance: quote.needsInsurance,
+    needsPacking: quote.needsPacking,
+    needsUnpacking: quote.needsUnpacking,
+    needsBox: quote.needsBox,
+    serviceMode: quote.serviceMode,
+    storageMoveType: quote.storageMoveType,
+    storageBranchName: quote.storageBranchName,
+    storageBranchAddress: quote.storageBranchAddress,
     createdAt: quote.createdAt,
     // Only show final price if quote is confirmed/scheduled/completed
-    finalPrice: ['confirmed', 'scheduled', 'completed'].includes(quote.workflowStatus) ? quote.finalPrice : null,
+    finalPrice: ['sent', 'confirmed', 'cancelled', 'lost'].includes(quote.commercialStage) ? quote.priceProposalAmount || quote.finalPrice : null,
   });
 
   // Get client dashboard data (quotes, profile info)
@@ -1116,7 +1133,7 @@ export async function registerRoutes(
       const rawQuotes = await storage.getQuotesByUser(userId);
       
       // Sanitize quotes to only include client-safe fields
-      const quotes = rawQuotes.map(sanitizeQuoteForClient);
+      const quotes = await Promise.all(rawQuotes.map(sanitizeQuoteForClient));
 
       // Calculate stats
       const pendingQuotes = quotes.filter(q => ['intake', 'triage', 'bidding_open'].includes(q.workflowStatus || ''));
@@ -1150,7 +1167,7 @@ export async function registerRoutes(
       
       // Enhance quotes with bid counts and assigned mover info
       const quotesWithDetails = await Promise.all(rawQuotes.map(async (quote) => {
-        const sanitized = sanitizeQuoteForClient(quote);
+        const sanitized = await sanitizeQuoteForClient(quote);
         
         // Get bid count for bidding quotes
         let bidsCount = 0;
@@ -1255,7 +1272,7 @@ export async function registerRoutes(
       
       res.json({ 
         quote: {
-          ...sanitizeQuoteForClient(quote),
+          ...await sanitizeQuoteForClient(quote),
           inventoryItems,
           bids,
         }
@@ -1406,7 +1423,7 @@ export async function registerRoutes(
       // It should be sent when the user explicitly submits their quote after completing inventory.
       // This prevents confusing UX where "quote received" emails are sent before inventory is complete.
 
-      res.status(201).json({ quote: sanitizeQuoteForClient(quote) });
+      res.status(201).json({ quote: await sanitizeQuoteForClient(quote) });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       console.error("Error creating quote:", error);

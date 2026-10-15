@@ -9,6 +9,8 @@ type State = {
   stage: CommercialState; version: number; ambiguous: boolean;
   creatorId: string | null; ownerId: string | null; ownerAtSendId: string | null; ownerAtConfirmationId: string | null;
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
+  safeguards?: { currentSend: boolean; fullyPaid: boolean; hasFundsOrUncertainty: boolean };
+  reopenBlockedReason?: string | null;
   audit: Array<{ id: string; eventType: string; actorType: string; actorId: string | null; ownerId: string | null; revision: number; createdAt: string }>;
 };
 
@@ -16,6 +18,8 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
   const cache = useQueryClient();
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState("");
+  const [followupChannel, setFollowupChannel] = useState("phone");
+  const [followupEvidence, setFollowupEvidence] = useState("");
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
   const path = `/api/admin/quotes/${quoteId}/commercial`;
   const state = useQuery<State>({ queryKey: [path], queryFn: async () => {
@@ -27,7 +31,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
     queryKey: ["/api/admin/quotes/eligible-owners"],
   });
   const command = useMutation({
-    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null }) => {
+    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string }) => {
       const body = { ...action, expectedVersion: state.data!.version, reason: reason.trim() };
       const signature = JSON.stringify(body);
       const key = attempt?.signature === signature ? attempt.key : crypto.randomUUID();
@@ -43,13 +47,32 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+        cache.invalidateQueries({ queryKey: ['/api/admin/quotes'] }),
+        cache.invalidateQueries({ queryKey: ['admin-quotes'] }),
+        cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
+        cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
       ]);
+    },
+    onError: async () => {
+      // Conflict responses must refresh the version without replaying a command.
+      await cache.invalidateQueries({ queryKey: [path] });
+      await cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
     },
   });
   if (state.isLoading) return <p>{lang === "es" ? "Verificando etapa comercial…" : "Checking commercial stage…"}</p>;
-  if (!state.data) return <p role="alert">{lang === "es" ? "No se pudo verificar la etapa. Los cambios están bloqueados." : "Stage could not be verified. Changes are blocked."}</p>;
+  if (state.isError || !state.data) return <div role="alert"><p>{lang === "es" ? "No se pudo verificar la etapa. Los cambios están bloqueados." : "Stage could not be verified. Changes are blocked."}</p><Button variant="outline" onClick={() => state.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div>;
   const data = state.data;
   const name = (id: string | null) => owners.data?.teamMembers.find(u => u.id === id)?.fullName || id || "—";
+  const navigate = (tab: "offers" | "details" | "activity") => window.dispatchEvent(new CustomEvent("quote-workspace-navigate", { detail: { tab } }));
+  const blockedCopy = (reason: string) => lang !== "es" ? reason
+    : reason.includes("Historical") ? "Concilia la evidencia histórica antes de cambiar la etapa."
+    : reason.includes("delivery evidence") ? "Falta evidencia de entrega exitosa de la oferta vigente."
+    : reason.includes("100%") ? "Falta pago verificado del 100% del total final en la moneda cotizada."
+    : reason.includes("Submit the draft") ? "Envía el borrador antes de entrar al embudo comercial."
+    : reason.includes("reopening") || reason.includes("reopen") ? "Usa la reapertura controlada para invalidar la oferta anterior y conservar las obligaciones."
+    : reason.includes("structured") ? "Registra un motivo estructurado de cierre."
+    : reason.includes("finance") || reason.includes("Paid") ? "Los fondos y obligaciones requieren revisión financiera."
+    : reason;
   return <Card data-testid="commercial-guard-controls">
     <CardHeader><CardTitle>{COMMERCIAL_LABELS[data.stage][lang]}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
@@ -75,6 +98,22 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           onClick={() => command.mutate({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
       </div>
       <div className="space-y-2">
+        <details className="rounded-md border p-3">
+          <summary className="cursor-pointer font-semibold">{lang === "es" ? "Registrar contacto / seguimiento" : "Record contact / follow-up"}</summary>
+          <p className="my-2 text-xs text-muted-foreground">{lang === "es" ? "Disponible en todas las etapas. Usa el motivo de arriba para el resultado del contacto. Para el cierre de ofertas vencidas registra los intentos de la versión vigente en Ofertas y pagos." : "Available at every stage. Use the action reason above for the contact outcome. For expired-offer closure, record current-revision attempts in Offers / payments."}</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-sm">{lang === "es" ? "Canal" : "Channel"} <select className="rounded border bg-background p-2" value={followupChannel} onChange={e => setFollowupChannel(e.target.value)}><option value="phone">{lang === "es" ? "Teléfono" : "Phone"}</option><option value="email">{lang === "es" ? "Correo" : "Email"}</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></select></label>
+            <label className="min-w-0 flex-1 text-sm">{lang === "es" ? "Evidencia de contacto" : "Contact evidence"}<Textarea value={followupEvidence} onChange={e => setFollowupEvidence(e.target.value)} maxLength={2000} /></label>
+            <Button variant="outline" disabled={!reason.trim() || !followupEvidence.trim() || command.isPending} onClick={() => command.mutate({ command: "followup", channel: followupChannel, evidenceReference: followupEvidence.trim() })}>{lang === "es" ? "Guardar contacto" : "Save contact"}</Button>
+          </div>
+        </details>
+        <h3 className="font-semibold">{lang === "es" ? "Salvaguardas y acciones disponibles" : "Safeguards and available actions"}</h3>
+        {data.safeguards && !["draft", "lost", "cancelled", "confirmed"].includes(data.stage) && <ul className="space-y-2 rounded-md border p-3 text-sm">
+          {!data.safeguards.currentSend && <li>{lang === "es" ? "Falta envío exitoso de la oferta vigente; preparar o generar un PDF no equivale a enviar." : "Current-offer delivery is missing; preparing or generating a PDF is not sending."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar y enviar oferta" : "Review and send offer"}</Button></li>}
+          {!data.safeguards.fullyPaid && <li>{lang === "es" ? "Falta pago verificado del 100% y conciliación de excepciones en la moneda cotizada." : "100% verified payment and exception reconciliation in the quoted currency are required."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar pagos y evidencia" : "Review payments and evidence"}</Button></li>}
+          {data.safeguards.hasFundsOrUncertainty && <li>{lang === "es" ? "Hay fondos o evidencia pendiente; no se permite marcar Perdida." : "Funds or unresolved evidence prevent marking Lost."}</li>}
+          {data.ambiguous && <li><Button variant="link" className="h-auto p-0" onClick={() => navigate("activity")}>{lang === "es" ? "Revisar historial" : "Review history"}</Button></li>}
+        </ul>}
         <p className="text-xs text-muted-foreground">{lang === "es"
           ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
           : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
@@ -82,12 +121,13 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           <div key={t.toStage} className="flex flex-wrap items-center gap-2">
             <Button variant="outline" disabled={!!t.blockedReason || !reason.trim() || command.isPending}
               onClick={() => command.mutate({ command: "transition", toStage: t.toStage })}>{COMMERCIAL_LABELS[t.toStage][lang]}</Button>
-            {t.blockedReason && <span className="text-xs text-muted-foreground">{t.blockedReason}</span>}
+            {t.blockedReason && <span className="text-xs text-muted-foreground">{blockedCopy(t.blockedReason)} <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(t.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button></span>}
           </div>)}
         {["sent", "lost", "cancelled"].includes(data.stage) && <Button variant="outline"
-          disabled={!reason.trim() || command.isPending} onClick={() => command.mutate({ command: "reopen" })}>
+          disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => command.mutate({ command: "reopen" })}>
           {lang === "es" ? "Reabrir e invalidar oferta anterior" : "Reopen and invalidate old offer"}
         </Button>}
+        {data.reopenBlockedReason && ["sent", "lost", "cancelled"].includes(data.stage) && <p className="text-xs text-muted-foreground">{blockedCopy(data.reopenBlockedReason)}</p>}
       </div>
       {command.error && <p role="alert" className="text-sm text-destructive">{command.error.message}</p>}
       <details><summary>{lang === "es" ? "Auditoría interna (últimos 100 eventos)" : "Internal audit (latest 100 events)"}</summary>

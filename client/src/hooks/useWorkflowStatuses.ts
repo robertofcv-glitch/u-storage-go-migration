@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { COMMERCIAL_LABELS, COMMERCIAL_STAGES } from '@shared/quoteLifecycle';
 
 export interface WorkflowStatus {
   id: string;
@@ -48,10 +49,19 @@ export function useWorkflowStatuses() {
   };
 
   const getStatusOptions = (includeAll = false): { value: string; label: string }[] => {
-    const statuses = query.data || [];
-    const options = statuses.map(s => ({
-      value: s.key,
-      label: lang === 'es' ? s.labelEs : s.labelEn,
+    const options = (query.data || []).map(status => ({
+      value: status.key,
+      label: lang === 'es' ? status.labelEs : status.labelEn,
+    }));
+    return includeAll ? [{ value: 'all', label: lang === 'es' ? 'Todos' : 'All' }, ...options] : options;
+  };
+
+  // Quote lists opt in explicitly; never change the catalog-backed contract
+  // consumed by historical or non-commercial status controls.
+  const getCommercialStatusOptions = (includeAll = false): { value: string; label: string }[] => {
+    const options = COMMERCIAL_STAGES.map(stage => ({
+      value: stage,
+      label: COMMERCIAL_LABELS[stage][lang],
     }));
     
     if (includeAll) {
@@ -80,6 +90,9 @@ export function useWorkflowStatuses() {
     getStatusColor,
     getStatusDescription,
     getStatusOptions,
+    getCommercialStatusOptions,
+    getCommercialStatusLabel: (key: string | null) => key && key in COMMERCIAL_LABELS
+      ? COMMERCIAL_LABELS[key as keyof typeof COMMERCIAL_LABELS][lang] : getStatusLabel(key),
     getDefaultStatus,
     getFinalStatuses,
   };

@@ -15,8 +15,8 @@ The owner explicitly approved full payment of the final quote amount as the requ
 
 **How to apply:** Use verified payment of the full final quote total consistently across transitions, customer/admin screens, service handoff and analytics; waived or deferred balances are not paid.
 
-The owner described quote validity as typically 48 hours, shorter for imminent moves, but asked to determine the rules. Specific expiration cutoffs and cancellation/refund thresholds are not yet approved.
+The exploratory validity and refund discussion has been superseded by the approved policy described in [Commercial approval](quote-commercial-approval.md). Do not treat the earlier “typically 48 hours” discussion as the current rule.
 
-**Why:** These are business-policy decisions, not values to infer from legacy implementation.
+**Why:** The owner resolved the deadline, refund and closure choices in follow-up approval forms; the earlier exploratory note is stale.
 
-**How to apply:** Distinguish recommendations from approved policy and obtain decisions before enabling financial rules. TOKU integration is explicitly separate work; do not include its implementation in the lifecycle overhaul.
+**How to apply:** Consult the current approval ledger and preserve the separate production-activation boundary. TOKU integration remains separate work; do not include its implementation in the lifecycle overhaul.

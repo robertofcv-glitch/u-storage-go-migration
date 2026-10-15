@@ -2,13 +2,21 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
-  quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, users } from "@shared/schema";
+  quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409) { super(message); }
+}
+
+/** Shared read-only projection; never mutate or reconcile historical records. */
+export async function commercialQuoteState(quote: any) {
+  const evidence = quote.commercialStage || quote.isPartial
+    ? { currentSend: false, fullyPaid: false }
+    : await commercialEvidence(db, quote);
+  return classifyHistoricalQuote(quote, evidence).stage;
 }
 
 export async function commercialEvidence(tx: any, quote: any) {
@@ -77,7 +85,8 @@ export async function eligibleQuoteOwners() {
 
 export async function quoteCommand(input: {
   quoteId: string; actorId: string; expectedVersion: number; key: string;
-  command: "transition" | "assign" | "reopen" | "cancel_paid"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
+  command: "transition" | "assign" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
+  channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
   return db.transaction(async tx => {
@@ -94,7 +103,19 @@ export async function quoteCommand(input: {
     if (quote.commercialVersion !== input.expectedVersion) throw new QuoteLifecycleError("Quote changed; reload before retrying");
     await setAuditActor(tx, input.actorId, input.reason);
     let result: any;
-    if (input.command === "assign") {
+    if (input.command === "followup") {
+      if (!input.reason.trim() || !input.channel || !input.evidenceReference?.trim())
+        throw new QuoteLifecycleError("Follow-up needs channel, outcome and contact evidence", 400);
+      // Lifecycle-wide notes do not replace the revision-scoped, evidence-gated
+      // attempts required by Finance to close an expired unpaid offer.
+      await tx.insert(quoteActivityLog).values({
+        quoteId: quote.id, actorId: input.actorId, actorType: "admin", actionType: "followup",
+        description: `Follow-up (${input.channel}): ${input.reason.trim()}`,
+        descriptionEs: `Seguimiento (${input.channel}): ${input.reason.trim()}`,
+        metadata: { channel: input.channel, evidenceReference: input.evidenceReference.trim(), commercialStage: quote.commercialStage },
+      });
+      result = quote;
+    } else if (input.command === "assign") {
       if (input.ownerId && !(await eligibleQuoteOwners()).some(u => u.id === input.ownerId))
         throw new QuoteLifecycleError("Owner must be an active admin with quote access", 400);
       [result] = await tx.update(quotes).set({ followUpOwnerId: input.ownerId || null, updatedAt: new Date() })

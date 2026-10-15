@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "../shared/quoteLifecycle";
+
+// This harness renders actual pages with browser-only synthetic API responses.
+// Real route authorization/payment guards are covered by the DB integration tests.
+test("stage quote workspaces in both languages on desktop/mobile", { timeout: 240_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "quote-workspace-browser-"));
+  const app = express();
+  const server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "vite-cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    server: { middlewareMode: true, hmr: false }, appType: "custom",
+  });
+  app.get(["/__quote-status-hooks", "/admin/dashboard/quotes", "/admin/dashboard/quotes/:quoteId", "/dashboard/quotes", "/dashboard/quotes/:quoteId"], async (req, res) => {
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx")}"></script></body></html>`));
+  });
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
+  const context = await browser.newContext();
+  let stage = "submitted_new";
+  let deny = false;
+  let conflict = false;
+  let commands = 0;
+  let hasFinalOffer = false;
+  let incomplete = false;
+  const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
+  const quote = () => ({
+    id: "workspace-fixture", quoteNumber: "QUOTE-FIXTURE", userId: customer.id,
+    commercialStage: stage, workflowStatus: stage === "confirmed" ? "closed_won" : stage,
+    workflowMode: "dispatch", isPartial: false, followUpOwnerId: "admin-fixture",
+    followUpOwner: { id: "admin-fixture", fullName: "Owner fixture" },
+    contactName: customer.fullName, contactEmail: customer.email, contactPhone: customer.phone, user: customer,
+    fromAddress: incomplete ? "" : "Origin fixture", toAddress: incomplete ? "" : "Destination fixture", homeSize: "studio",
+    moveDate: "2026-12-20", preferredMoveDates: ["2026-12-20"], blockedMoveDates: ["2026-12-21"],
+    moveAvailabilityStart: "2026-12-19", moveAvailabilityEnd: "2026-12-22",
+    estimatedCost: "10000", estimatedCurrency: "MXN", priceProposalAmount: "10000.00",
+    priceProposalCurrency: "MXN", priceProposalVersion: 1, finalPrice: "10000.00",
+    paymentDeadline: "2026-01-01T12:00:00Z", commercialClosedReason: "customer_no_longer_needs",
+    inventoryItems: incomplete ? [] : [{ id: "item-fixture", itemName: "Fixture chair", quantity: 2, room: "living", category: "chairs" }],
+    quoteServices: [{ service: { id: "packing", nameEn: "Fixture packing", nameEs: "Empaque de prueba" } }], quoteAddOns: [],
+    invitations: [], bids: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    adminNotes: "INTERNAL-NOTE-FIXTURE", quoteReviewVersion: 0,
+  });
+  await context.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
+    if (!url.pathname.startsWith("/api/")) return route.continue();
+    const p = url.pathname;
+    if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "admin-fixture", fullName: "Owner fixture", email: "admin@example.test", roles: [{ role: "super_admin" }], platformRoles: ["super_admin"], activePlatformRole: "super_admin", effectivePermissions: ["*"] } } });
+    if (p.endsWith("/commercial")) {
+      if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
+      if (route.request().method() === "POST") {
+        commands++;
+        if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed; reload before retrying" } });
+        stage = "under_review";
+      }
+      return route.fulfill({ json: { stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
+        safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
+        transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
+        audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null } });
+    }
+    if (p.endsWith("/finance")) return route.fulfill({ json: {
+      offer: null, deadline: quote().paymentDeadline, timezone: "UTC", payable: false, received: "0", verified: stage === "confirmed" ? "10000.00" : "0", balance: "10000",
+      receipts: [], exceptions: [], followups: [{ id: "f", channel: "phone", outcome: "Fixture follow-up", createdAt: "2026-01-01" }],
+      refunds: [], canVerify: false, canApprove: false,
+      cancellation: stage === "cancelled" ? { status: "cancelled", reason: "Fixture cancellation", refundStatus: "pending", calculation: { paid: "10000", eligible: "4700", currency: "MXN" } } : null,
+    } });
+    if (p.endsWith("/final-review")) return route.fulfill({ json: { details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" }, contactOutcome: "contact_confirmed", quoteReviewVersion: 0, checklist: {}, missing: ["pricing"], calculated: false, offers: [] } });
+    if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: !deny && stage === "under_review", lockReason: "Locked by stage" } });
+    if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [{ id: "file", fileName: "Fixture attachment.pdf", mimeType: "application/pdf", fileSize: 120, createdAt: "2026-01-01" }] } });
+    if (p.endsWith("/history")) return route.fulfill({ json: { history: [{ id: "history", toStatus: stage, note: "Fixture historical note", createdAt: "2026-01-01" }] } });
+    if (p.endsWith("/activity-log")) return route.fulfill({ json: { activityLog: [] } });
+    if (p.endsWith("/documents")) return route.fulfill({ json: { documents: [] } });
+    if (p.endsWith("/crm-outbox")) return route.fulfill({ json: { entries: [] } });
+    if (p.endsWith("/ratings")) return route.fulfill({ json: [] });
+    if (p.endsWith("/eligible-owners") || p.endsWith("/team-members")) return route.fulfill({ json: { teamMembers: [{ id: "admin-fixture", fullName: "Owner fixture" }, { id: "other", fullName: "Other owner" }] } });
+    if (p === "/api/admin/services") return route.fulfill({ json: { services: [] } });
+    if (p === "/api/partner-statuses") return route.fulfill({ json: ["pending", "documents_review", "approved", "active", "suspended", "inactive"].map(key => ({ id: key, key, labelEn: key === "active" ? "Active" : key === "suspended" ? "Suspended" : key, labelEs: key === "active" ? "Activo" : key === "suspended" ? "Suspendido" : key })) });
+    if (p === "/api/quote-workflow-statuses") return route.fulfill({ json: [{ id: "legacy", key: "intake", labelEn: "Legacy intake", labelEs: "Intake histórico" }] });
+    if (p.includes("/admin/dispatch/quotes/")) return route.fulfill({ json: { quote: quote(), activeOffer: null, assignments: [] } });
+    if (p.endsWith("/final-offer")) return route.fulfill({ json: { offer: hasFinalOffer ? {
+      id: "offer-fixture", version: 1, amount: "10000", currency: "MXN", deadline: "2026-01-01",
+      payable: stage === "sent", paymentRequest: { hostedUrl: "https://example.invalid/checkout" },
+      snapshot: { quote: { ...quote(), commercialStage: "under_review" }, inventory: quote().inventoryItems,
+        services: [{ internalNote: "CATALOG-PRIVATE-FIXTURE" }], details: {}, terms: "Fixture terms" },
+    } : null } });
+    if (p.includes("/client/dispatch/")) return route.fulfill({ json: { quote: quote(), activeOffer: null, assignment: null } });
+    if (p.endsWith("/quotes/workspace-fixture")) {
+      const row = quote();
+      if (p.startsWith("/api/client/")) delete (row as any).adminNotes;
+      return route.fulfill({ json: { quote: row } });
+    }
+    if (p === "/api/admin/quotes" || p === "/api/client/quotes") return route.fulfill({ json: { quotes: [quote()] } });
+    if (p.includes("assisted-quotes/drafts")) return route.fulfill({ json: { drafts: [] } });
+    if (p.endsWith("/users")) return route.fulfill({ json: { users: [] } });
+    if (["/api/services", "/api/addons", "/api/inventory-categories", "/api/truck-types", "/api/quote-workflow-statuses"].includes(p)) return route.fulfill({ json: [] });
+    return route.fulfill({ json: {} });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const lang of ["en", "es"] as const) {
+        for (stage of COMMERCIAL_STAGES) {
+          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+          const tabs = page.getByRole("tablist");
+          await tabs.waitFor();
+          assert.equal(await tabs.getByRole("tab").count(), 4);
+          assert.ok(await page.getByLabel(lang === "en" ? "Persistent quote summary" : "Resumen permanente de cotización").getByText(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS][lang], { exact: false }).count());
+          if (stage === "under_review" && lang === "en") {
+            await mkdir("generated-artifacts", { recursive: true });
+            await page.screenshot({ path: `generated-artifacts/quote-workspace-${width}.png` });
+          }
+          await tabs.getByRole("tab").nth(1).click();
+          await page.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
+          await page.getByText("Fixture origin access", { exact: true }).waitFor();
+          await page.getByTestId("toggle-inventory-collapse").click();
+          await page.getByTestId("inventory-item-item-fixture").waitFor();
+          await tabs.getByRole("tab").nth(2).click();
+          await page.getByText(/Fixture historical note/).waitFor();
+          await tabs.getByRole("tab").nth(0).focus();
+          await page.keyboard.press("End");
+          assert.equal(await tabs.getByRole("tab").nth(3).getAttribute("aria-selected"), "true");
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
+        }
+      }
+    }
+    stage = "submitted_new";
+    deny = true;
+    await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+    await page.getByText("Stage could not be verified. Changes are blocked.", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Assign / unassign" }).count(), 0);
+    deny = false;
+    conflict = true;
+    await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+    await page.getByLabel("Action reason (required)").fill("Fixture conflict test");
+    await page.getByRole("button", { name: "In review", exact: true }).click();
+    await page.getByText("Quote changed; reload before retrying", { exact: true }).waitFor();
+    assert.equal(commands, 1, "stale commands never replay automatically");
+    await page.goto(`${base}/dashboard/quotes/workspace-fixture?lang=en`);
+    await page.getByRole("heading", { name: "QUOTE-FIXTURE" }).waitFor();
+    assert.equal(await page.getByText("INTERNAL-NOTE-FIXTURE").count(), 0);
+    stage = "confirmed";
+    hasFinalOffer = true;
+    await page.goto(`${base}/dashboard/quotes/workspace-fixture?lang=en`);
+    await page.getByText("Confirmed", { exact: true }).first().waitFor();
+    assert.equal(await page.getByText("CATALOG-PRIVATE-FIXTURE").count(), 0);
+    assert.equal(await page.getByRole("link", { name: "Continue to payment" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Accept final offer" }).count(), 0);
+    assert.equal(await page.getByText(/This offer has expired/).count(), 0, "confirmed quotes are not expired by an old offer deadline");
+    await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
+    await page.getByTestId("quote-row-workspace-fixture").waitFor();
+    await page.getByRole("combobox", { name: "Filter by owner" }).selectOption("mine");
+    assert.equal(await page.getByTestId("quote-row-workspace-fixture").count(), 1);
+    await page.getByRole("combobox", { name: "Filter by owner" }).selectOption("unassigned");
+    await page.getByText("No quotes registered", { exact: true }).waitFor();
+    stage = "submitted_new";
+    incomplete = true;
+    await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+    await page.getByRole("tab", { name: "Todos los detalles" }).click();
+    await page.getByTestId("toggle-inventory-collapse").click();
+    await page.getByText("No hay artículos en el inventario", { exact: true }).waitFor();
+    for (const lang of ["en", "es"]) {
+      await page.goto(`${base}/__quote-status-hooks?lang=${lang}`);
+      await page.getByLabel("Partner status").locator("option[value=active]").waitFor({ state: "attached" });
+      assert.deepEqual(await page.getByLabel("Partner status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)),
+        ["pending", "documents_review", "approved", "active", "suspended", "inactive"]);
+      assert.equal(await page.getByLabel("Partner status").locator("option[value=active]").textContent(), lang === "en" ? "Active" : "Activo");
+      assert.equal(await page.getByLabel("Partner status").locator("option[value=suspended]").textContent(), lang === "en" ? "Suspended" : "Suspendido");
+      assert.deepEqual(await page.getByLabel("Commercial status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), [...COMMERCIAL_STAGES]);
+      assert.deepEqual(await page.getByLabel("Catalog status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ["intake"]);
+    }
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Browser errors:", errors);
+    console.error("Rendered page:", (await page.locator("body").innerText()).slice(0, 3000));
+    throw error;
+  } finally {
+    await browser.close();
+    await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

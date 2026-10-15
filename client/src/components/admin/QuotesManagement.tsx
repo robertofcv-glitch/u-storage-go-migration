@@ -49,10 +49,18 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import type { QuoteWithDetails, MoverProfile } from "@shared/schema";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
+import { useLocation } from "wouter";
+import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadlineOverdue } from "@shared/quoteWorkspace";
+import { useAuth } from "@/hooks/useAuth";
 
 export function QuotesManagement() {
-  const { getStatusLabel, getStatusColor, getStatusOptions } = useWorkflowStatuses();
-  const { t } = useTranslation();
+  const [, setLocation] = useLocation();
+  const { getCommercialStatusLabel: getStatusLabel, getStatusColor, getCommercialStatusOptions: getStatusOptions } = useWorkflowStatuses();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language === "es" ? "es" : "en";
+  const { user } = useAuth();
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const owners = useQuery<{ teamMembers: Array<{ id: string; fullName: string | null }> }>({ queryKey: ["/api/admin/quotes/eligible-owners"] });
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedQuote, setSelectedQuote] = useState<QuoteWithDetails | null>(null);
@@ -75,16 +83,17 @@ export function QuotesManagement() {
     notes: '',
   });
 
-  const { data: quotesData, isLoading } = useQuery({
-    queryKey: ['admin-quotes', statusFilter],
+  const { data: allQuotes, isLoading, isError, refetch } = useQuery({
+    queryKey: ['admin-quotes'],
     queryFn: async () => {
-      const params = statusFilter !== 'all' ? `?status=${statusFilter}` : '';
-      const response = await fetch(`/api/admin/quotes${params}`);
+      const response = await fetch("/api/admin/quotes");
       if (!response.ok) throw new Error('Failed to fetch quotes');
       const data = await response.json();
-      return data.quotes as QuoteWithDetails[];
+      return data.quotes as Array<QuoteWithDetails & { paymentDeadline?: string | null }>;
     },
   });
+  const ownerQuotes = (allQuotes || []).filter(quote => matchesQuoteOwner(quote, ownerFilter, user?.id));
+  const quotesData = ownerQuotes.filter(quote => statusFilter === "all" || quoteWorkspaceStage(quote) === statusFilter);
 
   const { data: partnersData } = useQuery({
     queryKey: ['admin-partners'],
@@ -209,9 +218,9 @@ export function QuotesManagement() {
   };
 
   const handleViewQuote = (quote: QuoteWithDetails) => {
-    setSelectedQuote(quote);
-    setAdminNotes(quote.adminNotes || '');
-    setShowQuoteDetail(true);
+    // All quote entry points use the same guarded workspace; the legacy sheet
+    // must not offer obsolete acceptance/bidding paths.
+    setLocation(`/admin/dashboard/quotes/${quote.id}`);
   };
 
   const handleOpenBidding = () => {
@@ -281,22 +290,28 @@ export function QuotesManagement() {
           </Button>
         </CardHeader>
         <CardContent>
+          <label className="mb-3 block text-sm">{lang === "es" ? "Responsable" : "Owner"} <select className="max-w-full rounded-md border bg-background p-2" value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)}>
+            <option value="all">{lang === "es" ? "Todos" : "All"}</option>
+            <option value="mine">{lang === "es" ? "Mías" : "Mine"}</option>
+            <option value="unassigned">{lang === "es" ? "Sin asignar" : "Unassigned"}</option>
+            {owners.data?.teamMembers.map(owner => <option key={owner.id} value={owner.id}>{owner.fullName || owner.id}</option>)}
+          </select></label>
           <Tabs value={statusFilter} onValueChange={setStatusFilter} className="w-full">
             <TabsList className="flex flex-wrap h-auto gap-1 mb-4">
-              {getStatusOptions(true).slice(0, 6).map((status) => (
+              {getStatusOptions(true).map((status) => (
                 <TabsTrigger 
                   key={status.value} 
                   value={status.value}
                   className="text-xs"
                   data-testid={`tab-status-${status.value}`}
                 >
-                  {status.label}
+                  {status.label} ({ownerQuotes.filter(quote => status.value === "all" || quoteWorkspaceStage(quote) === status.value).length})
                 </TabsTrigger>
               ))}
             </TabsList>
 
             <TabsContent value={statusFilter}>
-              {isLoading ? (
+              {isError ? <div role="alert"><p>{lang === "es" ? "No se pudieron cargar las cotizaciones." : "Could not load quotes."}</p><Button onClick={() => refetch()} variant="outline">{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : isLoading ? (
                 <div className="flex items-center justify-center h-40 text-slate-400">
                   {t('common.loading')}
                 </div>
@@ -350,7 +365,9 @@ export function QuotesManagement() {
                           )}
                         </TableCell>
                         <TableCell>
-                          {getStatusBadge(quote.workflowStatus)}
+                          {getStatusBadge(quoteWorkspaceStage(quote))}
+                          <p className="mt-1 text-xs text-muted-foreground">{quotePendingAction(quote, lang)}</p>
+                          {quote.paymentDeadline && <p className={`text-xs ${quoteDeadlineOverdue(quote) ? "text-destructive" : "text-muted-foreground"}`}>{lang === "es" ? "Límite" : "Deadline"}: {new Date(quote.paymentDeadline).toLocaleString(lang === "es" ? "es-MX" : "en-US")}{quoteDeadlineOverdue(quote) ? (lang === "es" ? " · Vencida" : " · Overdue") : ""}</p>}
                         </TableCell>
                         <TableCell className="text-right">
                           <Button 

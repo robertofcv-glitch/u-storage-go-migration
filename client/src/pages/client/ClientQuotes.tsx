@@ -8,8 +8,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
+import { customerQuoteStageLabel, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 
 interface Quote {
+  commercialStage?: string | null;
+  commercialState?: import("@shared/quoteLifecycle").CommercialState;
+  isPartial?: boolean | null;
   id: string;
   quoteNumber: string | null;
   fromAddress: string | null;
@@ -21,12 +25,13 @@ interface Quote {
 }
 
 export default function ClientQuotes() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language === "es" ? "es" : "en";
   const { getStatusLabel, getStatusColor } = useWorkflowStatuses();
   const [_, setLocation] = useLocation();
   const { user: authUser } = useAuth();
 
-  const { data, isLoading } = useQuery<{ quotes: Quote[] }>({
+  const { data, isLoading, isError, refetch } = useQuery<{ quotes: Quote[] }>({
     queryKey: ['client-quotes'],
     queryFn: async () => {
       const response = await fetch('/api/client/quotes');
@@ -77,12 +82,15 @@ export default function ClientQuotes() {
             <CardTitle>{t('dashboard.client.allQuotes')}</CardTitle>
           </CardHeader>
           <CardContent>
-            {quotes.length > 0 ? (
+            {isError ? <div role="alert" className="space-y-3"><p>{lang === "es" ? "No pudimos cargar tus cotizaciones." : "We could not load your quotes."}</p><Button variant="outline" onClick={() => refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : quotes.length > 0 ? (
               <div className="space-y-4">
                 {quotes.map((quote) => (
                   <div 
                     key={quote.id} 
-                    className="flex items-center justify-between p-4 border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                    className="flex w-full flex-wrap items-center justify-between gap-3 p-4 border rounded-lg hover:bg-slate-50 transition-colors cursor-pointer text-left"
+                    role="link"
+                    tabIndex={0}
+                    onKeyDown={e => { if (e.key === "Enter") setLocation(`/dashboard/quotes/${quote.id}`); }}
                     onClick={() => setLocation(`/dashboard/quotes/${quote.id}`)}
                     data-testid={`quote-row-${quote.id}`}
                   >
@@ -100,9 +108,9 @@ export default function ClientQuotes() {
                     </div>
                     <span 
                       className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-                      style={{ backgroundColor: getStatusColor(quote.workflowStatus).bgColor, color: getStatusColor(quote.workflowStatus).color }}
+                       style={{ backgroundColor: getStatusColor(quoteWorkspaceStage(quote)).bgColor, color: getStatusColor(quoteWorkspaceStage(quote)).color }}
                     >
-                      {getStatusLabel(quote.workflowStatus)}
+                      {customerQuoteStageLabel(quote, lang)}
                     </span>
                   </div>
                 ))}
