@@ -361,34 +361,37 @@ for (const failure of [
   });
 }
 
-test("concurrent offer revisions are immutable and monotonically versioned", async () => {
+test("concurrent legacy estimate-only preparation cannot bypass reviewed final offers", async () => {
   const fixture = await createQuote({ priceClientResponse: null, workflowStatus: "under_review" });
-  const revisions = await Promise.all(Array.from({ length: 5 }, (_, index) => recordOfferRevision({
+  const revisions = await Promise.allSettled(Array.from({ length: 5 }, (_, index) => recordOfferRevision({
     quoteId: fixture.quote,
     amount: 1000 + index,
     actorId: fixture.admin,
     note: `revision-${index}`,
   })));
   const rows = await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, fixture.quote));
-  assert.deepEqual(rows.map(row => row.version).sort((a, b) => a - b), [1, 2, 3, 4, 5]);
-  assert.equal(new Set(revisions.map(row => row.id)).size, 5);
-  assert.equal(new Set(rows.map(row => row.amount)).size, 5);
-  assert.ok(rows.every(row => row.note?.startsWith("revision-")));
+  assert.equal(rows.length, 0);
+  assert.ok(revisions.every(row => row.status === "rejected"));
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   assert.equal(quote.workflowStatus, "under_review");
   const assignments = await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, fixture.quote));
   assert.equal(assignments.length, 0);
 });
 
-test("latest offer moves from preparation through delivery to a customer decision", async () => {
+test("historical customer decisions remain bound to current revision; caller-asserted sends are rejected", async () => {
   const fixture = await createQuote({ priceClientResponse: null, workflowStatus: "under_review" });
   await assert.rejects(() => assertQuoteOfferDeliverable(fixture.quote), /Prepare a formal offer/);
-  const first = await recordOfferRevision({ quoteId: fixture.quote, amount: 1800, actorId: fixture.admin });
-  const latest = await recordOfferRevision({ quoteId: fixture.quote, amount: 1950, actorId: fixture.admin });
+  const [first, latest] = await db.insert(quoteOfferRevisions).values([
+    { quoteId: fixture.quote, amount: "1800", version: 1, sentBy: fixture.admin },
+    { quoteId: fixture.quote, amount: "1950", version: 2, sentBy: fixture.admin },
+  ]).returning();
+  await db.update(quotes).set({ priceProposalAmount: "1950", priceProposalVersion: 2 }).where(eq(quotes.id, fixture.quote));
   await assertQuoteOfferDeliverable(fixture.quote);
   let [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   assert.equal(quote.workflowStatus, "under_review");
-  await markQuoteOfferDelivered({ quoteId: fixture.quote, actorId: fixture.admin, recipient: "customer@example.test" });
+  await assert.rejects(markQuoteOfferDelivered({ quoteId: fixture.quote, actorId: fixture.admin, recipient: "customer@example.test" }), /provider acceptance/);
+  await db.insert(quoteCustomerDecisions).values({ quoteId: fixture.quote, offerRevisionId: latest.id, decision: "offer_sent", actorId: fixture.admin });
+  await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent" }).where(eq(quotes.id, fixture.quote));
   [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   assert.equal(quote.workflowStatus, "sent");
   await assert.rejects(() => recordCustomerDecision({
@@ -440,7 +443,7 @@ test("sent quote inventory revisions reopen safely without rewriting offer histo
   assert.equal((await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, fixture.quote))).length, 1);
   await assert.rejects(() => recordOfferRevision({
     quoteId: fixture.quote, amount: "2200.00", actorId: fixture.admin,
-  }), /Recalculate the estimate/);
+  }), /final review/);
 });
 
 test("inventory revision reopening rejects stale versions, accepted quotes, and service-linked quotes", async () => {

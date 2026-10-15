@@ -1,0 +1,66 @@
+import PDFDocument from "pdfkit";
+import path from "node:path";
+
+/** No live quote/catalog reads: the customer gets exactly the approved revision. */
+export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
+  const s = offer.snapshot;
+  const es = language === "es";
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "LETTER", margin: 50, info: {
+      Title: `${s.quote.quoteNumber || s.quote.id} v${offer.version}`,
+      CreationDate: new Date(offer.preparedAt),
+    } });
+    doc.registerFont("Body", path.resolve("client/public/brand/v1/fonts/montserrat-regular.ttf"));
+    doc.font("Body").fontSize(10).fillColor("#24152E");
+    const chunks: Buffer[] = [];
+    doc.on("data", x => chunks.push(x));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+    const line = (label: string, value: any) => doc.text(`${label}: ${value ?? (es ? "No declarado" : "Not declared")}`, { width: 510 }).moveDown(0.5);
+    doc.fontSize(18).text(es ? "U-Storage Go — Cotización final" : "U-Storage Go — Final quote").moveDown();
+    doc.fontSize(10);
+    line(es ? "Versión" : "Version", `${s.quote.quoteNumber || s.quote.id} / v${offer.version}`);
+    line(es ? "Preparada" : "Prepared", new Date(offer.preparedAt).toISOString());
+    line(es ? "Vence" : "Expires", new Date(offer.deadline).toISOString());
+    line(es ? "Cliente" : "Customer", s.quote.contactName);
+    line("Email", s.quote.contactEmail);
+    line(es ? "Teléfono" : "Phone", s.quote.contactPhone);
+    line(es ? "Origen" : "Origin", s.quote.fromAddress);
+    line(es ? "Acceso origen (piso, elevador, estacionamiento)" : "Origin access (floor, elevator, parking)", s.details.originAccess);
+    line(es ? "Destino" : "Destination", s.quote.toAddress);
+    line(es ? "Acceso destino (piso, elevador, estacionamiento)" : "Destination access (floor, elevator, parking)", s.details.destinationAccess);
+    line(es ? "Fecha acordada" : "Agreed date", s.quote.moveDate);
+    line(es ? "Horario acordado" : "Agreed hours", s.details.agreedHours);
+    line(es ? "Disponibilidad" : "Availability", `${s.quote.moveAvailabilityStart || "—"} / ${s.quote.moveAvailabilityEnd || "—"}`);
+    line(es ? "Fechas en orden de preferencia" : "Ranked dates", s.quote.preferredMoveDates?.join(", ") || "—");
+    line(es ? "Fechas bloqueadas" : "Blocked dates", s.quote.blockedMoveDates?.join(", ") || "—");
+    line(es ? "Tipo de servicio" : "Service type", s.quote.serviceMode);
+    line(es ? "Bodega" : "Storage branch", s.quote.storageBranchName || s.quote.storageOption || "—");
+    line(es ? "Requisitos especiales" : "Special requirements", s.details.specialRequirements);
+    line(es ? "Notas del cliente" : "Customer notes", s.quote.clientNotes || "—");
+    doc.moveDown().text(es ? "Inventario y cantidades" : "Inventory and quantities").moveDown();
+    for (const item of s.inventory)
+      line(item.itemName, `${item.quantity} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
+    line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
+    line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
+    line(es ? "Requisitos incluidos" : "Included requirements", [
+      s.quote.needsInsurance && (es ? "Seguro" : "Insurance"), s.quote.needsPacking && (es ? "Empaque" : "Packing"),
+      s.quote.needsUnpacking && (es ? "Desempaque" : "Unpacking"), s.quote.needsBox && (es ? "Cajas" : "Boxes"),
+    ].filter(Boolean).join(", ") || "—");
+    for (const [label, value] of [
+      [es ? "Subtotal" : "Subtotal", s.subtotal], [es ? "Impuestos" : "Taxes", s.taxes],
+      [es ? "Cargos" : "Fees", s.fees], [es ? "Total final" : "Final total", offer.amount],
+    ]) line(label, `${value} ${offer.currency}`);
+    line(es ? "Exclusiones" : "Exclusions", s.exclusions);
+    line(es ? "Términos aprobados" : "Approved terms", s.terms);
+    line(es ? "Versión de política" : "Policy version", s.policyVersion);
+    line(es ? "Confirmación" : "Confirmation", es
+      ? "Se requiere pago verificado del 100% del total en la moneda cotizada. Aceptación y comprobantes no confirman el servicio."
+      : "Verified payment of 100% of the total in the quoted currency is required. Acceptance and receipt uploads do not confirm the service.");
+    line(es ? "Instrucciones de pago" : "Payment instructions", offer.paymentRequest.instructions);
+    if (offer.paymentRequest.hostedUrl) line(es ? "Enlace de pago externo" : "External payment link", offer.paymentRequest.hostedUrl);
+    doc.text(es ? "Verifica versión, importe y vigencia antes de pagar. Un enlace externo no es controlado por esta aplicación."
+      : "Check version, amount and expiry before paying. External links are not enforced by this application.");
+    doc.end();
+  });
+}

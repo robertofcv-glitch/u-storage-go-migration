@@ -1,0 +1,49 @@
+import { z } from "zod";
+import { moneyMinor } from "./quoteLifecycle";
+
+export const REVIEW_KEYS = ["inventory", "route", "timing", "contact", "scope", "pricing"] as const;
+export function accessIsDocumented(value: string) {
+  const text = value.toLowerCase();
+  return [["floor", "piso", "planta"], ["elevator", "elevador", "ascensor", "lift"],
+    ["parking", "estacionamiento", "aparcam", "carga"], ["entry", "acceso", "restric", "entrada"]]
+    .every(words => words.some(word => text.includes(word)));
+}
+export const reviewDetailsSchema = z.object({
+  originAccess: z.string().trim().max(4000),
+  destinationAccess: z.string().trim().max(4000),
+  agreedHours: z.string().trim().max(1000),
+  specialRequirements: z.string().trim().max(4000),
+}).strict();
+const text = z.string().trim().min(1).max(10000);
+const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
+export const finalOfferInput = z.object({
+  expectedReviewVersion: z.number().int().nonnegative(),
+  amount: money, currency: z.string().regex(/^[A-Z]{3}$/),
+  subtotal: money, taxes: money, fees: money,
+  terms: text, exclusions: text, policyVersion: text,
+  paymentInstructions: text,
+  paymentAuthorization: z.string().trim().min(10).max(4000).optional(),
+  hostedUrl: z.string().url().max(2000).optional(),
+  linkVerification: z.string().trim().min(10).max(4000).optional(),
+  deadline: z.coerce.date(),
+}).strict().superRefine((v, ctx) => {
+  const total = moneyMinor(v.amount)!;
+  if (total <= 0n || total !== moneyMinor(v.subtotal)! + moneyMinor(v.taxes)! + moneyMinor(v.fees)!)
+    ctx.addIssue({ code: "custom", message: "Total must equal subtotal plus taxes plus fees and be positive" });
+  if (v.hostedUrl) {
+    const url = new URL(v.hostedUrl);
+    if (url.protocol !== "https:" || url.username || url.password ||
+        !url.hostname.includes(".") || /(^|\.)localhost$|\.local$|\.test$|^[\d.]+$|:/.test(url.hostname) ||
+        !v.linkVerification)
+      ctx.addIssue({ code: "custom", message: "Hosted link requires public HTTPS and documented verification of recipient, amount, currency and expiry" });
+  } else if (!v.paymentAuthorization) ctx.addIssue({ code: "custom", message: "Document authorization of the existing payment method and its usable instructions" });
+});
+
+/** Canonical ordering prevents reordered JSON keys from invalidating evidence. */
+export function canonical(value: any): string {
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k] ?? null)}`).join(",")}}`;
+  return JSON.stringify(value ?? null);
+}

@@ -10,6 +10,7 @@ import { proposeAssignment, releaseAssignment, respondToAssignment, DispatchErro
 import { toPartnerSafeQuote } from "./services/dispatchDtos";
 import { recordCustomerDecision, rejectDispatchOffer, ServiceOperationError } from "./services/serviceOperations";
 import { QuoteLifecycleError } from "./services/quoteLifecycle";
+import { FinalOfferError } from "./services/finalOffers";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 
 const id = z.string().min(1);
@@ -19,7 +20,7 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 function errors(res: any, e: any) {
-  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError)
+  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
     return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
   console.error("Dispatch API error", e); return res.status(500).json({ message: "Dispatch operation failed" });
 }
@@ -128,10 +129,12 @@ export function registerDispatchRouter() {
   r.get("/client/dispatch/quotes/:quoteId/detail", requireClient, async (req, res) => {
     const quote = await db.query.quotes.findFirst({ where: and(eq(quotes.id, req.params.quoteId), eq(quotes.userId, getActiveUserId(req)!)) });
     if (!quote) return res.status(404).json({ message: "Quote not found" });
-    const activeOffer = await db.query.quoteOfferRevisions.findFirst({
+    const latestOffer = await db.query.quoteOfferRevisions.findFirst({
       where: eq(quoteOfferRevisions.quoteId, quote.id),
       orderBy: [desc(quoteOfferRevisions.version)],
     });
+    const activeOffer = latestOffer?.version === quote.priceProposalVersion
+      ? toCustomerOfferRevision(latestOffer, quote.workflowStatus) : null;
     const accepted = quote.priceClientResponse === "accepted";
     const assignment = accepted ? await db.query.dispatchAssignments.findFirst({ where: and(eq(dispatchAssignments.quoteId, quote.id), eq(dispatchAssignments.status, DISPATCH_ASSIGNMENT_STATUS.ACCEPTED)) }) : undefined;
     const vehicles = assignment

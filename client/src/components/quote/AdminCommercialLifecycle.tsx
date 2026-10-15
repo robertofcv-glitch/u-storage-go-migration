@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, Mail, MapPin, Package, Send, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
+import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
 
 type Props = {
@@ -55,16 +56,11 @@ async function call(url: string, body: unknown) {
   return response.json();
 }
 
-export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, sendingPdf, statusHistory = [] }: Props) {
+export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [] }: Props) {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
   const labels = QUOTE_STAGE_LABELS[stage];
-  const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("MXN");
-  const [terms, setTerms] = useState("");
-  const [deadline, setDeadline] = useState("");
-  const [offerNote, setOfferNote] = useState("");
   const [transitionNote, setTransitionNote] = useState("");
   const [transitionTarget, setTransitionTarget] = useState<QuoteStage | null>(null);
   const [reason, setReason] = useState("");
@@ -87,11 +83,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>(quote?.quoteServices?.map(item => item.service?.id).filter(Boolean) as string[] || []);
   const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>(quote?.quoteAddOns?.map(item => item.addOn?.id).filter(Boolean) as string[] || []);
 
-  const offers = useQuery({ queryKey: [`/api/admin/quotes/${quoteId}/offers`], queryFn: async () => {
-    const response = await fetch(`/api/admin/quotes/${quoteId}/offers`, { credentials: "include" });
-    if (!response.ok) throw new Error("Could not load offer history");
-    const body = await response.json(); return (body.offers || body.data || body) as any[];
-  }});
   const service = useQuery({ queryKey: [`/api/admin/services?quoteId=${quoteId}`], queryFn: async () => {
     const response = await fetch(`/api/admin/services?quoteId=${quoteId}`, { credentials: "include" });
     if (!response.ok) throw new Error("Could not check linked service");
@@ -144,6 +135,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
       setWorkspaceOpen(false); setInventoryOpen(false); setWorkspaceReason("");
     },
   });
@@ -157,6 +149,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
       setReopenInventoryOpen(false);
       setReopenReason("");
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
@@ -172,6 +165,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
     },
   });
   const uploadAttachment = async (file: File) => {
@@ -213,34 +207,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
     },
   });
   const offerAllowed = quote?.workflowMode === "dispatch" && stage === QUOTE_STAGE.UNDER_REVIEW && service.isSuccess && !service.data?.id;
-  const offerMutation = useMutation({
-    mutationFn: () => {
-      if (!offerAllowed) throw new Error("Offer changes are locked at this stage");
-      return call(`/api/admin/services/quotes/${quoteId}/offers`, { amount: Number(amount), currency, paymentTerms: terms, deadline: deadline || undefined, note: offerNote || undefined });
-    },
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/offers`] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }),
-      ]);
-    },
-  });
   // Manual commercial commands live in CommercialGuardControls, where the
   // server supplies evidence/permission-specific blocked reasons.
   const nextStages: QuoteStage[] = [];
-  const latestOffers = offers.data?.length ? offers.data : quote?.offers || quote?.offerHistory || [];
-  const activeOffer = latestOffers[0];
-  useEffect(() => {
-    if (!activeOffer) return;
-    setAmount(String(activeOffer.amount || ""));
-    setCurrency(activeOffer.currency || "MXN");
-    setTerms(activeOffer.paymentTerms || activeOffer.terms || "");
-    setDeadline(activeOffer.deadline ? String(activeOffer.deadline).slice(0, 16) : "");
-    setOfferNote(activeOffer.note || "");
-  }, [activeOffer?.id]);
   const locked = stage === QUOTE_STAGE.CLOSED_WON || terminalStages.includes(stage) || !!service.data?.id;
   const currentIndex = stages.indexOf(stage);
   const outcomeEntry = terminalStages.includes(stage)
@@ -382,12 +351,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
             <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="mb-3 flex items-center gap-2 text-sm font-bold text-[#24152e]"><CheckCircle2 className="h-4 w-4 text-[#1e6b50]" />{t(lang, "Estimación IA", "AI estimate")}</p><div className="flex items-end gap-2"><span className="text-2xl font-bold tracking-tight text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}</span>{quote?.estimatedCostHigh && <span className="pb-1 text-sm text-[#6d6075]">— {money(quote.estimatedCostHigh, quote.estimatedCurrency || "MXN")}</span>}</div><p className="mt-2 text-xs text-[#6d6075]">{quote?.estimatedCost ? t(lang, "Rango sugerido por los datos de intake; validar antes de formalizar.", "Suggested from intake data; validate before formalizing.") : t(lang, "El inventario cambió. Recalcula antes de preparar una nueva oferta.", "Inventory changed. Recalculate before preparing a new offer.")}</p>{stage === QUOTE_STAGE.UNDER_REVIEW && !quote?.estimatedCost && <><Button className="mt-3 w-full sm:w-auto" size="sm" onClick={() => recalculateMutation.mutate()} disabled={recalculateMutation.isPending}><RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />{recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Recalcular estimado", "Recalculate estimate")}</Button>{recalculateMutation.error && <p role="alert" className="mt-2 text-xs text-[#a52b3b]">{(recalculateMutation.error as Error).message}</p>}</>}<div className="mt-3 flex flex-wrap gap-1.5">{quote?.quoteServices?.map((serviceItem, index) => <Badge key={index} variant="secondary" className="bg-[#eee6f0] text-[#4e2069]">{lang === "es" ? serviceItem.service?.nameEs : serviceItem.service?.nameEn}</Badge>)}</div></div>
           </div>}
 
-          {stage === QUOTE_STAGE.UNDER_REVIEW && <div className="rounded-xl border border-[#ff6c00]/35 bg-[#fff8f1] p-4"><div className="mb-3 flex items-center justify-between"><div><p className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><FileText className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Propuesta al cliente", "Customer proposal")}</p><p className="text-xs text-[#6d6075]">{t(lang, "Fuente comercial única para el precio, los términos y la nota que recibirá el cliente.", "The single commercial source for the price, terms, and note the customer receives.")}</p></div>{!offerAllowed && <Badge variant="outline"><LockKeyhole className="mr-1 h-3 w-3" />{t(lang, "Bloqueada", "Locked")}</Badge>}</div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div><Label>{t(lang, "Precio", "Price")}</Label><Input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} disabled={!offerAllowed} /></div><div><Label>{t(lang, "Moneda", "Currency")}</Label><Input value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} maxLength={3} disabled={!offerAllowed} /></div><div><Label>{t(lang, "Términos de pago", "Payment terms")}</Label><Input value={terms} onChange={e => setTerms(e.target.value)} disabled={!offerAllowed} placeholder={t(lang, "Transferencia / en línea", "Transfer / online")} /></div><div><Label>{t(lang, "Vencimiento", "Expiration")}</Label><Input type="datetime-local" value={deadline} onChange={e => setDeadline(e.target.value)} disabled={!offerAllowed} /></div></div><div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"><div className="flex-1"><Label>{t(lang, "Nota para el cliente", "Customer-facing note")}</Label><Textarea value={offerNote} onChange={e => setOfferNote(e.target.value)} disabled={!offerAllowed} /></div>{offerAllowed && <Button onClick={() => offerMutation.mutate()} disabled={!amount || offerMutation.isPending}><Send className="mr-2 h-4 w-4" />{t(lang, "Guardar revisión", "Save revision")}</Button>}</div></div>}
+          {quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
 
-          {((stage === QUOTE_STAGE.UNDER_REVIEW && !!activeOffer) || [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION, QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT, QUOTE_STAGE.CLOSED_WON, ...terminalStages].includes(stage)) && <div className="grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
-            <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><div className="mb-3 flex items-center justify-between"><p className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><Mail className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Vista previa del correo", "Email preview")}</p><Badge variant="outline">{quote?.contactEmail || "—"}</Badge></div><div className="rounded-lg bg-[#fbf9f6] p-3 text-sm"><p className="font-semibold">{t(lang, "Tu propuesta de mudanza", "Your moving proposal")}</p><p className="mt-2 text-[#6d6075]">{t(lang, "Hola", "Hello")} {quote?.contactName || t(lang, "cliente", "customer")},</p><p className="mt-2 text-[#6d6075]">{t(lang, "Tu propuesta está lista para revisar.", "Your proposal is ready to review.")}</p><p className="mt-3 font-bold text-[#4e2069]">{money(activeOffer?.amount, activeOffer?.currency || "MXN")}</p>{activeOffer?.note && <p className="mt-2 text-[#6d6075]">{activeOffer.note}</p>}</div>{onSendPdf && <Button className="mt-3 w-full sm:w-auto" variant="outline" onClick={onSendPdf} disabled={sendingPdf || locked || !activeOffer}><Send className="mr-2 h-4 w-4" />{sendingPdf ? t(lang, "Enviando…", "Sending…") : stage === QUOTE_STAGE.SENT || stage === QUOTE_STAGE.AWAITING_DECISION ? t(lang, "Reenviar propuesta", "Resend proposal") : t(lang, "Enviar propuesta", "Send proposal")}</Button>}</div>
-            <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="mb-3 text-sm font-bold text-[#24152e]">{t(lang, "Propuesta activa e historial", "Active proposal and history")}</p>{activeOffer ? <><p className="text-2xl font-bold text-[#4e2069]">{money(activeOffer.amount, activeOffer.currency || "MXN")}</p><p className="mt-1 text-xs text-[#6d6075]">{activeOffer.paymentTerms || activeOffer.terms || "—"}</p><p className="mt-1 text-xs text-[#6d6075]">{activeOffer.note || "—"}</p></> : <p className="text-sm text-[#6d6075]">{t(lang, "No hay propuesta registrada.", "No proposal recorded.")}</p>}{quote?.priceClientResponse && <Badge className="mt-3 bg-[#eee6f0] text-[#4e2069]">{quote.priceClientResponse}</Badge>}{quote?.priceClientChangeRequest && <p className="mt-3 text-sm text-amber-700">{quote.priceClientChangeRequest}</p>}</div>
-          </div>}
           {stage === QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><p className="font-semibold">{t(lang, "Términos acordados e inmutables", "Agreed terms are immutable")}</p><p className="mt-1">{service.data?.collection?.status || quote?.collectionStatus || t(lang, "Reserva y pago pendientes", "Booking and payment pending")} {(service.data?.collection?.deadline || quote?.paymentDeadline) ? `· ${date(service.data?.collection?.deadline || quote?.paymentDeadline)}` : ""}</p></div>}
           {stage === QUOTE_STAGE.CLOSED_WON && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4 text-sm"><p className="font-semibold text-[#1e6b50]"><CheckCircle2 className="mr-1 inline h-4 w-4" />{t(lang, "Venta ganada y términos bloqueados", "Won sale with locked terms")}</p><p className="mt-1">{money(quote?.finalPrice || quote?.priceProposalAmount, quote?.priceProposalCurrency || "MXN")} · {quote?.collectionStatus || t(lang, "Pago registrado", "Payment recorded")}</p>{service.data?.id && <Button variant="link" className="h-auto px-0 text-[#4e2069]" onClick={() => setLocation(`/admin/dashboard/services/${service.data.id}`)}>{t(lang, "Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>}
           {terminalStages.includes(stage) && <div className="rounded-xl border border-[#a52b3b]/20 bg-[#fff0f1] p-4 text-sm text-[#a52b3b]">

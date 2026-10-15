@@ -2,6 +2,7 @@ import { Router } from "express";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
+import { FinalOfferError } from "./services/finalOffers";
 import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { operationalServices, quoteOfferRevisions, serviceCollections, SERVICE_STAGE, users } from "@shared/schema";
 import {
@@ -16,7 +17,7 @@ import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shar
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
 const errors = (res: any, error: any) => {
-  if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message });
+  if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError || error instanceof FinalOfferError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message });
   console.error("Service operations API error", error);
   return res.status(500).json({ message: "Service operation failed" });
 };

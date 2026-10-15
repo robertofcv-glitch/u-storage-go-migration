@@ -43,13 +43,15 @@ test("commercial foundation guards all writers and atomically appends audit", as
   await quoteCommand({ quoteId: q.id, actorId: actor.id, command: "assign", ownerId: actor.id,
     expectedVersion: beforeAssignment!.commercialVersion, key: "assign-owner", reason: "initial_assignment" });
   const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", currency: "MXN", sentBy: actor.id }).returning();
-  await markQuoteOfferDelivered({ quoteId: q.id, actorId: actor.id, offerRevisionId: offer.id, recipient: "private@example.test" });
+  // Synthetic historical evidence; new outbound sends must use reviewed final offers.
+  await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "offer_sent", actorId: actor.id });
+  await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent" }).where(eq(quotes.id, q.id));
   const sent = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
   assert.equal(sent?.commercialStage, "sent");
   assert.equal(sent?.ownerAtSendId, actor.id);
   await quoteCommand({ quoteId: q.id, actorId: actor.id, command: "assign", ownerId: null,
     expectedVersion: sent!.commercialVersion, key: "unassign-owner", reason: "team_handoff" });
-  await markQuoteOfferDelivered({ quoteId: q.id, actorId: actor.id, offerRevisionId: offer.id });
+  await assert.rejects(markQuoteOfferDelivered({ quoteId: q.id, actorId: actor.id, offerRevisionId: offer.id }), /provider acceptance/);
   assert.equal((await db.select().from(quoteCustomerDecisions).where(and(eq(quoteCustomerDecisions.quoteId, q.id), eq(quoteCustomerDecisions.decision, "offer_sent")))).length, 1);
   await assert.rejects(db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Changed scope", quantity: 1 }), dbError(/scope is locked/));
   await recordCustomerDecision({ quoteId: q.id, actorId: actor.id, decision: "accepted", expectedProposalVersion: 1 });

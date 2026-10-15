@@ -401,6 +401,7 @@ export const quotes = pgTable("quotes", {
   workflowMode: text("workflow_mode"), // dispatch | bidding | null (legacy)
   workflowVersion: integer("workflow_version").default(1).notNull(),
   quoteReviewVersion: integer("quote_review_version").default(0).notNull(),
+  finalReview: jsonb("final_review").$type<Record<string, any>>(),
   biddingStatus: text("bidding_status").default('pending'), // Bidding lifecycle: pending, open, closed, assigned, discarded
   estimatedCost: decimal("estimated_cost", { precision: 10, scale: 2 }), // Low estimate from Clara
   estimatedCostHigh: decimal("estimated_cost_high", { precision: 10, scale: 2 }), // High estimate from Clara
@@ -662,6 +663,9 @@ export const quoteOfferRevisions = pgTable("quote_offer_revisions", {
   currency: text("currency").notNull().default("MXN"),
   terms: text("terms"),
   paymentTerms: text("payment_terms"),
+  snapshot: jsonb("snapshot").$type<Record<string, any>>(),
+  paymentRequest: jsonb("payment_request").$type<Record<string, any>>(),
+  preparedAt: timestamp("prepared_at"),
   deadline: timestamp("deadline"),
   note: text("note"),
   sentBy: varchar("sent_by").references(() => users.id),
@@ -670,6 +674,21 @@ export const quoteOfferRevisions = pgTable("quote_offer_revisions", {
   uniqueIndex("uq_quote_offer_revisions_quote_version").on(table.quoteId, table.version),
 ]);
 
+/** Mutable dispatch controls are separate from append-only commercial content. */
+export const quoteFinalOfferStates = pgTable("quote_final_offer_states", {
+  offerRevisionId: varchar("offer_revision_id").primaryKey().references(() => quoteOfferRevisions.id),
+  quoteId: varchar("quote_id").notNull().references(() => quotes.id),
+  acceptedAt: timestamp("accepted_at"),
+  supersededAt: timestamp("superseded_at"),
+  deactivationEvidence: text("deactivation_evidence"),
+  deliveryState: text("delivery_state").notNull().default("prepared"),
+  deliveryLanguage: text("delivery_language"),
+  sendKey: text("send_key").notNull().unique(),
+  providerEvidence: jsonb("provider_evidence").$type<Record<string, any>>(),
+  pdfEs: text("pdf_es").notNull(),
+  pdfEn: text("pdf_en").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
 export const quoteCustomerDecisions = pgTable("quote_customer_decisions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),

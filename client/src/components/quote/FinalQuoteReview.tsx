@@ -1,0 +1,267 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Check, CheckCircle2, ClipboardCheck, Download, ExternalLink, FileCheck2, Loader2, RefreshCw, Send, ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { accessIsDocumented } from "@shared/finalOffer";
+
+type Lang = "es" | "en";
+type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
+type Checklist = Record<"inventory" | "route" | "timing" | "contact" | "scope" | "pricing", boolean>;
+type FinalOffer = {
+  id: string; version: number; amount: string; currency: string; deadline: string; snapshot: any;
+  paymentRequest?: { instructions?: string; hostedUrl?: string; linkVerification?: string };
+  acceptedAt?: string | null; supersededAt?: string | null; deliveryState?: string | null;
+  deactivationEvidence?: string | null;
+};
+type ReviewPayload = {
+  quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
+  checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
+};
+
+const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
+const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
+  { key: "inventory", es: "Inventario", en: "Inventory" },
+  { key: "route", es: "Ruta y accesos", en: "Route & access" },
+  { key: "timing", es: "Horario acordado", en: "Agreed timing" },
+  { key: "contact", es: "Contacto confirmado", en: "Contact confirmed" },
+  { key: "scope", es: "Alcance del servicio", en: "Service scope" },
+  { key: "pricing", es: "Precio calculado", en: "Pricing calculated" },
+];
+const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
+const money = (amount?: string, currency = "MXN") => amount ? `${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}` : "—";
+
+async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method, credentials: "include",
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.message || problem?.error || `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = false }: {
+  quoteId: string; lang: Lang; canPrepare: boolean; linkedService?: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
+  const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
+  const review = useQuery<ReviewPayload>({
+    queryKey: reviewKey,
+    queryFn: () => request(`/api/admin/quotes/${quoteId}/final-review`),
+    enabled: !!quoteId,
+  });
+  const [details, setDetails] = useState<ReviewDetails>(blankDetails);
+  const [contactOutcome, setContactOutcome] = useState("");
+  const [validate, setValidate] = useState<Array<keyof Checklist>>([]);
+  const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState("MXN");
+  const [terms, setTerms] = useState("");
+  const [exclusions, setExclusions] = useState("");
+  const [subtotal, setSubtotal] = useState("");
+  const [taxes, setTaxes] = useState("");
+  const [fees, setFees] = useState("");
+  const [paymentInstructions, setPaymentInstructions] = useState("");
+  const [paymentAuthorization, setPaymentAuthorization] = useState("");
+  const [hostedUrl, setHostedUrl] = useState("");
+  const [linkVerification, setLinkVerification] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [policyVersion, setPolicyVersion] = useState("");
+  const [termsConfirmed, setTermsConfirmed] = useState(false);
+  const [deactivateEvidence, setDeactivateEvidence] = useState("");
+  const [actionError, setActionError] = useState("");
+  const initializedVersion = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!review.data || initializedVersion.current === review.data.quoteReviewVersion) return;
+    initializedVersion.current = review.data.quoteReviewVersion;
+    setDetails({ ...blankDetails, ...review.data.details });
+    setContactOutcome(review.data.contactOutcome || "");
+  }, [review.data]);
+
+  const refresh = async () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: reviewKey }),
+    queryClient.invalidateQueries({ queryKey: offersKey }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }),
+  ]);
+  const saveReview = useMutation({
+    mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, details, contactOutcome, validate,
+    }),
+    onSuccess: refresh,
+    onError: error => setActionError((error as Error).message),
+  });
+  const recalculate = useMutation({
+    mutationFn: () => request(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, "POST", {
+      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
+    }),
+    onSuccess: refresh,
+    onError: error => setActionError((error as Error).message),
+  });
+  const createOffer = useMutation({
+    mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
+      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, amount, currency, terms, exclusions,
+      subtotal, taxes, fees, paymentInstructions, ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
+      ...(!hostedUrl.trim() ? { paymentAuthorization } : {}),
+      ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
+      deadline: new Date(deadline).toISOString(), policyVersion,
+    }),
+    onSuccess: refresh,
+    onError: error => setActionError((error as Error).message),
+  });
+  const sendOffer = useMutation({
+    mutationFn: ({ id, language }: { id: string; language: Lang }) =>
+      request(`/api/admin/quotes/${quoteId}/final-offers/${id}/send`, "POST", { language }),
+    onSuccess: refresh,
+    onError: error => { setActionError((error as Error).message); void refresh(); },
+  });
+  const deactivate = useMutation({
+    mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/deactivate`, "POST", { evidence: deactivateEvidence.trim() }),
+    onSuccess: () => { setDeactivateEvidence(""); return refresh(); },
+    onError: error => setActionError((error as Error).message),
+  });
+  const reconcile = useMutation({
+    mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/reconcile`, "POST", {}),
+    onSuccess: refresh,
+    onError: error => { setActionError((error as Error).message); void refresh(); },
+  });
+  const reopen = useMutation({
+    mutationFn: () => request(`/api/admin/quotes/${quoteId}/reopen-inventory-revision`, "POST", {
+      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
+      reason: tx(lang, "Reapertura controlada para preparar una nueva cotización final.", "Controlled reopen to prepare a new final quote."),
+    }),
+    onSuccess: refresh,
+    onError: error => setActionError((error as Error).message),
+  });
+
+  const data = review.data;
+  const offers = data?.offers || [];
+  const currentOffer = [...offers].sort((left, right) => right.version - left.version).find(offer => !offer.supersededAt) || [...offers].sort((left, right) => right.version - left.version)[0];
+  const unresolved = offers.some(offer => ["review", "sending"].includes((offer.deliveryState || "").toLowerCase()));
+  const linkDeactivated = !!currentOffer?.deactivationEvidence;
+  const requiredTotal = (Number(subtotal) || 0) + (Number(taxes) || 0) + (Number(fees) || 0);
+  const totalMatches = amount !== "" && Math.abs(Number(amount) - requiredTotal) < 0.005;
+  const accessValid = accessIsDocumented(details.originAccess) && accessIsDocumented(details.destinationAccess);
+  const accessTermsHint = tx(lang,
+    "Documenta en ambos domicilios: piso, elevador, estacionamiento y restricciones de entrada.",
+    "For both addresses document floor, elevator, parking, and entry restrictions.");
+  const allValidated = groups.every(group => data?.checklist?.[group.key]);
+  const prePricingValidated = groups.filter(group => group.key !== "pricing").every(group => data?.checklist?.[group.key]);
+  const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches &&
+    terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
+    deadline && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
+    (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10);
+  const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
+  const previewPdf = (offer: FinalOffer, client = false) => {
+    const url = client
+      ? `/api/client/quotes/${quoteId}/final-offers/${offer.id}/pdf`
+      : `/api/admin/quotes/${quoteId}/final-offers/${offer.id}/pdf`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+  const lifecycle = (offer: FinalOffer) => {
+    const state = (offer.deliveryState || "").toLowerCase();
+    if (offer.supersededAt) return { label: tx(lang, "Sustituida", "Superseded"), color: "bg-slate-100 text-slate-700" };
+    if (["review", "sending"].includes(state)) return { label: tx(lang, "Envío sin resolver", "Unresolved send"), color: "bg-amber-100 text-amber-900" };
+    if (offer.acceptedAt || ["accepted", "provider_accepted"].includes(state)) return { label: tx(lang, "Aceptada por proveedor", "Provider accepted"), color: "bg-emerald-100 text-emerald-900" };
+    if (state && state !== "prepared") return { label: state, color: "bg-amber-100 text-amber-900" };
+    return { label: tx(lang, "Preparada · no enviada", "Prepared · not sent"), color: "bg-[#eee6f0] text-[#4e2069]" };
+  };
+
+  if (review.isLoading) return <Card className="border-[#d9d0df] bg-white"><CardContent className="space-y-3 p-5"><div className="h-5 w-48 animate-pulse rounded bg-[#eee6f0]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /><div className="h-9 w-32 animate-pulse rounded bg-[#f7f1f8]" /></CardContent></Card>;
+  if (review.isError) return <Card className="border-[#e6b4ac] bg-[#fff8f6]"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-5"><p role="alert" className="text-sm text-[#8e352c]">{tx(lang, "No se pudo cargar la revisión final.", "Could not load final review.")} {(review.error as Error).message}</p><Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button></CardContent></Card>;
+
+  return <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+    <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#ff6c00]">{tx(lang, "Oferta responsable", "Accountable offer")}</p><CardTitle className="mt-1 flex items-center gap-2 text-[#24152e]"><ClipboardCheck className="h-5 w-5 text-[#ff6c00]" />{tx(lang, "Revisión de cotización final", "Final quote review")}</CardTitle><p className="mt-1 text-sm text-[#6d6075]">{tx(lang, "Valida los datos acordados antes de congelar y enviar la propuesta.", "Validate the agreed customer details before freezing and sending the offer.")}</p></div>
+        <Badge variant="outline">{tx(lang, "Revisión", "Review")} v{data?.quoteReviewVersion}</Badge>
+      </div>
+    </CardHeader>
+    <CardContent className="space-y-5 p-4 sm:p-5">
+      {actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}<button className="ml-2 underline" onClick={() => setActionError("")}>{tx(lang, "Cerrar", "Dismiss")}</button></div>}
+      <section className="space-y-3">
+        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Confirmaciones operativas", "Operational confirmations")}</h3><p className="text-xs text-[#6d6075]">{accessTermsHint}</p></div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div><Label>{tx(lang, "Acceso en origen", "Origin access")}</Label><Textarea disabled={!canPrepare} value={details.originAccess} onChange={event => updateDetails("originAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
+          <div><Label>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea disabled={!canPrepare} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
+          <div><Label>{tx(lang, "Horas acordadas", "Agreed hours")}</Label><Input disabled={!canPrepare} value={details.agreedHours} onChange={event => updateDetails("agreedHours", event.target.value)} placeholder={tx(lang, "Ej. 6 horas de servicio", "e.g. 6 service hours")} /></div>
+          <div><Label>{tx(lang, "Requisitos especiales", "Special requirements")}</Label><Textarea disabled={!canPrepare} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2} /></div>
+          <div className="md:col-span-2"><Label>{tx(lang, "Resultado de contacto con cliente", "Customer contact outcome")}</Label><Textarea disabled={!canPrepare} value={contactOutcome} onChange={event => setContactOutcome(event.target.value)} rows={2} placeholder={tx(lang, "Confirma quién validó los detalles y cuándo.", "Record who confirmed the details and when.")} /></div>
+        </div>
+        {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Marca solo los grupos revisados; el servidor validará cada grupo solicitado.", "Select only groups you reviewed; the server validates each requested group.")}</p>
+          <Button variant="outline" size="sm" disabled={!canPrepare || saveReview.isPending} onClick={() => saveReview.mutate()}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, "Guardar revisión", "Save review")}</Button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {groups.map(group => {
+            const checked = data?.checklist?.[group.key] || validate.includes(group.key);
+            return <label key={group.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${checked ? "border-[#a8cbbb] bg-[#f0f7f2] text-[#28513b]" : "border-[#e5dfe8] bg-white text-[#514657]"}`}>
+              <input type="checkbox" disabled={!canPrepare || !!data?.checklist?.[group.key]} checked={checked} onChange={event => setValidate(current => event.target.checked ? [...new Set([...current, group.key])] : current.filter(key => key !== group.key))} />
+              {checked ? <CheckCircle2 className="h-4 w-4" /> : <span className="h-4 w-4 rounded-full border border-[#c8bdce]" />}
+              {tx(lang, group.es, group.en)}
+            </label>;
+          })}
+        </div>
+        {!!data?.missing?.length && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "Pendiente de validar:", "Still missing:")} {data.missing.join(", ")}</p>}
+      </section>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
+        <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula después de validar inventario y alcance.", "Recalculate after inventory and scope are validated.")}</p></div>
+        <Button variant="outline" disabled={!canPrepare || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
+      </div>
+      <section className="space-y-3 rounded-xl border border-[#ff6c00]/30 bg-[#fff8f1] p-4">
+        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot.")}</p></div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div><Label>{tx(lang, "Total exacto", "Exact total")}</Label><Input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input value={currency} maxLength={3} onChange={event => setCurrency(event.target.value.toUpperCase())} /></div>
+          <div><Label>{tx(lang, "Subtotal", "Subtotal")}</Label><Input inputMode="decimal" value={subtotal} onChange={event => setSubtotal(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Impuestos", "Taxes")}</Label><Input inputMode="decimal" value={taxes} onChange={event => setTaxes(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Cargos", "Fees")}</Label><Input inputMode="decimal" value={fees} onChange={event => setFees(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Vence", "Expires")}</Label><Input type="datetime-local" value={deadline} onChange={event => setDeadline(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Versión de política", "Policy version")}</Label><Input value={policyVersion} onChange={event => setPolicyVersion(event.target.value)} placeholder="2025.1" /></div>
+          <div><Label>{tx(lang, "Liga de pago (opcional)", "Hosted payment link (optional)")}</Label><Input type="url" value={hostedUrl} onChange={event => setHostedUrl(event.target.value)} /></div>
+          {!hostedUrl.trim() && <div className="sm:col-span-2"><Label>{tx(lang, "Autorización del método de pago existente", "Existing payment method authorization")}</Label><Input value={paymentAuthorization} onChange={event => setPaymentAuthorization(event.target.value)} placeholder={tx(lang, "Quién autorizó el método y cómo se verificaron las instrucciones", "Who authorized this method and how instructions were verified")} /></div>}
+          {hostedUrl && <div className="sm:col-span-2"><Label>{tx(lang, "Verificación de liga", "Link verification evidence")}</Label><Input value={linkVerification} onChange={event => setLinkVerification(event.target.value)} /></div>}
+        </div>
+        <div className="grid gap-3 md:grid-cols-2"><div><Label>{tx(lang, "Términos revisados expresamente", "Explicitly reviewed terms")}</Label><Textarea value={terms} onChange={event => setTerms(event.target.value)} rows={3} /></div><div><Label>{tx(lang, "Exclusiones", "Exclusions")}</Label><Textarea value={exclusions} onChange={event => setExclusions(event.target.value)} rows={3} /></div><div className="md:col-span-2"><Label>{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div></div>
+        <label className="flex items-start gap-2 text-sm text-[#514657]"><input className="mt-1" type="checkbox" checked={termsConfirmed} onChange={event => setTermsConfirmed(event.target.checked)} /><span>{tx(lang, "Confirmo que los términos y la versión de política se revisaron expresamente antes de congelar esta oferta.", "I confirm the terms and policy version were explicitly reviewed before freezing this offer.")}</span></label>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal + impuestos + cargos", "Subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>
+          <Button onClick={() => { setActionError(""); createOffer.mutate(); }} disabled={!canCreate || createOffer.isPending}>
+            {createOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}{tx(lang, "Preparar oferta final", "Prepare final offer")}
+          </Button>
+        </div>
+        {!canPrepare && <p className="text-xs text-[#6d6075]">{tx(lang, "La preparación está bloqueada por la etapa actual.", "Preparation is locked at the current stage.")}</p>}
+      </section>
+      {currentOffer && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-[#6d6075]">{tx(lang, "Instantánea de oferta", "Offer snapshot")} · v{currentOffer.version}</p><p className="mt-1 text-2xl font-bold text-[#4e2069]">{money(currentOffer.amount, currentOffer.currency)}</p><p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Vence", "Expires")} {currentOffer.deadline ? new Date(currentOffer.deadline).toLocaleString(lang === "es" ? "es-MX" : "en-US") : "—"}</p></div><Badge className={lifecycle(currentOffer).color}>{lifecycle(currentOffer).label}</Badge></div>
+        {currentOffer.snapshot && <div className="grid gap-2 border-t border-[#eee8ef] pt-3 text-sm sm:grid-cols-2">
+          <p><b>{tx(lang, "Términos", "Terms")}:</b> {currentOffer.snapshot.terms || "—"}</p><p><b>{tx(lang, "Exclusiones", "Exclusions")}:</b> {currentOffer.snapshot.exclusions || "—"}</p>
+          <p><b>{tx(lang, "Política", "Policy")}:</b> {currentOffer.snapshot.policyVersion || "—"}</p><p><b>{tx(lang, "Pago", "Payment")}:</b> {tx(lang, "Pago completo", "Full payment")}</p>
+        </div>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>
+          {currentOffer.paymentRequest?.hostedUrl && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />{tx(lang, "Abrir liga de pago", "Open payment link")}</a>}
+          <Button size="sm" disabled={!canPrepare || sendOffer.isPending || unresolved || !!currentOffer.acceptedAt || !!currentOffer.supersededAt || linkDeactivated} onClick={() => { setActionError(""); sendOffer.mutate({ id: currentOffer.id, language: lang }); }}>
+            {sendOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}{tx(lang, "Enviar al destinatario congelado", "Send to frozen recipient")}
+          </Button>
+        </div>
+        {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
+        {unresolved && <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar evidencia de aceptación (sin reenviar)", "Check acceptance evidence (no resend)")}</Button>}
+        {!!currentOffer.paymentRequest?.hostedUrl && !linkDeactivated && <div className="space-y-2 border-t border-[#eee8ef] pt-3"><Label>{tx(lang, "Evidencia de desactivación manual", "Manual deactivation evidence")}</Label><Textarea value={deactivateEvidence} onChange={event => setDeactivateEvidence(event.target.value)} placeholder={tx(lang, "Registra confirmación o conciliación realizada fuera de la plataforma.", "Record confirmation or reconciliation completed outside the platform.")} rows={2} /><p className="text-xs text-amber-800">{tx(lang, "La desactivación es manual; la plataforma no la aplica al proveedor.", "Deactivation is manual; the platform does not enforce it with the provider.")}</p><Button variant="outline" size="sm" disabled={!deactivateEvidence.trim() || deactivate.isPending} onClick={() => deactivate.mutate(currentOffer.id)}>{deactivate.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Registrar desactivación manual", "Record manual deactivation")}</Button></div>}
+      </section>}
+      {offers.length > 1 && <section className="space-y-2"><h3 className="text-sm font-semibold text-[#24152e]">{tx(lang, "Historial de ofertas", "Offer history")}</h3>{offers.map(offer => { const state = lifecycle(offer); return <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#eee8ef] p-3"><div><span className="font-semibold">v{offer.version} · {money(offer.amount, offer.currency)}</span><span className="ml-2 text-xs text-[#6d6075]">{offer.acceptedAt ? tx(lang, "Proveedor aceptó solicitud", "Provider accepted request") : tx(lang, "Preparada", "Prepared")}</span></div><div className="flex items-center gap-2"><Badge className={state.color}>{state.label}</Badge><Button variant="ghost" size="sm" onClick={() => previewPdf(offer)}><Download className="mr-1 h-4 w-4" />PDF</Button></div></div>; })}</section>}
+      {currentOffer && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-sm text-amber-950">{tx(lang, "Para reemitir, primero se requiere la reapertura controlada de inventario. Una liga de pago debe quedar reconciliada y desactivada manualmente. El servidor bloquea servicio, fondos y envíos inciertos.", "Reissuing requires a controlled inventory reopen first. Any hosted payment link must be reconciled and manually deactivated. The server blocks linked service, funds, and uncertain sends.")}</p><Button className="mt-2" variant="outline" size="sm" disabled={linkedService || unresolved || reopen.isPending || (!!currentOffer.paymentRequest?.hostedUrl && !linkDeactivated)} onClick={() => reopen.mutate()}>{reopen.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Solicitar reapertura controlada", "Request controlled reopen")}</Button></div>}
+    </CardContent>
+  </Card>;
+}

@@ -54,8 +54,13 @@ try {
   await verification.query(await readFile("migrations/0018_staff_signup_policy.sql", "utf8"));
   await verification.query(await readFile("migrations/0019_quote_access_rate_limits.sql", "utf8"));
   const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
-  await verification.end();
   if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
+  // Only this explicitly local, marker-verified rehearsal target may receive
+  // reviewed business guards on restart. Never use the inherited/source URL.
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql"]) {
+    await verification.query(await readFile(resolve("migrations", file), "utf8"));
+  }
+  await verification.end();
   // Outbound boundaries remain enabled regardless of parent environment.
   child = spawn(process.execPath,["--import","tsx","server/index.ts"],{
     stdio:"inherit",env:{...process.env,NODE_ENV:"development",MIGRATION_MODE:"true",FRESH_LAUNCH_MODE:"true",DATABASE_URL:url},

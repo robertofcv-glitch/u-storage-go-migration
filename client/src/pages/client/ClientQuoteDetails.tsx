@@ -2,7 +2,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Package, Truck, MapPin, Home, Loader2, ArrowLeft, Calendar, DollarSign, Clock, AlertCircle, Star, CheckCircle, Building2, Gavel, ShieldCheck, Send, RefreshCw, Info } from "lucide-react";
+import { Package, Truck, MapPin, Home, Loader2, ArrowLeft, Calendar, DollarSign, Clock, AlertCircle, Star, CheckCircle, CheckCircle2, Building2, Gavel, ShieldCheck, Send, RefreshCw, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useRoute } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import { format, formatDistanceToNow } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { RatingForm, StarRating } from "@/components/ratings/RatingComponents";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS } from "@shared/workflowStages";
 import { PublicFeatureNotice } from "@/components/availability/PublicFeatureNotice";
@@ -57,6 +57,29 @@ interface DispatchDetail {
     moverProfileId?: string; startsAt: string; endsAt: string; status: string; vehicleCount?: number;
     vehicles?: Array<{ vehicle?: { name?: string; vehicleType?: string; capacity?: string } }>;
   } | null;
+}
+interface FinalOffer {
+  id: string;
+  version: number;
+  amount: string;
+  currency: string;
+  deadline: string;
+  snapshot: {
+    quote?: Partial<QuoteDetails>;
+    inventory?: QuoteDetails["inventoryItems"];
+    services?: unknown[];
+    addOns?: unknown[];
+    details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
+    terms?: string;
+    exclusions?: string;
+    subtotal?: string;
+    taxes?: string;
+    fees?: string;
+    policyVersion?: string;
+    paymentRequirement?: string;
+  };
+  paymentRequest?: { instructions?: string; hostedUrl?: string; linkVerification?: string };
+  acceptedAt?: string | null;
 }
 
 const lockedStages = new Set<string>([
@@ -104,6 +127,7 @@ export default function ClientQuoteDetails() {
   const queryClient = useQueryClient();
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
   const [changeNote, setChangeNote] = useState("");
+  const [finalTermsAccepted, setFinalTermsAccepted] = useState(false);
   const [actionError, setActionError] = useState("");
   const [isResponding, setIsResponding] = useState(false);
 
@@ -124,6 +148,12 @@ export default function ClientQuoteDetails() {
     queryFn: async () => { const r = await fetch(`/api/client/dispatch/quotes/${quoteId}/detail`, { credentials: "include" }); if (!r.ok) throw new Error("dispatch"); return r.json(); },
     enabled: !!quoteId && !!authUser && isDispatch,
   });
+  const finalOfferQuery = useQuery<{ offer: FinalOffer | null }>({
+    queryKey: [`/api/client/quotes/${quoteId}/final-offer`],
+    queryFn: async () => { const r = await fetch(`/api/client/quotes/${quoteId}/final-offer`, { credentials: "include" }); if (!r.ok) throw new Error("final-offer"); return r.json(); },
+    enabled: !!quoteId && !!authUser && isDispatch,
+  });
+  useEffect(() => { setFinalTermsAccepted(false); }, [finalOfferQuery.data?.offer?.id]);
 
   const respond = async (response: "accepted" | "rejected" | "change_requested") => {
     if ((response === "change_requested" || response === "rejected") && !changeNote.trim()) { setActionError(copy(lang, response === "rejected" ? "Agrega una razón para rechazar la propuesta." : "Agrega una nota para solicitar cambios.", response === "rejected" ? "Add a reason for declining the proposal." : "Add a note to request a change.")); return; }
@@ -132,18 +162,27 @@ export default function ClientQuoteDetails() {
       const r = await fetch(`/api/client/dispatch/quotes/${quoteId}/price-response`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response, proposalVersion: quote.priceProposalVersion, ...(changeNote.trim() ? { note: changeNote.trim() } : {}) }) });
       if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(body?.message || "response"); }
       setChangeNote("");
-      await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: [`/api/client/dispatch/quotes/${quoteId}/detail`] })]);
+      await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: [`/api/client/dispatch/quotes/${quoteId}/detail`] }),
+        queryClient.invalidateQueries({ queryKey: [`/api/client/quotes/${quoteId}/final-offer`] })]);
     } catch (e) { setActionError(e instanceof Error ? e.message : copy(lang, "No pudimos guardar tu respuesta.", "We could not save your response.")); }
     finally { setIsResponding(false); }
   };
 
-  if (isLoading || (isDispatch && dispatchLoading)) return <DashboardLayout links={sidebarLinks} userType="client"><div className="space-y-4 p-2"><div className="h-8 w-56 animate-pulse rounded bg-[#eadfd8]" /><div className="grid gap-4 lg:grid-cols-2"><div className="h-44 animate-pulse rounded-xl bg-[#f1e9e4]" /><div className="h-44 animate-pulse rounded-xl bg-[#f1e9e4]" /></div><div className="h-48 animate-pulse rounded-xl bg-[#f1e9e4]" /></div></DashboardLayout>;
+  if (isLoading || (isDispatch && (dispatchLoading || finalOfferQuery.isLoading))) return <DashboardLayout links={sidebarLinks} userType="client"><div className="space-y-4 p-2"><div className="h-8 w-56 animate-pulse rounded bg-[#eadfd8]" /><div className="grid gap-4 lg:grid-cols-2"><div className="h-44 animate-pulse rounded-xl bg-[#f1e9e4]" /><div className="h-44 animate-pulse rounded-xl bg-[#f1e9e4]" /></div><div className="h-48 animate-pulse rounded-xl bg-[#f1e9e4]" /></div></DashboardLayout>;
   if (isError || !data?.quote) return <DashboardLayout links={sidebarLinks} userType="client"><div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 text-center"><AlertCircle className="h-12 w-12 text-[#8d3f3a]" /><h2 className="text-xl">{copy(lang, "No encontramos esta cotización", "We couldn't find this quote")}</h2><p className="text-muted-foreground">{copy(lang, "Intenta actualizar o vuelve a tus cotizaciones.", "Try refreshing or return to your quotes.")}</p><div className="flex gap-2"><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 h-4 w-4" />{copy(lang, "Reintentar", "Try again")}</Button><Button onClick={() => setLocation("/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{copy(lang, "Volver", "Back")}</Button></div></div></DashboardLayout>;
 
   const activeOffer = dispatchData?.activeOffer;
+  const finalOffer = finalOfferQuery.data?.offer || null;
   const quote = {
     ...data.quote,
     ...(dispatchData?.quote || {}),
+    ...(finalOffer?.snapshot?.quote || {}),
+    ...(finalOffer ? {
+      fromAddress: finalOffer.snapshot.quote?.fromAddress ?? null,
+      toAddress: finalOffer.snapshot.quote?.toAddress ?? null,
+      moveDate: finalOffer.snapshot.quote?.moveDate ?? null,
+      inventoryItems: finalOffer.snapshot.inventory ?? finalOffer.snapshot.quote?.inventoryItems ?? [],
+    } : {}),
     ...(activeOffer ? {
       priceProposalAmount: activeOffer.amount,
       priceProposalVersion: activeOffer.version,
@@ -155,9 +194,9 @@ export default function ClientQuoteDetails() {
   const status = quote.workflowStatus || "intake";
   const canonicalStage = quoteStageForRecord(quote);
   const statusLabel = quote.commercialStage ? QUOTE_STAGE_LABELS[canonicalStage][lang] : statusLabels[status]?.[lang] || status;
-  const isPriceAwaiting = isDispatch && !!activeOffer && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse;
-  const isOfferVisible = isDispatch && !!activeOffer && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
-  const isPriceRejected = isDispatch && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
+  const isPriceAwaiting = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse;
+  const isOfferVisible = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
+  const isPriceRejected = isDispatch && !finalOffer && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
   const isAssignmentPending = isDispatch && status === "assignment_pending_partner";
   const isConfirmed = isDispatch && quote.commercialStage === "confirmed";
   const assignment = dispatchData?.assignment;
@@ -172,6 +211,29 @@ export default function ClientQuoteDetails() {
       {isDispatch && <Card className="overflow-hidden border-[#d9c4bd] bg-[#fff8f2] shadow-sm"><CardContent className="p-5"><div className="flex items-start gap-4"><div className="rounded-full bg-[#351d3d] p-3 text-[#f7b17c]"><ShieldCheck className="h-5 w-5" /></div><div><h2 className="text-lg text-[#351d3d]">{copy(lang, "Un equipo, una respuesta clara", "One team, one clear answer")}</h2><p className="mt-1 text-sm leading-6 text-[#644f59]">{copy(lang, "U-Storage Go coordina tu servicio directamente. No estás comparando subastas: te acompañamos desde la propuesta hasta la confirmación.", "U-Storage Go coordinates your service directly. You are not comparing an auction: we stay accountable from proposal through confirmation.")}</p></div></div></CardContent></Card>}
       {isDispatch && ["solicited", "triage", "intake"].includes(status) && <Card className="border-[#d9c4bd] bg-[#f7f1ed]"><CardContent className="flex items-start gap-4 p-5"><Clock className="mt-1 h-6 w-6 shrink-0 text-[#b85631]" /><div><h2 className="text-lg text-[#351d3d]">{copy(lang, "Estamos revisando tu solicitud", "We are reviewing your request")}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{copy(lang, "Nuestro equipo está validando los detalles de tu mudanza antes de preparar una propuesta clara. No necesitas hacer nada por ahora.", "Our team is validating your move details before preparing a clear proposal. There is nothing you need to do right now.")}</p></div></CardContent></Card>}
 
+       {isDispatch && finalOfferQuery.isError && <Card className="border-[#d9c4bd] bg-[#fff8f2]"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-4"><p role="alert" className="text-sm text-[#8d3f3a]">{copy(lang, "No pudimos cargar la oferta final.", "We could not load the final offer.")}</p><Button variant="outline" onClick={() => finalOfferQuery.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{copy(lang, "Reintentar", "Retry")}</Button></CardContent></Card>}
+       {isDispatch && finalOffer && <Card className="overflow-hidden border-[#ee9c68] bg-[#fff8f2] shadow-sm">
+         <CardHeader className="bg-[#351d3d] text-[#fff8f2]"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#f7b17c]">{copy(lang, "Oferta final", "Final offer")} · v{finalOffer.version}</p><CardTitle className="mt-1 text-[#fff8f2]">{copy(lang, "Tu propuesta confirmada", "Your accountable offer")}</CardTitle></div><Badge className="border border-white/20 bg-white/10 text-white">{copy(lang, "Pago completo requerido", "Full payment required")}</Badge></div></CardHeader>
+         <CardContent className="space-y-5 p-5">
+           <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-[#644f59]">{copy(lang, "Total de la oferta", "Offer total")}</p><p className="text-4xl font-semibold text-[#351d3d]">{Number(finalOffer.amount).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} <span className="text-base font-normal">{finalOffer.currency}</span></p></div><p className="text-sm text-[#644f59]">{copy(lang, "Válida hasta", "Valid until")}<br /><strong>{finalOffer.deadline ? format(new Date(finalOffer.deadline), "PPP p", { locale }) : "—"}</strong></p></div>
+           <div className="grid gap-3 md:grid-cols-2">
+             <div className="rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Alcance congelado", "Frozen scope")}</p><p className="mt-2 text-sm font-medium">{quote.inventoryItems?.length || 0} {copy(lang, "grupos de inventario", "inventory groups")}</p><ul className="mt-2 space-y-1 text-sm text-[#644f59]">{quote.inventoryItems?.map((item, index) => <li key={item.id || index}>{item.quantity} × {item.itemName}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>{finalOffer.snapshot.services?.length ? <p className="mt-3 text-sm"><b>{copy(lang, "Servicios", "Services")}:</b> {finalOffer.snapshot.services.map(item => typeof item === "string" ? item : (item as any)?.name || (item as any)?.nameEn || (item as any)?.service?.nameEn || JSON.stringify(item)).join(", ")}</p> : null}{finalOffer.snapshot.addOns?.length ? <p className="mt-2 text-sm"><b>{copy(lang, "Adicionales", "Add-ons")}:</b> {finalOffer.snapshot.addOns.map(item => typeof item === "string" ? item : (item as any)?.name || (item as any)?.nameEn || (item as any)?.addOn?.nameEn || JSON.stringify(item)).join(", ")}</p> : null}</div>
+             <div className="space-y-3 rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Ruta y horario acordado", "Route & agreed timing")}</p><div><p className="text-xs text-muted-foreground">{copy(lang, "Origen", "Origin")}</p><p className="text-sm">{quote.fromAddress || "—"}</p></div><div><p className="text-xs text-muted-foreground">{copy(lang, "Destino", "Destination")}</p><p className="text-sm">{quote.toAddress || "—"}</p></div><p className="text-sm"><b>{copy(lang, "Fecha", "Move date")}:</b> {quote.moveDate ? format(new Date(quote.moveDate), "PPP", { locale }) : "—"}</p><p className="text-sm"><b>{copy(lang, "Horas acordadas", "Agreed hours")}:</b> {finalOffer.snapshot.details?.agreedHours || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en origen", "Origin access")}:</b> {finalOffer.snapshot.details?.originAccess || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en destino", "Destination access")}:</b> {finalOffer.snapshot.details?.destinationAccess || "—"}</p>{finalOffer.snapshot.details?.specialRequirements && <p className="text-sm"><b>{copy(lang, "Requisitos especiales", "Special requirements")}:</b> {finalOffer.snapshot.details.specialRequirements}</p>}</div>
+           </div>
+           <div className="grid gap-3 md:grid-cols-2">
+             <div className="rounded-lg bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Términos revisados", "Reviewed terms")}</p><p className="mt-2 whitespace-pre-wrap text-sm">{finalOffer.snapshot.terms || "—"}</p><p className="mt-3 text-sm"><b>{copy(lang, "Exclusiones", "Exclusions")}:</b> {finalOffer.snapshot.exclusions || copy(lang, "Ninguna indicada", "None stated")}</p><p className="mt-2 text-sm"><b>{copy(lang, "Política", "Policy")}:</b> {finalOffer.snapshot.policyVersion || "—"}</p></div>
+             <div className="rounded-lg bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Desglose", "Price breakdown")}</p><div className="mt-2 space-y-2 text-sm"><p className="flex justify-between"><span>{copy(lang, "Subtotal", "Subtotal")}</span><b>{finalOffer.snapshot.subtotal || "—"} {finalOffer.currency}</b></p><p className="flex justify-between"><span>{copy(lang, "Impuestos", "Taxes")}</span><b>{finalOffer.snapshot.taxes || "—"} {finalOffer.currency}</b></p><p className="flex justify-between"><span>{copy(lang, "Cargos", "Fees")}</span><b>{finalOffer.snapshot.fees || "—"} {finalOffer.currency}</b></p><p className="flex justify-between border-t pt-2 text-base"><span>{copy(lang, "Total", "Total")}</span><b>{Number(finalOffer.amount).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} {finalOffer.currency}</b></p></div></div>
+           </div>
+           <div className="rounded-lg border border-[#d9c4bd] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Pago", "Payment")}</p><p className="mt-2 text-sm">{finalOffer.paymentRequest?.instructions || "—"}</p>{finalOffer.paymentRequest?.hostedUrl && <a href={`/api/client/quotes/${quote.id}/final-offers/${finalOffer.id}/checkout`} className="mt-3 inline-flex items-center rounded-md bg-[#b85631] px-4 py-2 text-sm font-semibold text-white hover:bg-[#94452a]">{copy(lang, "Continuar al pago", "Continue to payment")}<ArrowLeft className="ml-2 h-4 w-4 rotate-180" /></a>}<a href={`/api/client/quotes/${quote.id}/final-offers/${finalOffer.id}/pdf`} target="_blank" rel="noreferrer" className="ml-3 inline-flex items-center rounded-md border border-[#d9c4bd] px-4 py-2 text-sm font-semibold text-[#351d3d]">{copy(lang, "Descargar PDF", "Download PDF")}</a></div>
+           {isDispatch && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse && <div className="space-y-3 border-t border-[#ead9cf] pt-4">
+             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={finalTermsAccepted} onChange={event => setFinalTermsAccepted(event.target.checked)} className="mt-1" /><span>{copy(lang, `He revisado la oferta v${finalOffer.version}, su alcance, total, exclusiones y términos. Aceptar no confirma el servicio: se requiere pago verificado del 100%.`, `I reviewed offer v${finalOffer.version}, its scope, total, exclusions and terms. Acceptance does not confirm the service: 100% verified payment is required.`)}</span></label>
+             <Button disabled={!finalTermsAccepted || isResponding || !!finalOffer.deadline && new Date(finalOffer.deadline) <= new Date()} onClick={() => respond("accepted")}>{isResponding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}{copy(lang, "Aceptar oferta final", "Accept final offer")}</Button>
+             <label htmlFor="final-offer-change-note" className="block text-sm font-medium">{copy(lang, "¿Necesitas un cambio? Cuéntanos qué debemos revisar.", "Need a change? Tell us what we should review.")}</label><textarea id="final-offer-change-note" value={changeNote} onChange={event => setChangeNote(event.target.value)} rows={2} maxLength={2000} className="w-full rounded-lg border border-[#d9c4bd] bg-white p-3 text-sm" />
+             {actionError && <p role="alert" className="text-sm text-[#8d3f3a]">{actionError}</p>}
+             <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!changeNote.trim() || isResponding} onClick={() => respond("change_requested")}>{copy(lang, "Solicitar un cambio", "Request a change")}</Button><Button variant="ghost" disabled={!changeNote.trim() || isResponding} onClick={() => respond("rejected")}>{copy(lang, "Rechazar con motivo", "Decline with reason")}</Button></div>
+           </div>}
+         </CardContent>
+       </Card>}
        {isOfferVisible && <Card className="border-[#ee9c68] bg-[#fff4eb] shadow-sm"><CardHeader><CardTitle className="flex items-center gap-2 text-[#351d3d]"><DollarSign className="h-5 w-5 text-[#b85631]" />{copy(lang, "Propuesta de precio", "Price proposal")}</CardTitle></CardHeader><CardContent className="space-y-4"><div className="rounded-xl bg-[#351d3d] p-5 text-[#fff8f2]"><p className="text-sm text-[#f4cdb5]">{copy(lang, "Precio propuesto por tu equipo de operaciones", "Price proposed by your operations team")}</p><p className="mt-1 text-4xl font-semibold">{Number(activeOffer.amount).toLocaleString()} <span className="text-base font-normal text-[#f4cdb5]">{activeOffer.currency || "MXN"}</span></p>{activeOffer.note && <p className="mt-3 border-t border-white/20 pt-3 text-sm text-[#f7dfd1]">{activeOffer.note}</p>}</div>{canonicalStage === QUOTE_STAGE.SENT && <p className="text-sm text-muted-foreground">{copy(lang, "La propuesta fue enviada. Te avisaremos cuando esté lista para tu decisión.", "The proposal was sent. We will let you know when it is ready for your decision.")}</p>}{isPriceAwaiting && <><div><label htmlFor="change-note" className="text-sm font-medium">{copy(lang, "Nota para el equipo (obligatoria si solicitas cambios o rechazas)", "Note for the team (required when requesting changes or declining)")}</label><textarea id="change-note" value={changeNote} onChange={e => setChangeNote(e.target.value)} maxLength={2000} rows={3} className="mt-2 w-full rounded-lg border border-[#d9c4bd] bg-[#fffdfb] p-3 text-sm outline-none focus:ring-2 focus:ring-[#ee9c68]" placeholder={copy(lang, "¿Qué te gustaría revisar?", "What would you like us to review?")} /></div>{actionError && <p role="alert" className="text-sm font-medium text-[#8d3f3a]">{actionError}</p>}<div className="flex flex-col gap-2 sm:flex-row"><Button disabled={isResponding} onClick={() => respond("accepted")} className="bg-[#b85631] text-white hover:bg-[#94452a]">{isResponding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle className="mr-2 h-4 w-4" />}{copy(lang, "Aceptar precio", "Accept price")}</Button><Button disabled={isResponding || !changeNote.trim()} variant="outline" onClick={() => respond("change_requested")}><Send className="mr-2 h-4 w-4" />{copy(lang, "Solicitar un cambio", "Request a change")}</Button><Button disabled={isResponding || !changeNote.trim()} variant="outline" onClick={() => respond("rejected")}><AlertCircle className="mr-2 h-4 w-4" />{copy(lang, "Rechazar propuesta", "Decline proposal")}</Button></div></>}</CardContent></Card>}
        {isPriceRejected && <Card className="border-[#d9c4bd] bg-[#f7f1ed]"><CardContent className="flex items-start gap-4 p-5"><AlertCircle className="mt-1 h-6 w-6 shrink-0 text-[#8d3f3a]" /><div><h2 className="text-lg text-[#351d3d]">{copy(lang, "Propuesta rechazada", "Proposal declined")}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{copy(lang, "Esta cotización se cerró porque rechazaste la propuesta de precio. Puedes contactar a soporte si deseas iniciar una nueva solicitud.", "This quote was closed because you declined the price proposal. Contact support if you would like to start a new request.")}</p></div></CardContent></Card>}
 
@@ -188,7 +250,7 @@ export default function ClientQuoteDetails() {
 
       {quote.estimatedCost && !isPriceAwaiting && <Card><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-muted-foreground">{copy(lang, "Estimación", "Estimate")}</p><p className="text-2xl font-semibold">{Number(quote.estimatedCost).toLocaleString()} – {Number(quote.estimatedCostHigh || quote.estimatedCost).toLocaleString()} <span className="text-sm font-normal">{quote.estimatedCurrency || "MXN"}</span></p></div><Info className="h-5 w-5 text-[#b85631]" /></CardContent></Card>}
 
-      <InventoryEditor quoteId={quote.id} items={(quote.inventoryItems || []).map(item => ({ ...item, quoteId: quote.id }))} isLocked={lockedStages.has(canonicalStage) || legacyLockedStatuses.has(status)} onItemsChange={() => refetch()} onRecalculate={() => refetch()} defaultCollapsed />
+      <InventoryEditor quoteId={quote.id} items={(quote.inventoryItems || []).map(item => ({ ...item, quoteId: quote.id }))} isLocked={!!finalOffer || lockedStages.has(canonicalStage) || legacyLockedStatuses.has(status)} onItemsChange={() => refetch()} onRecalculate={() => refetch()} defaultCollapsed />
       {(lockedStages.has(canonicalStage) || legacyLockedStatuses.has(status)) && <Card className="border-[#e7c58f] bg-[#fff7e5]"><CardContent className="flex items-start gap-3 p-4 text-sm text-[#725421]"><Clock className="mt-0.5 h-5 w-5 shrink-0" /><p>{copy(lang, "El inventario está bloqueado porque tu solicitud ya entró en coordinación operativa. Así protegemos el precio y la asignación acordados. Si necesitas un cambio, contacta a soporte.", "Inventory is locked because your request is already in operational coordination. This protects the agreed price and assignment. Contact support if you need a change.")}</p></CardContent></Card>}
 
       {quote.workflowStatus === "completed" && <>{quote.userRating || ratingSubmitted ? <Card className="border-[#a9c9b5] bg-[#f1f8f2]"><CardContent className="flex flex-col items-center gap-3 p-6 text-center"><CheckCircle className="h-10 w-10 text-[#39734e]" /><h2>{copy(lang, "Gracias por tu calificación", "Thank you for your rating")}</h2>{quote.userRating && <StarRating rating={quote.userRating.starRating} size="md" showLabel />}</CardContent></Card> : quote.assignedMover ? <RatingForm quoteId={quote.id} targetUserId={quote.assignedMover.userId} moverProfileId={quote.assignedMoverProfileId || undefined} direction="client_to_partner" companyName={quote.assignedMover.companyName} onSuccess={() => { setRatingSubmitted(true); refetch(); }} /> : <Card><CardContent className="flex items-center gap-3 p-5"><Star className="h-5 w-5 text-[#b85631]" /><p>{copy(lang, "La calificación estará disponible cuando se asigne un socio.", "Rating will be available once a partner is assigned.")}</p></CardContent></Card>}</>}

@@ -6,6 +6,7 @@ export function isMigrationBlockedAction(method: string, path: string): boolean 
   if (method !== "POST") return false;
   return [
     /^\/api\/admin\/email-templates\/send-manual$/,
+    /^\/api\/admin\/quotes\/[^/]+\/final-offers\/[^/]+\/send$/,
     /^\/api\/admin\/email-inbox\/tickets(?:\/[^/]+\/reply)?$/,
     /^\/api\/admin\/email-inbox\/release$/,
     /^\/api\/admin\/email-campaigns\/[^/]+\/(send|run|execute)$/,

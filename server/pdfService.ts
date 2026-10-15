@@ -4,6 +4,16 @@ import sharp from 'sharp';
 import { storage } from './storage';
 import type { Quote, InventoryItem, QuoteDocument } from '@shared/schema';
 import { getStorageMoveContext, type StorageMoveContext } from '@shared/storageMoveContext';
+import { db } from "./db";
+import { quoteOfferRevisions } from "@shared/schema";
+import { and, eq, isNotNull } from "drizzle-orm";
+
+export async function assertLegacyPdfAvailable(quoteId: string) {
+  const offer = await db.query.quoteOfferRevisions.findFirst({ where: and(
+    eq(quoteOfferRevisions.quoteId, quoteId), isNotNull(quoteOfferRevisions.snapshot),
+  ) });
+  if (offer) throw Object.assign(new Error("Use the current revision-specific final-offer PDF; historical estimate PDFs are not a current offer"), { status: 409 });
+}
 
 // U-Storage Go brand palette
 const BRAND_COLORS = {
@@ -31,6 +41,7 @@ interface QuoteDataForPdf {
 }
 
 export async function generateQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'): Promise<Buffer> {
+  await assertLegacyPdfAvailable(quoteId);
   const quote = await storage.getQuote(quoteId);
   if (!quote) {
     throw new Error(`Quote not found: ${quoteId}`);

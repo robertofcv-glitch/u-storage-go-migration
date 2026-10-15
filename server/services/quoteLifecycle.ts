@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db } from "../db";
-import { quotes, quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
+import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
   quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, users } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
@@ -21,8 +21,13 @@ export async function commercialEvidence(tx: any, quote: any) {
   ) }) : null;
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   const collection = service ? await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) }) : null;
+  const finalState = offer?.snapshot ? await tx.query.quoteFinalOfferStates.findFirst({
+    where: eq(quoteFinalOfferStates.offerRevisionId, offer.id),
+  }) : null;
   return {
-    currentSend: !!send && !!offer && String(offer.amount) === String(quote.priceProposalAmount) && offer.currency === quote.priceProposalCurrency,
+    currentSend: !!send && !!offer && (!offer.snapshot || (!!finalState?.acceptedAt && !finalState.supersededAt &&
+      finalState.providerEvidence?.offerRevisionId === offer.id && finalState.providerEvidence?.recipient === offer.snapshot.quote.contactEmail)) &&
+      String(offer.amount) === String(quote.priceProposalAmount) && offer.currency === quote.priceProposalCurrency,
     fullyPaid: !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
     // A receipt awaiting validation, refunded/reversed money or a partially paid
     // legacy collection is not an unpaid opportunity that sales may discard.
@@ -99,6 +104,8 @@ export async function quoteCommand(input: {
       if (!["sent", "lost", "cancelled"].includes(stage)) throw new QuoteLifecycleError("Only unpaid sent or closed opportunities may be reopened");
       if (e.hasFundsOrUncertainty || e.service) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");
       if (!input.reason.trim()) throw new QuoteLifecycleError("A reopening reason is required", 400);
+      const { supersedeFinalOffers } = await import("./finalOffers");
+      await supersedeFinalOffers(tx, quote);
       [result] = await tx.update(quotes).set({
         commercialStage: "under_review", workflowStatus: "under_review",
         priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null,

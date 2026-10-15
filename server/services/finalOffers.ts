@@ -1,0 +1,233 @@
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { db } from "../db";
+import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
+  quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions } from "@shared/schema";
+import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
+import { z } from "zod";
+import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
+import { finalOfferPdf } from "../finalOfferPdf";
+import { sendAutomatedSupportEmail } from "./supportInboxSend";
+import { inboxPool, sharedMailboxKey } from "./supportInboxStore";
+import { inboxEnvironment } from "./supportInboxRepository";
+import { DefinitiveRejection, fingerprint } from "./durableDelivery";
+
+export class FinalOfferError extends Error {
+  constructor(message: string, public status = 409) { super(message); }
+}
+const hash = (v: any) => createHash("sha256").update(canonical(v)).digest("hex");
+const fail = (message: string) => { throw new FinalOfferError(message); };
+export async function lockFinalQuote(tx: any, id: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
+  const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, id) });
+  if (!q) throw new FinalOfferError("Quote not found", 404);
+  return q;
+}
+async function context(tx: any, q: any) {
+  const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)).orderBy(inventoryItems.id);
+  const sv = await tx.select({ id: services.id, name: services.name, nameEs: services.nameEs })
+    .from(quoteServices).innerJoin(services, eq(services.id, quoteServices.serviceId)).where(eq(quoteServices.quoteId, q.id)).orderBy(services.id);
+  const ao = await tx.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
+    .from(quoteAddOns).innerJoin(addOns, eq(addOns.id, quoteAddOns.addOnId)).where(eq(quoteAddOns.quoteId, q.id)).orderBy(addOns.id);
+  const details = q.finalReview?.details || { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
+  const pick = (...keys: string[]) => Object.fromEntries(keys.map(k => [k, q[k]]));
+  const groups = {
+    inventory: inventory.map(({ id, quoteId, ...item }: any) => item),
+    route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"), originAccess: details.originAccess, destinationAccess: details.destinationAccess },
+    timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours },
+    contact: pick("contactName", "contactEmail", "contactPhone"),
+    scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao },
+  };
+  const pricing = hash({ inventory: groups.inventory, route: groups.route, timing: groups.timing, scope: groups.scope });
+  const fingerprints: Record<string, string> = { ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, hash(v)])),
+    pricing: hash({ scope: pricing, estimate: q.estimatedCost, high: q.estimatedCostHigh, currency: q.estimatedCurrency }) };
+  const checks = q.finalReview?.checks || {};
+  const checklist = Object.fromEntries(REVIEW_KEYS.map(k => [k, checks[k]?.fingerprint === fingerprints[k]]));
+  const missing: string[] = [];
+  if (!inventory.length || inventory.some((x: any) => !x.itemName || x.quantity <= 0)) missing.push("inventory");
+  if (!q.fromAddress?.trim() || !q.toAddress?.trim() || !accessIsDocumented(details.originAccess || "") || !accessIsDocumented(details.destinationAccess || "")) missing.push("route: floor, elevator, parking and access required");
+  if (!q.moveDate || !details.agreedHours?.trim()) missing.push("timing: agreed date and hours required");
+  if (q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
+  if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
+  if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
+  if (!q.finalReview?.contactOutcome?.trim()) missing.push("documented customer contact outcome");
+  const calculated = q.finalReview?.calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
+  return { quote: q, inventory, services: sv, addOns: ao, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
+}
+export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
+function editable(q: any, expected: number) {
+  if (q.quoteReviewVersion !== expected) fail("Quote changed; reload before continuing");
+  if (q.commercialStage !== "under_review" || q.workflowMode !== "dispatch") fail("Final review requires an In review dispatch quote");
+}
+async function audit(tx: any, q: any, actorId: string, actionType: string, metadata: any = {}) {
+  await setAuditActor(tx, actorId, actionType);
+  await tx.insert(quoteActivityLog).values({ quoteId: q.id, actorId, actorType: "admin", actionType, description: actionType, metadata });
+}
+export async function finalOfferRows(tx: any, quoteId: string) {
+  const rows = await tx.select().from(quoteOfferRevisions)
+    .where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version));
+  return Promise.all(rows.map(async (o: any) => {
+    const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+    if (!s) return { ...o, deliveryState: "historical", acceptedAt: null };
+    const { pdfEs, pdfEn, ...control } = s;
+    return { ...o, ...control };
+  }));
+}
+export const reviewEvidenceInput = z.object({
+  expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
+  contactOutcome: z.string().trim().min(1).max(4000), validate: z.array(z.enum(REVIEW_KEYS)),
+}).strict();
+export async function saveFinalReview(quoteId: string, input: unknown, actorId: string) {
+  const body = reviewEvidenceInput.parse(input);
+  return db.transaction(async tx => {
+    const q = await lockFinalQuote(tx, quoteId);
+    editable(q, body.expectedReviewVersion);
+    const e = await commercialEvidence(tx, q);
+    if (e.service) fail("Resolve the linked service before reviewing");
+    const finalReview = { ...q.finalReview, details: body.details, contactOutcome: body.contactOutcome };
+    const c = await context(tx, { ...q, finalReview });
+    const checks = { ...finalReview.checks };
+    for (const key of body.validate) {
+      if (c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
+      if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
+      checks[key] = { fingerprint: c.fingerprints[key], actorId, at: new Date().toISOString() };
+    }
+    await audit(tx, q, actorId, "quote.review_validated", { groups: body.validate });
+    const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
+      quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
+    return { quoteReviewVersion: updated.quoteReviewVersion };
+  });
+}
+/** Shared by every controlled reopening path. Never move received money to another revision. */
+export async function supersedeFinalOffers(tx: any, q: any) {
+  const e = await commercialEvidence(tx, q);
+  if (e.hasFundsOrUncertainty || e.service) fail("Financial or service obligations require reconciliation before reissue");
+  const rows = await finalOfferRows(tx, q.id);
+  for (const o of rows.filter(o => o.snapshot && !o.supersededAt)) {
+    if (["sending", "review"].includes(o.deliveryState)) fail("Unresolved send requires provider reconciliation before revision");
+    if (o.paymentRequest?.hostedUrl && !o.deactivationEvidence) fail("Verify external link deactivation or record explicit manual reconciliation before revision");
+    await tx.update(quoteFinalOfferStates).set({ supersededAt: new Date(), updatedAt: new Date() })
+      .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
+  }
+}
+export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string) {
+  const b = finalOfferInput.parse(input);
+  return db.transaction(async tx => {
+    const q = await lockFinalQuote(tx, quoteId);
+    editable(q, b.expectedReviewVersion);
+    const c = await context(tx, q);
+    if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
+      fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
+    await supersedeFinalOffers(tx, q);
+    const expires = Math.min(Date.now() + 48 * 3600_000, new Date(q.moveDate).getTime() - 24 * 3600_000);
+    if (b.deadline.getTime() <= Date.now() || b.deadline.getTime() > expires)
+      fail("Expiry must be in the future, within 48 hours and at least 24 hours before service");
+    const [latest] = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version)).limit(1);
+    const version = Math.max(latest?.version || 0, q.priceProposalVersion) + 1;
+    const quote = Object.fromEntries(["id", "quoteNumber", "contactName", "contactEmail", "contactPhone", "fromAddress", "toAddress",
+      "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize",
+      "storageOption", "serviceMode", "storageBranchName", "storageBranchAddress", "storageBranchSnapshot",
+      "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (q as any)[k]]));
+    const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
+      details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
+      policyVersion: b.policyVersion, paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion, fingerprints: c.fingerprints }));
+    const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
+      method: b.hostedUrl ? "hosted_link" : "authorized_existing", authorization: b.paymentAuthorization,
+      instructions: b.paymentInstructions, hostedUrl: b.hostedUrl, linkVerification: b.linkVerification,
+      enforcement: "application_only", expiry: b.deadline.toISOString() };
+    await audit(tx, q, actorId, "quote.final_offer_prepared", { version, policyVersion: b.policyVersion });
+    const [offer] = await tx.insert(quoteOfferRevisions).values({ quoteId, version, amount: b.amount, currency: b.currency,
+      terms: b.terms, paymentTerms: b.paymentInstructions, deadline: b.deadline, sentBy: actorId,
+      snapshot, paymentRequest, preparedAt: new Date() }).returning();
+    const [pdfEs, pdfEn] = await Promise.all([finalOfferPdf(offer, "es"), finalOfferPdf(offer, "en")]);
+    await tx.insert(quoteFinalOfferStates).values({ quoteId, offerRevisionId: offer.id,
+      sendKey: `final-offer:${offer.id}`, pdfEs: pdfEs.toString("base64"), pdfEn: pdfEn.toString("base64") });
+    await tx.update(quotes).set({ priceProposalAmount: b.amount, priceProposalCurrency: b.currency, priceProposalVersion: version,
+      priceProposalNote: b.terms, priceProposedAt: null, priceProposedBy: actorId,
+      priceClientResponse: null, priceClientRespondedAt: null, priceClientChangeRequest: null, updatedAt: new Date() }).where(eq(quotes.id, quoteId));
+    return offer;
+  });
+}
+export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) {
+  const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
+  const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
+  if (!o?.snapshot || !s || s.supersededAt || q.priceProposalVersion !== o.version || o.deadline! <= new Date() ||
+      !["under_review", "sent", "confirmed"].includes(q.commercialStage)) fail("Offer is stale, superseded, closed or expired");
+  const c = await context(tx, q);
+  if (canonical(c.fingerprints) !== canonical(o.snapshot.fingerprints)) fail("Quote details changed; prepare a new reviewed revision");
+  return { offer: o, state: s };
+}
+const escape = (v: any) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+export function finalOfferMessage(o: any, language: "es" | "en") {
+  const es = language === "es";
+  return `<h1>U-Storage Go — ${es ? "Cotización final" : "Final quote"}</h1>
+    <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
+    <p>${es ? "Vence" : "Expires"}: ${escape(new Date(o.deadline).toISOString())}</p>
+    <p>${es ? "Pago verificado del 100% en la moneda cotizada para confirmar. Aceptar o subir comprobante no confirma." : "Verified payment of 100% in the quoted currency is required to confirm. Acceptance or receipt upload does not confirm."}</p>
+    <p>${escape(o.paymentRequest.instructions).replace(/\n/g, "<br>")}</p>
+    ${o.paymentRequest.hostedUrl ? `<p><a href="${escape(o.paymentRequest.hostedUrl)}">${es ? "Pagar mediante proveedor externo" : "Pay through external provider"}</a></p>` : ""}
+    <p>${es ? "Consulta el PDF adjunto de esta misma versión para inventario, alcance, horario, exclusiones, cargos y términos aprobados. Verifica vigencia antes de pagar." : "See this exact revision in the attached PDF for inventory, scope, timing, exclusions, fees and approved terms. Check expiry before paying."}</p>`;
+}
+type Transport = typeof sendAutomatedSupportEmail;
+async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string, messageId: string) {
+  const now = new Date();
+  await tx.update(quoteFinalOfferStates).set({ deliveryState: "accepted", acceptedAt: now,
+    providerEvidence: { messageId, recipient: o.snapshot.quote.contactEmail, offerRevisionId: o.id, sendKey: s.sendKey }, updatedAt: now })
+    .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
+  await tx.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: o.id, decision: "offer_sent", deliveryKey: hash(s.sendKey), actorId, note: "Provider accepted; delivery/read not established" });
+  await audit(tx, q, actorId, "quote.offer_sent", { offerRevisionId: o.id, providerAccepted: true, delivered: false });
+  await tx.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceProposedAt: now, updatedAt: now }).where(eq(quotes.id, q.id));
+  return { state: "accepted" };
+}
+/** Local reconciliation only. A staff assertion never substitutes for provider evidence. */
+export async function reconcileFinalOffer(quoteId: string, offerId: string, actorId: string) {
+  return db.transaction(async tx => {
+    const q = await lockFinalQuote(tx, quoteId);
+    const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+    if (s.acceptedAt) return { state: "accepted" };
+    const result = await inboxPool.query(`SELECT m.* FROM support_email_messages m
+      JOIN support_tickets t ON t.id=m.ticket_id WHERE m.mailbox_id=$1 AND m.dispatch_environment=$2
+      AND m.intent_key LIKE $3 AND m.state='accepted' AND m.provider_id IS NOT NULL AND t.quote_id=$4`,
+      [sharedMailboxKey, inboxEnvironment(), `%:${fingerprint(s.sendKey)}`, q.id]);
+    const expectedPdf = s.deliveryLanguage === "en" ? s.pdfEn : s.pdfEs;
+    const message = result.rows.find((m: any) => canonical(m.to_addresses) === canonical([o.snapshot!.quote.contactEmail]) &&
+      m.attachments?.some((a: any) => a.mimeType === "application/pdf" && a.data === expectedPdf));
+    if (!message) fail("No durable provider acceptance found for this exact revision and recipient. Remains unresolved; do not resend");
+    return recordAcceptance(tx, q, o, s, actorId, message.id);
+  });
+}
+/** Hold the quote lock across provider dispatch: editing/reopening cannot overtake a send. */
+export async function sendFinalOffer(quoteId: string, offerId: string, actorId: string, language: "es" | "en", transport: Transport = sendAutomatedSupportEmail) {
+  // Persist an unresolved claim before networking. Crash/timeout remains blocked,
+  // not an invitation to generate a new operation identity.
+  let prepared: any;
+  await db.transaction(async tx => {
+    const q = await lockFinalQuote(tx, quoteId);
+    const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+    if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
+    if (s.acceptedAt) { prepared = { accepted: true }; return; }
+    if (s.deliveryLanguage && s.deliveryLanguage !== language) fail("Retry must keep the original dispatch language and payload");
+    if (["sending", "review"].includes(s.deliveryState)) fail("Send outcome unresolved; reconcile with the provider before retrying");
+    await audit(tx, q, actorId, "quote.final_offer_send_attempt", { offerRevisionId: offerId, recipientHash: hash(o.snapshot!.quote.contactEmail) });
+    await tx.update(quoteFinalOfferStates).set({ deliveryState: "sending", deliveryLanguage: language, updatedAt: new Date() }).where(eq(quoteFinalOfferStates.offerRevisionId, offerId));
+    prepared = { offer: o, state: s };
+  });
+  if (prepared.accepted) return { state: "accepted" };
+  try {
+    return await db.transaction(async tx => {
+      const q = await lockFinalQuote(tx, quoteId);
+      const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+      const evidence = await transport(o.snapshot!.quote.contactEmail, `${o.snapshot!.quote.quoteNumber || q.id} v${o.version} — ${o.amount} ${o.currency}`,
+        finalOfferMessage(o, language), { filename: `Final_v${o.version}.pdf`, mimeType: "application/pdf", data: language === "es" ? s.pdfEs : s.pdfEn },
+        s.sendKey, { policy: "transactional", templateKey: "quote_pdf", quoteId });
+      if (evidence.state !== "accepted" || !evidence.id) fail("Provider acceptance is unconfirmed");
+      return recordAcceptance(tx, q, o, s, actorId, evidence.id);
+    });
+  } catch (e: any) {
+    // Only preflight/explicit 4xx rejection proves no provider acceptance.
+    const safe = e instanceof DefinitiveRejection || ["OUTBOUND_PAUSED", "CONTROLLED_TEST_ONLY", "TRANSACTIONAL_POLICY_PAUSED", "MAILBOX_REQUIRED", "HISTORICAL_SOURCE_DENIED"].includes(e.code);
+    await db.update(quoteFinalOfferStates).set({ deliveryState: safe ? "failed" : "review", updatedAt: new Date() })
+      .where(and(eq(quoteFinalOfferStates.offerRevisionId, offerId), isNull(quoteFinalOfferStates.acceptedAt)));
+    throw e;
+  }
+}

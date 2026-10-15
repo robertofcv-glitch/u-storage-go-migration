@@ -41,7 +41,6 @@ import {
   sendQuoteStatusUpdateEmail,
   sendEmail
 } from "./emailService";
-import { generateQuotePdf, saveQuotePdf, getPdfBuffer } from "./pdfService";
 import { sendQuotePdfEmail } from "./emailService";
 import { tableMetadataConfig, getTableMetadata, getAccessibleTables, getTablesByCategory } from "@shared/tableMetadata";
 import { calculateDistance, distanceFailureStatus } from "./services/distanceService";
@@ -62,7 +61,6 @@ import { syncOfficialBranchCatalog, getStorageRecommendation, validateStoragePro
 import { OFFICIAL_BRANCH_CATALOG_VERSION } from "./data/officialBranchCatalog";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
-import { assertQuoteOfferDeliverable, markQuoteOfferDelivered, recalculateReviewedQuoteEstimate, startCollectionExpiryWorker, transitionQuoteStage } from "./services/serviceOperations";
 import { registerCompanyRouter } from "./companyRouter";
 import { resolveActiveCompany, requireCompanyPermission } from "./companyAuthorization";
 import { toPartnerSafeQuote } from "./services/dispatchDtos";
@@ -111,6 +109,9 @@ import {
 
 // Use the imported middleware - getUserId alias for backward compatibility
 import { requireCompletedStaffSignup } from "./staffSignup";
+import { generateQuotePdf, saveQuotePdf, getPdfBuffer, assertLegacyPdfAvailable } from "./pdfService";
+import { registerFinalOfferRouter } from "./finalOfferRouter";
+import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCollectionExpiryWorker, transitionQuoteStage } from "./services/serviceOperations";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -274,6 +275,7 @@ export async function registerRoutes(
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
   app.use("/api", registerServiceOperationsRouter());
+  app.use("/api", registerFinalOfferRouter());
   if (!migrationMode) startCollectionExpiryWorker();
   const guardAdminModule = (permission: string, prefixes: string[]) => {
     for (const prefix of prefixes) {
@@ -3480,6 +3482,7 @@ export async function registerRoutes(
       if (!doc || doc.quoteId !== quoteId) {
         return res.status(404).json({ message: "Document not found" });
       }
+      await assertLegacyPdfAvailable(quoteId);
       
       if (!doc.pdfData) {
         return res.status(404).json({ message: "PDF data not available" });
@@ -3493,7 +3496,7 @@ export async function registerRoutes(
       res.send(pdfBuffer);
     } catch (error: any) {
       console.error('Error downloading PDF:', error);
-      res.status(500).json({ message: error.message });
+      res.status(error.status || 500).json({ message: error.message });
     }
   });
 
@@ -3525,6 +3528,7 @@ export async function registerRoutes(
       if (!doc || doc.quoteId !== quoteId) {
         return res.status(404).json({ message: "Document not found" });
       }
+      await assertLegacyPdfAvailable(quoteId);
       
       if (!doc.pdfData) {
         return res.status(404).json({ message: "PDF data not available" });
@@ -3538,7 +3542,7 @@ export async function registerRoutes(
       res.send(pdfBuffer);
     } catch (error: any) {
       console.error('Error previewing PDF:', error);
-      res.status(500).json({ message: error.message });
+      res.status(error.status || 500).json({ message: error.message });
     }
   });
 
@@ -3605,6 +3609,10 @@ export async function registerRoutes(
       if (!isOwner && !isAdmin) {
         return res.status(403).json({ message: "Not authorized to send this quote" });
       }
+
+      if (quote.workflowMode === "dispatch") {
+        return res.status(409).json({ message: "Use the reviewed final-offer send action. Estimate PDFs cannot establish final-offer delivery." });
+      }
       
       const targetEmail = email || quote.contactEmail;
       if (!targetEmail) {
@@ -3659,17 +3667,8 @@ export async function registerRoutes(
       );
       
       if (success) {
-        if (isAdmin) {
-          await markQuoteOfferDelivered({
-            quoteId: id,
-            actorId: userId || null,
-            recipient: targetEmail,
-            offerRevisionId: offerIdentity,
-            deliveryKey: req.get("idempotency-key") || `quote-pdf:${JSON.stringify([
-              id, offerIdentity, quote.quoteReviewVersion, quote.priceProposalVersion, targetEmail, lang,
-            ])}`,
-          });
-        }
+        // Legacy/non-dispatch estimate delivery never establishes a final offer
+        // or advances the commercial pipeline. Dispatch sends were rejected above.
         res.json({ 
           success: true, 
           message: lang === 'es' 

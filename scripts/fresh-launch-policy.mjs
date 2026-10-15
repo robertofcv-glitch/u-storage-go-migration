@@ -25,7 +25,7 @@ export const excludeTables = [
   "partner_vehicles", "password_reset_tokens", "quote_activity_log",
   "quote_audit_events", "quote_business_actions", "quote_cancellation_authorizations",
   "quote_add_ons", "quote_bids", "quote_customer_decisions", "quote_documents",
-  "quote_intake_attachments", "quote_invitations", "quote_offer_revisions", "quote_services",
+  "quote_intake_attachments", "quote_invitations", "quote_offer_revisions", "quote_final_offer_states", "quote_services",
   "quote_status_history", "quotes", "rating_ai_tags", "rating_comments", "rating_requests",
   "ratings", "saved_addresses", "service_activity_log", "service_checklist_items",
   "service_collection_events", "service_collections", "service_feedback_requests",

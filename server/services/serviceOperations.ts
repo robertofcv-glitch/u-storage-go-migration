@@ -1,6 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
-import { createHash } from "node:crypto";
 import { storage } from "../storage";
 import {
   assignmentReservations, crewAssignmentReservations, quotes, dispatchAssignments,
@@ -184,6 +183,8 @@ export async function reopenQuoteForInventoryRevision(input: {
     if (quote.quoteReviewVersion !== input.expectedReviewVersion) {
       throw new ServiceOperationError("Quote changed while the revision dialog was open", 409);
     }
+    const { supersedeFinalOffers } = await import("./finalOffers");
+    await supersedeFinalOffers(tx, quote);
     const now = new Date();
     const [updated] = await tx.update(quotes).set({
       workflowStatus: QUOTE_STAGE.UNDER_REVIEW,
@@ -282,10 +283,13 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const lowEstimate = Math.round(totalCost * 0.9);
     const highEstimate = Math.round(totalCost * 1.3);
     const now = new Date();
+    const { finalReviewContext } = await import("./finalOffers");
+    const reviewContext = await finalReviewContext(tx, quote);
     const [updated] = await tx.update(quotes).set({
       estimatedCost: totalCost.toFixed(2),
       estimatedCostHigh: highEstimate.toFixed(2),
       estimatedCurrency: pricing.currency || "MXN",
+      finalReview: { ...quote.finalReview, calculation: { fingerprint: reviewContext.pricingScopeFingerprint, actorId: input.actorId, at: now.toISOString() } },
       updatedAt: now,
     }).where(and(
       eq(quotes.id, quote.id),
@@ -316,47 +320,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
 }
 
 export async function markQuoteOfferDelivered(input: { quoteId: string; actorId: string | null; recipient?: string; offerRevisionId?: string; deliveryKey?: string }) {
-  return db.transaction(async tx => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
-    if (!quote) throw new ServiceOperationError("Quote not found", 404);
-    const fromStage = normalizeQuoteStage(quote.workflowStatus);
-    if (!([QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(fromStage)) {
-      throw new ServiceOperationError("The quote cannot be delivered at this stage", 409);
-    }
-    const [offer] = await tx.select({ id: quoteOfferRevisions.id, version: quoteOfferRevisions.version }).from(quoteOfferRevisions)
-      .where(and(eq(quoteOfferRevisions.quoteId, input.quoteId), eq(quoteOfferRevisions.version, quote.priceProposalVersion)))
-      .orderBy(desc(quoteOfferRevisions.version))
-      .limit(1);
-    if (!offer) throw new ServiceOperationError("Prepare a formal offer before sending it", 409);
-    if (input.offerRevisionId && offer.id !== input.offerRevisionId) throw new ServiceOperationError("Offer changed during delivery; reconcile the delivered version", 409);
-    const deliveryKey = createHash("sha256").update(input.deliveryKey || `offer:${offer.id}`).digest("hex");
-    const existingSend = await tx.query.quoteCustomerDecisions.findFirst({ where: and(
-      eq(quoteCustomerDecisions.offerRevisionId, offer.id), inArray(quoteCustomerDecisions.decision, ["offer_sent", "offer_resent"]),
-      ...(input.deliveryKey ? [eq(quoteCustomerDecisions.deliveryKey, deliveryKey)] : []),
-    ) });
-    if (existingSend) return quote;
-    await setAuditActor(tx, input.actorId, "offer_delivered");
-    await tx.insert(quoteCustomerDecisions).values({
-      quoteId: input.quoteId,
-      offerRevisionId: offer.id,
-      deliveryKey,
-      decision: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "offer_sent" : "offer_resent",
-      actorId: input.actorId,
-      note: "Customer delivery recorded",
-    });
-    await tx.update(quotes).set({ workflowStatus: QUOTE_STAGE.SENT, commercialStage: "sent", updatedAt: new Date() })
-      .where(eq(quotes.id, input.quoteId));
-    await tx.insert(quoteActivityLog).values({
-      quoteId: input.quoteId,
-      actionType: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "quote.offer_sent" : "quote.offer_resent",
-      actorType: "admin",
-      actorId: input.actorId,
-      description: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "Formal offer delivered to customer" : "Formal offer resent to customer",
-      metadata: { offerRevisionId: offer.id },
-    });
-    return tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
-  });
+  throw new ServiceOperationError("Only durable revision-bound provider acceptance can establish Sent; use the final-offer send action", 409);
 }
 
 export async function assertQuoteOfferDeliverable(quoteId: string) {
@@ -375,46 +339,12 @@ export async function assertQuoteOfferDeliverable(quoteId: string) {
 }
 
 export async function recordOfferRevision(input: { quoteId: string; amount: string | number; currency?: string; terms?: string; paymentTerms?: string; deadline?: Date | null; note?: string; actorId: string }) {
-  return db.transaction(async tx => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
-    const current = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
-    if (!current) throw new ServiceOperationError("Quote not found", 404);
-    const handedOff = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, input.quoteId) });
-    if (handedOff) throw new ServiceOperationError("Quote terms are immutable after service handoff", 409);
-    const currentStage = normalizeQuoteStage(current.workflowStatus);
-    if (current.workflowMode !== "dispatch" || currentStage !== QUOTE_STAGE.UNDER_REVIEW) {
-      throw new ServiceOperationError("Quote is not eligible for dispatch repricing", 409);
-    }
-    if (!current.estimatedCost || !current.estimatedCostHigh) {
-      throw new ServiceOperationError("Recalculate the estimate before preparing a new offer", 409);
-    }
-    const [latest] = await tx.select({ version: sql<number>`coalesce(max(${quoteOfferRevisions.version}), 0)`.as("version") }).from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, input.quoteId));
-    const [revision] = await tx.insert(quoteOfferRevisions).values({ quoteId: input.quoteId, version: Number(latest?.version || 0) + 1, amount: String(input.amount), currency: input.currency || "MXN", terms: input.terms, paymentTerms: input.paymentTerms, deadline: input.deadline || null, note: input.note, sentBy: input.actorId }).returning();
-    await tx.update(quotes).set({
-      priceProposalAmount: String(input.amount),
-      priceProposalCurrency: input.currency || "MXN",
-      priceProposalNote: input.note || null,
-      priceProposedAt: revision.sentAt,
-      priceProposedBy: input.actorId,
-      priceProposalVersion: revision.version,
-      priceClientResponse: null,
-      priceClientChangeRequest: null,
-      priceClientRespondedAt: null,
-      workflowStatus: QUOTE_STAGE.UNDER_REVIEW,
-      updatedAt: new Date(),
-    }).where(eq(quotes.id, input.quoteId));
-    await tx.insert(quoteStatusHistory).values({
-      quoteId: input.quoteId, fromStatus: currentStage, toStatus: QUOTE_STAGE.UNDER_REVIEW,
-      actorType: "admin", actorId: input.actorId, note: input.note || "Formal offer prepared",
-    });
-    await tx.insert(quoteActivityLog).values({ quoteId: input.quoteId, actionType: "quote.offer_prepared", actorType: "admin", actorId: input.actorId, description: "Admin prepared formal offer", metadata: { amount: input.amount, currency: input.currency || "MXN", offerRevisionId: revision.id } });
-    return revision;
-  });
+  throw new ServiceOperationError("Complete final review and use the final-offers endpoint to prepare an immutable offer with payment instructions", 409);
 }
 
 export async function recordCustomerDecision(input: { quoteId: string; decision: string; note?: string; actorId: string; offerRevisionId?: string; expectedProposalVersion?: number }) {
   if (!["accepted", "rejected", "change_requested"].includes(input.decision)) throw new ServiceOperationError("Unsupported customer decision");
-  if (input.decision === "rejected" && !input.note?.trim()) throw new ServiceOperationError("A reason is required when rejecting an offer", 400);
+  if (["rejected", "change_requested"].includes(input.decision) && !input.note?.trim()) throw new ServiceOperationError("A reason is required when rejecting or changing an offer", 400);
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
@@ -426,6 +356,15 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     }
     const fromStage = normalizeQuoteStage(quote.workflowStatus);
     const evidence = await commercialEvidence(tx, quote);
+    if (input.decision === "accepted" && evidence.offer?.snapshot) {
+      const { assertFinalOfferCurrent } = await import("./finalOffers");
+      await assertFinalOfferCurrent(tx, quote, evidence.offer.id);
+    }
+    if (input.decision === "rejected" && evidence.hasFundsOrUncertainty) throw new ServiceOperationError("Funds require finance review", 409);
+    if (input.decision === "change_requested") {
+      const { supersedeFinalOffers } = await import("./finalOffers");
+      await supersedeFinalOffers(tx, quote);
+    }
     if (!evidence.currentSend) throw new ServiceOperationError("Current-version send evidence is required before a customer decision", 409);
     if (input.offerRevisionId && input.offerRevisionId !== evidence.offer?.id) throw new ServiceOperationError("Customer decision refers to a stale offer", 409);
     const toStage = input.decision === "accepted"
