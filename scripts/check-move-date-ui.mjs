@@ -8,7 +8,7 @@ const executablePath = existsSync("/repl/tools/bin/chromium") ? "/repl/tools/bin
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 mkdirSync("generated-artifacts", { recursive: true });
 try {
-  for (const width of [1280, 375, 320]) {
+  for (const width of [1280, 768, 375, 320]) {
     for (const language of ["es", "en"]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const errors = [];
@@ -34,6 +34,19 @@ try {
         assert.equal(await day(start).getAttribute(end ? "data-range-start" : "data-selected-single"), "true");
         if (end) assert.equal(await day(end).getAttribute("data-range-end"), "true");
         assert.equal(await calendar.locator('td[data-selected="true"] button').count(), count);
+        // Check painted highlights as well as DayPicker attributes and summary text.
+        const startBackground = await day(start).evaluate(el => getComputedStyle(el).backgroundColor);
+        assert.notEqual(startBackground, "rgba(0, 0, 0, 0)");
+        assert.notEqual(startBackground, "rgb(255, 255, 255)");
+        if (end) {
+          assert.equal(await day(end).evaluate(el => getComputedStyle(el).backgroundColor), startBackground);
+          const middle = calendar.locator('button[data-range-middle="true"]');
+          if (await middle.count()) {
+            const background = await middle.first().evaluate(el => getComputedStyle(el).backgroundColor);
+            assert.notEqual(background, "rgba(0, 0, 0, 0)");
+            assert.notEqual(background, startBackground);
+          }
+        }
       };
       const assertText = async (locator, expected) => assert.match(await locator.innerText(), expected);
       const assertFits = async locator => assert.equal(await locator.evaluate(el => {
@@ -114,20 +127,94 @@ try {
         await rows.nth(index).click();
         await page.locator('[data-radix-popper-content-wrapper] [data-state="open"]')
           .getByRole("button", { name: status, exact: true }).click();
+        // Let the closing animation finish before measurements and screenshots.
+        await page.locator(".move-date-status-popover").waitFor({ state: "detached" });
       };
       const preferred = spanish ? "Preferido" : "Preferred";
       const available = spanish ? "Disponible" : "Available";
       const blocked = spanish ? "No disponible" : "Unavailable";
+      const statusList = page.getByTestId("move-date-status-list");
+      await assertText(statusList.locator("h3"), spanish ? /rango.*opcional/i : /window.*optional/i);
+      await assertText(statusList.locator(".move-date-status-intro p"), spanish
+        ? /Toca.*abrir.*Preferido, Disponible o No disponible/
+        : /Tap.*open.*Preferred, Available, or Unavailable/);
+      await assertText(statusList.locator(".move-date-priority-caption"), /1, 2/);
+      const assertCompactGrid = async () => {
+        await assertFits(statusList);
+        await assertFits(statusList.locator(".move-date-status-grid"));
+        const geometry = await statusList.evaluate(el => {
+          const header = el.querySelector(".move-date-status-weekdays");
+          const grid = el.querySelector(".move-date-status-grid");
+          const box = grid.getBoundingClientRect();
+          const labels = [...header.children].map(label => label.getBoundingClientRect());
+          const buttons = [...el.querySelectorAll('[data-testid^="date-row-"]')];
+          return {
+            width: box.width,
+            aligned: buttons.every(button => {
+              const date = button.dataset.testid.slice("date-row-".length);
+              const column = (new Date(`${date}T12:00:00`).getDay() + 6) % 7;
+              const rect = button.getBoundingClientRect();
+              const label = labels[column];
+              return Math.abs((rect.left + rect.width / 2) - (label.left + label.width / 2)) < 1;
+            }),
+            targets: buttons.every(button => {
+              const rect = button.getBoundingClientRect();
+              // WCAG's 24px minimum is retained even in the nested 320px wizard.
+              return rect.width >= 24 && rect.height >= 40 && rect.width <= 46 && rect.height <= 46;
+            }),
+            badgesFit: buttons.every(button => {
+              const badge = button.querySelector(".move-date-priority-badge");
+              if (!badge) return true;
+              const number = button.querySelector(".move-date-status-day").getBoundingClientRect();
+              const mark = badge.getBoundingClientRect();
+              return mark.bottom <= number.top || mark.top >= number.bottom
+                || mark.right <= number.left || mark.left >= number.right;
+            }),
+          };
+        });
+        assert.ok(geometry.width <= 320.5, "Grid should not stretch across the container");
+        assert.equal(geometry.aligned, true, "Weekdays and dates must share column centers");
+        assert.equal(geometry.targets, true, "Compact dates must retain usable touch targets");
+        assert.equal(geometry.badgesFit, true, "Priority badges must not overlap date numbers");
+      };
       for (let i = 0; i < 4; i++) assert.equal(await rows.nth(i).getAttribute("data-status"), "available");
+      await assertCompactGrid();
+      // Keyboard focus, active-popover marker, Escape focus restoration and outside dismissal.
+      await rows.nth(0).focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await rows.nth(0).evaluate(el =>
+        el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"), true);
+      await page.keyboard.press("Enter");
+      const statusPopover = page.locator(".move-date-status-popover");
+      await statusPopover.waitFor({ state: "visible" });
+      assert.equal(await rows.nth(0).getAttribute("data-state"), "open");
+      assert.notEqual(await rows.nth(0).evaluate(el => getComputedStyle(el).boxShadow), "none");
+      await assertFits(statusPopover);
+      await page.keyboard.press("Escape");
+      await statusPopover.waitFor({ state: "hidden" });
+      assert.equal(await rows.nth(0).evaluate(el => document.activeElement === el), true);
+      await page.keyboard.press("Space");
+      await statusPopover.waitFor({ state: "visible" });
+      await statusList.locator("h3").click();
+      await statusPopover.waitFor({ state: "hidden" });
       await setStatus(0, preferred);
       await setStatus(1, preferred);
       assert.equal(await rows.nth(0).getByLabel(spanish ? "Prioridad 1" : "Priority 1", { exact: true }).count(), 1);
       assert.equal(await rows.nth(1).getByLabel(spanish ? "Prioridad 2" : "Priority 2", { exact: true }).count(), 1);
       await trigger.click();
+      await assertSelectedDays("2030-10-16", "2030-10-19", 4);
       await confirm.click();
       assert.equal(await rows.nth(0).getAttribute("data-status"), "preferred", "reconfirmation preserves preferences");
       await setStatus(0, blocked);
       assert.equal(await rows.nth(1).getByLabel(spanish ? "Prioridad 1" : "Priority 1", { exact: true }).count(), 1);
+      for (const [index, marker] of [[0, "ban"], [1, "star"], [2, "check"]]) {
+        assert.equal(await rows.nth(index).locator(`.move-date-status-mark svg.lucide-${marker}`).count(), 1,
+          "Each status must have a non-color icon");
+      }
+      await assertCompactGrid();
+      await statusList.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `generated-artifacts/move-date-preferences-${language}-${width}.jpg`, type: "jpeg", quality: 80 });
       await setStatus(1, available);
       await setStatus(1, blocked);
       await setStatus(2, blocked);
@@ -161,6 +248,10 @@ try {
       await confirm.click();
       assert.equal(await rows.count(), 14);
       for (let i = 0; i < 14; i++) assert.equal(await rows.nth(i).getAttribute("data-status"), "available");
+      // Two-digit ranks remain legible and do not collide with dates.
+      for (let i = 0; i < 14; i++) await setStatus(i, preferred);
+      assert.equal(await rows.nth(13).getByLabel(spanish ? "Prioridad 14" : "Priority 14", { exact: true }).count(), 1);
+      await assertCompactGrid();
       await trigger.click();
       await assertText(to, /2.*2030/);
       // Backward selection still sorts endpoints.
@@ -192,6 +283,7 @@ try {
       await trigger.click();
       await assertText(from, /28.*2030/);
       await assertText(to, /4.*2031/);
+      await assertSelectedDays("2030-12-28", "2031-01-04", 8);
       // Arrow navigation and Space select a new start, not the old range start.
       await day("2030-12-28").focus();
       await page.keyboard.press("ArrowRight");

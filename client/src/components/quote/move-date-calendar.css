@@ -184,3 +184,164 @@
     height: 40px;
   }
 }
+
+/* Compact, legible date-status picker beneath the selected range. */
+.move-date-status-intro {
+  max-width: 320px;
+  margin: 0 auto 8px;
+}
+
+.move-date-status-weekdays,
+.move-date-status-grid,
+.move-date-status-counts {
+  width: min(100%, 320px);
+  margin-inline: auto;
+}
+
+.move-date-status-weekdays {
+  gap: 4px;
+}
+
+.move-date-status-grid {
+  align-items: stretch;
+}
+
+.move-date-status-trigger {
+  width: 100%;
+  min-width: 24px;
+  min-height: 40px;
+  height: 40px;
+  aspect-ratio: auto;
+  overflow: visible;
+}
+
+.move-date-status-trigger:focus-visible {
+  z-index: 2;
+  outline: 3px solid #273f55;
+  outline-offset: 2px;
+}
+
+.move-date-status-trigger[data-state="open"] {
+  z-index: 1;
+  box-shadow: 0 0 0 2px white, 0 0 0 4px #64748b;
+}
+
+.move-date-status-day {
+  position: relative;
+  z-index: 1;
+  line-height: 1;
+  transform: translateY(6px);
+}
+
+.move-date-status-mark {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: flex;
+  width: 10px;
+  height: 10px;
+  align-items: center;
+  justify-content: center;
+}
+
+.move-date-status-mark svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.5;
+}
+
+.move-date-status-mark.is-available {
+  color: #14734d;
+}
+
+.move-date-status-mark.is-preferred {
+  color: currentColor;
+  fill: currentColor;
+}
+
+.move-date-status-mark.is-unavailable {
+  color: #a52d32;
+}
+
+.move-date-priority-badge {
+  z-index: 2;
+}
+
+.move-date-status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: #4b5a68;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.move-date-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.move-date-legend-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  stroke-width: 2.3;
+}
+
+.move-date-legend-icon.is-preferred {
+  padding: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  color: white;
+}
+
+.move-date-legend-icon.is-available {
+  color: #14734d;
+}
+
+.move-date-legend-icon.is-unavailable {
+  color: #a52d32;
+}
+
+.move-date-priority-caption {
+  max-width: 320px;
+  margin: 8px auto 0;
+  color: #5b6874;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.move-date-status-popover {
+  outline: 1px solid #c5d0d9;
+  outline-offset: 1px;
+}
+
+@media (max-width: 359px) {
+  .move-date-status-grid,
+  .move-date-status-weekdays {
+    gap: 3px;
+  }
+
+  .move-date-status-trigger {
+    border-radius: 7px;
+  }
+
+  .move-date-status-mark {
+    top: 3px;
+    left: 2px;
+    width: 9px;
+    height: 9px;
+  }
+
+  .move-date-status-mark svg {
+    width: 9px;
+    height: 9px;
+  }
+
+  .move-date-priority-badge {
+    right: 1px;
+  }
+}

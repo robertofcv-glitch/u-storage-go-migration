@@ -1,7 +1,7 @@
 import { differenceInCalendarDays, eachDayOfInterval, format, getISODay, parseISO, startOfMonth, startOfToday } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { CalendarDays, Star, Ban, Check } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -39,6 +39,8 @@ export function MoveDatePreferences({
   error,
 }: MoveDatePreferencesProps) {
   const locale = isSpanish ? es : enUS;
+  const statusDescriptionId = useId();
+  const priorityDescriptionId = useId();
   const calendarTriggerRef = useRef<HTMLButtonElement>(null);
   const restoreCalendarFocus = useRef(false);
   const [activeDate, setActiveDate] = useState<string | null>(null);
@@ -352,17 +354,38 @@ export function MoveDatePreferences({
 
       {availableDays.length > 1 && (
         <div className="space-y-1.5 rounded-xl border bg-white p-2" data-testid="move-date-status-list">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {isSpanish
-              ? "Toca un día para cambiarlo. El orden en que marcas tus preferidos define su prioridad."
-              : "Tap a date to change it. The order you mark preferred dates sets their priority."}
-          </p>
-          <div className="grid grid-cols-7 text-center text-[11px] font-bold uppercase text-slate-500" aria-hidden="true">
+          <div className="move-date-status-intro">
+            <h3 className="text-sm font-semibold leading-snug text-slate-800">
+              {isSpanish
+                ? "Personaliza las fechas de tu rango (opcional)"
+                : "Customize dates in your window (optional)"}
+            </h3>
+            <p id={statusDescriptionId} className="mt-1 text-xs leading-relaxed text-slate-600">
+              {isSpanish
+                ? "Toca una fecha para abrir las opciones: Preferido, Disponible o No disponible."
+                : "Tap a date to open the choices: Preferred, Available, or Unavailable."}
+            </p>
+            <div className="move-date-status-legend" aria-label={isSpanish ? "Leyenda de estados" : "Status legend"}>
+              <span className="move-date-legend-item">
+                <Star className="move-date-legend-icon is-preferred" style={{ backgroundColor: primaryColor }} aria-hidden="true" />
+                {isSpanish ? "Preferido" : "Preferred"}
+              </span>
+              <span className="move-date-legend-item">
+                <Check className="move-date-legend-icon is-available" aria-hidden="true" />
+                {isSpanish ? "Disponible" : "Available"}
+              </span>
+              <span className="move-date-legend-item">
+                <Ban className="move-date-legend-icon is-unavailable" aria-hidden="true" />
+                {isSpanish ? "No disponible" : "Unavailable"}
+              </span>
+            </div>
+          </div>
+          <div className="move-date-status-weekdays grid grid-cols-7 text-center text-[11px] font-bold uppercase text-slate-500" aria-hidden="true">
             {(isSpanish ? ["L", "M", "X", "J", "V", "S", "D"] : ["M", "T", "W", "T", "F", "S", "S"]).map((day, index) => (
               <span key={`${day}-${index}`} className="py-1">{day}</span>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-0.5">
+          <div className="move-date-status-grid grid grid-cols-7 gap-1" aria-describedby={`${statusDescriptionId} ${priorityDescriptionId}`}>
             {Array.from({ length: getISODay(parseISO(availableDays[0])) - 1 }, (_, index) => (
               <span key={`blank-${index}`} aria-hidden="true" />
             ))}
@@ -380,24 +403,25 @@ export function MoveDatePreferences({
                       data-status={status}
                       data-testid={`date-row-${date}`}
                       aria-label={`${label}: ${status === "preferred" ? `${isSpanish ? "preferencia" : "preference"} ${rank + 1}` : status === "unavailable" ? (isSpanish ? "no disponible" : "unavailable") : (isSpanish ? "disponible" : "available")}`}
-                      className={cn("relative flex aspect-square min-w-0 items-center justify-center rounded-md border text-xs font-semibold transition-colors sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-700 focus-visible:ring-offset-1",
+                      className={cn("move-date-status-trigger relative flex aspect-square min-h-10 min-w-0 items-center justify-center rounded-lg border text-xs font-semibold transition-colors sm:text-sm",
                         status === "available" && "border-emerald-200 bg-white text-slate-700 hover:bg-emerald-50",
-                        status === "unavailable" && "border-red-200 bg-red-50 text-red-700",
+                        status === "unavailable" && "border-red-300 bg-red-50 text-red-800",
                         status === "preferred" && "border-transparent text-white shadow-sm")}
                       style={status === "preferred" ? { backgroundColor: primaryColor, color: "#fff" } : undefined}>
-                      {format(parseISO(date), "d")}
-                      {status === "available" && <span className="absolute bottom-0.5 h-1 w-1 rounded-full bg-emerald-500" aria-hidden="true" />}
+                      <span className="move-date-status-day">{format(parseISO(date), "d")}</span>
+                      <span className={cn("move-date-status-mark", `is-${status}`)} aria-hidden="true">
+                        {status === "available" ? <Check /> : status === "preferred" ? <Star /> : <Ban />}
+                      </span>
                       {rank >= 0 && <span
-                        className="absolute right-0 top-0 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white text-[9px] font-extrabold leading-none shadow-sm ring-1 ring-purple-200 sm:h-4 sm:w-4 sm:text-[10px]"
+                        className="move-date-priority-badge absolute right-0.5 top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-white text-[9px] font-extrabold leading-none shadow-sm ring-1 ring-slate-300 sm:h-4 sm:w-4 sm:text-[10px]"
                         style={{ color: primaryColor }}
                         aria-label={`${isSpanish ? "Prioridad" : "Priority"} ${rank + 1}`}
                         title={`${isSpanish ? "Prioridad" : "Priority"} ${rank + 1}`}>
                         {rank + 1}
                       </span>}
-                      {blocked && <Ban className="absolute right-0.5 top-0.5 h-2.5 w-2.5" aria-hidden="true" />}
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent className="w-48 rounded-xl p-1.5 shadow-xl" align="center" sideOffset={5}>
+                  <PopoverContent className="move-date-status-popover w-48 rounded-xl p-1.5 shadow-xl" align="center" sideOffset={5}>
                     <div className="mb-1 px-2 py-1 text-xs font-semibold capitalize text-slate-700">{label}</div>
                     {([
                       { value: "preferred", text: isSpanish ? "Preferido" : "Preferred", Icon: Star, style: "text-purple-800 hover:bg-purple-50" },
@@ -431,7 +455,12 @@ export function MoveDatePreferences({
               );
             })}
           </div>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <p id={priorityDescriptionId} className="move-date-priority-caption">
+            {isSpanish
+              ? "Las insignias 1, 2… indican prioridad: el primer preferido es tu primera opción."
+              : "Badges 1, 2… show priority: the first date marked Preferred is your first choice."}
+          </p>
+          <div className="move-date-status-counts flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <span><strong className="text-slate-700">{preferredDates.length}</strong> {isSpanish ? "preferidos" : "preferred"}</span>
             <span><strong className="text-red-700">{blockedDates.length}</strong> {isSpanish ? "no disponibles" : "unavailable"}</span>
           </div>
