@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
+import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
 
 type Props = {
@@ -228,8 +229,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     expired: t(lang, "La oferta venció; no hay más acciones comerciales.", "The offer expired; no further actions are available."),
   };
   const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(lang === "es" ? "es-MX" : "en-US", { day: "2-digit", month: "short", year: "numeric" }) : "—";
-  const editable = workspace.data?.editable === true && !locked && (stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW);
-  const canReopenInventory = ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(stage)
+  const hasSnapshotOffer = !!(quote?.offers || quote?.offerHistory || []).some((offer: any) => !!offer?.snapshot);
+  const editable = workspace.data?.editable === true && !locked && !hasSnapshotOffer && (stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW);
+  const canReopenInventory = !hasSnapshotOffer && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(stage)
     && service.isSuccess && !service.data?.id;
   const openInventory = () => {
     if (canReopenInventory) setReopenInventoryOpen(true);
@@ -352,6 +354,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </div>}
 
           {quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
+          <QuoteFinancePanel quoteId={quoteId} lang={lang} />
 
           {stage === QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><p className="font-semibold">{t(lang, "Términos acordados e inmutables", "Agreed terms are immutable")}</p><p className="mt-1">{service.data?.collection?.status || quote?.collectionStatus || t(lang, "Reserva y pago pendientes", "Booking and payment pending")} {(service.data?.collection?.deadline || quote?.paymentDeadline) ? `· ${date(service.data?.collection?.deadline || quote?.paymentDeadline)}` : ""}</p></div>}
           {stage === QUOTE_STAGE.CLOSED_WON && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4 text-sm"><p className="font-semibold text-[#1e6b50]"><CheckCircle2 className="mr-1 inline h-4 w-4" />{t(lang, "Venta ganada y términos bloqueados", "Won sale with locked terms")}</p><p className="mt-1">{money(quote?.finalPrice || quote?.priceProposalAmount, quote?.priceProposalCurrency || "MXN")} · {quote?.collectionStatus || t(lang, "Pago registrado", "Payment recorded")}</p>{service.data?.id && <Button variant="link" className="h-auto px-0 text-[#4e2069]" onClick={() => setLocation(`/admin/dashboard/services/${service.data.id}`)}>{t(lang, "Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>}

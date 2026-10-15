@@ -32,7 +32,9 @@ export async function proposeAssignment(input: {
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
     if (quote.workflowMode !== "dispatch") throw new DispatchError("Quote belongs to the legacy bidding workflow", 409);
-    if (quote.priceClientResponse !== "accepted") throw new DispatchError("Client price acceptance is required before dispatch", 409);
+    if (quote.priceClientResponse !== "accepted" && quote.commercialStage !== "confirmed") throw new DispatchError("Client price acceptance is required before dispatch", 409);
+    const paymentEvidence = await commercialEvidence(tx, quote);
+    if (paymentEvidence.offer?.snapshot && quote.commercialStage !== "confirmed") throw new DispatchError("Verified payment confirmation is required before operational assignment", 409);
     if (!["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
@@ -127,7 +129,7 @@ export async function proposeAssignment(input: {
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, input.quoteId) });
     if (service) {
       const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) });
-      if (collection && [COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED, COLLECTION_STATUS.FAILED, COLLECTION_STATUS.REFUNDED].includes(collection.status as any)) {
+      if (!paymentEvidence.offer?.snapshot && collection && !collection.verifiedAt && [COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED, COLLECTION_STATUS.FAILED].includes(collection.status as any)) {
         await tx.update(serviceCollections).set({ status: COLLECTION_STATUS.PENDING, rejectedAt: null, expiredAt: null, refundedAt: null, updatedAt: new Date(), actorId: input.actorId }).where(eq(serviceCollections.id, collection.id));
         await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: collection.status, toStatus: COLLECTION_STATUS.PENDING, actorId: input.actorId, notes: "Retry after replacement assignment" });
         await tx.update(operationalServices).set({ stage: "confirmed", exceptionReason: null, updatedAt: new Date() }).where(eq(operationalServices.id, service.id));
@@ -198,7 +200,8 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     }).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
     if (input.response === "accepted") {
       await tx.update(quotes).set({
-        assignedMoverProfileId: assignment.moverProfileId, finalPrice: quote.priceProposalAmount,
+        assignedMoverProfileId: assignment.moverProfileId,
+        ...(!quote.commercialConfirmedAt ? { finalPrice: quote.priceProposalAmount } : {}),
         ...(paymentConfirmed ? { status: "confirmed" } : {}),
         clientConfirmedAt: quote.priceClientRespondedAt || new Date(), partnerFinalizedAt: new Date(),
          updatedAt: new Date(),

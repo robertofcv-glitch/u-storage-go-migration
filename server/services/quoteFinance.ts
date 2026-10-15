@@ -1,0 +1,365 @@
+import { and, eq, lte, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { db } from "../db";
+import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quotePaymentReceipts,
+  quoteOfferPaymentWindows, quoteFinanceEvents, quoteFollowupAttempts, quoteCancellations, quoteRefunds,
+  quoteCancellationAuthorizations, operationalServices, dispatchAssignments, assignmentReservations,
+  crewAssignmentReservations, serviceTimelineEvents, quoteStatusHistory, users } from "@shared/schema";
+import { canonical } from "@shared/finalOffer";
+import { COMMERCIAL_POLICY, LOST_REASONS, CANCELLATION_REASONS, decimalMoney, refundCalculation } from "@shared/quoteFinance";
+import { moneyMinor } from "@shared/quoteLifecycle";
+import { getPlatformAdminAccess } from "../authMiddleware";
+import { applyCommercialStage, commercialEvidence, setAuditActor, QuoteLifecycleError } from "./quoteLifecycle";
+
+function fail(message: string, status = 409): never { throw new QuoteLifecycleError(message, status); }
+const required = z.string().trim().min(1).max(2000);
+const id = z.string().min(1);
+const key = z.string().min(8).max(150);
+const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
+export const financeInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("receipt"), key, offerRevisionId: id, amount, currency: z.string().regex(/^[A-Z]{3}$/),
+    reference: required, evidenceReference: required, effectiveAt: z.coerce.date(), transactionFee: amount,
+    feeEvidence: z.string().trim().max(2000).default("") }).strict(),
+  z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required }).strict(),
+  z.object({ action: z.literal("followup"), key, offerRevisionId: id, channel: z.enum(["email", "phone", "sms", "whatsapp"]),
+    outcome: z.enum(["no_response", "contacted", "declined", "postponed"]), evidenceReference: required }).strict(),
+  z.object({ action: z.literal("lost"), reasonCode: z.enum(LOST_REASONS), notes: required, evidenceReference: required }).strict(),
+  z.object({ action: z.literal("cancel"), reasonCode: z.enum(CANCELLATION_REASONS), reason: required,
+    initiator: z.enum(["customer", "admin", "provider"]), evidenceReference: required }).strict(),
+  z.object({ action: z.literal("approve_cancel"), cancellationId: id, reason: required }).strict(),
+  z.object({ action: z.literal("refund"), cancellationId: id, key, amount }).strict(),
+  z.object({ action: z.literal("refund_status"), refundId: id, status: z.enum(["processing", "succeeded", "failed"]),
+    reference: required, evidenceReference: required, reason: required }).strict(),
+]).superRefine((input, ctx) => {
+  if (input.action === "receipt" && moneyMinor(input.transactionFee)! > 0n && !input.feeEvidence)
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["feeEvidence"], message: "Positive transaction fees require evidence" });
+});
+export async function requireFinanceAuthority(actorId: string, kind: "verify" | "supervisor" | "approve") {
+  const user = await db.query.users.findFirst({ where: eq(users.id, actorId) });
+  if (user?.isActive !== true) fail("Active authorized staff account required", 403);
+  const a = await getPlatformAdminAccess(actorId);
+  const superAdmin = a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*");
+  const permission = kind === "verify" ? "capability:quotes:finance" : "capability:quotes:supervise";
+  if (!superAdmin && (kind === "approve" || !a.effectivePermissions.includes(permission)))
+    fail(kind === "approve" ? "Every refund requires active super-admin approval" : "Separate finance or sales-supervisor authority is required", 403);
+}
+async function event(tx: any, quoteId: string, type: string, actorId: string | null, reason: string, entityId?: string, evidenceReference?: string, data: any = {}) {
+  await tx.insert(quoteFinanceEvents).values({ quoteId, type, actorId, reason, entityId, evidenceReference, data });
+}
+export async function financeQuoteLock(tx: any, quoteId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId}, 0))`);
+  const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+  if (!q) fail("Quote not found", 404);
+  return q;
+}
+export async function paymentWindow(tx: any, quoteId: string, offerId: string) {
+  return tx.query.quoteOfferPaymentWindows.findFirst({ where: and(eq(quoteOfferPaymentWindows.quoteId, quoteId),
+    eq(quoteOfferPaymentWindows.offerRevisionId, offerId)) });
+}
+export async function receiptTotals(tx: any, q: any, offer: any) {
+  const receipts = await tx.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id));
+  const sum = (rows: any[]) => rows.reduce((n, r) => n + (moneyMinor(r.amount) || 0n), 0n);
+  const valid = receipts.filter((r: any) => r.offerRevisionId === offer?.id && r.currency === offer?.currency && r.status === "verified");
+  const verified = sum(valid);
+  const total = moneyMinor(offer?.amount) || 0n;
+  return { receipts, valid, verified, received: sum(receipts.filter((r: any) => r.currency === offer?.currency)),
+    balance: total > verified ? total - verified : 0n, total,
+    unresolved: receipts.some((r: any) => r.status !== "verified" && r.status !== "duplicate_replay"),
+    hasFunds: receipts.length > 0 };
+}
+export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
+  const totals = await receiptTotals(tx, q, offer);
+  const acknowledged = offer ? await tx.query.quoteCustomerDecisions.findFirst({ where: and(
+    eq(quoteCustomerDecisions.quoteId, q.id), eq(quoteCustomerDecisions.offerRevisionId, offer.id),
+    eq(quoteCustomerDecisions.decision, "accepted"),
+    q.userId ? eq(quoteCustomerDecisions.actorId, q.userId) : sql`false`) }) : null;
+  return { fullyPaid: totals.total > 0n && totals.verified === totals.total && !totals.unresolved && !!acknowledged, totals };
+}
+export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
+  const e = await commercialEvidence(tx, q);
+  if (q.commercialStage !== "sent" || !e.fullyPaid || !e.currentSend) return;
+  const window = await paymentWindow(tx, q.id, e.offer!.id);
+  const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
+  if (!window || new Date() >= window.expiresAt || cancellation) return;
+  const updated = await applyCommercialStage(tx, q, "confirmed", actorId, "verified_full_payment_and_acknowledgment");
+  await tx.update(quotes).set({ status: "confirmed",
+    ...(!updated.commercialConfirmedAt ? { commercialConfirmedAt: new Date(), ownerAtConfirmationId: q.followUpOwnerId } : {}) }).where(eq(quotes.id, q.id));
+  const { ensureAcceptedServiceTx } = await import("./serviceOperations");
+  const service = await ensureAcceptedServiceTx(tx, { ...updated, commercialStage: "confirmed" }, actorId);
+  if (service.assignmentId) {
+    const a = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
+    if (a?.status === "accepted") {
+      await tx.update(assignmentReservations).set({ status: "confirmed" }).where(and(eq(assignmentReservations.assignmentId, a.id), eq(assignmentReservations.status, "tentative")));
+      await tx.update(crewAssignmentReservations).set({ status: "confirmed" }).where(and(eq(crewAssignmentReservations.assignmentId, a.id), eq(crewAssignmentReservations.status, "tentative")));
+    }
+  }
+  await event(tx, q.id, "payment.confirmed", actorId, "full_verified_payment", service.id);
+}
+async function current(tx: any, q: any) {
+  return tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, q.id), eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
+}
+async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
+  const o = await current(tx, q);
+  const w = o ? await paymentWindow(tx, q.id, o.id) : null;
+  const state = o ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+  if (!o || o.id !== r.offerRevisionId || state?.supersededAt) return "superseded_revision";
+  if (q.commercialStage !== "sent") return "closed_opportunity";
+  if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })) return "cancellation_pending";
+  if (!w || !state?.acceptedAt) return "missing_send_or_timing";
+  if (r.currency !== o.currency) return "wrong_currency";
+  if (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt) return "late_payment";
+  if (r.effectiveAt > now) return "future_effective_time";
+  const totals = await receiptTotals(tx, q, o);
+  const other = totals.receipts.filter((x: any) => x.id !== r.id && x.currency === o.currency && x.offerRevisionId === o.id && x.status === "verified");
+  const paid = other.reduce((n: bigint, x: any) => n + moneyMinor(x.amount)!, 0n) + moneyMinor(r.amount)!;
+  if (paid > moneyMinor(o.amount)!) return "overpayment";
+  if (paid < moneyMinor(o.amount)!) return "partial_payment";
+  return null;
+}
+async function cleanupOperations(tx: any, q: any, actorId: string) {
+  const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
+  if (services.some((s: any) => ["in_progress", "finished", "completed"].includes(s.stage))) fail("Started or finished services require an approved claims exception");
+  const assignments = await tx.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, q.id));
+  for (const a of assignments) {
+    await tx.update(assignmentReservations).set({ status: "released", releasedAt: new Date() }).where(and(eq(assignmentReservations.assignmentId, a.id), sql`${assignmentReservations.status} in ('tentative','confirmed')`));
+    await tx.update(crewAssignmentReservations).set({ status: "released", releasedAt: new Date() }).where(and(eq(crewAssignmentReservations.assignmentId, a.id), sql`${crewAssignmentReservations.status} in ('tentative','confirmed')`));
+    await tx.update(dispatchAssignments).set({ status: "cancelled", updatedAt: new Date() }).where(and(eq(dispatchAssignments.id, a.id), sql`${dispatchAssignments.status} in ('accepted','proposed')`));
+  }
+  for (const s of services) {
+    await tx.update(operationalServices).set({ stage: "cancelled", cancelledAt: new Date(), cancellationReason: "commercial_cancellation", updatedAt: new Date() }).where(eq(operationalServices.id, s.id));
+    await tx.insert(serviceTimelineEvents).values({ serviceId: s.id, type: "service.commercial_cancellation", actorId, note: "Financial obligations preserved in quote ledger" });
+  }
+}
+async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: string, notes: string, evidenceReference: string) {
+  const e = await commercialEvidence(tx, q);
+  if (e.hasFundsOrUncertainty || q.commercialConfirmedAt) fail("Paid or uncertain funds cannot be Lost");
+  if (reasonCode === "expired_offer_closed") {
+    const w = e.offer ? await paymentWindow(tx, q.id, e.offer.id) : null;
+    const attempts = w ? await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`)) : [];
+    if (!w || Date.now() < w.expiresAt.getTime() + 24 * 3600_000 || attempts.length < 2) fail("Expiry plus 24 hours and two evidenced follow-ups are required");
+  }
+  if (reasonCode === "no_response_after_followup") {
+    const attempts = await tx.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.quoteId, q.id));
+    if (!attempts.length) fail("No-response closure requires recorded follow-up evidence");
+  }
+  const { supersedeFinalOffers } = await import("./finalOffers");
+  await supersedeFinalOffers(tx, q);
+  await tx.execute(sql`select set_config('app.quote_loss_command', ${reasonCode}, true)`);
+  await applyCommercialStage(tx, q, "lost", actorId, reasonCode);
+  await event(tx, q.id, "quote.lost", actorId, reasonCode, e.offer?.id, evidenceReference, { notes });
+}
+export async function financeCommand(quoteId: string, input: unknown, actorId: string) {
+  const b = financeInput.parse(input);
+  if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
+  if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
+  if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
+  return db.transaction(async tx => {
+    const q = await financeQuoteLock(tx, quoteId);
+    const now = new Date();
+    await setAuditActor(tx, actorId, b.action);
+    if (b.action === "receipt") {
+      if (moneyMinor(b.amount)! <= 0n || moneyMinor(b.transactionFee)! > moneyMinor(b.amount)!) fail("Invalid receipt amount or fee", 400);
+      const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, b.offerRevisionId), eq(quoteOfferRevisions.quoteId, q.id)) });
+      if (!o) fail("Receipt offer must belong to this quote");
+      const fingerprint = createHash("sha256").update(canonical(b)).digest("hex");
+      const previous = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.key, b.key)) });
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) fail("Receipt key reused with a different payload");
+        return previous;
+      }
+      const duplicate = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, b.reference)) });
+      const exception = duplicate ? "duplicate_reference" : await eligibleReceipt(tx, q, { ...b, id: "" }, now);
+      const { action, ...values } = b;
+      const [r] = await tx.insert(quotePaymentReceipts).values({ ...values, quoteId, fingerprint, actorId,
+        status: exception ? "reconciliation" : "awaiting_validation", exception }).returning();
+      await event(tx, quoteId, "receipt.recorded", actorId, exception || "awaiting_validation", r.id, b.evidenceReference);
+      return r;
+    }
+    if (b.action === "verify" || b.action === "reconcile") {
+      const r = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.id, b.receiptId), eq(quotePaymentReceipts.quoteId, quoteId)) });
+      if (!r) fail("Receipt not found", 404);
+      if (r.status === "verified") return r;
+      const exception = await eligibleReceipt(tx, q, r, now);
+      // Real duplicates, late and wrong-currency funds cannot be allocated by this command.
+      const duplicate = await tx.select().from(quotePaymentReceipts).where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));
+      const blocked = duplicate.length > 1 ? "duplicate_reference" : exception;
+      if (blocked && !(b.action === "reconcile" && blocked === "partial_payment")) {
+        const [held] = await tx.update(quotePaymentReceipts).set({ status: "reconciliation", exception: blocked }).where(eq(quotePaymentReceipts.id, r.id)).returning();
+        await event(tx, quoteId, "receipt.reconciliation_required", actorId, blocked, r.id, b.evidenceReference);
+        return held;
+      }
+      if (r.status === "reconciliation" && b.action !== "reconcile") fail("Finance must explicitly reconcile this receipt");
+      const [verified] = await tx.update(quotePaymentReceipts).set({ status: "verified", exception: null, verifiedAt: now, verifiedBy: actorId }).where(eq(quotePaymentReceipts.id, r.id)).returning();
+      await event(tx, quoteId, "receipt.verified", actorId, b.reason, r.id, b.evidenceReference);
+      await confirmQuoteFromLedger(tx, q, actorId);
+      return verified;
+    }
+    if (b.action === "followup") {
+      const o = await current(tx, q);
+      if (!o || b.offerRevisionId !== o.id || q.commercialStage !== "sent") fail("Follow-up must refer to the current Sent revision");
+      const old = await tx.query.quoteFollowupAttempts.findFirst({ where: and(eq(quoteFollowupAttempts.quoteId, quoteId), eq(quoteFollowupAttempts.key, b.key)) });
+      if (old) {
+        if (old.offerRevisionId !== b.offerRevisionId || old.evidenceReference !== b.evidenceReference || old.outcome !== b.outcome || old.channel !== b.channel) fail("Follow-up key reused");
+        return old;
+      }
+      const repeated = await tx.query.quoteFollowupAttempts.findFirst({ where: and(eq(quoteFollowupAttempts.offerRevisionId, o.id), eq(quoteFollowupAttempts.evidenceReference, b.evidenceReference)) });
+      if (repeated) fail("Each follow-up needs distinct actual contact evidence");
+      const { action, ...values } = b;
+      const [row] = await tx.insert(quoteFollowupAttempts).values({ ...values, quoteId, actorId }).returning();
+      await event(tx, quoteId, "followup.recorded", actorId, b.outcome, row.id, b.evidenceReference);
+      return row;
+    }
+    if (b.action === "lost") { await closeLost(tx, q, actorId, b.reasonCode, b.notes, b.evidenceReference); return { status: "lost" }; }
+    if (b.action === "cancel") {
+      const existing = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
+      if (existing) return existing;
+      if (!["submitted_new", "under_review", "sent", "confirmed"].includes(q.commercialStage || "")) fail("Quote is not cancellable");
+      const o = await current(tx, q), e = await commercialEvidence(tx, q);
+      const totals = await receiptTotals(tx, q, o);
+      const w = o ? await paymentWindow(tx, quoteId, o.id) : null;
+      let calculation: any = { eligible: "0.00", paid: "0.00", fee: "0.00", taxes: "0.00", alreadyReturned: "0.00", nonRefundable: "0.00", band: "unpaid", currency: o?.currency || q.priceProposalCurrency };
+      const financial = totals.hasFunds || e.hasFundsOrUncertainty || !!q.commercialConfirmedAt;
+      if (financial) {
+        if (!w || !o?.snapshot) fail("Legacy funds require policy-pinned individual finance review");
+        if (now >= w.serviceStart) fail("Service start has passed; use an approved claims exception");
+        const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
+        if (!q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
+          calculation = { ...calculation, paid: decimalMoney(totals.verified), received: decimalMoney(totals.received), fee: decimalMoney(fees),
+            eligible: null, nonRefundable: null, band: "individual_finance_review", eligibility: "pending_finance_review",
+            receiptEvidence: totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception })),
+            explanation: "Funds preserved. No approved automatic refund formula applies to exceptional receipts." };
+        } else calculation = refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees), alreadyReturned: "0.00",
+          taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency, requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart });
+      }
+      const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
+      if (services.some(s => ["in_progress", "finished", "completed"].includes(s.stage))) fail("Started services require an approved claims process");
+      const [row] = await tx.insert(quoteCancellations).values({ quoteId, status: financial ? "pending_approval" : "requested",
+        reasonCode: b.reasonCode, reason: b.reason, initiator: b.initiator, requestedBy: actorId, evidenceReference: b.evidenceReference,
+        policy: (o?.snapshot as any)?.paymentPolicy || COMMERCIAL_POLICY, calculation,
+        refundStatus: calculation.eligibility || (financial ? "pending_super_admin_review" : "no_refund_due"), refundAmount: calculation.eligible || "0.00" }).returning();
+      if (!financial) await executeCancellation(tx, q, row, actorId);
+      await event(tx, quoteId, "cancellation.requested", actorId, b.reasonCode, row.id, b.evidenceReference);
+      return row;
+    }
+    if (b.action === "approve_cancel") {
+      const c = await tx.query.quoteCancellations.findFirst({ where: and(eq(quoteCancellations.id, b.cancellationId), eq(quoteCancellations.quoteId, quoteId)) });
+      if (!c) fail("Cancellation not found", 404);
+      if (c.status === "cancelled") return c;
+      // Incoming funds after request must never be omitted from approval.
+      const o = await current(tx, q), totals = await receiptTotals(tx, q, o);
+      const calculation = c.calculation as any;
+      if (calculation.eligibility === "pending_finance_review") {
+        const evidence = totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception }));
+        if (calculation.receiptEvidence.length !== evidence.length || evidence.some((r: any) =>
+          !calculation.receiptEvidence.some((s: any) => ["id", "status", "currency", "amount", "exception"].every(key => s[key] === r[key]))))
+          fail("Funds changed; reconcile before approval");
+      } else if (totals.unresolved || decimalMoney(totals.verified) !== calculation.paid) fail("Funds changed; reconcile before approval");
+      await executeCancellation(tx, q, c, actorId);
+      await event(tx, quoteId, "cancellation.approved", actorId, b.reason, c.id);
+      return { status: "cancelled" };
+    }
+    if (b.action === "refund") {
+      const c = await tx.query.quoteCancellations.findFirst({ where: and(eq(quoteCancellations.id, b.cancellationId), eq(quoteCancellations.quoteId, quoteId)) });
+      if (!c || c.status !== "cancelled" || !c.approvedBy) fail("Approved cancellation is required");
+      const rows = await tx.select().from(quoteRefunds).where(eq(quoteRefunds.quoteId, quoteId));
+      const previous = rows.find(r => r.key === b.key);
+      if (previous) {
+        if (previous.amount !== decimalMoney(moneyMinor(b.amount)!) || previous.cancellationId !== c.id) fail("Refund key reused");
+        return previous;
+      }
+      const reserved = rows.filter(r => r.status !== "failed").reduce((n, r) => n + moneyMinor(r.amount)!, 0n);
+      if (moneyMinor(b.amount)! <= 0n || reserved + moneyMinor(b.amount)! > moneyMinor(c.refundAmount)!) fail("Refund exceeds approved remaining refundable funds");
+      const [r] = await tx.insert(quoteRefunds).values({ quoteId, cancellationId: c.id, key: b.key, amount: b.amount, status: "approved_pending_execution", actorId }).returning();
+      await tx.update(quoteCancellations).set({ refundStatus: "approved_pending_execution" }).where(eq(quoteCancellations.id, c.id));
+      await event(tx, quoteId, "refund.authorized", actorId, "no_provider_operation_performed", r.id);
+      return r;
+    }
+    if (b.action === "refund_status") {
+      const r = await tx.query.quoteRefunds.findFirst({ where: and(eq(quoteRefunds.id, b.refundId), eq(quoteRefunds.quoteId, quoteId)) });
+      if (!r) fail("Refund not found", 404);
+      if (r.status === b.status) {
+        if (r.reference !== b.reference || r.evidenceReference !== b.evidenceReference) fail("Refund outcome evidence differs");
+        return r;
+      }
+      if (r.status === "succeeded" || r.status === "failed" || (b.status === "succeeded" && r.status !== "processing")) fail("Invalid refund outcome transition");
+      const [updated] = await tx.update(quoteRefunds).set({ status: b.status, reference: b.reference, evidenceReference: b.evidenceReference }).where(eq(quoteRefunds.id, r.id)).returning();
+      const refunds = await tx.select().from(quoteRefunds).where(eq(quoteRefunds.cancellationId, r.cancellationId));
+      const c = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.id, r.cancellationId) });
+      const returned = refunds.filter(x => x.status === "succeeded").reduce((n, x) => n + moneyMinor(x.amount)!, 0n);
+      await tx.update(quoteCancellations).set({ refundStatus: returned === moneyMinor(c!.refundAmount)! ? "succeeded" : b.status === "failed" ? "failed" : "pending_remaining_refund" }).where(eq(quoteCancellations.id, r.cancellationId));
+      await event(tx, quoteId, `refund.${b.status}`, actorId, b.reason, r.id, b.evidenceReference, { reference: b.reference });
+      return updated;
+    }
+  });
+}
+async function executeCancellation(tx: any, q: any, c: any, actorId: string) {
+  await cleanupOperations(tx, q, actorId);
+  await tx.execute(sql`select set_config('app.quote_cancellation_id', ${c.id}, true)`);
+  const pendingEligibility = c.calculation?.eligibility === "pending_finance_review";
+  const paid = (moneyMinor((c.calculation as any).paid) || 0n) > 0n || pendingEligibility;
+  if (paid) {
+    const [authorization] = await tx.insert(quoteCancellationAuthorizations).values({ quoteId: q.id,
+      expectedVersion: q.commercialVersion, policyVersion: (c.policy as any).version, approvedBy: actorId,
+      approvedAt: sql`transaction_timestamp()`, reasonCode: c.reasonCode,
+      refundObligation: { status: pendingEligibility ? "pending_super_admin_review" : moneyMinor(c.refundAmount)! > 0n ? "approved_pending_execution" : "no_refund_due", cancellationId: c.id, amount: pendingEligibility ? null : c.refundAmount } }).returning();
+    await tx.execute(sql`select set_config('app.quote_cancellation_authorization', ${authorization.id}, true)`);
+    await tx.update(quotes).set({ commercialStage: "cancelled", workflowStatus: "cancelled", commercialClosedReason: c.reasonCode, updatedAt: new Date() }).where(eq(quotes.id, q.id));
+    await tx.insert(quoteStatusHistory).values({ quoteId: q.id, fromStatus: q.commercialStage, toStatus: "cancelled", actorType: "admin", actorId, note: c.reasonCode });
+  } else await applyCommercialStage(tx, q, "cancelled", actorId, c.reasonCode);
+  await tx.update(quoteCancellations).set({ status: "cancelled", approvedBy: actorId, approvedAt: new Date(),
+    refundStatus: pendingEligibility ? "pending_finance_review" : moneyMinor(c.refundAmount)! > 0n ? "approved_pending_execution" : "no_refund_due" }).where(eq(quoteCancellations.id, c.id));
+  const offers = await tx.select().from(quoteOfferPaymentWindows).where(eq(quoteOfferPaymentWindows.quoteId, q.id));
+  for (const w of offers) await tx.update(quoteOfferPaymentWindows).set({ deactivationStatus: "disabled_external_reconciliation_required" }).where(eq(quoteOfferPaymentWindows.offerRevisionId, w.offerRevisionId));
+  await event(tx, q.id, "payment_requests.disabled", actorId, "cancelled_external_deactivation_not_assumed", c.id);
+}
+export async function getQuoteFinance(quoteId: string, actorId: string) {
+  const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+  if (!q) fail("Quote not found", 404);
+  const o = await current(db, q), totals = await receiptTotals(db, q, o);
+  const w = o ? await paymentWindow(db, quoteId, o.id) : null;
+  const a = await getPlatformAdminAccess(actorId);
+  const user = await db.query.users.findFirst({ where: eq(users.id, actorId) });
+  const superAdmin = user?.isActive === true && a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*");
+  const followups = o ? await db.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.offerRevisionId, o.id)) : [];
+  const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
+  const refunds = await db.select().from(quoteRefunds).where(eq(quoteRefunds.quoteId, quoteId));
+  const returned = refunds.filter(r => r.status === "succeeded").reduce((n, r) => n + moneyMinor(r.amount)!, 0n);
+  const reserved = refunds.filter(r => r.status !== "failed").reduce((n, r) => n + moneyMinor(r.amount)!, 0n);
+  const obligation = cancellation ? { ...cancellation, calculation: { ...(cancellation.calculation as any),
+    alreadyReturned: decimalMoney(returned), eligible: (cancellation.calculation as any)?.eligibility === "pending_finance_review" ? null : decimalMoney(moneyMinor(cancellation.refundAmount)! - returned) },
+    remainingRefundable: decimalMoney(moneyMinor(cancellation.refundAmount)! - reserved) } : null;
+  const now = new Date();
+  return { offer: o, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
+    payable: q.commercialStage === "sent" && !!w && now >= w.sentAt && now < w.expiresAt && !cancellation &&
+      ["application_only", "external_unverified"].includes(w.deactivationStatus),
+    paymentRequestStatus: w?.deactivationStatus || "missing_send_or_timing",
+    received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),
+    receipts: totals.receipts, exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation, refunds,
+    nextFollowUpAt: q.commercialStage === "sent" ? w?.expiresAt || null : null,
+    canVerify: superAdmin || a.effectivePermissions.includes("capability:quotes:finance"), canApprove: superAdmin };
+}
+/** Database scan is restart safe. Quote locks recheck payment and closure at execution. */
+export async function expireQuotePayments(now = new Date()) {
+  const windows = await db.select().from(quoteOfferPaymentWindows).where(lte(quoteOfferPaymentWindows.expiresAt, now));
+  let expired = 0;
+  for (const w of windows) await db.transaction(async tx => {
+    const q = await financeQuoteLock(tx, w.quoteId);
+    if (q.commercialStage !== "sent" || (await current(tx, q))?.id !== w.offerRevisionId) return;
+    const locked = await paymentWindow(tx, q.id, w.offerRevisionId);
+    if (!locked?.expiredAt) {
+      await tx.update(quoteOfferPaymentWindows).set({ expiredAt: now, deactivationStatus: "expired_external_reconciliation_required" }).where(eq(quoteOfferPaymentWindows.offerRevisionId, w.offerRevisionId));
+      await event(tx, q.id, "offer.expired", null, "deadline_reached_followup_required", w.offerRevisionId);
+      expired++;
+    }
+    const e = await commercialEvidence(tx, q);
+    if (e.hasFundsOrUncertainty || now.getTime() < w.expiresAt.getTime() + 24 * 3600_000) return;
+    const attempts = await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`));
+    if (attempts.length < 2) return;
+    const o = e.offer;
+    const state = o ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+    if (o?.paymentRequest?.hostedUrl && !state?.deactivationEvidence) return;
+    await closeLost(tx, q, null, "expired_offer_closed", "Expired plus 24 hours and two evidenced contact attempts", attempts[1].evidenceReference);
+  });
+  return expired;
+}

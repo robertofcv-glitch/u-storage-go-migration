@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db } from "../db";
 import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
-  quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions } from "@shared/schema";
+  quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
 import { z } from "zod";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
@@ -11,6 +11,8 @@ import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { inboxPool, sharedMailboxKey } from "./supportInboxStore";
 import { inboxEnvironment } from "./supportInboxRepository";
 import { DefinitiveRejection, fingerprint } from "./durableDelivery";
+import { quoteOfferPaymentWindows } from "@shared/schema";
+import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -119,10 +121,23 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
     await supersedeFinalOffers(tx, q);
-    const expires = Math.min(Date.now() + 48 * 3600_000, new Date(q.moveDate).getTime() - 24 * 3600_000);
-    if (b.deadline.getTime() <= Date.now() || b.deadline.getTime() > expires)
-      fail("Expiry must be in the future, within 48 hours and at least 24 hours before service");
+    if (b.policyVersion !== COMMERCIAL_POLICY.version || !b.agreedServiceStart || !b.serviceTimezone)
+      fail("Select the approved commercial policy and explicitly agreed service instant/timezone");
+    try { new Intl.DateTimeFormat("en", { timeZone: b.serviceTimezone }).format(); }
+    catch { fail("A valid IANA service timezone is required"); }
+    const serviceStart = new Date(b.agreedServiceStart!);
+    const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
+    if (b.deadline.getTime() <= Date.now() || b.deadline >= serviceStart) fail("Deadline must be after sending and before explicitly agreed service start");
+    if (b.deadline.getTime() > expires) {
+      if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Urgent/extended validity requires explicit supervisor authority, reason and renewed disclosed terms");
+      await (await import("./quoteFinance")).requireFinanceAuthority(actorId, "supervisor");
+    }
     const [latest] = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version)).limit(1);
+    const previousSend = latest ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, latest.id) }) : null;
+    if (previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline) {
+      await (await import("./quoteFinance")).requireFinanceAuthority(actorId, "supervisor");
+      if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Extension requires an authority/reason/evidence record and renewed reviewed terms");
+    }
     const version = Math.max(latest?.version || 0, q.priceProposalVersion) + 1;
     const quote = Object.fromEntries(["id", "quoteNumber", "contactName", "contactEmail", "contactPhone", "fromAddress", "toAddress",
       "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize",
@@ -130,7 +145,12 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (q as any)[k]]));
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
-      policyVersion: b.policyVersion, paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion, fingerprints: c.fingerprints }));
+      policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
+      ...(b.deadline.getTime() > expires ? { deadlineOverride: { reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence, actorId } } : {}),
+      ...(previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
+        ? { renewalAuthorization: { actorId, reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence } } : {}),
+      paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion, fingerprints: c.fingerprints }));
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
       method: b.hostedUrl ? "hosted_link" : "authorized_existing", authorization: b.paymentAuthorization,
       instructions: b.paymentInstructions, hostedUrl: b.hostedUrl, linkVerification: b.linkVerification,
@@ -151,6 +171,11 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
 export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) {
   const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
   const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
+  const window = await tx.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.offerRevisionId, offerId) });
+  if (s?.acceptedAt && (!window || window.expiresAt <= new Date() ||
+      !["application_only", "external_unverified"].includes(window.deactivationStatus) ||
+      await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })))
+    fail("Payment window is expired, closed, missing or pending cancellation");
   if (!o?.snapshot || !s || s.supersededAt || q.priceProposalVersion !== o.version || o.deadline! <= new Date() ||
       !["under_review", "sent", "confirmed"].includes(q.commercialStage)) fail("Offer is stale, superseded, closed or expired");
   const c = await context(tx, q);
@@ -163,6 +188,7 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
   return `<h1>U-Storage Go — ${es ? "Cotización final" : "Final quote"}</h1>
     <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
     <p>${es ? "Vence" : "Expires"}: ${escape(new Date(o.deadline).toISOString())}</p>
+    <p>${escape(paymentPolicyText(language))}</p>
     <p>${es ? "Pago verificado del 100% en la moneda cotizada para confirmar. Aceptar o subir comprobante no confirma." : "Verified payment of 100% in the quoted currency is required to confirm. Acceptance or receipt upload does not confirm."}</p>
     <p>${escape(o.paymentRequest.instructions).replace(/\n/g, "<br>")}</p>
     ${o.paymentRequest.hostedUrl ? `<p><a href="${escape(o.paymentRequest.hostedUrl)}">${es ? "Pagar mediante proveedor externo" : "Pay through external provider"}</a></p>` : ""}
@@ -171,6 +197,16 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
 type Transport = typeof sendAutomatedSupportEmail;
 async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string, messageId: string) {
   const now = new Date();
+  // Freeze on first durable success. Preserve any earlier deadline already
+  // disclosed in the immutable PDF; network latency must never extend terms.
+  const start = new Date(o.snapshot.agreedServiceStart);
+  const deadline = o.snapshot.deadlineOverride ? new Date(o.deadline) :
+    new Date(Math.min(paymentDeadline(now, start).getTime(), new Date(o.deadline).getTime()));
+  if (deadline <= now) fail("Disclosed deadline elapsed before provider acceptance; reconcile and reissue");
+  await tx.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: o.id,
+    sentAt: now, expiresAt: deadline, serviceStart: start, timezone: o.snapshot.serviceTimezone, policy: o.snapshot.paymentPolicy,
+    deactivationStatus: o.paymentRequest.hostedUrl ? "external_unverified" : "application_only" })
+    .onConflictDoNothing({ target: quoteOfferPaymentWindows.offerRevisionId });
   await tx.update(quoteFinalOfferStates).set({ deliveryState: "accepted", acceptedAt: now,
     providerEvidence: { messageId, recipient: o.snapshot.quote.contactEmail, offerRevisionId: o.id, sendKey: s.sendKey }, updatedAt: now })
     .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));

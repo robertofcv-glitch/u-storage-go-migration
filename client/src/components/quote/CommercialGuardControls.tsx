@@ -9,7 +9,6 @@ type State = {
   stage: CommercialState; version: number; ambiguous: boolean;
   creatorId: string | null; ownerId: string | null; ownerAtSendId: string | null; ownerAtConfirmationId: string | null;
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
-  paidCancellationAuthorization?: { id: string; policyVersion: string } | null;
   audit: Array<{ id: string; eventType: string; actorType: string; actorId: string | null; ownerId: string | null; revision: number; createdAt: string }>;
 };
 
@@ -28,7 +27,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
     queryKey: ["/api/admin/quotes/eligible-owners"],
   });
   const command = useMutation({
-    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null; authorizationId?: string }) => {
+    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null }) => {
       const body = { ...action, expectedVersion: state.data!.version, reason: reason.trim() };
       const signature = JSON.stringify(body);
       const key = attempt?.signature === signature ? attempt.key : crypto.randomUUID();
@@ -76,14 +75,10 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           onClick={() => command.mutate({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
       </div>
       <div className="space-y-2">
-        {data.stage === "confirmed" && data.paidCancellationAuthorization && <div className="space-y-2">
-          <p className="text-sm">{lang === "es" ? "Cancelación autorizada bajo la política" : "Cancellation authorized under policy"}: {data.paidCancellationAuthorization.policyVersion}.
-            {lang === "es" ? " Las obligaciones de pago y reembolso se conservan." : " Payment and refund obligations remain recorded."}</p>
-          <Button variant="destructive" disabled={!reason.trim() || command.isPending} onClick={() => command.mutate({
-            command: "cancel_paid", authorizationId: data.paidCancellationAuthorization!.id,
-          })}>{lang === "es" ? "Aplicar cancelación autorizada" : "Apply authorized cancellation"}</Button>
-        </div>}
-        {data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new").map(t =>
+        <p className="text-xs text-muted-foreground">{lang === "es"
+          ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
+          : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
+        {data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new" && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage)).map(t =>
           <div key={t.toStage} className="flex flex-wrap items-center gap-2">
             <Button variant="outline" disabled={!!t.blockedReason || !reason.trim() || command.isPending}
               onClick={() => command.mutate({ command: "transition", toStage: t.toStage })}>{COMMERCIAL_LABELS[t.toStage][lang]}</Button>

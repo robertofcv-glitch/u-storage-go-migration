@@ -24,14 +24,15 @@ export async function commercialEvidence(tx: any, quote: any) {
   const finalState = offer?.snapshot ? await tx.query.quoteFinalOfferStates.findFirst({
     where: eq(quoteFinalOfferStates.offerRevisionId, offer.id),
   }) : null;
+  const ledger = await (await import("./quoteFinance")).quoteLedgerEvidence(tx, quote, offer);
   return {
     currentSend: !!send && !!offer && (!offer.snapshot || (!!finalState?.acceptedAt && !finalState.supersededAt &&
       finalState.providerEvidence?.offerRevisionId === offer.id && finalState.providerEvidence?.recipient === offer.snapshot.quote.contactEmail)) &&
       String(offer.amount) === String(quote.priceProposalAmount) && offer.currency === quote.priceProposalCurrency,
-    fullyPaid: !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
+    fullyPaid: offer?.snapshot ? ledger.fullyPaid : !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
     // A receipt awaiting validation, refunded/reversed money or a partially paid
     // legacy collection is not an unpaid opportunity that sales may discard.
-    hasFundsOrUncertainty: !!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt),
+    hasFundsOrUncertainty: ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
     offer, collection, service,
   };
 }
@@ -114,29 +115,10 @@ export async function quoteCommand(input: {
       }).where(eq(quotes.id, quote.id)).returning();
       await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: stage, toStatus: "under_review", actorType: "admin", actorId: input.actorId, note: input.reason });
     } else if (input.command === "cancel_paid") {
-      const access = await getPlatformAdminAccess(input.actorId);
-      if (access.activePlatformRole !== "super_admin" || !access.effectivePermissions.includes("*"))
-        throw new QuoteLifecycleError("Paid cancellation requires super-admin authorization", 403);
-      const approval = input.authorizationId ? await tx.query.quoteCancellationAuthorizations.findFirst({
-        where: eq(quoteCancellationAuthorizations.id, input.authorizationId),
-      }) : null;
-      const obligation = approval?.refundObligation as { status?: string } | undefined;
-      if (!approval || approval.quoteId !== quote.id || approval.expectedVersion !== quote.commercialVersion ||
-          approval.approvedBy !== input.actorId || approval.approvedAt > new Date() ||
-          !approval.policyVersion.trim() || !approval.reasonCode.trim() ||
-          !["pending_super_admin_review", "approved_pending_execution", "no_refund_due"].includes(obligation?.status || ""))
-        throw new QuoteLifecycleError("A current policy-pinned cancellation approval and preserved refund obligation are required");
-      if (quote.commercialStage !== "confirmed") throw new QuoteLifecycleError("Only a paid Confirmed quote may use this cancellation action");
-      await tx.execute(sql`select set_config('app.quote_cancellation_authorization', ${approval.id}, true)`);
-      [result] = await tx.update(quotes).set({ commercialStage: "cancelled", workflowStatus: "cancelled",
-        commercialClosedReason: approval.reasonCode, updatedAt: new Date() }).where(eq(quotes.id, quote.id)).returning();
-      await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: "confirmed", toStatus: "cancelled",
-        actorType: "admin", actorId: input.actorId, note: approval.reasonCode });
-      await tx.insert(quoteAuditEvents).values({ quoteId: quote.id, eventType: "quote.paid_cancellation_authorized", actorId: input.actorId,
-        actorType: "admin", ownerId: quote.followUpOwnerId, entityId: approval.id, revision: result.commercialVersion,
-        reasonCode: approval.reasonCode, changes: { policyVersion: approval.policyVersion, refundObligationPreserved: true } });
+      throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");
     } else {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
+      if (["lost", "cancelled", "confirmed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured closure or payment verification workflow");
       result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
     }
     // Store only safe action results, never a customer/contact/payment-link snapshot.

@@ -24,6 +24,7 @@ import {
   serviceFeedbackRequests,
   serviceTimelineEvents,
   users,
+  userRoles, adminPermissions,
   vehicleAvailabilityWindows,
   crewAvailabilityWindows,
   SERVICE_CHECKLIST_KEYS,
@@ -68,6 +69,8 @@ async function createQuote(overrides: Record<string, unknown> = {}) {
     { email: `service-customer-${suffix}@example.test`, userType: "client", fullName: "Service Test Customer" },
     { email: `service-mover-${suffix}@example.test`, userType: "mover" },
   ]).returning();
+  await db.insert(userRoles).values({ userId: admin.id, role: "admin" });
+  await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true });
   const [quote] = await db.insert(quotes).values({
     userId: customer.id,
     fromAddress: "Origin test address",
@@ -246,7 +249,7 @@ for (const collectionStatus of [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WA
         assignmentId: assignment.id, moverProfileId: fixture.partner!,
         response: "accepted", actorId: fixture.mover,
       });
-      const pay = () => updateCollection(service.id, { status: collectionStatus, actorId: fixture.admin });
+      const pay = () => updateCollection(service.id, { status: collectionStatus, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
       const holds = () => db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
       if (order === "concurrent") {
         await Promise.all([accept(), pay()]);
@@ -305,7 +308,7 @@ test("accepted quote handoff is idempotent and preserves customer ownership", as
 
 for (const failure of [
   COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED,
-  COLLECTION_STATUS.FAILED, COLLECTION_STATUS.REFUNDED,
+  COLLECTION_STATUS.FAILED,
 ]) {
   test(`collection ${failure} releases the booking and supports a replacement retry`, async () => {
     const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
@@ -345,7 +348,7 @@ for (const failure of [
     await respondToAssignment({
       assignmentId: replacement.id, moverProfileId: fixture.partner!, response: "accepted", actorId: fixture.mover,
     });
-    await updateCollection(service.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin });
+    await updateCollection(service.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
     const won = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
     assert.equal(won?.workflowStatus, "closed_won");
     assert.equal(won?.status, "confirmed");
@@ -749,7 +752,7 @@ test("partner decline detaches the service and keeps replacement holds tentative
   assert.ok(replacementCrewHolds.every(row => row.status === "tentative"));
 
   await createService(fixture);
-  await updateCollection(fixture.service!, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin });
+  await updateCollection(fixture.service!, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
   [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   replacementVehicleHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, replacement.id));
   replacementCrewHolds = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, replacement.id));
@@ -772,7 +775,7 @@ test("payment verification preserves the canonical won quote stage", async () =>
     assignmentId: assignment.id, moverProfileId: fixture.partner!, response: "accepted", actorId: fixture.mover,
   });
   await createService(fixture);
-  await updateCollection(fixture.service!, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin });
+  await updateCollection(fixture.service!, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   const vehicleHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
   const crewHolds = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, assignment.id));
@@ -817,7 +820,7 @@ test("accepted quotes become won only after booking acceptance and payment verif
   [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   assert.equal(quote.workflowStatus, "sent");
 
-  await updateCollection(service!.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin });
+  await updateCollection(service!.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
   [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   assert.equal(quote.workflowStatus, "closed_won");
   const history = await db.select().from(quoteStatusHistory).where(eq(quoteStatusHistory.quoteId, fixture.quote));
@@ -867,7 +870,7 @@ test("only one concurrent response can decide the current offer", async () => {
   assert.ok(["accepted", "change_requested"].includes(quote.priceClientResponse || ""));
 });
 
-test("customer rejection records a canonical lost outcome and requires a reason", async () => {
+test("customer rejection records evidence but requires supervised structured Lost closure", async () => {
   const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
   await assert.rejects(
     () => recordCustomerDecision({ quoteId: fixture.quote, decision: "rejected", actorId: fixture.customer }),
@@ -875,8 +878,8 @@ test("customer rejection records a canonical lost outcome and requires a reason"
   );
   await recordCustomerDecision({ quoteId: fixture.quote, decision: "rejected", note: "Budget was not approved", actorId: fixture.customer });
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
-  assert.equal(quote.workflowStatus, "closed_lost");
-  assert.equal(quote.status, "closed_lost");
+  assert.equal(quote.workflowStatus, "sent");
+  assert.equal(quote.priceClientResponse, "rejected");
 });
 
 test("handoff refuses accepted quotes until they are explicitly closed won", async () => {
@@ -897,20 +900,17 @@ test("canonical admin transitions reject invalid jumps and require terminal reas
   );
   await assert.rejects(
     () => transitionQuoteStage({ quoteId: fixture.quote, toStage: "cancelled", actorId: fixture.admin }),
-    /reason is required/,
+    /structured cancellation/,
   );
   const reviewFixture = await createQuote({ workflowStatus: "under_review", priceClientResponse: null });
   await assert.rejects(
     () => transitionQuoteStage({ quoteId: reviewFixture.quote, toStage: "sent", actorId: reviewFixture.admin }),
     /required business action/,
   );
-  const cancelled = await transitionQuoteStage({
+  await assert.rejects(transitionQuoteStage({
     quoteId: fixture.quote,
     toStage: "cancelled",
     actorId: fixture.admin,
     reason: "Duplicate request",
-  });
-  assert.equal(cancelled.workflowStatus, "cancelled");
-  const history = await db.select().from(quoteStatusHistory).where(eq(quoteStatusHistory.quoteId, fixture.quote));
-  assert.equal(history.at(-1)?.note, "Duplicate request");
+  }), /structured cancellation/);
 });

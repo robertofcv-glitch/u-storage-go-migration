@@ -62,7 +62,7 @@ test("commercial foundation guards all writers and atomically appends audit", as
   await updateCollection(service.id, { actorId: actor.id, status: "waived" });
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "sent");
   await db.update(serviceCollections).set({ amount: "9999.99", currency: "MXN" }).where(eq(serviceCollections.serviceId, service.id));
-  await updateCollection(service.id, { actorId: actor.id, status: "verified" });
+  await updateCollection(service.id, { actorId: actor.id, status: "verified", evidenceReference: "synthetic-bank-evidence" });
   assert.equal((await commercialEvidence(db, accepted)).fullyPaid, false);
   await assert.rejects(db.update(quotes).set({ commercialStage: "lost", commercialClosedReason: "no_reply" }).where(eq(quotes.id, q.id)), dbError(/finance/));
   await db.update(serviceCollections).set({ amount: "10000.00", currency: "USD" }).where(eq(serviceCollections.serviceId, service.id));
@@ -99,7 +99,7 @@ test("commercial foundation guards all writers and atomically appends audit", as
     await assert.rejects(db.update(quotes).set(change).where(eq(quotes.id, q.id)), dbError(/financial evidence is immutable/));
   for (const change of [{ amount: "9999.99" }, { currency: "USD" }, { status: "refunded", notes: "synthetic refund" },
     { status: "awaiting_validation", amount: "10.00", method: "bank_transfer" }])
-    await assert.rejects(updateCollection(service.id, { actorId: actor.id, status: "verified", ...change }), /Confirmed payment evidence is immutable/);
+    await assert.rejects(updateCollection(service.id, { actorId: actor.id, status: "verified", ...change }), /Confirmed payment evidence is immutable|refund workflow/);
   assert.equal((await db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, q.id))).length, beforeRetry, "blocked evidence rewrites leave no partial audit or mutation");
   await assert.rejects(db.update(quotes).set({ workflowStatus: "cancelled", commercialClosedReason: "customer_request" }).where(eq(quotes.id, q.id)), dbError(/policy-aware/));
   await assert.rejects(db.update(quoteAuditEvents).set({ eventType: "changed" }), dbError(/append-only/));
@@ -121,12 +121,17 @@ test("commercial foundation guards all writers and atomically appends audit", as
     policyVersion: "synthetic-approved-policy", reasonCode: "customer_cancellation",
     refundObligation: { status: "pending_super_admin_review" },
   }).returning();
-  await quoteCommand({ quoteId: q.id, actorId: actor.id, command: "cancel_paid", authorizationId: approval.id,
-    expectedVersion: confirmed!.commercialVersion, key: "paid-cancel-once", reason: "customer_cancellation" });
+  await assert.rejects(quoteCommand({ quoteId: q.id, actorId: actor.id, command: "cancel_paid", authorizationId: approval.id,
+    expectedVersion: confirmed!.commercialVersion, key: "paid-cancel-once", reason: "customer_cancellation" }), /policy-calculated/);
+  // Exercise historical database authorization separately from the removed API bypass.
+  await db.transaction(async tx => {
+    await tx.execute(sql`select set_config('app.quote_actor', ${actor.id}, true), set_config('app.quote_cancellation_authorization', ${approval.id}, true)`);
+    await tx.update(quotes).set({ commercialStage: "cancelled", workflowStatus: "cancelled", commercialClosedReason: "customer_requested" }).where(eq(quotes.id, q.id));
+  });
   const cancelled = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
   assert.equal(cancelled?.commercialStage, "cancelled");
   await assert.rejects(db.update(serviceCollections).set({ status: "refunded" }).where(eq(serviceCollections.id, collection.id)), dbError(/immutable/));
-  await assert.rejects(updateCollection(service.id, { actorId: actor.id, status: "refunded", notes: "synthetic refund" }), /immutable/);
+  await assert.rejects(updateCollection(service.id, { actorId: actor.id, status: "refunded", notes: "synthetic refund" }), /refund workflow/);
   await updateCollection(service.id, { actorId: actor.id, status: "verified", notes: "synthetic verification note" });
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "cancelled", "retried payment callbacks cannot reopen paid cancellation");
   const retained = await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) });

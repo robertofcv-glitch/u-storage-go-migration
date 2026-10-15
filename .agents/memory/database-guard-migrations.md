@@ -17,6 +17,18 @@ approved. When adding audit/idempotency/approval history, classify those tables
 as excluded from clean-launch exports; the export inventory deliberately fails
 closed on unclassified tables.
 
+Preserve database-generated immutable timestamps without round-tripping them
+through JavaScript, and use transaction time for an authorization checked against
+the database transaction clock.
+
+**Why:** PostgreSQL retains sub-millisecond precision that JavaScript Dates lose.
+Also, a transaction's `now()` predates later application-clock timestamps, so an
+authorization created moments later can incorrectly appear future-dated.
+
+**How to apply:** Do not rewrite an already-established milestone when updating
+adjacent fields; create and validate same-transaction authorizations using the
+same database clock.
+
 Treat cross-table evidence gates as continuous invariants, not only checks when
 entering a stage.
 

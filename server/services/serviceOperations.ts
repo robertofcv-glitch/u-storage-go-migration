@@ -42,7 +42,7 @@ const toSnapshot = (quote: any) => ({
   addresses: { from: quote.fromAddress, to: quote.toAddress }, moveDate: quote.moveDate,
   preferredMoveDates: quote.preferredMoveDates, blockedMoveDates: quote.blockedMoveDates,
   homeSize: quote.homeSize, storageOption: quote.storageOption, clientNotes: quote.clientNotes,
-  price: { amount: quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost, currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN" },
+  price: { amount: quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost, currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN" },
   capacity: { weightKg: quote.requiredVehicleWeightKg, volumeM3: quote.requiredVehicleVolumeM3, crewCount: quote.requiredCrewCount },
   services: quote.quoteServices || [], addOns: quote.quoteAddOns || [],
 });
@@ -55,7 +55,7 @@ async function logTimeline(tx: any, serviceId: string, actorId: string | null, t
   await tx.insert(serviceTimelineEvents).values({ serviceId, actorId, type, ...fields });
 }
 
-async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | null) {
+export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | null) {
   const existing = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   const assignment = await tx.query.dispatchAssignments.findFirst({
     where: and(eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["accepted", "proposed"])),
@@ -70,7 +70,7 @@ async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | nu
     }
     return existing;
   }
-  const price = quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost;
+  const price = quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost;
   if (!price) throw new ServiceOperationError("An accepted quote must have a final price", 409);
   const [latestOffer] = await tx.select().from(quoteOfferRevisions)
     .where(eq(quoteOfferRevisions.quoteId, quote.id))
@@ -91,7 +91,8 @@ async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | nu
     serviceId: row.id,
     offerRevisionId: latestOffer?.id || null,
     method: "manual",
-    status: amount > 0 ? COLLECTION_STATUS.PENDING : COLLECTION_STATUS.WAIVED,
+    status: latestOffer?.snapshot && quote.commercialStage === "confirmed" ? COLLECTION_STATUS.VERIFIED : amount > 0 ? COLLECTION_STATUS.PENDING : COLLECTION_STATUS.WAIVED,
+    ...(latestOffer?.snapshot && quote.commercialStage === "confirmed" ? { verifiedAt: new Date(), evidenceReference: "quote_payment_receipts:" + quote.id, actorId } : {}),
     amount: String(amount),
     currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN",
     deadline: latestOffer?.deadline || null,
@@ -116,6 +117,8 @@ export async function handoffAcceptedQuote(quoteId: string, actorId: string | nu
     if (normalizeQuoteStage(quote.workflowStatus) !== QUOTE_STAGE.CLOSED_WON) {
       throw new ServiceOperationError("The quote must be closed won after booking and payment before service handoff", 409);
     }
+    const e = await commercialEvidence(tx, quote);
+    if (e.offer?.snapshot && !e.fullyPaid) throw new ServiceOperationError("Full verified payment and customer acknowledgment required", 409);
     return ensureAcceptedServiceTx(tx, quote, actorId);
   });
 }
@@ -128,6 +131,7 @@ export async function transitionQuoteStage(input: {
   note?: string;
 }) {
   const target = input.toStage.trim().toLowerCase();
+  if (["closed_lost", "cancelled", "lost"].includes(target)) throw new ServiceOperationError("Use the structured cancellation or Lost workflow", 409);
   if (!isQuoteStage(target)) throw new ServiceOperationError("Unsupported quote stage", 400);
   const reason = input.reason?.trim() || "";
   const note = input.note?.trim() || "";
@@ -357,6 +361,7 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     const fromStage = normalizeQuoteStage(quote.workflowStatus);
     const evidence = await commercialEvidence(tx, quote);
     if (input.decision === "accepted" && evidence.offer?.snapshot) {
+      if (!quote.userId || input.actorId !== quote.userId) throw new ServiceOperationError("The verified customer must acknowledge the exact offer terms", 403);
       const { assertFinalOfferCurrent } = await import("./finalOffers");
       await assertFinalOfferCurrent(tx, quote, evidence.offer.id);
     }
@@ -369,8 +374,8 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     if (input.offerRevisionId && input.offerRevisionId !== evidence.offer?.id) throw new ServiceOperationError("Customer decision refers to a stale offer", 409);
     const toStage = input.decision === "accepted"
       ? QUOTE_STAGE.SENT
-      : input.decision === "rejected" ? QUOTE_STAGE.CLOSED_LOST : QUOTE_STAGE.UNDER_REVIEW;
-    if (!(input.decision === "accepted" && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(fromStage as any)) && !canTransitionQuoteStage(fromStage, toStage)) {
+      : input.decision === "rejected" ? QUOTE_STAGE.SENT : QUOTE_STAGE.UNDER_REVIEW;
+    if (!(["accepted", "rejected"].includes(input.decision) && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(fromStage as any)) && !canTransitionQuoteStage(fromStage, toStage)) {
       throw new ServiceOperationError(`Cannot apply ${input.decision} from ${fromStage}`, 409);
     }
     let revisionId = input.offerRevisionId;
@@ -381,10 +386,9 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     const [decision] = await tx.insert(quoteCustomerDecisions).values({ quoteId: input.quoteId, decision: input.decision, note: input.note, actorId: input.actorId, offerRevisionId: revisionId || null }).returning();
     const [updatedQuote] = await tx.update(quotes).set({
       workflowStatus: toStage,
-      commercialStage: input.decision === "rejected" ? "lost" : input.decision === "change_requested" ? "under_review" : "sent",
+       commercialStage: input.decision === "change_requested" ? "under_review" : "sent",
       ...(input.decision === "rejected" ? { commercialClosedReason: input.note } : {}),
       ...(input.decision === "change_requested" ? { priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null } : {}),
-      ...(toStage === QUOTE_STAGE.CLOSED_LOST ? { status: QUOTE_STAGE.CLOSED_LOST } : {}),
       priceClientResponse: input.decision,
       priceClientChangeRequest: input.decision === "change_requested" ? input.note || null : null,
       priceClientRespondedAt: new Date(),
@@ -405,61 +409,25 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
       description: `Customer ${input.decision} the offer`, metadata: { fromStage, toStage, note: input.note || null, offerRevisionId: revisionId || null },
     });
     if (input.decision === "accepted") {
-      await ensureAcceptedServiceTx(tx, updatedQuote, input.actorId);
+      if (evidence.offer?.snapshot) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, updatedQuote, input.actorId);
+      else await ensureAcceptedServiceTx(tx, updatedQuote, input.actorId);
     }
     return decision;
   });
 }
 
 export async function rejectDispatchOffer(input: { quoteId: string; proposalVersion: number; actorId: string; note?: string }) {
-  if (!input.note?.trim()) throw new ServiceOperationError("A reason is required when rejecting an offer", 400);
-  return db.transaction(async tx => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
-    if (!quote) throw new ServiceOperationError("Quote not found", 404);
-    await setAuditActor(tx, input.actorId, input.note);
-    if ((await commercialEvidence(tx, quote)).hasFundsOrUncertainty) throw new ServiceOperationError("Funds require finance review; quote cannot be Lost", 409);
-    if (quote.workflowMode !== "dispatch" || normalizeQuoteStage(quote.workflowStatus) !== QUOTE_STAGE.AWAITING_DECISION || quote.priceClientResponse ||
-        quote.priceProposalVersion !== input.proposalVersion) {
-      throw new ServiceOperationError("Quote is not awaiting this price response", 409);
-    }
-    const [row] = await tx.update(quotes).set({
-      priceClientResponse: "rejected",
-      priceClientChangeRequest: input.note || null,
-      priceClientRespondedAt: new Date(),
-      workflowStatus: QUOTE_STAGE.CLOSED_LOST,
-      commercialStage: "lost",
-      commercialClosedReason: input.note,
-      status: QUOTE_STAGE.CLOSED_LOST,
-      updatedAt: new Date(),
-    }).where(and(
-      eq(quotes.id, input.quoteId),
-      eq(quotes.workflowStatus, quote.workflowStatus!),
-      eq(quotes.priceProposalVersion, input.proposalVersion),
-      isNull(quotes.priceClientResponse),
-    )).returning();
-    if (!row) throw new ServiceOperationError("Quote changed while responding", 409);
-    const [revision] = await tx.select({ id: quoteOfferRevisions.id }).from(quoteOfferRevisions)
-      .where(and(eq(quoteOfferRevisions.quoteId, input.quoteId), eq(quoteOfferRevisions.version, input.proposalVersion))).limit(1);
-    await tx.insert(quoteCustomerDecisions).values({
-      quoteId: input.quoteId, decision: "rejected", note: input.note, actorId: input.actorId, offerRevisionId: revision?.id || null,
-    });
-    await tx.insert(quoteStatusHistory).values({
-      quoteId: input.quoteId, fromStatus: QUOTE_STAGE.AWAITING_DECISION, toStatus: QUOTE_STAGE.CLOSED_LOST,
-      actorType: "client", actorId: input.actorId, note: input.note,
-    });
-    await tx.insert(quoteActivityLog).values({
-      quoteId: input.quoteId, actionType: "dispatch.price_responded", actorType: "client", actorId: input.actorId,
-      description: "Client rejected dispatch price", metadata: { note: input.note || null, proposalVersion: input.proposalVersion },
-    });
-    return row;
-  });
+  return recordCustomerDecision({ quoteId: input.quoteId, actorId: input.actorId, decision: "rejected", note: input.note, expectedProposalVersion: input.proposalVersion });
 }
 
 export async function transitionService(serviceId: string, toStage: string, actorId: string, note?: string, overrideReason?: string, evidenceReference?: string) {
+  if (normalizeServiceStage(toStage) === SERVICE_STAGE_V2.CANCELLED) throw new ServiceOperationError("Use the quote cancellation workflow to preserve refunds and release resources", 409);
   return db.transaction(async tx => {
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!service) throw new ServiceOperationError("Service not found", 404);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + service.quoteId}, 0))`);
+    const lockedService = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
+    if (lockedService?.stage === "cancelled") throw new ServiceOperationError("Cancelled services cannot be resumed", 409);
     const normalizedFromStage = normalizeServiceStage(service.stage);
     const normalizedToStage = normalizeServiceStage(toStage);
     if (!canTransitionServiceStage(normalizedFromStage, normalizedToStage)) throw new ServiceOperationError(`Cannot transition service from ${service.stage} to ${toStage}`, 409);
@@ -535,6 +503,12 @@ export async function updateCollection(serviceId: string, input: { status: strin
     const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, serviceId) });
     if (!collection || (input.collectionId && collection.id !== input.collectionId)) throw new ServiceOperationError("Collection does not belong to service", 404);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
+    const currentEvidence = quote ? await commercialEvidence(tx, quote) : null;
+    if (input.status === "verified") await (await import("./quoteFinance")).requireFinanceAuthority(input.actorId, "verify");
+    if (currentEvidence?.offer?.snapshot) throw new ServiceOperationError("Use quote-scoped receipts and refund approvals; legacy collection changes are disabled", 409);
+    if (input.status === "refunded") throw new ServiceOperationError("Use the evidence-backed refund workflow; a status edit is not a refund", 409);
+    if (input.status === "verified" && (!input.evidenceReference?.trim() && !input.externalReference?.trim() && !collection.evidenceReference?.trim() && !collection.externalReference?.trim()))
+      throw new ServiceOperationError("Manual verification requires settlement evidence/reference", 400);
     const paymentLocked = hasCommercialConfirmation(quote);
     await setAuditActor(tx, input.actorId, input.status);
     if (input.amount !== undefined && (!/^\d+(\.\d{1,2})?$/.test(input.amount) || Number(input.amount) <= 0))
@@ -636,10 +610,15 @@ export function startCollectionExpiryWorker(intervalMs = 60_000) {
   const tick = async () => {
     if (expiryWorkerRunning) return;
     expiryWorkerRunning = true;
-    try { await expireCollections(new Date(), "system"); } finally { expiryWorkerRunning = false; }
+    try {
+      await (await import("./quoteFinance")).expireQuotePayments();
+      await expireCollections(new Date(), "system");
+    } catch { console.error("Payment expiry scan failed; will retry without changing payment authority"); }
+    finally { expiryWorkerRunning = false; }
   };
   const timer = setInterval(tick, intervalMs);
   timer.unref?.();
+  void tick();
 }
 
 export async function setChecklist(serviceId: string, key: string, completed: boolean, actorId: string, note?: string, evidenceReference?: string) {

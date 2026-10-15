@@ -6,6 +6,8 @@ import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } 
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
 import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
+import { paymentWindow } from "./services/quoteFinance";
+import { quoteCancellations } from "@shared/schema";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -67,10 +69,15 @@ export function registerFinalOfferRouter() {
       const o = rows.find(x => x.version === q.priceProposalVersion && x.snapshot && x.acceptedAt && !x.supersededAt);
       if (!o) return res.json({ offer: null });
       // Do not expose internal customer validation, staff IDs or link-verification notes.
-      const { fingerprints, reviewVersion, ...snapshot } = o.snapshot;
+      const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, ...snapshot } = o.snapshot;
       const { linkVerification, authorization, ...paymentRequest } = o.paymentRequest;
-      res.json({ offer: { id: o.id, version: o.version, amount: o.amount, currency: o.currency, deadline: o.deadline,
-        acceptedAt: o.acceptedAt, snapshot, paymentRequest, expired: new Date(o.deadline!) <= new Date() } });
+      const window = await paymentWindow(db, q.id, o.id);
+      const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
+      const payable = q.commercialStage === "sent" && !!window && new Date() < window.expiresAt && !cancellation && !o.deactivationEvidence;
+      res.json({ offer: { id: o.id, version: o.version, amount: o.amount, currency: o.currency, deadline: window?.expiresAt || o.deadline,
+        acceptedAt: o.acceptedAt, snapshot, paymentRequest: { ...paymentRequest, ...(!payable ? { hostedUrl: undefined } : {}) },
+        payable, expired: new Date(window?.expiresAt || o.deadline!) <= new Date(), timezone: window?.timezone || snapshot.serviceTimezone,
+        cancellation: cancellation ? { status: cancellation.status, refundStatus: cancellation.refundStatus, refundAmount: cancellation.refundAmount } : null } });
     } catch (e) { errors(res, e); }
   });
   const pdf = async (req: any, res: any, customer: boolean) => {
@@ -93,6 +100,10 @@ export function registerFinalOfferRouter() {
         await owned(req);
         const q = await lockFinalQuote(tx, req.params.quoteId);
         const { offer, state } = await assertFinalOfferCurrent(tx, q, req.params.offerId);
+        const window = await paymentWindow(tx, q.id, offer.id);
+        const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
+        if (!window || new Date() < window.sentAt || new Date() >= window.expiresAt || cancellation)
+          throw new FinalOfferError("Offer is expired or cancellation is pending; request an updated quote");
         if (!state.acceptedAt || !offer.paymentRequest?.hostedUrl || state.deactivationEvidence || q.commercialStage !== "sent")
           throw new FinalOfferError("This payment request is no longer payable through this application");
         res.set("Cache-Control", "no-store").redirect(303, offer.paymentRequest.hostedUrl);

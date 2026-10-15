@@ -26,6 +26,10 @@ export const finalOfferInput = z.object({
   hostedUrl: z.string().url().max(2000).optional(),
   linkVerification: z.string().trim().min(10).max(4000).optional(),
   deadline: z.coerce.date(),
+  agreedServiceStart: z.string().datetime({ offset: true }).optional(),
+  serviceTimezone: z.string().max(100).optional(),
+  deadlineOverrideReason: z.string().trim().min(10).max(2000).optional(),
+  deadlineOverrideEvidence: z.string().trim().min(10).max(2000).optional(),
 }).strict().superRefine((v, ctx) => {
   const total = moneyMinor(v.amount)!;
   if (total <= 0n || total !== moneyMinor(v.subtotal)! + moneyMinor(v.taxes)! + moneyMinor(v.fees)!)

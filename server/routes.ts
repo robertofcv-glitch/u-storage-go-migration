@@ -10924,7 +10924,10 @@ ${customRules}
       
       const totalRevenue = allQuotes
         .filter((q, index) => !q.isPartial && q.commercialStage !== "cancelled" && quoteEvidence[index].fullyPaid)
-        .reduce((sum, q) => sum + parseFloat(q.finalPrice || '0'), 0);
+        .reduce((sum, q) => {
+          const evidence = quoteEvidence[allQuotes.indexOf(q)];
+          return sum + parseFloat(evidence.offer?.amount || q.priceProposalAmount || q.finalPrice || "0");
+        }, 0);
       
       const avgValue = allQuotes.length > 0 
         ? allQuotes.filter(q => q.estimatedCost).reduce((sum, q) => sum + parseFloat(q.estimatedCost || '0'), 0) / allQuotes.filter(q => q.estimatedCost).length

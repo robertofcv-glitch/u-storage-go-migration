@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import path from "node:path";
+import { paymentPolicyText } from "@shared/quoteFinance";
 
 /** No live quote/catalog reads: the customer gets exactly the approved revision. */
 export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
@@ -22,6 +23,12 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Versión" : "Version", `${s.quote.quoteNumber || s.quote.id} / v${offer.version}`);
     line(es ? "Preparada" : "Prepared", new Date(offer.preparedAt).toISOString());
     line(es ? "Vence" : "Expires", new Date(offer.deadline).toISOString());
+    if (s.paymentPolicy) {
+      line(es ? "Zona horaria del servicio" : "Service timezone", s.serviceTimezone);
+      line(es ? "Inicio acordado (UTC)" : "Agreed start (UTC)", s.agreedServiceStart);
+      line(es ? "Política comercial aprobada" : "Approved commercial policy", paymentPolicyText(language));
+      if (s.deadlineOverride) line(es ? "Excepción autorizada de vigencia" : "Authorized validity exception", new Date(offer.deadline).toISOString());
+    }
     line(es ? "Cliente" : "Customer", s.quote.contactName);
     line("Email", s.quote.contactEmail);
     line(es ? "Teléfono" : "Phone", s.quote.contactPhone);

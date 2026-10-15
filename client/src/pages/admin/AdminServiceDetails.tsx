@@ -13,6 +13,7 @@ import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { useTranslation } from "react-i18next";
 import { normalizeServiceStage, SERVICE_STAGE_LABELS } from "@shared/workflowStages";
 import { hasCommercialConfirmation } from "@shared/quoteLifecycle";
+import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -83,11 +84,6 @@ function ServiceStageActions({
           {lang === "es" ? "Poner en pausa" : "Put on hold"}
         </Button>
       )}
-      {!terminal && (
-        <Button variant="destructive" onClick={() => onTransition("cancelled")} disabled={pending || !hasReason}>
-          {lang === "es" ? "Cancelar" : "Cancel"}
-        </Button>
-      )}
     </div>
   );
 }
@@ -110,6 +106,7 @@ export default function AdminServiceDetails() {
   if (query.isError || !service) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="p-8 text-red-700">{lang === "es" ? "No se pudo cargar el servicio." : "Service could not be loaded."}</div></DashboardLayout>;
   const checklist = service.checklist || []; const collections = service.collections || (service.collection ? [service.collection] : []);
   const snapshot = service.snapshot || {};
+   const hasSnapshotOffer = !!(snapshot.paymentPolicy || snapshot.offerRevisionId || snapshot.offerId || snapshot.finalOffer || quote.paymentPolicy || quote.finalOffer || (quote.offers || []).some((offer: any) => !!offer?.snapshot));
   const addresses = snapshot.addresses || {};
   const price = snapshot.price || {};
   const capacity = snapshot.capacity || {};
@@ -121,6 +118,7 @@ export default function AdminServiceDetails() {
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="mx-auto max-w-7xl space-y-5">
     <header className="flex flex-col gap-3 sm:flex-row sm:items-start"><div className="flex flex-1 items-start gap-3"><Button variant="ghost" size="icon" onClick={() => setLocation("/admin/dashboard/services")}><ArrowLeft className="h-5 w-5" /></Button><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{lang === "es" ? "Operaciones · Servicios" : "Operations · Services"}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{quote.quoteNumber || snapshot.quoteNumber || service.id}</p></div></div><div className="flex items-center gap-2 self-end sm:self-auto"><Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button><Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div></header>
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
+     {service.quoteId && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
     <Card className="overflow-hidden border-[#d9c4bd]">
       <CardHeader className="bg-[#fff8f2] pb-4"><CardTitle className="flex items-center gap-2"><Route className="h-5 w-5 text-[#b85631]" />{lang === "es" ? "Progreso del servicio" : "Service progress"}</CardTitle><p className="text-sm text-muted-foreground">{lang === "es" ? guidance.detailEs : guidance.detailEn}</p></CardHeader>
       <CardContent className="pt-6">
@@ -153,13 +151,15 @@ export default function AdminServiceDetails() {
           <div><Label>{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
         </div>
         <ServiceStageActions stage={stage} pending={mutate.isPending} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
+         {!["finished", "cancelled"].includes(stage) && service.quoteId && <Button variant="destructive" onClick={() => document.getElementById("quote-finance-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}
       </CardContent>
     </Card>
     <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>{lang === "es" ? "Lista de preparación" : "Readiness checklist"}</CardTitle></CardHeader><CardContent className="space-y-2">{checklist.length ? checklist.map(item => <div key={item.key} className="flex items-center gap-3 rounded border p-3"><Button size="sm" variant={item.completed ? "default" : "outline"} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/checklist/${encodeURIComponent(item.key)}`, method: "PATCH", body: { completed: !item.completed, notes: note || undefined, evidenceReference: evidence || undefined } })}>{item.completed ? "✓" : "○"}</Button><span className={item.completed ? "line-through text-muted-foreground" : ""}>{lang === "es" ? item.labelEs || item.label || item.key : item.label || item.key}{item.required && !item.completed ? <Badge className="ml-2 bg-amber-100 text-amber-900">{lang === "es" ? "Requerido" : "Required"}</Badge> : null}</span></div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><Upload className="h-4 w-4" />{lang === "es" ? "Transferencia bancaria" : "Bank transfer"}</CardTitle></CardHeader>
+       <Card><CardHeader><CardTitle className="flex items-center gap-2"><Upload className="h-4 w-4" />{lang === "es" ? "Transferencia bancaria" : "Bank transfer"}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
+           {hasSnapshotOffer ? <><p className="rounded-lg border border-[#d9c4bd] bg-[#fff8f2] p-3 text-sm text-[#6b4b43]">{lang === "es" ? "Oferta congelada: el registro, verificación, conciliación y reembolso se gestionan en el panel financiero. El historial heredado se conserva solo para consulta." : "Frozen offer: receipt, verification, reconciliation, and refund actions belong in the finance panel. Legacy history remains read-only."}</p>{collections.length ? <div className="space-y-2">{collections.map((item: any) => <div key={item.id} className="rounded border p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><span>{item.method || item.type || "bank_transfer"} · {item.status || item.state || "—"} · {item.amount} {item.currency}</span><span>{item.reference || item.externalReference || "—"}</span></div></div>)}</div> : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin cobros heredados registrados." : "No legacy collection records."}</p>}</> : <>
           {paymentEvidenceLocked && <p role="status" className="text-sm text-muted-foreground">
             {lang === "es" ? "El pago confirmado es inmutable, incluso tras cancelar. Las correcciones y reembolsos requieren el proceso financiero aprobado; no edites la evidencia original."
               : "Confirmed payment evidence is immutable, including after cancellation. Corrections and refunds require the approved finance workflow; do not edit the original evidence."}
@@ -189,6 +189,7 @@ export default function AdminServiceDetails() {
                 <Button key={outcome} size="sm" variant="ghost" disabled={paymentEvidenceLocked || !review[c.id]?.trim()} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/collections/${c.id}/outcome`, method: "POST", body: { outcome, reason: review[c.id], notes: review[c.id] } })}>{outcome}</Button>)}</div>
             </div>;
           })}
+           </>}
         </CardContent>
       </Card></div>
     <Card><CardHeader><CardTitle>{lang === "es" ? "Línea de tiempo y feedback" : "Timeline & feedback"}</CardTitle></CardHeader><CardContent className="space-y-3">{service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="flex gap-3 border-l-2 border-[#d9c4bd] pl-4"><Clock3 className="h-4 w-4 text-[#b85631]" /><div><p className="font-medium">{event.label || event.action || event.actionType || "Update"}</p><p className="text-xs text-muted-foreground">{event.createdAt ? new Date(event.createdAt).toLocaleString() : ""} · {event.actorName || event.actor || ""}</p><p className="text-sm text-muted-foreground">{event.notes || event.description || ""}</p></div></div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}<div className="rounded-lg bg-muted/50 p-3 text-sm"><strong>{lang === "es" ? "Feedback" : "Feedback"}:</strong> {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</div></CardContent></Card>

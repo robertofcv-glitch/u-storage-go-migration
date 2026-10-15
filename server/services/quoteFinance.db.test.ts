@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { and, eq, sql } from "drizzle-orm";
+import { db, pool } from "../db";
+import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
+  quotePaymentReceipts, quoteOfferPaymentWindows, quoteFollowupAttempts, quoteFinanceEvents, quoteCancellations, quoteRefunds,
+  operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, serviceCollections, quoteStatusHistory } from "@shared/schema";
+import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
+import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
+import { commercialEvidence, quoteCommand } from "./quoteLifecycle";
+import { finalReviewContext } from "./finalOffers";
+import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
+import { respondToAssignment } from "./dispatchService";
+
+test.before(async () => {
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+    await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
+});
+test.after(async () => { await pool.end(); });
+let serial = 0;
+async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number } = {}) {
+  const suffix = ++serial;
+  const [admin, customer, operator] = await db.insert(users).values([
+    { email: `finance-admin-${suffix}@example.test`, userType: "admin" },
+    { email: `finance-client-${suffix}@example.test`, userType: "client" },
+    { email: `finance-operator-${suffix}@example.test`, userType: "admin" },
+  ]).returning();
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: customer.id, role: "client" },
+    { userId: operator.id, role: "ventas" }]);
+  await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: true }]);
+  let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+    homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
+    contactEmail: customer.email, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
+  [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", priceProposalVersion: 1,
+    priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id)).returning();
+  const start = new Date(Date.now() + (options.serviceInHours || 240) * 3600_000);
+  const sentAt = new Date(Date.now() - (options.expired ? 3 * 86400_000 : 3600_000));
+  const deadline = new Date(Math.min(sentAt.getTime() + 48 * 3600_000, start.getTime() - 24 * 3600_000));
+  const context = await finalReviewContext(db, q);
+  const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", currency: "MXN",
+    sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { quote: { contactEmail: customer.email }, fingerprints: context.fingerprints,
+      paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31" },
+    paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
+  await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, acceptedAt: sentAt,
+    deliveryState: "accepted", sendKey: `synthetic-${suffix}`, pdfEs: "synthetic", pdfEn: "synthetic",
+    providerEvidence: { offerRevisionId: offer.id, recipient: customer.email } });
+  await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "offer_sent", actorId: admin.id });
+  if (options.ack !== false) await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "accepted", actorId: customer.id });
+  await db.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: offer.id, sentAt, expiresAt: deadline,
+    timezone: "America/Mexico_City", serviceStart: start, policy: COMMERCIAL_POLICY });
+  [q] = await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent" }).where(eq(quotes.id, q.id)).returning();
+  const command = (body: unknown, actorId = admin.id) => financeCommand(q.id, body, actorId);
+  const receive = (overrides: Record<string, unknown> = {}) => command({ action: "receipt", key: `receipt-${suffix}-${Math.random()}`, offerRevisionId: offer.id,
+    amount: "10000.00", currency: "MXN", reference: `bank-${suffix}-${Math.random()}`, evidenceReference: "synthetic-settlement", effectiveAt: new Date().toISOString(),
+    transactionFee: "300.00", feeEvidence: "synthetic-fee-evidence", ...overrides });
+  const verify = (r: any, action = "verify") => command({ action, receiptId: r.id, reason: "Synthetic bank settlement verified", evidenceReference: "synthetic-bank-statement" });
+  return { q, offer, command, receive, verify, admin, customer, operator, deadline, start };
+}
+test("receipt upload and staff quote permission never verify money; full evidence confirms once without assignment", async () => {
+  const f = await fixture();
+  const r: any = await f.receive();
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).balance, "10000.00");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
+  await assert.rejects(f.command({ action: "verify", receiptId: r.id, reason: "test", evidenceReference: "test" }, f.operator.id), /authority/);
+  await assert.rejects(f.command({ action: "verify", receiptId: r.id, reason: "test" }), /evidenceReference/);
+  await Promise.all([f.verify(r), f.verify(r), f.verify(r)]);
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "confirmed");
+  assert.ok(q.commercialConfirmedAt);
+  const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
+  assert.equal(services.length, 1);
+  assert.equal(services[0].assignmentId, null);
+  const history = await db.select().from(quoteStatusHistory).where(and(eq(quoteStatusHistory.quoteId, q.id), eq(quoteStatusHistory.toStatus, "confirmed")));
+  assert.equal(history.length, 1);
+  assert.equal((await commercialEvidence(db, q)).fullyPaid, true);
+  await assert.rejects(updateCollection(services[0].id, { status: "waived", actorId: f.admin.id }), /quote-scoped/);
+  await assert.rejects(f.command({ action: "lost", reasonCode: "price_declined", notes: "test", evidenceReference: "test" }), /cannot be Lost/);
+});
+test("partial receipts require explicit reconciliation; top-up plus acknowledgment is gated", async () => {
+  const f = await fixture();
+  const a: any = await f.receive({ amount: "4000.00", transactionFee: "100.00" });
+  assert.equal(a.exception, "partial_payment");
+  await f.verify(a);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "0.00");
+  await f.verify(a, "reconcile");
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "4000.00");
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  const b: any = await f.receive({ amount: "6000.00", transactionFee: "200.00" });
+  await f.verify(b);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
+});
+test("verified funds without customer acknowledgment stay Sent; actual acceptance atomically hands off", async () => {
+  const f = await fixture({ ack: false });
+  const r = await f.receive();
+  await f.verify(r);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  await assert.rejects(recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.admin.id }), /verified customer/);
+  await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, offerRevisionId: f.offer.id });
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
+});
+for (const mismatch of ["wrong_currency", "overpayment", "late_payment", "duplicate_reference"]) {
+  test(`${mismatch} preserves funds and blocks confirmation, expiry loss and implicit refunds`, async () => {
+    const f = await fixture({ expired: mismatch === "late_payment" });
+    if (mismatch === "duplicate_reference") await f.receive({ reference: "same-bank-ref" });
+    const r: any = await f.receive({ ...(mismatch === "wrong_currency" ? { currency: "USD" } : {}),
+      ...(mismatch === "overpayment" ? { amount: "10001.00" } : {}),
+      ...(mismatch === "duplicate_reference" ? { reference: "same-bank-ref" } : {}) });
+    assert.equal(r.exception, mismatch);
+    await f.verify(r, "reconcile");
+    await expireQuotePayments();
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+    assert.equal((await db.select().from(quoteRefunds).where(eq(quoteRefunds.quoteId, f.q.id))).length, 0);
+    await assert.rejects(f.command({ action: "lost", reasonCode: "customer_no_longer_needs", notes: "test", evidenceReference: "test" }), /cannot be Lost/);
+  });
+}
+test("same receipt key counts once and changed payload cannot reuse key", async () => {
+  const f = await fixture();
+  const body = { action: "receipt", key: "same-unique-payment-key", offerRevisionId: f.offer.id, amount: "10000.00", currency: "MXN", reference: "event-one",
+    evidenceReference: "statement", effectiveAt: new Date().toISOString(), transactionFee: "0.00", feeEvidence: "zero-fee-settlement" };
+  const [a, b]: any[] = await Promise.all([f.command(body), f.command(body)]);
+  assert.equal(a.id, b.id);
+  await assert.rejects(f.command({ ...body, amount: "9999.00" }), /different payload/);
+});
+test("expiry is restart safe, equality disables payment, closure requires 24h AND distinct attempts", async () => {
+  const f = await fixture({ expired: true });
+  await expireQuotePayments();
+  await expireQuotePayments();
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).payable, false);
+  const events = await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, f.q.id), eq(quoteFinanceEvents.type, "offer.expired")));
+  assert.equal(events.length, 1);
+  const attempt = { action: "followup", key: "followup-attempt-one", offerRevisionId: f.offer.id, channel: "phone", outcome: "no_response", evidenceReference: "call-one" };
+  await f.command(attempt);
+  await expireQuotePayments();
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  await assert.rejects(f.command({ ...attempt, key: "followup-attempt-two" }), /distinct/);
+  await f.command({ ...attempt, key: "followup-attempt-two", evidenceReference: "call-two" });
+  await expireQuotePayments();
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "lost");
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialClosedReason, "expired_offer_closed");
+});
+test("cancellation snapshots calculation, needs approval, releases resources and preserves partial refunds and failures", async () => {
+  const f = await fixture(); await f.verify(await f.receive());
+  const service = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, f.q.id) }))!;
+  const [partner] = await db.insert(moverProfiles).values({ userId: f.admin.id, companyName: "Synthetic provider" }).returning();
+  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic vehicle" }).returning();
+  const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: partner.id, status: "accepted", startsAt: new Date(), endsAt: new Date(Date.now() + 3600_000), proposedBy: f.admin.id }).returning();
+  await db.update(operationalServices).set({ assignmentId: assignment.id }).where(eq(operationalServices.id, service.id));
+  await db.insert(assignmentReservations).values({ assignmentId: assignment.id, vehicleId: vehicle.id, status: "confirmed", startsAt: assignment.startsAt, endsAt: assignment.endsAt });
+  await assert.rejects(transitionService(service.id, "cancelled", f.admin.id, "test"), /quote cancellation/);
+  const c: any = await f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation request", initiator: "customer", evidenceReference: "customer-message" });
+  assert.equal(c.calculation.eligible, "9700.00");
+  assert.equal(c.status, "pending_approval");
+  await assert.rejects(f.command({ action: "approve_cancel", cancellationId: c.id, reason: "approved" }, f.operator.id), /super-admin/);
+  await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved within snapshotted policy" });
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) }))?.stage, "cancelled");
+  assert.equal((await db.query.assignmentReservations.findFirst({ where: eq(assignmentReservations.assignmentId, assignment.id) }))?.status, "released");
+  await assert.rejects(transitionService(service.id, "confirmed", f.admin.id), /cannot be resumed/);
+  const r: any = await f.command({ action: "refund", cancellationId: c.id, key: "partial-refund-one", amount: "2000.00" });
+  assert.equal(r.status, "approved_pending_execution");
+  await assert.rejects(f.command({ action: "refund", cancellationId: c.id, key: "excess-refund-two", amount: "8000.00" }), /exceeds/);
+  const outcome = { action: "refund_status", refundId: r.id, reference: "external-refund-001", evidenceReference: "external-statement", reason: "External operation evidence" };
+  await assert.rejects(f.command({ ...outcome, status: "succeeded" }), /transition/);
+  await f.command({ ...outcome, status: "processing" });
+  await f.command({ ...outcome, status: "succeeded" });
+  await f.command({ ...outcome, status: "succeeded" });
+  const second: any = await f.command({ action: "refund", cancellationId: c.id, key: "partial-refund-two", amount: "7700.00" });
+  await f.command({ ...outcome, refundId: second.id, status: "failed" });
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).cancellation?.refundStatus, "failed");
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "cancelled");
+  assert.ok(q.commercialConfirmedAt);
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id)))[0].status, "verified");
+  await assert.rejects(db.update(quotePaymentReceipts).set({ amount: "1.00" }).where(eq(quotePaymentReceipts.quoteId, q.id)));
+  await assert.rejects(db.delete(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id)));
+});
+test("payment and cancellation serialize: funds always preserved and never reset to unpaid", async () => {
+  const f = await fixture();
+  const r = await f.receive();
+  const outcomes = await Promise.allSettled([f.verify(r), f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic simultaneous cancellation", initiator: "customer", evidenceReference: "customer-request" })]);
+  assert.ok(outcomes.some(r => r.status === "fulfilled"));
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.ok(["sent", "confirmed"].includes(q.commercialStage!));
+  const receipt = await db.query.quotePaymentReceipts.findFirst({ where: eq(quotePaymentReceipts.quoteId, q.id) });
+  assert.ok(receipt);
+  assert.ok(["verified", "reconciliation", "awaiting_validation"].includes(receipt.status));
+});
+test("direct bypasses cannot rewrite expiry, confirm unpaid, delete funds or fabricate refunds", async () => {
+  const f = await fixture();
+  await assert.rejects(db.update(quotes).set({ commercialStage: "confirmed", workflowStatus: "closed_won" }).where(eq(quotes.id, f.q.id)));
+  await assert.rejects(db.update(quoteOfferPaymentWindows).set({ expiresAt: new Date(Date.now() + 99 * 86400_000) }).where(eq(quoteOfferPaymentWindows.quoteId, f.q.id)));
+  await assert.rejects(quoteCommand({ quoteId: f.q.id, actorId: f.admin.id, expectedVersion: f.q.commercialVersion, key: "bypass-stage-command", command: "transition", toStage: "lost", reason: "arbitrary-free-text" }), /structured/);
+  const r: any = await f.receive();
+  await assert.rejects(db.update(quotePaymentReceipts).set({ status: "verified", verifiedAt: new Date(), verifiedBy: f.operator.id }).where(eq(quotePaymentReceipts.id, r.id)));
+});
+test("late verification racing expiry always preserves receipt for reconciliation without service creation", async () => {
+  const f = await fixture({ expired: true });
+  const r: any = await f.receive({ effectiveAt: new Date(f.deadline.getTime() - 1000).toISOString() });
+  await Promise.all([f.verify(r, "reconcile"), expireQuotePayments()]);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  assert.equal((await db.query.quotePaymentReceipts.findFirst({ where: eq(quotePaymentReceipts.id, r.id) }))?.exception, "late_payment");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
+});
+test("superseded revision funds and future-effective receipts remain visible and unallocated", async () => {
+  const f = await fixture();
+  const [old] = await db.insert(quoteOfferRevisions).values({ quoteId: f.q.id, version: 0, amount: "10000.00", currency: "MXN", sentBy: f.admin.id }).returning();
+  const r: any = await f.receive({ offerRevisionId: old.id });
+  assert.equal(r.exception, "superseded_revision");
+  const future: any = await f.receive({ effectiveAt: new Date(Date.now() + 3600_000).toISOString() });
+  assert.equal(future.exception, "future_effective_time");
+  await f.verify(r, "reconcile");
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).exceptions.length, 2);
+});
+test("within 48h no-refund cancellation still needs approval and never creates fake refund records", async () => {
+  const f = await fixture({ serviceInHours: 47 });
+  await f.verify(await f.receive());
+  const c: any = await f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Within 48 hours request", initiator: "customer", evidenceReference: "synthetic-customer-request" });
+  assert.equal(c.calculation.eligible, "0.00");
+  assert.equal(c.calculation.band, "within_48h");
+  await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved zero-refund cancellation" });
+  await assert.rejects(f.command({ action: "refund", cancellationId: c.id, key: "forbidden-zero-band", amount: "1.00" }), /exceeds/);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).cancellation?.refundStatus, "no_refund_due");
+});
+test("unresolved partial cancellation preserves receipt and pending refund eligibility after supervised closure", async () => {
+  const f = await fixture();
+  const r: any = await f.receive({ amount: "4000.00" });
+  const c: any = await f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Customer cancelled partial payment", initiator: "customer", evidenceReference: "synthetic-partial-cancel-request" });
+  assert.equal(c.calculation.eligible, null);
+  await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Cancel operations, preserve unresolved money" });
+  const view = await getQuoteFinance(f.q.id, f.admin.id);
+  assert.equal(view.cancellation?.refundStatus, "pending_finance_review");
+  assert.equal(view.cancellation?.calculation.eligible, null);
+  assert.equal(view.receipts.find((x: any) => x.id === r.id)?.amount, "4000.00");
+  assert.equal(view.refunds.length, 0);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "cancelled");
+  await assert.rejects(f.command({ action: "refund", cancellationId: c.id, key: "not-approved-refund", amount: "1.00" }), /exceeds/);
+});
+test("partner acceptance after quote-ledger confirmation cannot rewrite financial milestones", async () => {
+  const f = await fixture({ ack: false });
+  await f.verify(await f.receive());
+  await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, expectedProposalVersion: 1 });
+  const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner" }).returning();
+  const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: profile.id,
+    status: "proposed", startsAt: f.start, endsAt: new Date(f.start.getTime() + 3600_000) }).returning();
+  await respondToAssignment({ assignmentId: assignment.id, moverProfileId: profile.id, response: "accepted", actorId: f.operator.id });
+  const after = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(after.commercialStage, "confirmed");
+  assert.equal(after.commercialConfirmedAt?.toISOString(), before.commercialConfirmedAt?.toISOString());
+  assert.equal(after.finalPrice, before.finalPrice);
+});
+test("zero-fee receipts need no invented fee evidence; positive fees still require it", async () => {
+  const f = await fixture();
+  const r: any = await f.receive({ transactionFee: "0.00", feeEvidence: "" });
+  assert.equal(r.transactionFee, "0.00");
+  assert.equal(r.feeEvidence, "");
+  await f.verify(r);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
+  const other = await fixture();
+  await assert.rejects(other.receive({ transactionFee: "1.00", feeEvidence: "" }), /Positive transaction fees require evidence/);
+  assert.equal((await getQuoteFinance(other.q.id, other.admin.id)).receipts.length, 0);
+});
+test("a shortened successful-send window is the client deadline and blocks acceptance before disclosed expiry", async () => {
+  // Delivery timing can leave the frozen/disclosed deadline later than the
+  // effective eligibility window. Do not wait for the expiry worker.
+  const f = await fixture({ expired: true, ack: false, disclosedExtraHours: 48 });
+  assert.ok(f.offer.deadline! > new Date());
+  assert.ok(f.deadline < new Date());
+  await assert.rejects(recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id,
+    expectedProposalVersion: 1 }), /window.*expired/);
+  const express = (await import("express")).default;
+  const { registerFinalOfferRouter } = await import("../finalOfferRouter");
+  const app = express();
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/client/quotes/${f.q.id}/final-offer`,
+      { headers: { "x-fixture-user": f.customer.id } });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.offer.deadline, f.deadline.toISOString());
+    assert.equal(body.offer.expired, true);
+    assert.equal(body.offer.payable, false);
+    const decisions = await db.select().from(quoteCustomerDecisions).where(and(eq(quoteCustomerDecisions.quoteId, f.q.id), eq(quoteCustomerDecisions.decision, "accepted")));
+    assert.equal(decisions.length, 0, "expired acknowledgment is not persisted");
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});

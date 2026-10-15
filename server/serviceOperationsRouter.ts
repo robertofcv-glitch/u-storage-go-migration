@@ -13,6 +13,7 @@ import {
 import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
+import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
@@ -24,6 +25,12 @@ const errors = (res: any, error: any) => {
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  r.get("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
+    try { res.json(await getQuoteFinance(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
+    try { res.json(await financeCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
   r.get("/admin/quotes/eligible-owners", ...admin, async (_req, res) => {
     try { res.json({ teamMembers: await eligibleQuoteOwners() }); } catch (e) { errors(res, e); }
   });

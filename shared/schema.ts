@@ -7,6 +7,7 @@ export * from "./releaseOperations";
 export * from "./freshLaunch";
 export * from "./emailInboxSchema";
 export * from "./quoteLifecycleSchema";
+export * from "./quoteFinanceSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(

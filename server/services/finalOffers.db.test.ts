@@ -18,6 +18,7 @@ import { registerFinalOfferRouter } from "../finalOfferRouter";
 before(async () => {
   await pool.query(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8"));
   await pool.query(await readFile("migrations/0018_reviewed_final_offers.sql", "utf8"));
+  await pool.query(await readFile("migrations/0020_quote_finance.sql", "utf8"));
 });
 after(() => pool.end());
 const details = { originAccess: "Floor 1, elevator yes, parking reserved, entry unrestricted",
@@ -48,7 +49,8 @@ async function ready(f: Awaited<ReturnType<typeof fixture>>) {
 function input(q: any, extra: any = {}) {
   return { expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00", currency: "MXN",
     subtotal: "1000.00", taxes: "160.00", fees: "0.00", exclusions: "No crane or storage rental",
-    terms: "Reviewed full-payment terms. Customer acknowledgment required.", policyVersion: "owner-approved-full-payment",
+    terms: "Reviewed full-payment terms. Customer acknowledgment required.", policyVersion: "approved-commercial-v1",
+    agreedServiceStart: new Date(q.moveDate).toISOString(), serviceTimezone: "America/Mexico_City",
     paymentInstructions: "Use the previously authorized bank transfer instructions; include this quote version as reference.",
     paymentAuthorization: "Finance confirmed existing bank instructions and authorized this request.",
     deadline: new Date(Date.now() + 24 * 3600_000), ...extra };
@@ -94,7 +96,7 @@ test("prepared snapshots contain exact total, scope, timing, expiry and quote-sc
   try {
     const { text } = await parser.getText();
     for (const expected of ["1160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
-      o.deadline!.toISOString(), "100%", "owner-approved-full-payment", "bank transfer"]) assert.ok(text.includes(expected), expected);
+      o.deadline!.toISOString(), "100%", "approved-commercial-v1", "bank transfer"]) assert.ok(text.includes(expected), expected);
   } finally { await parser.destroy(); }
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
   await assert.rejects(db.update(quoteOfferRevisions).set({ amount: "1.00" }).where(eq(quoteOfferRevisions.id, o.id)), rejectDb(/append-only/));
@@ -171,7 +173,10 @@ test("accepted quote and funds cannot be silently moved to a reissued offer; par
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
   await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
   await recordCustomerDecision({ quoteId: q.id, decision: "accepted", actorId: f.customer, expectedProposalVersion: o.version });
-  const service = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
+  assert.equal(await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }), undefined, "acceptance does not create an operational service");
+  // A historical service collection cannot bypass quote-scoped evidence.
+  const [service] = await db.insert(operationalServices).values({ quoteId: q.id, customerId: f.customer, snapshot: {}, stage: "on_hold" }).returning();
+  await db.insert(serviceCollections).values({ serviceId: service.id, offerRevisionId: o.id, amount: "1160.00", currency: "MXN", method: "manual", status: "pending" });
   const collection = (await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) }))!;
   for (const status of ["waived", "deferred", "awaiting_validation"]) {
     await db.update(serviceCollections).set({ status }).where(eq(serviceCollections.id, collection.id));

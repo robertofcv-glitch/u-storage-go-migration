@@ -34,6 +34,32 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
 ];
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
 const money = (amount?: string, currency = "MXN") => amount ? `${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}` : "—";
+const localDateTimeToIso = (value: string, timezone: string) => {
+  const [datePart, timePart] = value.split("T");
+  if (!datePart || !timePart) return "";
+  const [year, month, day] = datePart.split("-").map(Number);
+  const [hour, minute] = timePart.split(":").map(Number);
+  const desired = Date.UTC(year, month - 1, day, hour, minute);
+  let candidate = desired;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(candidate));
+    const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const represented = Date.UTC(Number(fields.year), Number(fields.month) - 1, Number(fields.day), Number(fields.hour), Number(fields.minute));
+    candidate += desired - represented;
+  }
+  const localKey = (instant: number) => new Intl.DateTimeFormat("sv-SE", {
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date(instant)).replace(" ", "T");
+  const intended = `${datePart}T${timePart.slice(0, 5)}`;
+  if (localKey(candidate) !== intended) throw new Error("This local time does not exist in the service timezone");
+  if ([candidate - 3600_000, candidate + 3600_000, candidate - 1800_000, candidate + 1800_000].some(x => localKey(x) === intended))
+    throw new Error("This local time is ambiguous. Agree an unambiguous service time before preparing the offer");
+  return new Date(candidate).toISOString();
+};
 
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -73,7 +99,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [hostedUrl, setHostedUrl] = useState("");
   const [linkVerification, setLinkVerification] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [policyVersion, setPolicyVersion] = useState("");
+  const [deadlineOverrideReason, setDeadlineOverrideReason] = useState("");
+  const [deadlineOverrideEvidence, setDeadlineOverrideEvidence] = useState("");
+  const [agreedServiceStart, setAgreedServiceStart] = useState("");
+  const [serviceTimezone, setServiceTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [policyVersion, setPolicyVersion] = useState("approved-commercial-v1");
   const [termsConfirmed, setTermsConfirmed] = useState(false);
   const [deactivateEvidence, setDeactivateEvidence] = useState("");
   const [actionError, setActionError] = useState("");
@@ -114,9 +144,17 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       subtotal, taxes, fees, paymentInstructions, ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
       ...(!hostedUrl.trim() ? { paymentAuthorization } : {}),
       ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
-      deadline: new Date(deadline).toISOString(), policyVersion,
+      deadline: localDateTimeToIso(deadline, serviceTimezone), policyVersion,
+      agreedServiceStart: localDateTimeToIso(agreedServiceStart, serviceTimezone), serviceTimezone,
+      ...(deadlineOverrideReason.trim() && deadlineOverrideEvidence.trim()
+        ? { deadlineOverrideReason: deadlineOverrideReason.trim(), deadlineOverrideEvidence: deadlineOverrideEvidence.trim() }
+        : {}),
     }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setDeadlineOverrideReason("");
+      setDeadlineOverrideEvidence("");
+      return refresh();
+    },
     onError: error => setActionError((error as Error).message),
   });
   const sendOffer = useMutation({
@@ -157,9 +195,14 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     "For both addresses document floor, elevator, parking, and entry restrictions.");
   const allValidated = groups.every(group => data?.checklist?.[group.key]);
   const prePricingValidated = groups.filter(group => group.key !== "pricing").every(group => data?.checklist?.[group.key]);
+  const hasDeadlineOverride = !!deadlineOverrideReason.trim() || !!deadlineOverrideEvidence.trim();
+  const deadlineOverrideComplete = !hasDeadlineOverride || (!!deadlineOverrideReason.trim() && !!deadlineOverrideEvidence.trim());
+  const serviceTimezoneValid = (() => {
+    try { new Intl.DateTimeFormat("en-US", { timeZone: serviceTimezone }).format(); return true; } catch { return false; }
+  })();
   const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
-    deadline && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
+    deadline && agreedServiceStart && serviceTimezoneValid && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
     (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10);
   const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
   const previewPdf = (offer: FinalOffer, client = false) => {
@@ -220,7 +263,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <Button variant="outline" disabled={!canPrepare || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
       </div>
       <section className="space-y-3 rounded-xl border border-[#ff6c00]/30 bg-[#fff8f1] p-4">
-        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot.")}</p></div>
+        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea. La aceptación del cliente se documenta por separado; no se registra desde esta revisión administrativa.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot. Customer acknowledgment is recorded separately through acceptance, not by this admin review.")}</p></div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div><Label>{tx(lang, "Total exacto", "Exact total")}</Label><Input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></div>
           <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input value={currency} maxLength={3} onChange={event => setCurrency(event.target.value.toUpperCase())} /></div>
@@ -228,11 +271,20 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <div><Label>{tx(lang, "Impuestos", "Taxes")}</Label><Input inputMode="decimal" value={taxes} onChange={event => setTaxes(event.target.value)} /></div>
           <div><Label>{tx(lang, "Cargos", "Fees")}</Label><Input inputMode="decimal" value={fees} onChange={event => setFees(event.target.value)} /></div>
           <div><Label>{tx(lang, "Vence", "Expires")}</Label><Input type="datetime-local" value={deadline} onChange={event => setDeadline(event.target.value)} /></div>
-          <div><Label>{tx(lang, "Versión de política", "Policy version")}</Label><Input value={policyVersion} onChange={event => setPolicyVersion(event.target.value)} placeholder="2025.1" /></div>
+          <div><Label>{tx(lang, "Inicio acordado del servicio", "Agreed service start")}</Label><Input type="datetime-local" value={agreedServiceStart} onChange={event => setAgreedServiceStart(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Zona horaria del servicio (IANA)", "Service timezone (IANA)")}</Label><Input value={serviceTimezone} onChange={event => setServiceTimezone(event.target.value)} placeholder="America/Mexico_City" /></div>
+          <div><Label>{tx(lang, "Versión de política", "Policy version")}</Label><Input value={policyVersion} onChange={event => setPolicyVersion(event.target.value)} /></div>
           <div><Label>{tx(lang, "Liga de pago (opcional)", "Hosted payment link (optional)")}</Label><Input type="url" value={hostedUrl} onChange={event => setHostedUrl(event.target.value)} /></div>
           {!hostedUrl.trim() && <div className="sm:col-span-2"><Label>{tx(lang, "Autorización del método de pago existente", "Existing payment method authorization")}</Label><Input value={paymentAuthorization} onChange={event => setPaymentAuthorization(event.target.value)} placeholder={tx(lang, "Quién autorizó el método y cómo se verificaron las instrucciones", "Who authorized this method and how instructions were verified")} /></div>}
           {hostedUrl && <div className="sm:col-span-2"><Label>{tx(lang, "Verificación de liga", "Link verification evidence")}</Label><Input value={linkVerification} onChange={event => setLinkVerification(event.target.value)} /></div>}
         </div>
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <p className="text-sm font-semibold text-amber-950">{tx(lang, "Excepción autorizada de vencimiento · opcional", "Authorized deadline exception · optional")}</p>
+          <p className="mt-1 text-xs text-amber-900">{tx(lang, "Solo para aprobación supervisora cuando el inicio del servicio sea inminente o el plazo deba cubrir el servicio. No es un reinicio ordinario del vencimiento; prepara una nueva oferta y requiere motivo y evidencia.", "Only for supervisor review when service starts imminently or the deadline must cover the service. This is not an ordinary expiry reset; it prepares a new offer and requires both reason and evidence.")}</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2"><div><Label>{tx(lang, "Motivo de excepción", "Override reason")}</Label><Input value={deadlineOverrideReason} onChange={event => setDeadlineOverrideReason(event.target.value)} /></div><div><Label>{tx(lang, "Evidencia de excepción", "Override evidence")}</Label><Input value={deadlineOverrideEvidence} onChange={event => setDeadlineOverrideEvidence(event.target.value)} /></div></div>
+          {hasDeadlineOverride && !deadlineOverrideComplete && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{tx(lang, "Completa motivo y evidencia para solicitar esta excepción.", "Provide both a reason and evidence to request this exception.")}</p>}
+        </div>
+        {!serviceTimezoneValid && serviceTimezone && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Ingresa una zona horaria IANA válida.", "Enter a valid IANA timezone.")}</p>}
         <div className="grid gap-3 md:grid-cols-2"><div><Label>{tx(lang, "Términos revisados expresamente", "Explicitly reviewed terms")}</Label><Textarea value={terms} onChange={event => setTerms(event.target.value)} rows={3} /></div><div><Label>{tx(lang, "Exclusiones", "Exclusions")}</Label><Textarea value={exclusions} onChange={event => setExclusions(event.target.value)} rows={3} /></div><div className="md:col-span-2"><Label>{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div></div>
         <label className="flex items-start gap-2 text-sm text-[#514657]"><input className="mt-1" type="checkbox" checked={termsConfirmed} onChange={event => setTermsConfirmed(event.target.checked)} /><span>{tx(lang, "Confirmo que los términos y la versión de política se revisaron expresamente antes de congelar esta oferta.", "I confirm the terms and policy version were explicitly reviewed before freezing this offer.")}</span></label>
         <div className="flex flex-wrap items-center justify-between gap-3">
