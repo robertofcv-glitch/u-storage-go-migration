@@ -23,6 +23,7 @@ export const excludeTables = [
   "operational_services", "partner_calendar_exceptions", "partner_company_memberships",
   "partner_crews", "partner_documents", "partner_operating_schedules", "partner_status_history",
   "partner_vehicles", "password_reset_tokens", "quote_activity_log",
+  "quote_audit_events", "quote_business_actions", "quote_cancellation_authorizations",
   "quote_add_ons", "quote_bids", "quote_customer_decisions", "quote_documents",
   "quote_intake_attachments", "quote_invitations", "quote_offer_revisions", "quote_services",
   "quote_status_history", "quotes", "rating_ai_tags", "rating_comments", "rating_requests",

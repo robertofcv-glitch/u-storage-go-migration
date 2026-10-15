@@ -1,5 +1,6 @@
 export const QUOTE_STAGE = {
   DRAFT: "draft",
+  SUBMITTED_NEW: "submitted_new",
   UNDER_REVIEW: "under_review",
   SENT: "sent",
   AWAITING_DECISION: "awaiting_decision",
@@ -28,8 +29,9 @@ export type ServiceStage = typeof SERVICE_STAGE_V2[keyof typeof SERVICE_STAGE_V2
 
 export const QUOTE_STAGE_TRANSITIONS: Record<QuoteStage, readonly QuoteStage[]> = {
   draft: ["under_review", "cancelled"],
+  submitted_new: ["under_review", "cancelled", "closed_lost"],
   under_review: ["sent", "closed_lost", "cancelled"],
-  sent: ["awaiting_decision", "closed_lost", "cancelled", "expired"],
+  sent: ["closed_won", "under_review", "closed_lost", "cancelled"],
   awaiting_decision: ["accepted_pending_booking_payment", "under_review", "closed_lost", "cancelled", "expired"],
   accepted_pending_booking_payment: ["closed_won", "under_review", "closed_lost", "cancelled", "expired"],
   closed_won: [],
@@ -51,11 +53,12 @@ export const SERVICE_STAGE_TRANSITIONS: Record<ServiceStage, readonly ServiceSta
 
 export const QUOTE_STAGE_LABELS: Record<QuoteStage, { en: string; es: string; descriptionEn: string; descriptionEs: string }> = {
   draft: { en: "Draft", es: "Borrador", descriptionEn: "Quote is being prepared.", descriptionEs: "La cotización está en preparación." },
+  submitted_new: { en: "New", es: "Nueva", descriptionEn: "Submitted request, not an unfinished draft.", descriptionEs: "Solicitud enviada, no es un borrador incompleto." },
   under_review: { en: "Under review", es: "En revisión", descriptionEn: "The team is reviewing the request.", descriptionEs: "El equipo está revisando la solicitud." },
   sent: { en: "Sent to customer", es: "Enviada al cliente", descriptionEn: "The offer has been sent.", descriptionEs: "La oferta fue enviada." },
   awaiting_decision: { en: "Awaiting decision", es: "Esperando decisión", descriptionEn: "The customer is deciding.", descriptionEs: "El cliente está evaluando la oferta." },
   accepted_pending_booking_payment: { en: "Accepted — booking and payment pending", es: "Aceptada — reserva y pago pendientes", descriptionEn: "Customer accepted; booking and payment are still pending.", descriptionEs: "El cliente aceptó; la reserva y el pago siguen pendientes." },
-  closed_won: { en: "Closed won", es: "Ganada", descriptionEn: "Booking and required payment are complete.", descriptionEs: "La reserva y el pago requerido están completos." },
+  closed_won: { en: "Confirmed", es: "Confirmada", descriptionEn: "Verified payment covers 100% of the final total in the quoted currency.", descriptionEs: "El pago verificado cubre el 100% del total final en la moneda cotizada." },
   closed_lost: { en: "Closed lost", es: "Perdida", descriptionEn: "The opportunity was not won.", descriptionEs: "La oportunidad no fue ganada." },
   cancelled: { en: "Cancelled", es: "Cancelada", descriptionEn: "The quote was cancelled.", descriptionEs: "La cotización fue cancelada." },
   expired: { en: "Expired", es: "Vencida", descriptionEn: "The quote expired before completion.", descriptionEs: "La cotización venció antes de completarse." },
@@ -73,6 +76,7 @@ export const SERVICE_STAGE_LABELS: Record<ServiceStage, { en: string; es: string
 };
 
 const quoteLegacyMap: Record<string, QuoteStage> = {
+  submitted_new: "submitted_new",
   intake: "draft", pending: "draft", draft: "draft",
   triage: "under_review", reviewing: "under_review", under_review: "under_review",
   bidding_open: "sent", bidding: "sent", solicited: "sent", sent: "sent",
@@ -96,6 +100,17 @@ const serviceLegacyMap: Record<string, ServiceStage> = {
 
 export function normalizeQuoteStage(value: string | null | undefined): QuoteStage {
   return quoteLegacyMap[String(value || "").toLowerCase()] || "draft";
+}
+
+/** Prefer explicit commercial state on new records; preserve raw legacy labels
+ * for historical displays until the read-only reconciliation is approved. */
+export function quoteStageForRecord(quote: { commercialStage?: string | null; workflowStatus?: string | null; isPartial?: boolean | null }): QuoteStage {
+  if (quote.isPartial) return QUOTE_STAGE.DRAFT;
+  const stage = quote.commercialStage;
+  if (stage === "confirmed") return QUOTE_STAGE.CLOSED_WON;
+  if (stage === "lost") return QUOTE_STAGE.CLOSED_LOST;
+  if (stage && isQuoteStage(stage)) return stage;
+  return normalizeQuoteStage(quote.workflowStatus);
 }
 
 export function isQuoteStage(value: string | null | undefined): value is QuoteStage {

@@ -11,12 +11,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
-import { normalizeQuoteStage, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
+import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
 
 type Props = {
   quoteId: string;
   quote?: {
     id?: string;
+    commercialStage?: string | null; isPartial?: boolean | null;
     workflowMode?: string | null; workflowStatus?: string | null; priceProposalAmount?: string | null;
     finalPrice?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null;
     priceClientResponse?: string | null; priceClientChangeRequest?: string | null; paymentDeadline?: string | null;
@@ -44,7 +45,7 @@ type Props = {
 };
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
-const stages: QuoteStage[] = [QUOTE_STAGE.DRAFT, QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION, QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT, QUOTE_STAGE.CLOSED_WON];
+const stages: QuoteStage[] = [QUOTE_STAGE.SUBMITTED_NEW, QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.CLOSED_WON];
 const t = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN") => value ? `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2 })} ${currency}` : "—";
 
@@ -57,7 +58,7 @@ async function call(url: string, body: unknown) {
 export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, sendingPdf, statusHistory = [] }: Props) {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
-  const stage = normalizeQuoteStage(quote?.workflowStatus);
+  const stage = quoteStageForRecord(quote || {});
   const labels = QUOTE_STAGE_LABELS[stage];
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState("MXN");
@@ -227,9 +228,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
       ]);
     },
   });
-  const nextStages = useMemo(() => QUOTE_STAGE_TRANSITIONS[stage].filter(target =>
-    !([QUOTE_STAGE.SENT, QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT, QUOTE_STAGE.CLOSED_WON] as QuoteStage[]).includes(target)
-  ), [stage]);
+  // Manual commercial commands live in CommercialGuardControls, where the
+  // server supplies evidence/permission-specific blocked reasons.
+  const nextStages: QuoteStage[] = [];
   const latestOffers = offers.data?.length ? offers.data : quote?.offers || quote?.offerHistory || [];
   const activeOffer = latestOffers[0];
   useEffect(() => {
@@ -246,6 +247,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, onSendPdf, send
     ? [...statusHistory].reverse().find(entry => normalizeQuoteStage(entry.toStatus) === stage)
     : undefined;
   const stageAction: Record<QuoteStage, string> = {
+    submitted_new: t(lang, "Revisar la solicitud enviada.", "Review the submitted request."),
     draft: t(lang, "Completa contacto, ruta, disponibilidad, inventario y requisitos.", "Complete contact, route, availability, inventory, and requirements."),
     under_review: t(lang, "Valida los datos y prepara una propuesta comercial lista para enviar.", "Validate the intake and prepare a customer-ready proposal."),
     sent: t(lang, "La propuesta está lista para seguimiento y reenvío.", "The proposal is ready for follow-up and resend."),

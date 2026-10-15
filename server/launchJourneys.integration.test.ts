@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
 import { storage } from "./storage";
 import { users, userRoles, moverProfiles, aiAgentConfig, ustorageBranches, quotes, inventoryCategories,
-  quoteOfferRevisions, partnerVehicles, vehicleAvailabilityWindows, truckTypes, assignmentReservations, adminPermissions,
+  quoteOfferRevisions, quoteCustomerDecisions, partnerVehicles, vehicleAvailabilityWindows, truckTypes, assignmentReservations, adminPermissions,
   authIdentities, freshLaunchState } from "../shared/schema";
 import { DEFAULT_AI_MODEL } from "./aiProvider";
 import { registerRoutes } from "./routes";
@@ -409,11 +409,14 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
           homeSize: "medium", workflowMode: "dispatch", workflowStatus: "awaiting_decision",
           serviceMode: "general_point_to_point", priceProposalAmount: "2500.00",
           priceProposalCurrency: "MXN", priceProposalVersion: 1, isPartial: false,
+          commercialStage: "sent",
         }).returning();
-        await db.insert(quoteOfferRevisions).values({
+        const [deliveredOffer] = await db.insert(quoteOfferRevisions).values({
           quoteId: quote.id, version: 1, amount: "2500.00", currency: "MXN",
-          sentBy: accounts[2].id, paymentTerms: "Synthetic waived booking test",
-        });
+          sentBy: accounts[2].id, paymentTerms: "Synthetic full payment verification",
+        }).returning();
+        await db.insert(quoteCustomerDecisions).values({ quoteId: quote.id, offerRevisionId: deliveredOffer.id,
+          decision: "offer_sent", actorId: accounts[2].id });
         assert.equal((await customer.context.request.post(`/api/client/dispatch/quotes/${quote.id}/price-response`, {
           data: { response: "accepted", proposalVersion: 0 },
         })).status(), 409, "stale proposal cannot be accepted");
@@ -421,7 +424,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         const decision = customer.page.waitForResponse(r => r.url().endsWith("/price-response"));
         await customer.page.getByRole("button", { name: "Aceptar precio", exact: true }).click();
         assert.equal((await decision).status(), 200);
-        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "accepted_pending_booking_payment");
+        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "sent");
         assert.equal((await customer.context.request.post(`/api/client/dispatch/quotes/${quote.id}/price-response`, {
           data: { response: "accepted", proposalVersion: 1 },
         })).status(), 409, "duplicate decision is rejected");
@@ -448,7 +451,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         assert.equal(accepted.status(), 200);
         await mover.page.reload();
         await mover.page.getByTestId(`card-assignment-${assignment.id}`).getByText("Aceptada", { exact: true }).waitFor();
-        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "accepted_pending_booking_payment");
+        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "sent");
         const [hold] = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
         assert.equal(hold.status, "tentative");
         const handoff = await admin.context.request.post(`/api/admin/services/handoff/${quote.id}`);
@@ -461,7 +464,29 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
           data: { notes: "Synthetic launch verification only; no payment provider contacted" },
         });
         assert.equal(waived.status(), 200, await waived.text());
+        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "sent", "waived balances never confirm a sale");
+        const receipt = await admin.context.request.post(`/api/admin/services/${service.id}/collections/bank-transfer`, {
+          data: { amount: "2500.00", currency: "MXN", reference: "synthetic-receipt" },
+        });
+        assert.equal(receipt.status(), 200, await receipt.text());
+        assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "sent", "receipts alone never confirm");
+        const verified = await admin.context.request.post(`/api/admin/services/${service.id}/collection/verify`, {
+          data: { notes: "Synthetic verified full payment; no provider contacted" },
+        });
+        assert.equal(verified.status(), 200, await verified.text());
         assert.equal((await storage.getQuote(quote.id))?.workflowStatus, "closed_won");
+        for (const data of [{ amount: "1.00", currency: "MXN" }, { amount: "2500.00", currency: "USD" }]) {
+          const rewrite = await admin.context.request.post(`/api/admin/services/${service.id}/collections/bank-transfer`, { data });
+          assert.equal(rewrite.status(), 409, "post-confirmation receipt cannot rewrite verified payment evidence");
+        }
+        const reversal = await admin.context.request.post(`/api/admin/services/${service.id}/collection/refund`, {
+          data: { notes: "Synthetic direct reversal is not an approved finance workflow" },
+        });
+        assert.equal(reversal.status(), 409);
+        assert.equal((await storage.getQuote(quote.id))?.commercialStage, "confirmed");
+        await admin.page.goto(`/admin/dashboard/services/${service.id}`);
+        await admin.page.getByRole("status").filter({ hasText: "El pago confirmado es inmutable" }).waitFor();
+        assert.equal(await admin.page.getByRole("button", { name: "Registrar importe recibido (no confirma)", exact: true }).isDisabled(), true);
         const [confirmed] = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
         assert.equal(confirmed.status, "confirmed");
         const completedHandoff = await admin.context.request.post(`/api/admin/services/handoff/${quote.id}`);

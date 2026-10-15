@@ -6,6 +6,7 @@ import {
   RESERVATION_STATUS, operationalServices, serviceCollections, serviceCollectionEvents, serviceTimelineEvents, COLLECTION_STATUS,
 } from "@shared/schema";
 import { and, eq, inArray, lt, gt, lte, gte, sql } from "drizzle-orm";
+import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -32,7 +33,7 @@ export async function proposeAssignment(input: {
     if (!quote) throw new DispatchError("Quote not found", 404);
     if (quote.workflowMode !== "dispatch") throw new DispatchError("Quote belongs to the legacy bidding workflow", 409);
     if (quote.priceClientResponse !== "accepted") throw new DispatchError("Client price acceptance is required before dispatch", 409);
-    if (!["accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
+    if (!["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
       .where(inArray(partnerVehicles.id, input.vehicleIds));
@@ -120,7 +121,7 @@ export async function proposeAssignment(input: {
       assignmentId: assignment.id, vehicleId, startsAt: input.startsAt, endsAt: input.endsAt,
       status: RESERVATION_STATUS.TENTATIVE,
     })));
-    await tx.update(quotes).set({ workflowStatus: "accepted_pending_booking_payment", updatedAt: new Date() }).where(eq(quotes.id, input.quoteId));
+    await setAuditActor(tx, input.actorId, "assignment_proposed");
     await tx.insert(quoteActivityLog).values({ quoteId: input.quoteId, actionType: "dispatch.assignment_proposed", actorType: "admin", actorId: input.actorId, description: "Dispatch assignment proposed", metadata: { assignmentId: assignment.id, vehicleIds: input.vehicleIds } });
     await tx.update(operationalServices).set({ assignmentId: assignment.id, updatedAt: new Date() }).where(and(eq(operationalServices.quoteId, input.quoteId), sql`${operationalServices.assignmentId} IS NULL`));
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, input.quoteId) });
@@ -160,9 +161,6 @@ export async function releaseAssignment(assignmentId: string, status: string = D
       await tx.insert(serviceTimelineEvents).values({ serviceId: linkedService.id, type: "assignment.released", note: "Admin cancelled assignment", metadata: { assignmentId } });
     }
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
-    if (quote && quote.workflowMode === "dispatch" && ![DISPATCH_STATUS.COMPLETED, DISPATCH_STATUS.CANCELLED].includes(quote.workflowStatus as any)) {
-      await tx.update(quotes).set({ workflowStatus: "accepted_pending_booking_payment", updatedAt: new Date() }).where(eq(quotes.id, quote.id));
-    }
     await tx.insert(quoteActivityLog).values({ quoteId: assignment.quoteId, actionType: "dispatch.assignment_released", actorType: "admin", description: "Dispatch assignment released", metadata: { assignmentId, status } });
     return assignment;
   });
@@ -182,13 +180,14 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
     if (quote.workflowMode !== "dispatch" ||
-        !["accepted_pending_booking_payment", DISPATCH_STATUS.ASSIGNMENT_PENDING_PARTNER].includes(quote.workflowStatus as any) ||
+        !["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED, DISPATCH_STATUS.ASSIGNMENT_PENDING_PARTNER].includes(quote.workflowStatus as any) ||
         quote.priceClientResponse !== "accepted") {
       throw new DispatchError("The quote is no longer awaiting this assignment response", 409);
     }
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
     const collection = service ? await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) }) : undefined;
-    const paymentConfirmed = !!collection && [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WAIVED, COLLECTION_STATUS.DEFERRED].includes(collection.status as any);
+    const paymentConfirmed = (await commercialEvidence(tx, quote)).fullyPaid;
+    await setAuditActor(tx, input.actorId, "partner_assignment_response");
     await tx.update(assignmentReservations).set({
       status: input.response === "accepted" ? (paymentConfirmed ? RESERVATION_STATUS.CONFIRMED : RESERVATION_STATUS.TENTATIVE) : RESERVATION_STATUS.RELEASED,
       releasedAt: input.response === "declined" ? new Date() : null,
@@ -202,23 +201,8 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
         assignedMoverProfileId: assignment.moverProfileId, finalPrice: quote.priceProposalAmount,
         ...(paymentConfirmed ? { status: "confirmed" } : {}),
         clientConfirmedAt: quote.priceClientRespondedAt || new Date(), partnerFinalizedAt: new Date(),
-        workflowStatus: paymentConfirmed ? "closed_won" : "accepted_pending_booking_payment", updatedAt: new Date(),
+         updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id));
-      if (paymentConfirmed && quote.workflowStatus !== "closed_won") {
-        await tx.insert(quoteStatusHistory).values({
-          quoteId: quote.id,
-          fromStatus: quote.workflowStatus,
-          toStatus: "closed_won",
-          actorType: "mover",
-          actorId: input.actorId,
-          note: `Booking accepted with collection ${collection!.status}`,
-        });
-      }
-    } else if (![DISPATCH_STATUS.CONFIRMED, DISPATCH_STATUS.COMPLETED].includes(quote.workflowStatus as any)) {
-      await tx.update(quotes).set({ workflowStatus: "accepted_pending_booking_payment", updatedAt: new Date() }).where(eq(quotes.id, quote.id));
-    }
-    if (input.response === "accepted" && !paymentConfirmed) {
-      await tx.update(quotes).set({ workflowStatus: "accepted_pending_booking_payment", updatedAt: new Date() }).where(eq(quotes.id, quote.id));
     }
     if (input.response === "declined") {
       const linkedService = await tx.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, assignment.quoteId), eq(operationalServices.assignmentId, assignment.id)) });

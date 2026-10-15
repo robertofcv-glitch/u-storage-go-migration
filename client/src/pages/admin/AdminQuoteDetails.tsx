@@ -45,7 +45,8 @@ import { AdminDispatchConsole } from "@/components/dispatch/AdminDispatchConsole
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
-import { normalizeQuoteStage, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
+import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
 
 interface CrmOutboxEntry {
   id: string;
@@ -86,6 +87,7 @@ interface QuoteDetails {
   clientNotes: string | null;
   status: string | null;
   workflowStatus: string | null;
+  commercialStage?: string | null;
   estimatedCost: string | null;
   estimatedCostHigh: string | null;
   estimatedCurrency: string | null;
@@ -793,7 +795,7 @@ export default function AdminQuoteDetails() {
     );
   }
 
-  const currentStatus = normalizeQuoteStage(quote.workflowStatus);
+  const currentStatus = quoteStageForRecord(quote);
   const isWon = currentStatus === QUOTE_STAGE.CLOSED_WON;
   const statusLabel = lang === "es" ? QUOTE_STAGE_LABELS[currentStatus].es : QUOTE_STAGE_LABELS[currentStatus].en;
   const { color: statusTextColor, bgColor: statusBgColor } = getStatusColor(currentStatus);
@@ -863,33 +865,7 @@ export default function AdminQuoteDetails() {
           </div>
         </div>
 
-        <Card data-testid="card-sales-ownership">
-          <CardContent className="flex flex-col gap-3 py-4 md:flex-row md:items-center md:justify-between">
-            <div className="text-sm">
-              <p className="font-semibold">{lang === 'es' ? 'Responsables de Ventas' : 'Sales ownership'}</p>
-              <p className="text-muted-foreground">
-                {lang === 'es' ? 'Creador' : 'Creator'}: {quote.creator?.fullName || quote.creator?.email || quote.createdBy?.fullName || quote.createdBy?.email || '—'} · {lang === 'es' ? 'Seguimiento' : 'Follow-up'}: {quote.followUpOwner?.fullName || quote.followUpOwner?.email || quote.followUpOwnerUser?.fullName || quote.followUpOwnerUser?.email || '—'}
-              </p>
-            </div>
-            {!isWon ? <div className="flex items-center gap-2">
-              <Select value={selectedFollowUpOwner} onValueChange={setSelectedFollowUpOwner}>
-                <SelectTrigger className="w-[220px]" data-testid="select-follow-up-owner">
-                  <SelectValue placeholder={lang === 'es' ? 'Asignar seguimiento' : 'Assign follow-up'} />
-                </SelectTrigger>
-                <SelectContent>
-                  {teamMembers.map((client) => <SelectItem key={client.id} value={client.id}>{client.fullName || client.email}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Button size="sm" onClick={() => selectedFollowUpOwner && followUpOwnerMutation.mutate(selectedFollowUpOwner)} disabled={!selectedFollowUpOwner || followUpOwnerMutation.isPending}>
-                {lang === 'es' ? 'Asignar' : 'Assign'}
-              </Button>
-            </div> : (
-              <Badge variant="secondary">
-                {lang === 'es' ? 'Proceso comercial cerrado' : 'Sales process closed'}
-              </Badge>
-            )}
-          </CardContent>
-        </Card>
+        <CommercialGuardControls quoteId={quote.id} lang={lang} />
 
         <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
           <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">

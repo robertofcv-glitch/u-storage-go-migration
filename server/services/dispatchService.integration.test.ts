@@ -157,8 +157,9 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
     });
     const [confirmed] = await db.select().from(quotes).where(eq(quotes.id, createdQuotes[1].id));
     // Partner acceptance alone is not commercial confirmation. Without a
-    // verified, waived, or deferred collection, the payment gate remains open.
-    assert.equal(confirmed.workflowStatus, "accepted_pending_booking_payment");
+    // verified full same-currency collection, the payment gate remains open.
+    // Partner callbacks must not replace an independent commercial stage.
+    assert.equal(confirmed.workflowStatus, "dispatch_planning");
     assert.notEqual(confirmed.status, "confirmed");
     assert.equal(confirmed.assignedMoverProfileId, partner.id);
     const pendingHolds = await db.select().from(assignmentReservations)

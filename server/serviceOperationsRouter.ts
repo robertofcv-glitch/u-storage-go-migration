@@ -9,31 +9,68 @@ import {
   recordCustomerDecision, recordOfferRevision, setChecklist, transitionQuoteStage, transitionService, updateCollection,
   reopenQuoteForInventoryRevision,
 } from "./services/serviceOperations";
+import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
+import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
 const errors = (res: any, error: any) => {
-  if (error instanceof z.ZodError || error instanceof ServiceOperationError) return res.status(error instanceof ServiceOperationError ? error.status : 400).json({ message: error.message });
+  if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message });
   console.error("Service operations API error", error);
   return res.status(500).json({ message: "Service operation failed" });
 };
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  r.get("/admin/quotes/eligible-owners", ...admin, async (_req, res) => {
+    try { res.json({ teamMembers: await eligibleQuoteOwners() }); } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
+    try {
+      const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+      if (!quote) return res.status(404).json({ message: "Quote not found" });
+      const evidence = await commercialEvidence(db, quote);
+      const classification = classifyHistoricalQuote(quote, evidence);
+      const audit = await db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quote.id)).orderBy(desc(quoteAuditEvents.createdAt)).limit(100);
+      const approval = await db.query.quoteCancellationAuthorizations.findFirst({ where: and(
+        eq(quoteCancellationAuthorizations.quoteId, quote.id), eq(quoteCancellationAuthorizations.expectedVersion, quote.commercialVersion),
+        eq(quoteCancellationAuthorizations.approvedBy, getActiveUserId(req)!),
+      ) });
+      res.json({ ...classification, version: quote.commercialVersion, ownerId: quote.followUpOwnerId,
+        creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
+        fullyPaid: evidence.fullyPaid,
+        transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
+        paidCancellationAuthorization: approval ? { id: approval.id, policyVersion: approval.policyVersion } : null,
+        audit });
+    } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
+    try {
+      const body = z.object({ command: z.enum(["transition", "assign", "reopen", "cancel_paid"]),
+        expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150),
+        toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
+        authorizationId: z.string().min(1).optional(),
+        reason: z.string().trim().min(1).max(2000),
+      }).strict().parse(req.body);
+      res.json(await quoteCommand({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)! }));
+    } catch (e) { errors(res, e); }
+  });
   r.post("/admin/quotes/:quoteId/transition", ...admin, async (req, res) => {
     try {
       const body = z.object({
         toStage: z.string().trim().min(1),
         reason: z.string().max(2000).optional(),
         note: z.string().max(2000).optional(),
+        expectedVersion: z.number().int().nonnegative(),
+        key: z.string().min(8).max(150),
       }).parse(req.body);
-      res.json(await transitionQuoteStage({
-        quoteId: req.params.quoteId,
-        toStage: body.toStage,
-        reason: body.reason,
-        note: body.note,
-        actorId: getActiveUserId(req) || null,
-      }));
+      const aliases: Record<string, typeof COMMERCIAL_STAGES[number]> = { closed_won: "confirmed", closed_lost: "lost" };
+      const target = aliases[body.toStage] || body.toStage;
+      const toStage = z.enum(COMMERCIAL_STAGES).parse(target);
+      res.json(await quoteCommand({ quoteId: req.params.quoteId, command: "transition", toStage,
+        reason: body.reason || body.note || "manual_stage_change", actorId: getActiveUserId(req)!,
+        expectedVersion: body.expectedVersion, key: body.key }));
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/reopen-inventory-revision", ...admin, async (req, res) => {
@@ -90,12 +127,12 @@ export function registerServiceOperationsRouter() {
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/bank-transfer", ...admin, async (req, res) => {
-    try { res.json(await updateCollection(req.params.serviceId, { ...z.object({ externalReference: z.string().max(200).optional(), evidenceReference: z.string().max(500).optional(), notes: z.string().max(2000).optional() }).parse(req.body), status: "awaiting_validation", method: "bank_transfer", actorId: getActiveUserId(req)! })); } catch (e) { errors(res, e); }
+    try { res.json(await updateCollection(req.params.serviceId, { ...z.object({ amount: z.coerce.string().regex(/^\d+(\.\d{1,2})?$/), currency: z.string().regex(/^[A-Z]{3}$/), externalReference: z.string().max(200).optional(), evidenceReference: z.string().max(500).optional(), notes: z.string().max(2000).optional() }).parse(req.body), status: "awaiting_validation", method: "bank_transfer", actorId: getActiveUserId(req)! })); } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/collections/bank-transfer", ...admin, async (req, res) => {
     try {
-      const body = z.object({ amount: z.coerce.number().optional(), reference: z.string().max(200).optional(), evidenceReference: z.string().max(500).optional(), notes: z.string().max(2000).optional() }).parse(req.body);
-      res.json(await updateCollection(req.params.serviceId, { status: "awaiting_validation", method: "bank_transfer", externalReference: body.reference, evidenceReference: body.evidenceReference, notes: body.notes, actorId: getActiveUserId(req)! }));
+      const body = z.object({ amount: z.coerce.string().regex(/^\d+(\.\d{1,2})?$/), currency: z.string().regex(/^[A-Z]{3}$/), reference: z.string().max(200).optional(), evidenceReference: z.string().max(500).optional(), notes: z.string().max(2000).optional() }).parse(req.body);
+      res.json(await updateCollection(req.params.serviceId, { amount: body.amount, currency: body.currency, status: "awaiting_validation", method: "bank_transfer", externalReference: body.reference, evidenceReference: body.evidenceReference, notes: body.notes, actorId: getActiveUserId(req)! }));
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/hosted-link", ...admin, async (req, res) => {

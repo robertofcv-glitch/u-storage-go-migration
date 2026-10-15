@@ -1,0 +1,78 @@
+/** Commercial state is independent of dispatch and raw historical statuses. */
+export const COMMERCIAL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"] as const;
+export type CommercialStage = typeof COMMERCIAL_STAGES[number];
+export type CommercialState = CommercialStage | "draft" | "needs_review";
+
+/** A cancelled paid quote still retains its original payment obligations. */
+export function hasCommercialConfirmation(quote?: { commercialStage?: string | null; commercialConfirmedAt?: unknown } | null): boolean {
+  return !!quote && (quote.commercialStage === "confirmed" || !!quote.commercialConfirmedAt);
+}
+export const COMMERCIAL_LABELS: Record<CommercialState, { en: string; es: string }> = {
+  draft: { en: "Draft", es: "Borrador" },
+  needs_review: { en: "Historical record — review required", es: "Registro histórico — requiere revisión" },
+  submitted_new: { en: "New", es: "Nueva" },
+  under_review: { en: "In review", es: "En revisión" },
+  sent: { en: "Sent to customer", es: "Enviada al cliente" },
+  confirmed: { en: "Confirmed", es: "Confirmada" },
+  cancelled: { en: "Cancelled", es: "Cancelada" },
+  lost: { en: "Lost", es: "Perdida" },
+};
+
+/** Never round a payment up, accept exponent notation or compare floating money. */
+export function moneyMinor(value: unknown): bigint | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  return match ? BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2, "0")) : null;
+}
+
+export function hasFullVerifiedPayment(
+  quote: { finalPrice?: unknown; priceProposalAmount?: unknown; priceProposalCurrency?: string | null; estimatedCurrency?: string | null },
+  collection?: { status?: string; amount?: unknown; currency?: string | null; verifiedAt?: unknown } | null,
+): boolean {
+  const total = moneyMinor(quote.priceProposalAmount ?? quote.finalPrice);
+  const paid = moneyMinor(collection?.amount);
+  const currency = quote.priceProposalCurrency || quote.estimatedCurrency;
+  return !!collection && collection.status === "verified" && !!collection.verifiedAt &&
+    total !== null && total > 0n && paid !== null && paid >= total &&
+    !!currency && collection.currency === currency;
+}
+
+export type LifecycleEvidence = {
+  currentSend: boolean;
+  fullyPaid: boolean;
+  hasFundsOrUncertainty: boolean;
+  reason?: string;
+  paidCancellationAuthorized?: boolean;
+};
+
+export function transitionBlockedReason(from: CommercialState, to: CommercialStage, e: LifecycleEvidence): string | null {
+  if (from === "draft") return "Submit the draft before entering the sales funnel";
+  if (from === "needs_review") return "Historical evidence must be reconciled before changing commercial state";
+  if (from === to) return null;
+  if (to === "submitted_new") return "Submitted New is only established by submission";
+  if (to === "lost" && e.hasFundsOrUncertainty) return "Paid, partial or uncertain funds require finance review; this quote cannot be Lost";
+  if (["lost", "cancelled"].includes(to) && !e.reason?.trim()) return "A structured closure reason is required";
+  if (from === "confirmed" && to === "cancelled") {
+    return e.paidCancellationAuthorized ? null : "Paid cancellation requires an approved policy-aware cancellation action";
+  }
+  if (["confirmed", "cancelled", "lost"].includes(from)) return "Use controlled reopening; generic stage edits cannot reopen a closed quote";
+  if (to === "sent" && !e.currentSend) return "Current-version successful customer delivery evidence is required";
+  if (to === "confirmed" && !e.fullyPaid) return "Verified payment must cover 100% of the final total in the quoted currency";
+  if (to === "under_review" && from === "sent") return "Use controlled reopening to invalidate the previous offer";
+  return null;
+}
+
+/** Read-only migration classification, never infer sending/payment from a label. */
+export function classifyHistoricalQuote(q: {
+  isPartial?: boolean | null; workflowStatus?: string | null; commercialStage?: string | null;
+}, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid">): { stage: CommercialState; ambiguous: boolean; reason: string } {
+  if (q.commercialStage && [...COMMERCIAL_STAGES, "draft"].includes(q.commercialStage as any))
+    return { stage: q.commercialStage as CommercialState, ambiguous: false, reason: "explicit_commercial_state" };
+  if (q.isPartial) return { stage: "draft", ambiguous: false, reason: "unfinished_draft" };
+  // Even full payment on a historically cancelled record must not silently reopen it.
+  if (e.fullyPaid && !["cancelled", "lost", "closed_lost"].includes(q.workflowStatus || ""))
+    return { stage: "confirmed", ambiguous: false, reason: "verified_full_payment" };
+  if (e.currentSend && ["sent", "price_awaiting_client", "awaiting_decision", "accepted_pending_booking_payment"].includes(q.workflowStatus || ""))
+    return { stage: "sent", ambiguous: false, reason: "current_send_evidence" };
+  return { stage: "needs_review", ambiguous: true, reason: "legacy_label_is_not_business_evidence" };
+}

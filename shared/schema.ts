@@ -6,6 +6,7 @@ import { z } from "zod";
 export * from "./releaseOperations";
 export * from "./freshLaunch";
 export * from "./emailInboxSchema";
+export * from "./quoteLifecycleSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(
@@ -352,6 +353,13 @@ export const quotes = pgTable("quotes", {
   quoteOrigin: text("quote_origin").default("public").notNull(), // public | self_service | assisted
   createdByAdminId: varchar("created_by_admin_id").references(() => users.id),
   followUpOwnerId: varchar("follow_up_owner_id").references(() => users.id),
+  commercialStage: text("commercial_stage"), // null = historical, not auto-classified
+  commercialVersion: integer("commercial_version").default(0).notNull(),
+  ownerAtSendId: varchar("owner_at_send_id").references(() => users.id),
+  ownerAtConfirmationId: varchar("owner_at_confirmation_id").references(() => users.id),
+  commercialSentAt: timestamp("commercial_sent_at"),
+  commercialConfirmedAt: timestamp("commercial_confirmed_at"),
+  commercialClosedReason: text("commercial_closed_reason"),
   actingEmployeeId: varchar("acting_employee_id").references(() => users.id),
   leadCustomerId: varchar("lead_customer_id").references(() => users.id),
   // Lead capture fields (for quotes without account)
@@ -652,6 +660,7 @@ export const quoteCustomerDecisions = pgTable("quote_customer_decisions", {
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),
   offerRevisionId: varchar("offer_revision_id").references(() => quoteOfferRevisions.id),
   decision: text("decision").notNull(), // accepted | rejected | change_requested
+  deliveryKey: text("delivery_key"), // hashed outbound action identity, never recipient/link
   note: text("note"),
   actorId: varchar("actor_id").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -660,6 +669,7 @@ export const quoteCustomerDecisions = pgTable("quote_customer_decisions", {
 export const serviceCollections = pgTable("service_collections", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "cascade" }).unique(),
+  offerRevisionId: varchar("offer_revision_id").references(() => quoteOfferRevisions.id),
   method: text("method").notNull(), // hosted_link | bank_transfer | manual
   status: text("status").notNull().default(COLLECTION_STATUS.PENDING),
   amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
@@ -1884,6 +1894,16 @@ export const insertMoverProfileSchema = createInsertSchema(moverProfiles).omit({
 });
 
 export const insertQuoteSchema = createInsertSchema(quotes).omit({
+  commercialStage: true,
+  commercialVersion: true,
+  ownerAtSendId: true,
+  ownerAtConfirmationId: true,
+  commercialSentAt: true,
+  commercialConfirmedAt: true,
+  commercialClosedReason: true,
+  createdByAdminId: true,
+  actingEmployeeId: true,
+  followUpOwnerId: true,
   id: true,
   createdAt: true,
   updatedAt: true,

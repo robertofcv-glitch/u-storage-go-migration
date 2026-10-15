@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
+import { createHash } from "node:crypto";
 import { storage } from "../storage";
 import {
   assignmentReservations, crewAssignmentReservations, quotes, dispatchAssignments,
@@ -19,6 +20,8 @@ import {
   SERVICE_STAGE_V2,
   type QuoteStage,
 } from "@shared/workflowStages";
+import { hasCommercialConfirmation, moneyMinor } from "@shared/quoteLifecycle";
+import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quoteLifecycle";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -87,6 +90,7 @@ async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | nu
   const amount = Number(price);
   await tx.insert(serviceCollections).values({
     serviceId: row.id,
+    offerRevisionId: latestOffer?.id || null,
     method: "manual",
     status: amount > 0 ? COLLECTION_STATUS.PENDING : COLLECTION_STATUS.WAIVED,
     amount: String(amount),
@@ -135,6 +139,7 @@ export async function transitionQuoteStage(input: {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
+    await setAuditActor(tx, input.actorId, reason || note);
     const fromStage = normalizeQuoteStage(quote.workflowStatus);
     if (([QUOTE_STAGE.SENT, QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT, QUOTE_STAGE.CLOSED_WON] as QuoteStage[]).includes(target)) {
       throw new ServiceOperationError("This stage is completed by its required business action", 409);
@@ -142,11 +147,9 @@ export async function transitionQuoteStage(input: {
     if (!canTransitionQuoteStage(fromStage, target)) {
       throw new ServiceOperationError(`Cannot transition quote from ${fromStage} to ${target}`, 409);
     }
-    const [row] = await tx.update(quotes).set({ workflowStatus: target, updatedAt: new Date() }).where(eq(quotes.id, input.quoteId)).returning();
-    await tx.insert(quoteStatusHistory).values({
-      quoteId: input.quoteId, fromStatus: fromStage, toStatus: target,
-      actorType: "admin", actorId: input.actorId, note: reason || note || null,
-    });
+    const commercialTarget = target === QUOTE_STAGE.CLOSED_LOST ? "lost" : target === QUOTE_STAGE.CANCELLED ? "cancelled" : "under_review";
+    if (target === QUOTE_STAGE.EXPIRED) throw new ServiceOperationError("Expiry is an offer indicator, not a commercial closure stage", 409);
+    const row = await applyCommercialStage(tx, quote, commercialTarget, input.actorId, reason || note);
     await tx.insert(quoteActivityLog).values({
       quoteId: input.quoteId, actionType: "quote.stage_changed", actorType: "admin", actorId: input.actorId,
       description: `Quote stage changed from ${fromStage} to ${target}`,
@@ -171,6 +174,7 @@ export async function reopenQuoteForInventoryRevision(input: {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
+    await setAuditActor(tx, input.actorId, reason);
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, input.quoteId) });
     if (service) throw new ServiceOperationError("Quote has an operational service and cannot be revised", 409);
     const fromStage = normalizeQuoteStage(quote.workflowStatus);
@@ -183,6 +187,7 @@ export async function reopenQuoteForInventoryRevision(input: {
     const now = new Date();
     const [updated] = await tx.update(quotes).set({
       workflowStatus: QUOTE_STAGE.UNDER_REVIEW,
+      commercialStage: "under_review",
       priceProposalAmount: null,
       priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`,
       priceProposalNote: null,
@@ -310,7 +315,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
   });
 }
 
-export async function markQuoteOfferDelivered(input: { quoteId: string; actorId: string | null; recipient?: string }) {
+export async function markQuoteOfferDelivered(input: { quoteId: string; actorId: string | null; recipient?: string; offerRevisionId?: string; deliveryKey?: string }) {
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
@@ -319,37 +324,36 @@ export async function markQuoteOfferDelivered(input: { quoteId: string; actorId:
     if (!([QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(fromStage)) {
       throw new ServiceOperationError("The quote cannot be delivered at this stage", 409);
     }
-    const [offer] = await tx.select({ id: quoteOfferRevisions.id }).from(quoteOfferRevisions)
-      .where(eq(quoteOfferRevisions.quoteId, input.quoteId))
+    const [offer] = await tx.select({ id: quoteOfferRevisions.id, version: quoteOfferRevisions.version }).from(quoteOfferRevisions)
+      .where(and(eq(quoteOfferRevisions.quoteId, input.quoteId), eq(quoteOfferRevisions.version, quote.priceProposalVersion)))
       .orderBy(desc(quoteOfferRevisions.version))
       .limit(1);
     if (!offer) throw new ServiceOperationError("Prepare a formal offer before sending it", 409);
-    if (fromStage === QUOTE_STAGE.UNDER_REVIEW) {
-      await tx.update(quotes).set({ workflowStatus: QUOTE_STAGE.SENT, updatedAt: new Date() })
-        .where(eq(quotes.id, input.quoteId));
-      await tx.insert(quoteStatusHistory).values({
-        quoteId: input.quoteId,
-        fromStatus: fromStage,
-        toStatus: QUOTE_STAGE.SENT,
-        actorType: "admin",
-        actorId: input.actorId,
-        note: "Offer delivered to customer",
-      });
-    }
+    if (input.offerRevisionId && offer.id !== input.offerRevisionId) throw new ServiceOperationError("Offer changed during delivery; reconcile the delivered version", 409);
+    const deliveryKey = createHash("sha256").update(input.deliveryKey || `offer:${offer.id}`).digest("hex");
+    const existingSend = await tx.query.quoteCustomerDecisions.findFirst({ where: and(
+      eq(quoteCustomerDecisions.offerRevisionId, offer.id), inArray(quoteCustomerDecisions.decision, ["offer_sent", "offer_resent"]),
+      ...(input.deliveryKey ? [eq(quoteCustomerDecisions.deliveryKey, deliveryKey)] : []),
+    ) });
+    if (existingSend) return quote;
+    await setAuditActor(tx, input.actorId, "offer_delivered");
     await tx.insert(quoteCustomerDecisions).values({
       quoteId: input.quoteId,
       offerRevisionId: offer.id,
+      deliveryKey,
       decision: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "offer_sent" : "offer_resent",
       actorId: input.actorId,
-      note: input.recipient ? `Delivered to ${input.recipient}` : undefined,
+      note: "Customer delivery recorded",
     });
+    await tx.update(quotes).set({ workflowStatus: QUOTE_STAGE.SENT, commercialStage: "sent", updatedAt: new Date() })
+      .where(eq(quotes.id, input.quoteId));
     await tx.insert(quoteActivityLog).values({
       quoteId: input.quoteId,
       actionType: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "quote.offer_sent" : "quote.offer_resent",
       actorType: "admin",
       actorId: input.actorId,
       description: fromStage === QUOTE_STAGE.UNDER_REVIEW ? "Formal offer delivered to customer" : "Formal offer resent to customer",
-      metadata: { offerRevisionId: offer.id, recipient: input.recipient || null },
+      metadata: { offerRevisionId: offer.id },
     });
     return tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
   });
@@ -362,8 +366,8 @@ export async function assertQuoteOfferDeliverable(quoteId: string) {
   if (!([QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(stage)) {
     throw new ServiceOperationError("The quote cannot be delivered at this stage", 409);
   }
-  const [offer] = await db.select({ id: quoteOfferRevisions.id }).from(quoteOfferRevisions)
-    .where(eq(quoteOfferRevisions.quoteId, quoteId))
+    const [offer] = await db.select({ id: quoteOfferRevisions.id }).from(quoteOfferRevisions)
+    .where(and(eq(quoteOfferRevisions.quoteId, quoteId), eq(quoteOfferRevisions.version, quote.priceProposalVersion)))
     .orderBy(desc(quoteOfferRevisions.version))
     .limit(1);
   if (!offer) throw new ServiceOperationError("Prepare a formal offer before sending it", 409);
@@ -415,15 +419,19 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
+    await setAuditActor(tx, input.actorId, input.decision);
     if (quote.priceClientResponse ||
         (input.expectedProposalVersion !== undefined && quote.priceProposalVersion !== input.expectedProposalVersion)) {
       throw new ServiceOperationError("Quote changed while responding", 409);
     }
     const fromStage = normalizeQuoteStage(quote.workflowStatus);
+    const evidence = await commercialEvidence(tx, quote);
+    if (!evidence.currentSend) throw new ServiceOperationError("Current-version send evidence is required before a customer decision", 409);
+    if (input.offerRevisionId && input.offerRevisionId !== evidence.offer?.id) throw new ServiceOperationError("Customer decision refers to a stale offer", 409);
     const toStage = input.decision === "accepted"
-      ? QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT
+      ? QUOTE_STAGE.SENT
       : input.decision === "rejected" ? QUOTE_STAGE.CLOSED_LOST : QUOTE_STAGE.UNDER_REVIEW;
-    if (!canTransitionQuoteStage(fromStage, toStage)) {
+    if (!(input.decision === "accepted" && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(fromStage as any)) && !canTransitionQuoteStage(fromStage, toStage)) {
       throw new ServiceOperationError(`Cannot apply ${input.decision} from ${fromStage}`, 409);
     }
     let revisionId = input.offerRevisionId;
@@ -434,6 +442,9 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     const [decision] = await tx.insert(quoteCustomerDecisions).values({ quoteId: input.quoteId, decision: input.decision, note: input.note, actorId: input.actorId, offerRevisionId: revisionId || null }).returning();
     const [updatedQuote] = await tx.update(quotes).set({
       workflowStatus: toStage,
+      commercialStage: input.decision === "rejected" ? "lost" : input.decision === "change_requested" ? "under_review" : "sent",
+      ...(input.decision === "rejected" ? { commercialClosedReason: input.note } : {}),
+      ...(input.decision === "change_requested" ? { priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null } : {}),
       ...(toStage === QUOTE_STAGE.CLOSED_LOST ? { status: QUOTE_STAGE.CLOSED_LOST } : {}),
       priceClientResponse: input.decision,
       priceClientChangeRequest: input.decision === "change_requested" ? input.note || null : null,
@@ -454,7 +465,7 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
       quoteId: input.quoteId, actionType: "quote.customer_decision", actorType: "client", actorId: input.actorId,
       description: `Customer ${input.decision} the offer`, metadata: { fromStage, toStage, note: input.note || null, offerRevisionId: revisionId || null },
     });
-    if (toStage === QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT) {
+    if (input.decision === "accepted") {
       await ensureAcceptedServiceTx(tx, updatedQuote, input.actorId);
     }
     return decision;
@@ -462,10 +473,13 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
 }
 
 export async function rejectDispatchOffer(input: { quoteId: string; proposalVersion: number; actorId: string; note?: string }) {
+  if (!input.note?.trim()) throw new ServiceOperationError("A reason is required when rejecting an offer", 400);
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
+    await setAuditActor(tx, input.actorId, input.note);
+    if ((await commercialEvidence(tx, quote)).hasFundsOrUncertainty) throw new ServiceOperationError("Funds require finance review; quote cannot be Lost", 409);
     if (quote.workflowMode !== "dispatch" || normalizeQuoteStage(quote.workflowStatus) !== QUOTE_STAGE.AWAITING_DECISION || quote.priceClientResponse ||
         quote.priceProposalVersion !== input.proposalVersion) {
       throw new ServiceOperationError("Quote is not awaiting this price response", 409);
@@ -475,6 +489,8 @@ export async function rejectDispatchOffer(input: { quoteId: string; proposalVers
       priceClientChangeRequest: input.note || null,
       priceClientRespondedAt: new Date(),
       workflowStatus: QUOTE_STAGE.CLOSED_LOST,
+      commercialStage: "lost",
+      commercialClosedReason: input.note,
       status: QUOTE_STAGE.CLOSED_LOST,
       updatedAt: new Date(),
     }).where(and(
@@ -545,33 +561,31 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
   const [updated] = await tx.update(serviceCollections).set({ status, verifiedAt: status === COLLECTION_STATUS.VERIFIED ? (collection.verifiedAt || new Date()) : collection.verifiedAt, actorId, updatedAt: new Date() }).where(eq(serviceCollections.id, collection.id)).returning();
   if (previous !== status) await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: previous, toStatus: status, actorId });
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
-  if (service && [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WAIVED, COLLECTION_STATUS.DEFERRED].includes(status as any) && service.assignmentId) {
-    const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
-    if (assignment?.status === "accepted") {
-      await tx.update(assignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(assignmentReservations.assignmentId, service.assignmentId), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-      await tx.update(crewAssignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(crewAssignmentReservations.assignmentId, service.assignmentId), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-      const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
-      await tx.update(quotes).set({ status: "confirmed", workflowStatus: "closed_won", clientConfirmedAt: sql`coalesce(${quotes.clientConfirmedAt}, now())`, updatedAt: new Date() }).where(eq(quotes.id, service.quoteId));
-      if (quote && normalizeQuoteStage(quote.workflowStatus) !== QUOTE_STAGE.CLOSED_WON) {
-        await tx.insert(quoteStatusHistory).values({
-          quoteId: service.quoteId,
-          fromStatus: normalizeQuoteStage(quote.workflowStatus),
-          toStatus: QUOTE_STAGE.CLOSED_WON,
-          actorType: actorId ? "admin" : "system",
-          actorId,
-          note: `Booking accepted and collection ${status}`,
-        });
+  const quote = service ? await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) }) : null;
+  const fullyPaid = quote ? (await commercialEvidence(tx, quote)).fullyPaid : false;
+  if (service && quote && fullyPaid) {
+    await setAuditActor(tx, actorId, "verified_full_payment");
+    if (service.assignmentId) {
+      const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
+      if (assignment?.status === "accepted") {
+        await tx.update(assignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(assignmentReservations.assignmentId, service.assignmentId), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
+        await tx.update(crewAssignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(crewAssignmentReservations.assignmentId, service.assignmentId), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
       }
-      await tx.insert(quoteActivityLog).values({ quoteId: service.quoteId, actionType: "dispatch.payment_confirmed", actorType: "system", description: "Payment confirmed for accepted assignment", metadata: { serviceId, collectionStatus: status } });
+    }
+    if (quote.commercialStage !== "confirmed") {
+      await applyCommercialStage(tx, quote, "confirmed", actorId, "verified_full_payment");
+      await tx.update(quotes).set({ status: "confirmed", workflowStatus: "closed_won", updatedAt: new Date() }).where(eq(quotes.id, quote.id));
+      await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actionType: "quote.payment_confirmed", actorType: actorId ? "admin" : "system", actorId,
+        description: "Full verified payment confirmed the quote", metadata: { serviceId, offerRevisionId: collection.offerRevisionId } });
     }
   }
-  if (service && ["verified", "waived", "deferred"].includes(status) && normalizeServiceStage(service.stage) === SERVICE_STAGE_V2.ON_HOLD) {
+  if (service && fullyPaid && normalizeServiceStage(service.stage) === SERVICE_STAGE_V2.ON_HOLD) {
     await tx.update(operationalServices).set({ stage: SERVICE_STAGE_V2.CONFIRMED, exceptionReason: null, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
   }
   return updated;
 }
 
-export async function updateCollection(serviceId: string, input: { status: string; actorId: string; collectionId?: string; method?: string; provider?: string; externalReference?: string; evidenceReference?: string; notes?: string; deadline?: Date; expiryBefore?: Date }) {
+export async function updateCollection(serviceId: string, input: { status: string; actorId: string; collectionId?: string; amount?: string; currency?: string; method?: string; provider?: string; externalReference?: string; evidenceReference?: string; notes?: string; deadline?: Date; expiryBefore?: Date }) {
   if (!Object.values(COLLECTION_STATUS).includes(input.status as any)) throw new ServiceOperationError("Unsupported collection status");
   return db.transaction(async tx => {
     const linked = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
@@ -581,6 +595,36 @@ export async function updateCollection(serviceId: string, input: { status: strin
     if (!service) throw new ServiceOperationError("Service not found", 404);
     const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, serviceId) });
     if (!collection || (input.collectionId && collection.id !== input.collectionId)) throw new ServiceOperationError("Collection does not belong to service", 404);
+    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
+    const paymentLocked = hasCommercialConfirmation(quote);
+    await setAuditActor(tx, input.actorId, input.status);
+    if (input.amount !== undefined && (!/^\d+(\.\d{1,2})?$/.test(input.amount) || Number(input.amount) <= 0))
+      throw new ServiceOperationError("Actual received amount must be positive with at most two decimal places", 400);
+    if (input.currency !== undefined && !/^[A-Z]{3}$/.test(input.currency))
+      throw new ServiceOperationError("Received currency must be a three-letter uppercase code", 400);
+    if (paymentLocked && (
+      input.status !== collection.status ||
+      (input.amount !== undefined && moneyMinor(input.amount) !== moneyMinor(collection.amount)) ||
+      (input.currency !== undefined && input.currency !== collection.currency) ||
+      (input.method !== undefined && input.method !== collection.method) ||
+      (input.provider !== undefined && input.provider !== collection.provider) ||
+      (input.externalReference !== undefined && input.externalReference !== collection.externalReference) ||
+      (input.evidenceReference !== undefined && input.evidenceReference !== collection.evidenceReference) ||
+      (input.deadline !== undefined && input.deadline.getTime() !== collection.deadline?.getTime())
+    )) throw new ServiceOperationError("Confirmed payment evidence is immutable; use an approved finance correction workflow", 409);
+    const repeatedOutcome = collection.status === input.status &&
+      (input.amount === undefined || Number(input.amount) === Number(collection.amount)) &&
+      (input.currency === undefined || input.currency === collection.currency) &&
+      (input.method === undefined || input.method === collection.method) &&
+      (input.provider === undefined || input.provider === collection.provider) &&
+      (input.notes === undefined || input.notes === collection.notes) &&
+      (input.externalReference === undefined || input.externalReference === collection.externalReference) &&
+      (input.evidenceReference === undefined || input.evidenceReference === collection.evidenceReference) &&
+      (input.deadline === undefined || input.deadline.getTime() === collection.deadline?.getTime());
+    if (repeatedOutcome) {
+      if (input.status === "verified" && !paymentLocked) await confirmCollectionTx(tx, serviceId, input.actorId, input.status, collection.status);
+      return collection;
+    }
     if (input.expiryBefore && (!collection.deadline || collection.deadline >= input.expiryBefore ||
         ![COLLECTION_STATUS.PENDING, COLLECTION_STATUS.AWAITING_VALIDATION].includes(collection.status as any))) {
       throw new ServiceOperationError("Collection no longer eligible for expiry", 409);
@@ -589,6 +633,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
     if ([COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REFUNDED].includes(input.status as any) && !input.notes?.trim()) throw new ServiceOperationError("A reason is required", 400);
     const [updated] = await tx.update(serviceCollections).set({
       status: input.status, method: input.method || collection.method, provider: input.provider ?? collection.provider,
+      amount: input.amount ?? collection.amount, currency: input.currency ?? collection.currency,
       externalReference: input.externalReference ?? collection.externalReference, evidenceReference: input.evidenceReference ?? collection.evidenceReference,
       notes: input.notes ?? collection.notes, deadline: input.deadline || collection.deadline, actorId: input.actorId, submittedAt: input.status === COLLECTION_STATUS.AWAITING_VALIDATION ? new Date() : collection.submittedAt,
       rejectedAt: input.status === COLLECTION_STATUS.REJECTED ? new Date() : collection.rejectedAt,
@@ -596,7 +641,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
       refundedAt: input.status === COLLECTION_STATUS.REFUNDED ? new Date() : collection.refundedAt,
       updatedAt: new Date(),
     }).where(eq(serviceCollections.id, collection.id)).returning();
-    if (input.status === COLLECTION_STATUS.VERIFIED || input.status === COLLECTION_STATUS.WAIVED || input.status === COLLECTION_STATUS.DEFERRED) {
+    if (!paymentLocked && (input.status === COLLECTION_STATUS.VERIFIED || input.status === COLLECTION_STATUS.WAIVED || input.status === COLLECTION_STATUS.DEFERRED)) {
       await confirmCollectionTx(tx, serviceId, input.actorId, input.status, collection.status);
     } else if (collection.status !== input.status) {
       await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: collection.status, toStatus: input.status, method: input.method || collection.method, provider: input.provider, externalReference: input.externalReference, evidenceReference: input.evidenceReference, notes: input.notes, actorId: input.actorId });
@@ -611,7 +656,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
           await tx.update(operationalServices).set({ stage: SERVICE_STAGE_V2.ON_HOLD, assignmentId: null, exceptionReason: `Collection ${input.status}: ${input.notes || "failure"}`, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
           await tx.update(quotes).set({
             assignedMoverProfileId: null, partnerFinalizedAt: null, partnerSelectedAt: null,
-            selectedBidId: null, partnerSelectionStatus: "pending", workflowStatus: "accepted_pending_booking_payment",
+            selectedBidId: null, partnerSelectionStatus: "pending",
             status: "dispatch_planning", updatedAt: new Date(),
           }).where(eq(quotes.id, service.quoteId));
           await logTimeline(tx, serviceId, input.actorId, "collection.recovery", {

@@ -13,13 +13,14 @@ import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { RatingForm, StarRating } from "@/components/ratings/RatingComponents";
 import { useState } from "react";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
-import { normalizeQuoteStage, QUOTE_STAGE, QUOTE_STAGE_LABELS } from "@shared/workflowStages";
+import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS } from "@shared/workflowStages";
 import { PublicFeatureNotice } from "@/components/availability/PublicFeatureNotice";
 
 interface QuoteDetails {
   id: string; quoteNumber: string | null; fromAddress: string | null; toAddress: string | null;
   moveDate: string | null; homeSize: string | null; workflowStatus: string | null; status: string | null;
   workflowMode?: string | null; isPartial: boolean | null; estimatedCost: string | null; estimatedCostHigh: string | null;
+  commercialStage?: string | null;
   estimatedCurrency: string | null; needsInsurance: boolean | null; needsPacking: boolean | null;
   needsUnpacking: boolean | null; needsBox: boolean | null; storageOption: string | null; createdAt: string | null;
   updatedAt: string | null; assignedMoverProfileId: string | null;
@@ -152,13 +153,13 @@ export default function ClientQuoteDetails() {
     } : {}),
   };
   const status = quote.workflowStatus || "intake";
-  const canonicalStage = normalizeQuoteStage(status);
-  const statusLabel = statusLabels[status]?.[lang] || status;
-  const isPriceAwaiting = isDispatch && canonicalStage === QUOTE_STAGE.AWAITING_DECISION && !quote.priceClientResponse;
+  const canonicalStage = quoteStageForRecord(quote);
+  const statusLabel = quote.commercialStage ? QUOTE_STAGE_LABELS[canonicalStage][lang] : statusLabels[status]?.[lang] || status;
+  const isPriceAwaiting = isDispatch && !!activeOffer && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse;
   const isOfferVisible = isDispatch && !!activeOffer && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
   const isPriceRejected = isDispatch && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
   const isAssignmentPending = isDispatch && status === "assignment_pending_partner";
-  const isConfirmed = isDispatch && (canonicalStage === QUOTE_STAGE.CLOSED_WON || ["confirmed", "scheduled", "in_progress", "completed"].includes(status));
+  const isConfirmed = isDispatch && quote.commercialStage === "confirmed";
   const assignment = dispatchData?.assignment;
   const assignedPartner = quote.assignedMover;
   const collection = quote.collection;

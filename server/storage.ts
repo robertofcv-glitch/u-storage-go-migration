@@ -176,7 +176,8 @@ type QuoteStep4DecisionInput = Pick<Quote,
   | "storageReservationStatus"
   | "storageAvailabilityCheckedAt"
 >;
-type QuoteCreateInput = InsertQuote & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput>;
+type QuoteCreateInput = InsertQuote & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
+  Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">>;
 type QuoteUpdateInput = Partial<Quote> & QuoteEndpointSelection;
 
 const tableSchemas: Record<string, any> = {
@@ -1832,8 +1833,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuoteWorkflow(id: string, data: Partial<Quote>, actorId?: string, note?: string): Promise<Quote> {
-    const existing = await this.getQuote(id);
-    const fromStatus = existing?.workflowStatus;
+    return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
+    await tx.execute(sql`select set_config('app.quote_actor', ${actorId || ""}, true), set_config('app.quote_reason', ${note || ""}, true)`);
+    const existing = await tx.query.quotes.findFirst({ where: eq(quotes.id, id) });
+    if (!existing) throw new Error("Quote not found");
+    const fromStatus = existing.workflowStatus;
     
     // Sync biddingStatus based on workflowStatus changes
     const updateData = { ...data, updatedAt: new Date() };
@@ -1849,14 +1854,14 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
-    const [quote] = await db
+    const [quote] = await tx
       .update(quotes)
       .set(updateData)
       .where(eq(quotes.id, id))
       .returning();
     
     if (data.workflowStatus && data.workflowStatus !== fromStatus) {
-      await this.addQuoteStatusHistory({
+      await tx.insert(quoteStatusHistory).values({
         quoteId: id,
         fromStatus,
         toStatus: data.workflowStatus,
@@ -1867,6 +1872,7 @@ export class DatabaseStorage implements IStorage {
     }
     
     return quote;
+    });
   }
 
   // Get single quote invitation by ID
@@ -2025,7 +2031,6 @@ export class DatabaseStorage implements IStorage {
       .set({
         assignedMoverProfileId: acceptedBid.moverProfileId,
         finalPrice: acceptedBid.amount,
-        workflowStatus: 'confirmed',
         updatedAt: new Date(),
       })
       .where(eq(quotes.id, quoteId));
@@ -2193,7 +2198,6 @@ export class DatabaseStorage implements IStorage {
         partnerFinalizedAt: new Date(),
         assignedMoverProfileId: selectedBid.moverProfileId,
         finalPrice: selectedBid.amount,
-        workflowStatus: 'confirmed',
         updatedAt: new Date(),
       })
       .where(eq(quotes.id, quoteId))

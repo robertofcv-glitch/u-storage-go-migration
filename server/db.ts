@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from "@shared/schema";
 import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
+import { quoteAuditContext } from "./quoteAuditContext";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -24,6 +25,43 @@ export const pool = new Pool({
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
+});
+// Attach request identity to a transaction, not to a pooled session. Never put
+// request data/credentials in SQL text or leave identity on a reused connection.
+pool.on("connect", client => {
+  const query = client.query.bind(client) as any;
+  let inTransaction = false;
+  (client as any).query = (config: any, ...args: any[]) => {
+    const text = typeof config === "string" ? config : config?.text;
+    const context = quoteAuditContext.getStore();
+    const callback = typeof args.at(-1) === "function" ? args.pop() : null;
+    const run = async () => {
+      if (/^begin\b/i.test(text || "")) {
+        const result = await query(config, ...args);
+        inTransaction = true;
+        if (context) await query("select set_config('app.quote_actor', $1, true)", [context.actorId || ""]);
+        return result;
+      }
+      if (/^(commit|rollback)\b/i.test(text || "")) {
+        try { return await query(config, ...args); } finally { inTransaction = false; }
+      }
+      if (context && !inTransaction && /^\s*(insert|update|delete)\b/i.test(text || "")) {
+        await query("begin");
+        try {
+          await query("select set_config('app.quote_actor', $1, true)", [context.actorId || ""]);
+          const result = await query(config, ...args);
+          await query("commit");
+          return result;
+        } catch (error) {
+          await query("rollback");
+          throw error;
+        }
+      }
+      return query(config, ...args);
+    };
+    if (callback) { run().then(result => callback(null, result), error => callback(error)); return; }
+    return run();
+  };
 });
 export const db = drizzle({ client: pool, schema });
 

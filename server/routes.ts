@@ -95,6 +95,9 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
+import { quoteAuditContext } from "./quoteAuditContext";
+import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
@@ -237,6 +240,7 @@ export async function registerRoutes(
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
   app.get("/api/features", async (_req, res) => {
     try {
       const readiness = await getServiceReadiness();
@@ -1378,6 +1382,7 @@ export async function registerRoutes(
       // Only pass fields that are part of InsertQuote schema
       const newQuote = await storage.createQuote({
         userId,
+        isPartial: true,
         fromAddress,
         toAddress,
         moveDate: parsedDate,
@@ -3424,9 +3429,10 @@ export async function registerRoutes(
       const isOwner = existing.userId === activeUserId;
       let isAdmin = false;
       if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        isAdmin = hasAdminRole || callerUser?.userType === 'admin';
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        const permissions = await storage.getAdminPermissions(activeUserId);
+        isAdmin = access.effectivePermissions.includes("*") ||
+          (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true);
         if (!isAdmin) {
           return res.status(403).json({ message: "Access denied" });
         }
@@ -3441,11 +3447,9 @@ export async function registerRoutes(
         'clientNotes', 'contactName', 'contactEmail', 'contactPhone',
         'fromFloor', 'toFloor', 'fromHasElevator', 'toHasElevator',
       ]);
-      if (!isAdmin) {
-        for (const field of Object.keys(req.body)) {
-          if (!OWNER_EDIT_FIELDS.has(field)) {
-            return res.status(403).json({ message: `Field '${field}' can only be modified by admins` });
-          }
+      for (const field of Object.keys(req.body)) {
+        if (!OWNER_EDIT_FIELDS.has(field)) {
+          return res.status(403).json({ message: "Commercial state, assignment and provenance must use their guarded action endpoints" });
         }
       }
 
@@ -3758,6 +3762,10 @@ export async function registerRoutes(
             quoteId: id,
             actorId: userId || null,
             recipient: targetEmail,
+            offerRevisionId: offerIdentity,
+            deliveryKey: req.get("idempotency-key") || `quote-pdf:${JSON.stringify([
+              id, offerIdentity, quote.quoteReviewVersion, quote.priceProposalVersion, targetEmail, lang,
+            ])}`,
           });
         }
         res.json({ 
@@ -3894,21 +3902,19 @@ export async function registerRoutes(
   });
 
   app.get(["/api/admin/assisted-quotes/team-members", "/api/admin/quotes/assisted/team-members"], ...assistedGuard, async (_req: Request, res: Response) => {
-    const users = await storage.getAllUsers();
-    res.json({ teamMembers: users.filter((u: any) => u.userType === "admin").map(({ password: _password, ...u }: any) => u) });
+    res.json({ teamMembers: await eligibleQuoteOwners() });
   });
 
-  app.patch(["/api/admin/assisted-quotes/drafts/:id/follow-up-owner", "/api/admin/quotes/assisted/drafts/:id/follow-up-owner"], ...assistedGuard, async (req: Request, res: Response) => {
-    const quote = await storage.getQuote(req.params.id);
-    const ownerId = typeof req.body?.followUpOwnerId === "string" ? req.body.followUpOwnerId : null;
-    if (!quote || quote.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted draft not found" });
-    if (!ownerId) return res.status(400).json({ message: "followUpOwnerId is required" });
-    const owner = await storage.getUser(ownerId);
-    if (!owner || owner.userType !== "admin") return res.status(400).json({ message: "Follow-up owner must be an admin team member" });
-    const previous = quote.followUpOwnerId;
-    const updated = await storage.updateQuote(quote.id, { followUpOwnerId: ownerId });
-    await assistedEvent(quote.id, previous ? "follow_up_reassigned" : "follow_up_assigned", getCallerUserId(req), { from: previous, to: ownerId });
-    res.json({ quote: updated });
+  app.patch(["/api/admin/assisted-quotes/drafts/:id/follow-up-owner", "/api/admin/quotes/assisted/drafts/:id/follow-up-owner"], ...assistedGuard, requireAdminPermission("canManageQuotes"), async (req: Request, res: Response) => {
+    try {
+      const body = z.object({ followUpOwnerId: z.string().min(1).nullable(),
+        expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150) }).strict().parse(req.body);
+      res.json(await quoteCommand({ quoteId: req.params.id, actorId: getCallerUserId(req)!,
+        command: "assign", ownerId: body.followUpOwnerId, expectedVersion: body.expectedVersion,
+        key: body.key, reason: "follow_up_assignment" }));
+    } catch (error) {
+      res.status(error instanceof QuoteLifecycleError ? error.status : 400).json({ message: error instanceof Error ? error.message : "Assignment failed" });
+    }
   });
 
   app.post(["/api/admin/assisted-quotes/drafts/:id/follow-ups", "/api/admin/quotes/assisted/drafts/:id/follow-ups"], ...assistedGuard, async (req: Request, res: Response) => {
@@ -4947,18 +4953,16 @@ export async function registerRoutes(
   app.patch("/api/admin/quotes/:quoteId/workflow-status", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
     try {
       const { quoteId } = req.params;
-      const { status, note } = req.body;
+      const body = z.object({ status: z.string(), note: z.string().trim().min(1).max(2000),
+        expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150) }).strict().parse(req.body);
       const adminUserId = getUserId(req);
-      const updatedQuote = await transitionQuoteStage({
-        quoteId,
-        toStage: status,
-        actorId: adminUserId || null,
-        reason: note,
-        note,
-      });
+      const aliases: Record<string, typeof COMMERCIAL_STAGES[number]> = { closed_won: "confirmed", closed_lost: "lost" };
+      const updatedQuote = await quoteCommand({ quoteId, command: "transition",
+        toStage: z.enum(COMMERCIAL_STAGES).parse(aliases[body.status] || body.status),
+        actorId: adminUserId!, reason: body.note, expectedVersion: body.expectedVersion, key: body.key });
       res.json({ quote: updatedQuote, success: true });
     } catch (error: any) {
-      res.status(error?.status || 500).json({ message: error.message });
+      res.status(error instanceof z.ZodError ? 400 : error?.status || 500).json({ message: error.message });
     }
   });
 
@@ -11005,20 +11009,21 @@ ${customRules}
       
       // Calculate metrics
       const completedMoves = allQuotes.filter(q => q.workflowStatus === 'completed').length;
-      const confirmedQuotes = allQuotes.filter(q => 
-        ['confirmed', 'scheduled', 'in_progress', 'completed'].includes(q.workflowStatus || '')
-      ).length;
+      const quoteEvidence = await Promise.all(allQuotes.map(q => commercialEvidence(db, q)));
+      const submittedQuotes = allQuotes.filter(q => !q.isPartial);
+      const confirmedQuotes = quoteEvidence.filter((e, i) =>
+        !allQuotes[i].isPartial && allQuotes[i].commercialStage !== "cancelled" && e.fullyPaid).length;
       
       const totalRevenue = allQuotes
-        .filter(q => q.finalPrice)
+        .filter((q, index) => !q.isPartial && q.commercialStage !== "cancelled" && quoteEvidence[index].fullyPaid)
         .reduce((sum, q) => sum + parseFloat(q.finalPrice || '0'), 0);
       
       const avgValue = allQuotes.length > 0 
         ? allQuotes.filter(q => q.estimatedCost).reduce((sum, q) => sum + parseFloat(q.estimatedCost || '0'), 0) / allQuotes.filter(q => q.estimatedCost).length
         : 0;
       
-      const conversionRate = allQuotes.length > 0 
-        ? (confirmedQuotes / allQuotes.length) * 100 
+      const conversionRate = submittedQuotes.length > 0
+        ? (confirmedQuotes / submittedQuotes.length) * 100
         : 0;
       
       // Get ratings analytics

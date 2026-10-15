@@ -8,7 +8,8 @@ import { requireCompanyPermission, resolveActiveCompany } from "./companyAuthori
 import { partnerVehicles, vehicleAvailabilityWindows, dispatchAssignments, assignmentVehicles, assignmentReservations, quotes, moverProfiles, quoteActivityLog, operationalServices, serviceCollections, quoteOfferRevisions, DISPATCH_ASSIGNMENT_STATUS, DISPATCH_STATUS, RESERVATION_STATUS, truckTypes, partnerCrews, crewAvailabilityWindows, partnerOperatingSchedules, partnerCalendarExceptions } from "@shared/schema";
 import { proposeAssignment, releaseAssignment, respondToAssignment, DispatchError } from "./services/dispatchService";
 import { toPartnerSafeQuote } from "./services/dispatchDtos";
-import { recordCustomerDecision, rejectDispatchOffer } from "./services/serviceOperations";
+import { recordCustomerDecision, rejectDispatchOffer, ServiceOperationError } from "./services/serviceOperations";
+import { QuoteLifecycleError } from "./services/quoteLifecycle";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 
 const id = z.string().min(1);
@@ -18,7 +19,8 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 function errors(res: any, e: any) {
-  if (e instanceof z.ZodError || e instanceof DispatchError) return res.status(e instanceof DispatchError ? e.status : 400).json({ message: e.message });
+  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError)
+    return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
   console.error("Dispatch API error", e); return res.status(500).json({ message: "Dispatch operation failed" });
 }
 async function partnerForUser(req: any) {
@@ -148,6 +150,7 @@ export function registerDispatchRouter() {
         id: quote.id,
         workflowMode: quote.workflowMode,
         workflowStatus: quote.workflowStatus,
+        commercialStage: quote.commercialStage,
         priceProposalAmount: activeOffer?.amount || null,
         priceProposalVersion: activeOffer?.version || 0,
         priceProposalCurrency: activeOffer?.currency || null,
