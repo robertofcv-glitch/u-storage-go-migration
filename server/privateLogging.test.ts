@@ -15,6 +15,38 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("auth diagnostics expose only authored reasons, schema components and bounded error classifications", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("auth.schema_checked", {
+      result: "not-ready", component: "existing_staff_signup_exemptions",
+      reason: "schema-not-ready", missingCount: 2, stage: "schema-readiness",
+    }, "error");
+    logEvent("auth.identity_failed", {
+      stage: "staff-signup",
+      error: new Error(privateValues[0], { cause: { code: "42P01", message: privateValues[3], query: sensitive } }),
+    }, "error");
+    logEvent("auth.access_blocked", {
+      component: privateValues[3], reason: privateValues[0],
+      result: privateValues[2], accountMode: privateValues[4], stage: privateValues[5],
+    }, "error");
+    const cyclic: any = { code: privateValues[2], message: privateValues[3] };
+    cyclic.cause = cyclic;
+    assert.deepEqual(safeErrorMetadata(cyclic), {});
+  } finally { restore(); }
+  const records = lines.map(line => JSON.parse(line));
+  assert.equal(records[0].component, "existing_staff_signup_exemptions");
+  assert.equal(records[0].reason, "schema-not-ready");
+  assert.equal(records[0].missingCount, 2);
+  assert.equal(records[1].code, "42P01");
+  assert.equal(records[1].stage, "staff-signup");
+  for (const field of ["component", "reason", "result", "accountMode", "stage"]) {
+    assert.equal(records[2][field], undefined);
+  }
+  assertPrivate(lines);
+});
+
 function assertPrivate(lines: string[]) {
   for (const value of privateValues) assert.ok(!lines.join("\n").includes(value), `Leaked synthetic value ${value}`);
 }

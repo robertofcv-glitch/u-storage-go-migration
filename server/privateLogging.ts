@@ -6,6 +6,8 @@ type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "ta
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
+  "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" |
+  "catalog.branches_loaded" | "catalog.branches_failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
@@ -13,14 +15,14 @@ const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir"
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
 const codes = new Set([
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
-  "23505", "23503", "42501", "42P01", "42703",
+  "23505", "23503", "42501", "42P01", "42703", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001",
   "rate_limit_exceeded", "invalid_api_key", "authentication_error",
   "permission_error", "overloaded_error", "invalid_request_error",
 ]);
 const errorTypes = new Set(["Error", "TypeError", "SyntaxError", "RangeError", "APIError",
   "AuthenticationError", "PermissionDeniedError", "RateLimitError", "ConnectionError"]);
 
-export function safeErrorMetadata(error: unknown): Record<string, string | number> {
+export function safeErrorMetadata(error: unknown, depth = 0): Record<string, string | number> {
   if (!error || typeof error !== "object") return {};
   // Never stringify errors: SDK/DB errors can embed headers, SQL parameters,
   // reset URLs, provider bodies, and customer data in message/cause/stack.
@@ -31,6 +33,13 @@ export function safeErrorMetadata(error: unknown): Record<string, string | numbe
     if (typeof value.code === "string" && codes.has(value.code)) result.code = value.code;
     const status = value.status ?? value.statusCode ?? (value.response as any)?.status;
     if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) result.providerStatus = status;
+    // Drizzle wraps PostgreSQL errors in cause. Inspect only bounded, allowlisted
+    // classification fields; never print nested message, SQL, parameters or stack.
+    if (depth < 3 && value.cause && value.cause !== error) {
+      const cause = safeErrorMetadata(value.cause, depth + 1);
+      if (!result.code && cause.code) result.code = cause.code;
+      if (!result.providerStatus && cause.providerStatus) result.providerStatus = cause.providerStatus;
+    }
     return result;
   } catch {
     return {};
@@ -48,9 +57,24 @@ function sourceLocation(): string | undefined {
 
 let output: (line: string) => void = line => process.stdout.write(`${line}\n`);
 
+const schemaComponents = new Set([
+  "users", "user_roles", "admin_permissions", "sessions", "auth_identities",
+  "initial_admin_claims", "platform_roles", "platform_role_modules", "mover_profiles",
+  "companies", "company_memberships", "partner_company_memberships", "existing_staff_signup_exemptions",
+  "auth_identities.subject", "auth_identities.user_id", "initial_admin_claims.key",
+]);
+const authReasons = new Set([
+  "schema-not-ready", "account-mode-disabled", "session-revoked", "identity-mismatch",
+  "email-unverified", "staff-signup-required", "account-link-review", "account-inactive",
+  "repair-digest-mismatch", "repair-not-applied",
+]);
+
 export function logEvent(event: Event, metadata: {
   error?: unknown; method?: string; route?: string; status?: number;
   durationMs?: number; requestId?: string; port?: number; stage?: string;
+  result?: string; reason?: string; component?: string; missingCount?: number;
+  accountMode?: string;
+  resultCount?: number; catalogMode?: string;
 } = {}, level: "info" | "warn" | "error" = "info"): void {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
@@ -58,8 +82,13 @@ export function logEvent(event: Event, metadata: {
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
   if (metadata.stage && ["schema-readiness", "provider-session", "provider-user",
-    "local-identity", "preferences", "client-company"].includes(metadata.stage)) record.stage = metadata.stage;
-  for (const key of ["status", "durationMs", "port"] as const) {
+    "local-identity", "preferences", "staff-signup", "client-company"].includes(metadata.stage)) record.stage = metadata.stage;
+  if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
+  if (metadata.reason && authReasons.has(metadata.reason)) record.reason = metadata.reason;
+  if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
+  if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
+  if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;
+  for (const key of ["status", "durationMs", "port", "missingCount", "resultCount"] as const) {
     const value = metadata[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;
   }
@@ -83,7 +112,7 @@ export function installPrivateConsole(sink?: (line: string) => void): () => void
       const record = {
         timestamp: new Date().toISOString(), event: "application.diagnostic", level, source: sourceLocation(),
         requestId: context.getStore()?.requestId,
-        ...Object.assign({}, ...args.map(safeErrorMetadata)),
+        ...Object.assign({}, ...args.map(arg => safeErrorMetadata(arg))),
       };
       output(JSON.stringify(record));
     };

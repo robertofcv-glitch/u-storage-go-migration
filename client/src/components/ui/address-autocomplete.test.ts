@@ -2,9 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isBranchBrowseQuery,
+  shouldBrowseBranchCatalog,
   parsePlaceLocation,
   sortByDistance,
 } from "../../lib/addressAutocomplete";
+
+test("empty branch pickers browse without coordinates while address-only inputs do not", () => {
+  assert.equal(shouldBrowseBranchCatalog("", true), true);
+  assert.equal(shouldBrowseBranchCatalog("   ", true), true);
+  assert.equal(shouldBrowseBranchCatalog("Sucursales", true), true);
+  assert.equal(shouldBrowseBranchCatalog("", false), false);
+  assert.equal(shouldBrowseBranchCatalog("Sucursales", false), false);
+  assert.equal(shouldBrowseBranchCatalog("Polanco", true), false);
+});
 
 test("recognizes localized branch browsing labels", () => {
   for (const label of [

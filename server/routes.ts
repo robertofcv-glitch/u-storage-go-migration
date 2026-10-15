@@ -2089,9 +2089,13 @@ export async function registerRoutes(
           googlePlaceId: branch.googlePlaceId,
           mapsUrl: branch.mapsUrl,
         }));
+      logEvent("catalog.branches_loaded", {
+        catalogMode: queryTerms.length ? "search" : "browse",
+        resultCount: branches.length, status: 200,
+      });
       res.json({ branches });
     } catch (error: any) {
-      console.error("Error fetching public storage branches:", error);
+      logEvent("catalog.branches_failed", { error, status: 500 }, "error");
       res.status(500).json({ message: "Failed to fetch storage branches" });
     }
   });

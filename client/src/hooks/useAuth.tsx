@@ -52,8 +52,11 @@ async function fetchCurrentIdentity(): Promise<CurrentIdentity> {
     const error = new Error(payloadMessage || `Account connection failed (${response.status}).`) as Error & {
       status: number;
       code: string;
+      requestId?: string;
     };
     error.status = response.status;
+    const requestId = response.headers.get("X-Request-ID");
+    if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) error.requestId = requestId;
     error.code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code) || (response.status === 403 ? "EMAIL_VERIFICATION_REQUIRED" : "IDENTITY_BRIDGE_UNAVAILABLE");
     throw error;
   }

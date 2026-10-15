@@ -1,6 +1,6 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "fs/promises";
+import { rm, readFile, copyFile } from "fs/promises";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -59,6 +59,9 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+  // Keep the exact reviewed one-purpose repair with the server build as well
+  // as at the repository root. Missing source must fail the build, not login.
+  await copyFile("staff-signin-repair.sql", "dist/staff-signin-repair.sql");
 }
 
 buildAll().catch((err) => {

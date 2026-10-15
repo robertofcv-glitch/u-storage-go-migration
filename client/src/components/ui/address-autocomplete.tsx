@@ -5,7 +5,7 @@ import { MapPin, Loader2, CheckCircle2, Building2, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import {
-  isBranchBrowseQuery,
+  shouldBrowseBranchCatalog,
   parsePlaceLocation,
   sortByDistance,
   type AddressLocation,
@@ -88,9 +88,10 @@ export function AddressAutocomplete({
 
   const fetchSuggestions = useCallback(async (input: string) => {
     const trimmedInput = input.trim();
-    const browsingBranches = isBranchBrowseQuery(trimmedInput);
-    const browsingNearby = Boolean(nearbyLocation && !trimmedInput);
-    if (trimmedInput.length < 3 && !browsingBranches && !browsingNearby) {
+    // Opening an empty branch-enabled field must show the catalog even when
+    // origin geocoding is pending/unavailable. Coordinates only affect sorting.
+    const browsingBranches = shouldBrowseBranchCatalog(trimmedInput, allowBranchSelection);
+    if (trimmedInput.length < 3 && !browsingBranches) {
       requestIdRef.current++;
       setSuggestions([]);
       setBranches([]);
@@ -110,9 +111,9 @@ export function AddressAutocomplete({
         sessionToken: sessionTokenRef.current,
         countries: countries.join(","),
       });
-      const branchQuery = browsingBranches || browsingNearby ? "" : trimmedInput;
+      const branchQuery = browsingBranches ? "" : trimmedInput;
       const [addressResult, branchResult] = await Promise.allSettled([
-        browsingBranches || browsingNearby
+        browsingBranches
           ? Promise.resolve(null)
           : fetch(`/api/places/autocomplete?${params}`, { credentials: "include" }),
         allowBranchSelection
@@ -279,6 +280,7 @@ export function AddressAutocomplete({
 
   useEffect(() => {
     if (!nearbyLocation || value.trim() || !allowBranchSelection || selectedBranch) return;
+    if (document.activeElement !== inputRef.current) return;
     fetchSuggestions("");
   }, [allowBranchSelection, fetchSuggestions, nearbyLocation, selectedBranch, value]);
 
@@ -303,7 +305,9 @@ export function AddressAutocomplete({
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
           onFocus={() => {
-            if (nearbyLocation && !value.trim() && branches.length === 0) fetchSuggestions("");
+            if (allowBranchSelection && !selectedBranch && !value.trim()) {
+              fetchSuggestions("");
+            }
             if (suggestions.length > 0 || branches.length > 0) setShowSuggestions(true);
           }}
           placeholder={placeholder}

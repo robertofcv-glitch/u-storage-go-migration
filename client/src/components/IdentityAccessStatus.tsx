@@ -14,7 +14,9 @@ export function IdentityAccessStatus() {
   const [retrying, setRetrying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const errorInfo = identityError as (Error & { status?: number; code?: string }) | null;
+  const errorInfo = identityError as (Error & { status?: number; code?: string; requestId?: string }) | null;
+  const supportReference = errorInfo?.requestId && /^[0-9a-f-]{36}$/.test(errorInfo.requestId)
+    ? errorInfo.requestId : null;
   const requiresStaffSignup = errorInfo?.code === "STAFF_SIGNUP_REQUIRED";
   const requiresVerification = !requiresStaffSignup && (errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED" || errorInfo?.status === 403);
   const connectionUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
@@ -119,6 +121,11 @@ export function IdentityAccessStatus() {
         <p className="usg-access-eyebrow">{copy.eyebrow}</p>
         <h1>{copy.title}</h1>
         <p className="usg-access-description">{copy.description}</p>
+        {supportReference && (
+          <p className="mt-3 break-all text-xs text-muted-foreground">
+            {isSpanish ? "Referencia de soporte" : "Support reference"}: {supportReference}
+          </p>
+        )}
         {actionError && <p role="status" className="mt-4 text-sm text-destructive">{actionError}</p>}
         <div className="usg-access-actions">
           <Button onClick={handleRetry} disabled={retrying || signingOut} className="usg-access-primary">

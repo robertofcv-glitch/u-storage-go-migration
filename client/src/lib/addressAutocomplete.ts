@@ -24,6 +24,10 @@ export function isBranchBrowseQuery(input: string): boolean {
   return BRANCH_BROWSE_LABELS.has(input.trim().toLocaleLowerCase());
 }
 
+export function shouldBrowseBranchCatalog(input: string, allowBranchSelection: boolean): boolean {
+  return allowBranchSelection && (!input.trim() || isBranchBrowseQuery(input));
+}
+
 export function parsePlaceLocation(details: unknown): AddressLocation | null {
   if (!details || typeof details !== "object") return null;
   const location = (details as { location?: { latitude?: unknown; longitude?: unknown } }).location;

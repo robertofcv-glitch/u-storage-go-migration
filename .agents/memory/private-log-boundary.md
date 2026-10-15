@@ -16,3 +16,14 @@ its audit history must remain intact.
 **How to apply:** Use authored event categories, route templates, generated
 request correlation and allowlisted numeric/error metadata. Verify additions with
 captured logs and synthetic values, without live providers or restored-data writes.
+
+Production diagnostics must be sufficient to troubleshoot account-access
+failures, not just record a generic error.
+
+**Why:** The user explicitly asked to “ensure we are generating enough logs in
+production to be able to troubleshoot well” after recurring access failures.
+
+**How to apply:** Preserve specific readiness/repair outcomes, authored blocking
+reasons, failed authentication stages, safe nested database/provider error
+classifications, and support references that correlate the UI with server logs.
+Improve structured coverage rather than lifting the private-data boundary.
