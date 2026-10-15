@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db } from "./db";
+import { getAccountDatabase } from "./db";
 import { activityLogs, adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
 
 export async function assignPlatformAdminRole(input: {
@@ -7,7 +7,9 @@ export async function assignPlatformAdminRole(input: {
   newRole: string;
   actorId: string;
 }) {
-  return db.transaction(async (tx) => {
+  // Role changes are account management, like Clerk provisioning. In existing-
+  // platform mode the general application pool intentionally remains read-only.
+  return getAccountDatabase().transaction(async (tx) => {
     const [definition] = await tx.select().from(platformRoles)
       .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true)));
     if (!definition) throw new Error("An active platform role definition is required");

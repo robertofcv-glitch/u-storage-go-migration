@@ -351,6 +351,11 @@ export default function AdminUserDetails() {
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
+        if (res.status >= 500) {
+          throw new Error(lang === 'es'
+            ? 'No se guardó el cambio de rol. Inténtalo de nuevo.'
+            : 'The role change could not be saved. Please try again.');
+        }
         throw new Error(error.message || 'Failed to update admin role');
       }
       return res.json();

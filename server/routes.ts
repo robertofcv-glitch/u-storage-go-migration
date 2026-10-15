@@ -9935,7 +9935,10 @@ Return the response as JSON with this exact format:
       res.json({ role, ...(await getPlatformAdminAccess(req.params.userId)) });
     } catch (error: any) {
       console.error("Error updating platform admin role:", error);
-      res.status(500).json({ message: error.message });
+      res.status(500).json({
+        code: "PLATFORM_ROLE_UPDATE_FAILED",
+        message: "Could not update the admin role. Please try again.",
+      });
     }
   });
 

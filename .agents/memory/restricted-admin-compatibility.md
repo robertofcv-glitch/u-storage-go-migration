@@ -8,3 +8,9 @@ Preserve historical administration compatibility only when it is explicitly reco
 **Why:** An isolated missing-definition fixture reproduced access to an excluded module because unresolved accounting assignments were treated as legacy unrestricted administration. Existing migrations distinguish explicit compatibility assignments from the generic admin marker.
 
 **How to apply:** Use documented module policies for selective missing-definition reconciliation. Preserve differing/inactive policies and report unknown custom roles rather than inventing access. Do not apply repairs to restored or live data without explicit approval of a dry-run diff.
+
+Treat authorized account-role maintenance as part of the existing-platform authentication repair, not as permission to enable general application writes.
+
+**Why:** Role administration needs transactional writes while the migration safeguards intentionally keep unrelated operations read-only. Disabling those safeguards globally would widen the repair beyond the user's request.
+
+**How to apply:** Keep account-management writes narrowly scoped behind the existing authorization checks, preserve atomic role/permission/audit changes, and leave migration mode and outbound activation unchanged.
