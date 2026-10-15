@@ -84,3 +84,17 @@ mtime_ms = 1792020544251
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/907adbec-2395-4df4-98bd-b7721228373e/84a7e747-ddcf-455f-bd8d-99cf67d42fa0"
 storage_version_token = "1792020605235390"
 content_type = "image/png"
+
+[[outputs]]
+id = "NVK6EwinDhC7B4-ZmEIfl"
+uri = "file://generated-artifacts/u-Storage-Go-Cancellation-Refund-Policy.pdf"
+type = "pdf"
+title = "Cancellation & Refund Policy"
+description = "Two-page summary of the approved cancellation schedule, exact timing boundaries, refund examples, super-admin approval requirements and exceptions."
+logical_id = "c3d32b79-b145-4059-a768-7bc3491d7c79"
+content_hash = "sha256:e75ebf9648de2012361adc0eb6cd938c2402a625c8c96c5a9fcaec9f0724a1a9"
+size = 49128
+mtime_ms = 1792098913703
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/c3d32b79-b145-4059-a768-7bc3491d7c79/21ab1beb-d632-4b45-abe9-162ec8e2b023"
+storage_version_token = "1792098923651940"
+content_type = "application/pdf"
