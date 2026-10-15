@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { getDashboardRoles } from "@/lib/dashboardNavigation";
 
 interface UserRole {
   role: string;
@@ -37,7 +38,7 @@ export function Navbar() {
   const queryClient = useQueryClient();
   const { signOut } = useClerk();
   const { user: currentUser, isAuthenticated: isLoggedIn } = useAuth();
-  const userRoles = currentUser?.roles?.map(r => r.role) || [];
+  const dashboardRoles = getDashboardRoles(currentUser?.roles?.map(r => r.role) || []);
 
   const toggleLanguage = () => {
     const newLang = i18n.language === "en" ? "es" : "en";
@@ -76,13 +77,6 @@ export function Navbar() {
     if (role === 'client') return '/dashboard';
     if (role === 'mover') return '/mover/dashboard';
     return '/admin/dashboard';
-  };
-
-  const getPreferredDashboard = () => {
-    if (userRoles.includes('admin')) return '/admin/dashboard';
-    if (userRoles.includes('mover')) return '/mover/dashboard';
-    if (userRoles.includes('client')) return '/dashboard';
-    return '/dashboard';
   };
 
   const handleLogout = async () => {
@@ -161,7 +155,7 @@ export function Navbar() {
                   <DropdownMenuLabel className="text-xs text-muted-foreground">
                     {i18n.language === 'es' ? 'Mis Paneles' : 'My Dashboards'}
                   </DropdownMenuLabel>
-                  {userRoles.map((role) => {
+                  {dashboardRoles.map((role) => {
                     const Icon = getRoleIcon(role);
                     return (
                       <DropdownMenuItem
@@ -262,7 +256,7 @@ export function Navbar() {
                       <div className="text-sm font-semibold text-muted-foreground px-2">
                         {i18n.language === 'es' ? 'Mis Paneles' : 'My Dashboards'}
                       </div>
-                      {userRoles.map((role) => {
+                      {dashboardRoles.map((role) => {
                         const Icon = getRoleIcon(role);
                         return (
                           <Button 
