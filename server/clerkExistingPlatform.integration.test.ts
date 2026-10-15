@@ -43,7 +43,7 @@ test("existing platform: reviewed operator binding, no import marker, collision 
     ({status: revoked ? "revoked" : "active", userId: sid}));
   mock.method(clerkClient.users, "getUser", async (id: string) => {
     const entry = identities[id];
-    return {id, primaryEmailAddressId: "primary", emailAddresses: [{
+    return {id, passwordEnabled: true, primaryEmailAddressId: "primary", emailAddresses: [{
       id: "primary", emailAddress: entry.email,
       verification: {status: entry.verified ? "verified" : "unverified"},
     }]};

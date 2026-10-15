@@ -5,6 +5,7 @@ import { db } from "./db";
 import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
+import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
 import { audioConfigured, getServiceReadiness } from "./services/serviceReadiness";
@@ -95,6 +96,7 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
+import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAuditContext } from "./quoteAuditContext";
 import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
@@ -108,6 +110,7 @@ import {
 } from "./aiContracts";
 
 // Use the imported middleware - getUserId alias for backward compatibility
+import { requireCompletedStaffSignup } from "./staffSignup";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -241,6 +244,9 @@ export async function registerRoutes(
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
   app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
+  app.use("/api", quoteAccessRouter());
+  app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
+  app.post("/api/quotes/:id/link-user", isAuthenticated, lockQuoteDraft, finalizeQuote);
   app.get("/api/features", async (_req, res) => {
     try {
       const readiness = await getServiceReadiness();
@@ -2253,7 +2259,7 @@ export async function registerRoutes(
   // ---------- QUOTE ROUTES ----------
 
   // Create quote
-  app.post("/api/quotes", async (req: Request, res: Response) => {
+  app.post("/api/quotes", isAuthenticated, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
@@ -2264,7 +2270,10 @@ export async function registerRoutes(
         });
       }
 
-      const quote = await storage.createQuote({ ...result.data, ...branchSelection });
+      const company = await storage.ensureClientCompany(getActiveUserId(req)!);
+      const quote = await storage.createQuote({
+        ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: company.id,
+      });
 
       // Mirror partner leads (e.g. u-storage) to their CRM via the outbox (never blocks/fails lead creation)
       if (isMirroredPartner(quote.partner)) {
@@ -2283,7 +2292,7 @@ export async function registerRoutes(
   // - Logged-in users: Creates quote immediately after step 1 with userId
   // - Non-logged users: Creates placeholder user from contact info, links quote after step 2
   // CRITICAL: All quotes must be linked to a user - either authenticated or placeholder
-  app.post("/api/quotes/partial", async (req: Request, res: Response) => {
+  app.post("/api/quotes/partial", lockQuoteDraft, resolvePartialQuoteRetry, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
@@ -2365,11 +2374,18 @@ export async function registerRoutes(
           return res.status(404).json({ message: "Quote not found" });
         }
         if (!existingQuote.isPartial) {
+          if (existingQuote.quoteSessionId === quoteSessionId &&
+              (!existingQuote.userId || existingQuote.userId === activeUserId)) {
+            return res.set("Cache-Control", "no-store").json({ submitted: true, reference: existingQuote.quoteNumber });
+          }
           return res.status(403).json({ message: "Quote has already been submitted and cannot be modified via this endpoint" });
         }
-        if (activeUserId) {
+        if (existingQuote.quoteSessionId !== quoteSessionId) {
+          return res.status(403).json({ message: "Access denied: valid quote session required" });
+        }
+        if (existingQuote.userId) {
           // Authenticated caller: may only update their own quote
-          if (existingQuote.userId && existingQuote.userId !== activeUserId) {
+          if (existingQuote.userId !== activeUserId) {
             return res.status(403).json({ message: "Access denied" });
           }
         } else {
@@ -2474,19 +2490,14 @@ export async function registerRoutes(
           const totalQuantity = inventoryItems.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0);
           console.log(`[Inventory] Saving ${inventoryItems.length} line items (${totalQuantity} total quantity) for quote ${id}`);
           // Delete existing inventory items for this quote first
-          await storage.deleteInventoryByQuote(id);
-          
-          // Add all new inventory items
-          for (const item of inventoryItems) {
-            await storage.addInventoryItem({
-              quoteId: id,
-              itemName: item.name,
-              room: item.room || 'unassigned',
-              category: item.category || null,
-              quantity: item.quantity || 1,
-              notes: item.notes || null,
-            });
-          }
+          await db.transaction(async tx => {
+            await tx.delete(draftInventory).where(eq(draftInventory.quoteId, id));
+            if (inventoryItems.length) await tx.insert(draftInventory).values(inventoryItems.map((item: any) => ({
+              quoteId: id, itemName: item.name,
+              room: item.room || 'unassigned', category: item.category || null,
+              quantity: item.quantity || 1, notes: item.notes || null,
+            })));
+          });
           
           // CRITICAL: Recalculate estimate on server-side to ensure data integrity
           // This overrides any AI-provided estimates with authoritative server calculation
@@ -2682,59 +2693,13 @@ export async function registerRoutes(
             storageAccepted === true ? 'storage.accepted' : 'lead.updated',
           );
         }
-        res.json({ quote: finalQuote });
+        res.json({ quote: activeUserId && finalQuote?.userId === activeUserId ? finalQuote : { id: finalQuote?.id } });
       } else {
-        // IDEMPOTENCY CHECK: If quoteSessionId is provided, check if a quote already exists for this session
-        // This prevents duplicate quotes when the client loses the partialQuoteId but retains the session
+        // Locked middleware sends session retries through the complete update path.
         if (quoteSessionId) {
           const existingQuoteBySession = await storage.getQuoteBySessionId(quoteSessionId);
           if (existingQuoteBySession) {
-            console.log(`[Quote] Found existing quote ${existingQuoteBySession.quoteNumber} for session ${quoteSessionId}, updating instead of creating new`);
-            // Redirect to update flow - call this endpoint recursively with the ID
-            req.body.id = existingQuoteBySession.id;
-            // Re-process as an update
-            const updateData: any = {
-              fromAddress,
-              toAddress,
-              ...dateUpdateFields,
-              homeSize,
-              ...branchSelection,
-            };
-            if (contactName !== undefined) updateData.contactName = contactName;
-            if (contactEmail !== undefined) updateData.contactEmail = contactEmail;
-            if (contactPhone !== undefined) updateData.contactPhone = contactPhone;
-            if (storageOption !== undefined) updateData.storageOption = storageOption;
-            if (needsInsurance !== undefined) updateData.needsInsurance = needsInsurance;
-            if (needsPacking !== undefined) updateData.needsPacking = needsPacking;
-            if (needsUnpacking !== undefined) updateData.needsUnpacking = needsUnpacking;
-            if (needsBox !== undefined) updateData.needsBox = needsBox;
-            if (clientNotes !== undefined) updateData.clientNotes = clientNotes;
-            if (storageContractStatus !== undefined) updateData.storageContractStatus = storageEnumOrNull(storageContractStatus, storageContractStatuses);
-            if (storageRentalIntent !== undefined) updateData.storageRentalIntent = storageEnumOrNull(storageRentalIntent, storageRentalIntents);
-            if (storageAvailabilityStatus !== undefined) updateData.storageAvailabilityStatus = storageEnumOrNull(storageAvailabilityStatus, storageAvailabilityStatuses);
-            if (storageSelectedUnitCode !== undefined) updateData.storageSelectedUnitCode = typeof storageSelectedUnitCode === "string" ? storageSelectedUnitCode.trim().slice(0, 100) : null;
-            if (storageSelectedUnitSnapshot !== undefined) updateData.storageSelectedUnitSnapshot = sanitizeUnitSnapshot(storageSelectedUnitSnapshot);
-            if (storageReservationStatus !== undefined) updateData.storageReservationStatus = storageEnumOrNull(storageReservationStatus, storageReservationStatuses);
-            if (storageAvailabilityCheckedAt !== undefined) updateData.storageAvailabilityCheckedAt = storageCheckedAtOrNull(storageAvailabilityCheckedAt);
-             if (manualReservationJourney && !validClaim && existingQuoteBySession.storageHandoffProvenance !== "ustorage_confirmed") {
-               updateData.storageHandoffProvenance = "manual";
-               if (storageRentalStart !== undefined) updateData.storageRentalStart = safeStorageRentalStart;
-             }
-             if (validClaim) {
-               updateData.storageReservationStatus = "confirmed";
-               updateData.storageHandoffProvenance = "ustorage_confirmed";
-               updateData.storageReservationRefHash = hashReservationReference(validClaim.confirmation.reservationRef);
-               updateData.storageRentalStart = validClaim.confirmation.rentalStart;
-               updateData.storageVerifiedFields = ["status", "consent", "audience", "issuedAt", "expiresAt", "nonce", "redemptionRef", "branch"];
-               updateData.storageRedemptionRef = validClaim.confirmation.redemptionRef;
-               updateData.storageExchangeId = exchangeId;
-             }
-            if (estimatedCost !== undefined) updateData.estimatedCost = estimatedCost.toString();
-            if (estimatedCostHigh !== undefined) updateData.estimatedCostHigh = estimatedCostHigh.toString();
-            if (estimatedCurrency !== undefined) updateData.estimatedCurrency = estimatedCurrency;
-            
-            const quote = await storage.updateQuote(existingQuoteBySession.id, updateData);
-            return res.json({ quote });
+            return res.status(409).json({ message: "Quote session changed; retry the saved draft" });
           }
         }
         
@@ -2820,88 +2785,16 @@ export async function registerRoutes(
           }
         }
         
-        res.json({ quote });
+        res.json({ quote: activeUserId ? quote : { id: quote.id } });
       }
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       console.error("Partial quote error:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Link an existing partial quote to a new user account
-  app.post("/api/quotes/:id/link-user", isAuthenticated, async (req: Request, res: Response) => {
-    try {
-      const quoteId = req.params.id;
-      const { isPartial, quoteSessionId } = req.body;
-
-      // Get the authenticated user's ID from session (don't trust userId from body)
-      const activeUserId = getActiveUserId(req);
-
-      if (!activeUserId) {
-        return res.status(401).json({ message: "User not authenticated" });
-      }
-
-      // Verify the quote exists
-      const quote = await storage.getQuote(quoteId);
-      if (!quote) {
-        return res.status(404).json({ message: "Quote not found" });
-      }
-
-      if (!quote.userId && (!quoteSessionId || quote.quoteSessionId !== quoteSessionId)) {
-        return res.status(403).json({ message: "Guest quote session proof required" });
-      }
-
-      // A password-less Clerk account is never a guest placeholder. An
-      // unclaimed guest draft needs capability proof; an existing owner cannot
-      // be replaced by another authenticated account.
-      if (quote.userId && quote.userId !== activeUserId) {
-        return res.status(403).json({ message: "Quote already belongs to another user" });
-      }
-      // Atomic ownership acquisition: concurrent claimers cannot overwrite the
-      // first verified owner, including accounts without a local password.
-      const claimed = await db.update(quotes).set({ userId: activeUserId })
-        .where(and(eq(quotes.id, quoteId), sql`(${quotes.userId} IS NULL OR ${quotes.userId} = ${activeUserId})`))
-        .returning({ id: quotes.id });
-      if (!claimed.length) return res.status(403).json({ message: "Quote already belongs to another user" });
-
-      // Update the quote to link it to the authenticated user
-      // Keep workflowStatus as 'intake' (displays as 'Recibido') - don't change to invalid status
-      const updatedQuote = await storage.updateQuote(quoteId, {
-        userId: activeUserId,
-        isPartial: isPartial !== undefined ? isPartial : false,
-        // Completed new dispatch submissions enter solicitation; drafts remain intake.
-        ...(isPartial === false ? { workflowStatus: 'solicited', workflowMode: 'dispatch' } : {}),
-      });
-
-      console.log(`[Quote] Linked quote ${quoteId} to user ${activeUserId}`);
-      if (quote.isPartial && updatedQuote.isPartial === false) {
-        const user = await storage.getUser(activeUserId);
-        const recipient = updatedQuote.contactEmail || user?.email;
-        if (recipient) {
-          const language = user?.preferredLanguage || "es";
-          const moveDate = updatedQuote.moveDate
-            ? new Date(updatedQuote.moveDate).toLocaleDateString(language === "en" ? "en-US" : "es-MX")
-            : (language === "en" ? "To be confirmed" : "Por confirmar");
-          const dashboardLink = `${req.protocol}://${req.get("host")}/dashboard`;
-          sendQuoteConfirmationEmail(
-            recipient,
-            updatedQuote.contactName || user?.fullName || (language === "en" ? "Customer" : "Cliente"),
-            updatedQuote.quoteNumber || updatedQuote.id,
-            updatedQuote.fromAddress,
-            updatedQuote.toAddress,
-            moveDate,
-            dashboardLink,
-            language,
-            getStorageMoveContext(updatedQuote),
-          ).catch((error) => console.log("[EMAIL] Failed to send quote confirmation:", error.message));
-        }
-      }
-      res.json({ quote: updatedQuote });
-    } catch (error: any) {
-      if (sendQuoteEligibilityError(res, error)) return;
-      console.error("Link quote to user error:", error);
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: req.get("accept-language")?.startsWith("en")
+        ? "We couldn't save your quote. Please try again."
+        : "No pudimos guardar tu cotización. Intenta de nuevo." });
+    } finally {
+      (res.locals as any).releaseQuoteDraft?.();
     }
   });
 
@@ -2930,6 +2823,15 @@ export async function registerRoutes(
 
       if (quoteId) {
         routeQuote = await storage.getQuote(quoteId);
+        const activeUserId = getActiveUserId(req);
+        const draftProof = routeQuote?.isPartial && quoteSessionId &&
+          routeQuote.quoteSessionId === quoteSessionId &&
+          (!routeQuote.userId || routeQuote.userId === activeUserId);
+        const verifiedOwner = activeUserId && routeQuote?.userId === activeUserId;
+        const verifiedAdmin = activeUserId && await storage.hasRole(activeUserId, "admin");
+        if (!routeQuote || (!draftProof && !verifiedOwner && !verifiedAdmin)) {
+          return res.status(403).json({ message: "Verified quote access required" });
+        }
         routeFromAddress = fromAddress || routeQuote?.fromAddress;
         routeToAddress = toAddress || routeQuote?.toAddress;
         if (routeQuote?.estimatedDistanceKm) {
@@ -9534,6 +9436,7 @@ Return the response as JSON with this exact format:
         return res.status(400).json({ message: "Use Admin management to grant administrator access and a workspace role" });
       }
 
+      if (role !== "client" && !await requireCompletedStaffSignup(req, res, userId)) return;
       const newRole = await storage.addUserRole({
         userId,
         role,
@@ -9968,6 +9871,7 @@ Return the response as JSON with this exact format:
 
       // Add admin role
       const hasAdminRole = await storage.hasRole(userId, 'admin');
+      if (!await requireCompletedStaffSignup(req, res, userId)) return;
       if (!hasAdminRole) {
         await storage.addUserRole({
           userId,
@@ -10209,6 +10113,8 @@ Return the response as JSON with this exact format:
         return res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED", message: "The applicant must complete verified Clerk signup first." });
       }
 
+      // Full signup is required independently of operator approval.
+      if (!await requireCompletedStaffSignup(req, res, user.id)) return;
       // Add admin role
       await storage.addUserRole({
         userId: user.id,

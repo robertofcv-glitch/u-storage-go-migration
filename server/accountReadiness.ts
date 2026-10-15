@@ -3,14 +3,14 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import { db } from "./db";
 import { users, userRoles, adminPermissions, sessions, authIdentities, initialAdminClaims,
   platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships,
-  partnerCompanyMemberships } from "@shared/schema";
+  partnerCompanyMemberships, existingStaffSignupExemptions } from "@shared/schema";
 
 // Read-only startup validation. Never creates tables, seeds data, or pretends
 // that an existing database received a clean-launch import.
 export async function existingAccountSchemaReady(): Promise<boolean> {
   const required = [users, userRoles, adminPermissions, sessions, authIdentities,
     initialAdminClaims, platformRoles, platformRoleModules, moverProfiles, companies,
-    companyMemberships, partnerCompanyMemberships].map(getTableConfig);
+    companyMemberships, partnerCompanyMemberships, existingStaffSignupExemptions].map(getTableConfig);
   const columns = await db.execute(sql`
     SELECT table_name, column_name FROM information_schema.columns
     WHERE table_schema = 'public'

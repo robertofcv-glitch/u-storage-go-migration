@@ -24,4 +24,5 @@
 - [Commercial lifecycle intent](commercial-lifecycle-intent.md) — six sales stages, evidence-gated sending/payment, stage-focused views; TOKU is separate scope.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
+- [Reserved client identities](clerk-reserved-client-access.md) — unverified reserved Clerk addresses allow client OTP access without weakening shared staff signup requirements.
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.

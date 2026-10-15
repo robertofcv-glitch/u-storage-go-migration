@@ -15,11 +15,20 @@ export function IdentityAccessStatus() {
   const [signingOut, setSigningOut] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const errorInfo = identityError as (Error & { status?: number; code?: string }) | null;
-  const requiresVerification = errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED" || errorInfo?.status === 403;
+  const requiresStaffSignup = errorInfo?.code === "STAFF_SIGNUP_REQUIRED";
+  const requiresVerification = !requiresStaffSignup && (errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED" || errorInfo?.status === 403);
   const connectionUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
   const copy = isSpanish
-    ? requiresVerification
+    ? requiresStaffSignup
+      ? {
+          eyebrow: "REGISTRO DE SOCIOS Y ADMINISTRADORES",
+          title: "Completa tu cuenta antes de continuar.",
+          description: "Configura una contraseña en la sección de seguridad de tu cuenta Clerk. Después vuelve a intentar. Esto no sustituye el registro completo ni la aprobación de acceso.",
+          retry: "Ya configuré mi contraseña · Reintentar",
+          account: "Configurar mi cuenta",
+        }
+      : requiresVerification
       ? {
           eyebrow: "CONFIRMACIÓN PENDIENTE",
           title: "Confirma tu correo para continuar.",
@@ -42,7 +51,15 @@ export function IdentityAccessStatus() {
             retry: "Volver a intentar",
             account: "Abrir mi cuenta",
           }
-    : requiresVerification
+    : requiresStaffSignup
+      ? {
+          eyebrow: "PARTNER AND ADMIN SIGNUP",
+          title: "Complete your account before continuing.",
+          description: "Set a password in your Clerk account's security settings, then retry. This does not replace full onboarding or access approval.",
+          retry: "Password configured · Retry",
+          account: "Complete my account",
+        }
+      : requiresVerification
       ? {
           eyebrow: "CONFIRMATION NEEDED",
           title: "Confirm your email to continue.",

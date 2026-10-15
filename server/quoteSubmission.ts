@@ -1,0 +1,149 @@
+import type { RequestHandler } from "express";
+import { Router } from "express";
+import { Pool } from "pg";
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "./db";
+import { quotes, guestQuoteSubmissions, inventoryItems } from "@shared/schema";
+import { quoteAccessCopy, quoteAccessRequestSchema, quoteContactEmailSchema, validQuoteSubmission } from "@shared/quoteSubmission";
+import { getActiveUserId } from "./authMiddleware";
+import { isAuthenticated } from "./clerkAuth";
+import { storage } from "./storage";
+import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
+import { prepareQuoteIdentity } from "./quoteAccessIdentity";
+
+const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
+// Lock waiters must not exhaust the storage pool that the winning request
+// needs to finish. This pool executes advisory-lock statements only.
+const draftLockPool = new Pool({
+  connectionString: process.env.DATABASE_URL, max: 4,
+  connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
+  idleTimeoutMillis: 100,
+});
+
+/** Serializes saves and finalization for one draft, across processes.
+ * The dedicated connection holds a lock only; ordinary storage keeps its own
+ * transactions. Release on both successful response and disconnected client.
+ */
+export const lockQuoteDraft: RequestHandler = async (req, res, next) => {
+  const sessionId = req.body?.quoteSessionId;
+  if (typeof sessionId !== "string" || sessionId.length < 16 || sessionId.length > 200) {
+    res.status(400).json({ message: copyFor(req).invalid }); return;
+  }
+  let client;
+  try {
+    client = await draftLockPool.connect();
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`quote-draft:${sessionId}`]);
+    const heldClient = client;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      void heldClient.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [`quote-draft:${sessionId}`])
+        .then(() => heldClient.release(), () => heldClient.release(true));
+    };
+    // Response close can happen while work is in progress; keep the lock until
+    // the handler explicitly finishes, not merely until the browser disconnects.
+    (res.locals as any).releaseQuoteDraft = release;
+    next();
+  } catch {
+    client?.release(true);
+    res.status(503).json({ message: copyFor(req).unavailable });
+  }
+};
+
+/** Normalize session retries to the full update path (including inventory). */
+export const resolvePartialQuoteRetry: RequestHandler = async (req, res, next) => {
+  try {
+    const bySession = await storage.getQuoteBySessionId(req.body.quoteSessionId);
+    if (bySession && req.body.id && bySession.id !== req.body.id) {
+      res.status(403).json({ message: copyFor(req).denied });
+      (res.locals as any).releaseQuoteDraft?.(); return;
+    }
+    if (bySession) req.body.id = bySession.id;
+    next();
+  } catch {
+    (res.locals as any).releaseQuoteDraft?.();
+    res.status(503).json({ message: copyFor(req).unavailable });
+  }
+};
+
+export const finalizeQuote: RequestHandler = async (req, res) => {
+  try {
+    const userId = getActiveUserId(req);
+    const verifiedEmail = (req as any).clerkVerifiedEmail as string | undefined;
+    const companyId = userId ? (await storage.ensureClientCompany(userId)).id : null;
+    const receipt = await db.transaction(async tx => {
+      const [quote] = await tx.select().from(quotes).where(eq(quotes.id, req.params.id)).for("update");
+      if (!quote || quote.quoteOrigin === "assisted" || quote.quoteSessionId !== req.body.quoteSessionId ||
+          (quote.userId && quote.userId !== userId)) return null;
+      const [submission] = await tx.select().from(guestQuoteSubmissions).where(eq(guestQuoteSubmissions.quoteId, quote.id));
+      // A retry receives a receipt, never the private quote or inventory.
+      if (!quote.isPartial) return submission || quote.userId === userId
+        ? { reference: quote.quoteNumber || quote.id } : null;
+      const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+      if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
+      await resolveQuoteEligibility({}, quote, tx, true);
+      const contactEmail = quoteContactEmailSchema.safeParse(quote.contactEmail);
+      // Session possession may submit an unowned draft, but may not claim it.
+      const canClaim = Boolean(userId && verifiedEmail && contactEmail.success && verifiedEmail === contactEmail.data);
+      const ownerId = quote.userId || (canClaim ? userId : null);
+      await tx.update(quotes).set({
+        isPartial: false, workflowMode: "dispatch",
+        // Unverified intake must not trigger partner solicitation.
+        workflowStatus: ownerId ? "solicited" : "intake",
+        userId: ownerId, companyId: ownerId ? companyId : null, updatedAt: new Date(),
+      }).where(eq(quotes.id, quote.id));
+      if (!quote.userId && contactEmail.success) {
+        await tx.insert(guestQuoteSubmissions).values({
+          quoteId: quote.id, contactEmail: contactEmail.data,
+          ...(ownerId ? { claimedAt: new Date() } : {}),
+        });
+      }
+      return { reference: quote.quoteNumber || quote.id };
+    });
+    if (!receipt) { res.status(403).json({ message: copyFor(req).denied }); return; }
+    res.set("Cache-Control", "no-store").json(receipt);
+  } catch (error) {
+    const invalid = error instanceof QuoteEligibilityError || (error instanceof Error && error.message === "INVALID_SUBMISSION");
+    res.status(invalid ? 422 : 503).json({ message: invalid ? copyFor(req).invalid : copyFor(req).unavailable });
+  } finally {
+    (res.locals as any).releaseQuoteDraft?.();
+  }
+};
+
+export function quoteAccessRouter() {
+  const router = Router();
+  router.post("/quote-access/prepare", prepareQuoteIdentity);
+  router.post("/quote-access/claim", isAuthenticated, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const parsed = quoteAccessRequestSchema.safeParse(req.body);
+    const userId = getActiveUserId(req);
+    const verifiedEmail = (req as any).clerkVerifiedEmail as string | undefined;
+    if (!parsed.success || !userId || parsed.data.email !== verifiedEmail) {
+      res.status(403).json({ message: copyFor(req).denied }); return;
+    }
+    try {
+      const company = await storage.ensureClientCompany(userId);
+      const quoteId = await db.transaction(async tx => {
+        const [quote] = await tx.select().from(quotes).where(eq(quotes.quoteNumber, parsed.data.reference)).for("update");
+        if (!quote || quote.isPartial) return null;
+        // Existing owners can return, but contact-email matches never replace one.
+        if (quote.userId) return quote.userId === userId ? quote.id : null;
+        const [submission] = await tx.select().from(guestQuoteSubmissions)
+          .where(and(eq(guestQuoteSubmissions.quoteId, quote.id), eq(guestQuoteSubmissions.contactEmail, verifiedEmail!)));
+        if (!submission) return null;
+        await tx.update(quotes).set({
+          userId, companyId: company.id, updatedAt: new Date(),
+          ...(quote.workflowStatus === "intake" ? { workflowStatus: "solicited" } : {}),
+        }).where(and(eq(quotes.id, quote.id), sql`${quotes.userId} IS NULL`));
+        await tx.update(guestQuoteSubmissions).set({ claimedAt: new Date() }).where(eq(guestQuoteSubmissions.quoteId, quote.id));
+        return quote.id;
+      });
+      if (!quoteId) { res.status(403).json({ message: copyFor(req).denied }); return; }
+      res.json({ quoteId });
+    } catch {
+      res.status(503).json({ message: copyFor(req).unavailable });
+    }
+  });
+  return router;
+}

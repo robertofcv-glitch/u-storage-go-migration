@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "react-i18next";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, ArrowRight, MapPin, X, User, Mail, Phone, ExternalLink, Clock, RefreshCw, AlertTriangle } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -29,7 +29,7 @@ import {
   moveDatePreferencesSchema,
 } from "@shared/moveDatePreferences";
 
-const generateSessionId = () => `qs_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+const generateSessionId = () => `qs_${crypto.randomUUID()}`;
 
 export interface QuoteFormData {
   fromAddress: string;
@@ -92,6 +92,9 @@ export interface PartnerTheme {
 
 interface QuoteWizardProps {
   skipAccountStep?: boolean;
+  /** Public submit-first flow: collect contact details, never require signup. */
+  submitBeforeAccess?: boolean;
+  isSubmitting?: boolean;
   onSubmit: (data: QuoteFormData) => void;
   onCancel?: () => void;
   initialFromAddress?: string;
@@ -116,6 +119,8 @@ type StepType = 'details' | 'contact' | 'inventory' | 'services' | 'review' | 'a
 
 export function QuoteWizard({ 
   skipAccountStep = false, 
+  submitBeforeAccess = false,
+  isSubmitting = false,
   onSubmit, 
   onCancel,
   initialFromAddress = "",
@@ -129,7 +134,7 @@ export function QuoteWizard({
   onStepChange,
   assistedMode = false,
   assistedSessionId,
-  initialDraftData,
+  initialDraftData: suppliedInitialDraftData,
   reservationContext,
   quoteSessionId: providedQuoteSessionId,
 }: QuoteWizardProps) {
@@ -137,6 +142,8 @@ export function QuoteWizard({
   const [step, setStep] = useState(1);
   const [highestVisitedStep, setHighestVisitedStep] = useState(1);
   const [showStepWarning, setShowStepWarning] = useState<string | null>(null);
+  const advancingStep = useRef(false);
+  const [isAdvancingStep, setIsAdvancingStep] = useState(false);
   
   const primaryColor = partnerTheme?.primaryColor || "#4E2069";
   const secondaryColor = partnerTheme?.secondaryColor || "#FF6C00";
@@ -155,6 +162,15 @@ export function QuoteWizard({
     sessionStorage.setItem(storageKey, newSessionId);
     return newSessionId;
   }, [assistedMode, assistedSessionId, providedQuoteSessionId]);
+
+  // Recover only information this browser entered, never fetch private quote
+  // data using a draft capability or a browser session.
+  const [localDraft] = useState(() => {
+    if (!submitBeforeAccess || assistedMode) return null;
+    try { return JSON.parse(sessionStorage.getItem(`ruku_quote_draft_${quoteSessionId}`) || "null"); }
+    catch { return null; }
+  });
+  const initialDraftData = suppliedInitialDraftData || localDraft;
   
   // Persist partialQuoteId to sessionStorage to survive component remounts
   const [partialQuoteId, setPartialQuoteIdState] = useState<string | null>(() => {
@@ -297,6 +313,7 @@ export function QuoteWizard({
   useEffect(() => {
     const stepType = (skipAccountStep
       ? ['details', 'inventory', 'services', 'review']
+      : submitBeforeAccess ? ['details', 'contact', 'inventory', 'services', 'review']
       : ['details', 'contact', 'inventory', 'services', 'review', 'account'])[step - 1];
     if (stepType !== 'services') return;
     const fromAddress = form.getValues('fromAddress');
@@ -383,6 +400,7 @@ export function QuoteWizard({
   // Non-logged users: Details -> Contact -> Inventory -> Services -> Review -> Account (6 steps)
   const stepOrder: StepType[] = skipAccountStep 
     ? ['details', 'inventory', 'services', 'review']
+    : submitBeforeAccess ? ['details', 'contact', 'inventory', 'services', 'review']
     : ['details', 'contact', 'inventory', 'services', 'review', 'account'];
   
   const totalSteps = stepOrder.length;
@@ -677,6 +695,9 @@ export function QuoteWizard({
         return false;
       }
       setPersistenceError(null);
+      if (submitBeforeAccess && !assistedMode) {
+        sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify(requestBody));
+      }
        if (data.quote?.id || data.draft?.id || data.id) {
          setPartialQuoteId(data.quote?.id || data.draft?.id || data.id);
       }
@@ -780,6 +801,10 @@ export function QuoteWizard({
     
     if (currentStepType === 'contact') {
       const values = form.getValues();
+      if (submitBeforeAccess && !z.string().trim().email().safeParse(values.contactEmail).success) {
+        form.setError("contactEmail", { type: "manual", message: t('quote.form.validation.email') });
+        return;
+      }
       const hasEmailOrPhone = (values.contactEmail && values.contactEmail.length > 0) || 
                               (values.contactPhone && values.contactPhone.length > 0);
       if (!values.contactName) {
@@ -916,10 +941,23 @@ export function QuoteWizard({
     }
   };
 
-  const prevStep = () => setStep(s => s - 1);
+  const advanceOnce = async () => {
+    if (advancingStep.current) return;
+    advancingStep.current = true;
+    setIsAdvancingStep(true);
+    try { await nextStep(); }
+    finally {
+      advancingStep.current = false;
+      setIsAdvancingStep(false);
+    }
+  };
+
+  const prevStep = () => {
+    if (!advancingStep.current) setStep(s => s - 1);
+  };
 
   const handleStepClick = (targetStep: number, stepLabel: string) => {
-    if (routeCalculating) return;
+    if (routeCalculating || advancingStep.current) return;
     const inventoryStep = stepOrder.indexOf('inventory') + 1;
     if (targetStep > inventoryStep && (!drivingRoute || routeError)) {
       setStep(inventoryStep);
@@ -939,7 +977,16 @@ export function QuoteWizard({
     }
   };
 
-  const handleFormSubmit = (values: z.infer<typeof formSchema>) => {
+  const handleFormSubmit = async (values: z.infer<typeof formSchema>) => {
+    if (isSubmitting) return;
+    if (submitBeforeAccess && !skipAccountStep && !z.string().trim().email().safeParse(values.contactEmail).success) {
+      form.setError("contactEmail", { type: "manual", message: t('quote.form.validation.email') });
+      setStep(stepOrder.indexOf("contact") + 1);
+      return;
+    }
+    // Persist final review edits and inventory before the server-controlled
+    // transition. Submission never creates a replacement quote.
+    if (submitBeforeAccess && !await savePartialQuote()) return;
     const legacyMoveDate = values.preferredDates[0] || firstNonBlockedAvailableDate(
       values.availabilityStart,
       values.availabilityEnd,
@@ -956,7 +1003,7 @@ export function QuoteWizard({
       storageAvailabilityStatus: storageAvailability?.status || null,
       storageAvailabilityCheckedAt: storageAvailability?.checkedAt || null,
     };
-    if (skipAccountStep) {
+    if (skipAccountStep || submitBeforeAccess) {
       onSubmit({
         ...normalizedValues,
         ...eligibilitySelection,
@@ -2320,8 +2367,8 @@ export function QuoteWizard({
                 {step < totalSteps ? (
                   <Button 
                     type="button" 
-                    onClick={nextStep} 
-                    disabled={addressValidating || routeCalculating}
+                    onClick={advanceOnce}
+                    disabled={addressValidating || routeCalculating || isAdvancingStep}
                     className="text-base px-8"
                     style={{ backgroundColor: primaryColor, color: '#FBF9F6' }}
                     data-testid="button-next"
@@ -2333,11 +2380,12 @@ export function QuoteWizard({
                 ) : (
                   <Button 
                     type="submit" 
+                    disabled={isSubmitting || form.formState.isSubmitting}
                     className="text-[#24152E] text-base px-8 shadow-lg"
                     style={{ backgroundColor: secondaryColor }}
                     data-testid="button-submit-quote"
                   >
-                    {skipAccountStep ? t('quote.form.submitQuote') : t('quote.form.createAndSubmit')}
+                    {isSubmitting ? (isSpanish ? "Enviando..." : "Submitting...") : skipAccountStep || submitBeforeAccess ? t('quote.form.submitQuote') : t('quote.form.createAndSubmit')}
                   </Button>
                 )}
               </div>

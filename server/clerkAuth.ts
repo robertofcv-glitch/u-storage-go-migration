@@ -9,6 +9,7 @@ import { provisionVerifiedIdentity, IdentityProvisioningError } from "./clerkIde
 import { storage } from "./storage";
 import { existingAccountSchemaReady } from "./accountReadiness";
 import { logEvent } from "./privateLogging";
+import { hasStaffPrivileges, staffSignupReady, staffSignupResponse, requireCompletedStaffSignup } from "./staffSignup";
 declare global {
   namespace Express {
     interface Request { user?: { claims: { sub: string } } }
@@ -72,9 +73,20 @@ export async function setupAuth(app: Express) {
         preferences.clerkSessionId = auth.sessionId;
       }
       (req as any).clerkLocalUserId = user.id;
+      // Trusted provider evidence for quote-scoped ownership acquisition.
+      (req as any).clerkVerifiedEmail = email.emailAddress.trim().toLowerCase();
+      (req as any).clerkPasswordEnabled = providerUser.passwordEnabled === true;
       (req as any).user = { claims: { sub: user.id } };
       // Compatibility methods cannot authenticate a legacy Passport session.
       (req as any).isAuthenticated = () => true;
+      // Defensive enforcement covers role grants AND company memberships.
+      // Existing staff are snapshotted by the one-time policy migration.
+      step = "staff-signup";
+      if (req.path !== "/auth/staff-signup-status" &&
+          await hasStaffPrivileges(user.id) &&
+          !await staffSignupReady(user.id, providerUser.passwordEnabled === true)) {
+        return staffSignupResponse(req, res);
+      }
       step = "client-company";
       await storage.ensureClientCompany(user.id, getAccountDatabase());
       next();
@@ -109,9 +121,16 @@ export async function setupAuth(app: Express) {
     if (req.method !== "GET") return res.status(403).json({ message: "Impersonation is disabled for fresh launch" });
     next();
   });
+  app.get("/api/auth/staff-signup-status", isAuthenticated, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      res.json({ ready: await staffSignupReady((req as any).clerkLocalUserId, (req as any).clerkPasswordEnabled) });
+    } catch { res.status(503).json({ message: "Staff signup verification unavailable" }); }
+  });
   app.post("/api/auth/partner-register", isAuthenticated, async (req, res) => {
     try {
       const userId = (req as any).clerkLocalUserId;
+      if (!await requireCompletedStaffSignup(req, res, userId)) return;
       const input = req.body.profile || {};
       const { companyName } = input;
       if (typeof companyName !== "string" || !companyName.trim() || companyName.length > 200) return res.status(400).json({ message: "Company name required" });

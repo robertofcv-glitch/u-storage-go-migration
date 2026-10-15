@@ -9,6 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { useTranslation } from "react-i18next";
+import { useClerk } from "@clerk/react";
+import { clerkAuthAppearance } from "@/components/clerkAppearance";
 import { useLocation } from "wouter";
 import { ArrowRight, ArrowLeft, Building2, Truck, MapPin, Phone, UserPlus, Check } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -44,7 +46,8 @@ const STEPS = [
 ];
 
 export default function PartnerOnboarding() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const clerk = useClerk();
   const [_, setLocation] = useLocation();
   const { toast } = useToast();
   const { user, isAuthenticated, isLoading: authLoading, clerkSignedIn, identityError } = useAuth();
@@ -109,7 +112,7 @@ export default function PartnerOnboarding() {
     try {
       const response = await fetch('/api/auth/partner-register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Accept-Language': i18n.language },
         credentials: "include",
         body: JSON.stringify({
           profile: {
@@ -133,6 +136,16 @@ export default function PartnerOnboarding() {
       const data = await response.json();
       
       if (!response.ok) {
+        if (data.code === "STAFF_SIGNUP_REQUIRED") {
+          toast({
+            title: t('common.error'),
+            description: data.message,
+            variant: "destructive",
+          });
+          // Modal keeps the complete application and current step in place.
+          clerk.openUserProfile({ appearance: clerkAuthAppearance });
+          return;
+        }
         throw new Error(data.message || t('login.error.registration'));
       }
 

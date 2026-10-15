@@ -73,7 +73,17 @@ export const userRoles = pgTable("user_roles", {
   index("idx_user_roles_role").on(table.role),
 ]);
 
-// Admin permissions - defines what each admin user can do
+export const existingStaffSignupExemptions = pgTable("existing_staff_signup_exemptions", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  recordedAt: timestamp("recorded_at").defaultNow().notNull(),
+});
+
+export const quoteAccessRateLimits = pgTable("quote_access_rate_limits", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  windowStartedAt: timestamp("window_started_at").notNull(),
+  lastAttemptAt: timestamp("last_attempt_at").notNull(),
+  attempts: integer("attempts").notNull(),
+}, table => [index("idx_quote_access_rate_window").on(table.windowStartedAt)]);
 export const adminPermissions = pgTable("admin_permissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }).unique(),
@@ -474,7 +484,12 @@ export const quotes = pgTable("quotes", {
   index("idx_quotes_utm_campaign").on(table.utmCampaign),
 ]);
 
-// Quote invitations - invites sent to partners
+export const guestQuoteSubmissions = pgTable("guest_quote_submissions", {
+  quoteId: varchar("quote_id").primaryKey().references(() => quotes.id, { onDelete: "cascade" }),
+  contactEmail: text("contact_email").notNull(),
+  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
+  claimedAt: timestamp("claimed_at"),
+});
 export const quoteInvitations = pgTable("quote_invitations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id),

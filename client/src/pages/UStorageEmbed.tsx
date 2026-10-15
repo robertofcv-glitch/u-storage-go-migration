@@ -26,7 +26,9 @@ import {
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { isEmbedded, useEmbedResize } from "@/lib/embed";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
-import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
+import { readQuoteReceipt, rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 
 const PARTNER_ID = "u-storage";
 const PRIMARY = "#FF6C00";
@@ -51,7 +53,9 @@ export default function UStorageEmbed() {
   const [toBranch, setToBranch] = useState<UStorageBranch | null>(null);
   const { policy } = useStorageServicePolicy();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [reference, setReference] = useState(() => readQuoteReceipt("embed"));
+  const [submitted, setSubmitted] = useState(Boolean(reference));
+  const submissionPending = useRef(false);
   const [wizardStarted, setWizardStarted] = useState(false);
   const [signupNotice, setSignupNotice] = useState("");
   const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
@@ -115,6 +119,7 @@ export default function UStorageEmbed() {
     const sessionId = sessionStorage.getItem("ruku_quote_session_id");
     if (sessionId) {
       sessionStorage.removeItem(`ruku_partial_quote_${sessionId}`);
+      sessionStorage.removeItem(`ruku_quote_draft_${sessionId}`);
       sessionStorage.removeItem("ruku_quote_session_id");
     }
   };
@@ -130,9 +135,12 @@ export default function UStorageEmbed() {
   };
 
   const handleLoggedInSubmit = async (data: QuoteFormData) => {
+    if (submissionPending.current) return;
+    submissionPending.current = true;
     setIsSubmitting(true);
     try {
-      if (!data.partialQuoteId) {
+      const draftId = data.partialQuoteId || sessionStorage.getItem(`ruku_partial_quote_${sessionStorage.getItem("ruku_quote_session_id")}`);
+      if (!draftId) {
         throw new Error(
           t(
             "No se encontró la cotización. Por favor intenta de nuevo.",
@@ -141,9 +149,9 @@ export default function UStorageEmbed() {
         );
       }
       const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
-      const res = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
+      const res = await fetch(`/api/quotes/${draftId}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Accept-Language": isSpanish ? "es" : "en" },
         credentials: "include",
         body: JSON.stringify({ isPartial: false, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined }),
       });
@@ -154,6 +162,9 @@ export default function UStorageEmbed() {
             t("Error al enviar la cotización", "Failed to submit quote"),
         );
       }
+      const receipt = await res.json();
+      rememberQuoteReceipt("embed", receipt.reference);
+      setReference(receipt.reference);
       onSuccess();
     } catch (error: any) {
       toast({
@@ -162,19 +173,13 @@ export default function UStorageEmbed() {
         variant: "destructive",
       });
     } finally {
+      submissionPending.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleGuestSubmit = async (data: QuoteFormData) => {
-    const opened = beginManagedSignup(
-      data as unknown as Record<string, unknown>,
-      window.location.pathname + window.location.search,
-    );
-    setSignupNotice(opened ? "" : t(
-      "Tu navegador bloqueó la nueva ventana. Permite ventanas emergentes para continuar con tu cuenta; tu cotización quedó guardada.",
-      "Your browser blocked the sign-in window. Allow pop-ups to continue securely; your quote has been saved.",
-    ));
+    await handleLoggedInSubmit(data);
   };
 
   const handleSubmit = isAuthenticated ? handleLoggedInSubmit : handleGuestSubmit;
@@ -317,13 +322,7 @@ export default function UStorageEmbed() {
       )}
 
       {submitted ? (
-        <SuccessScreen
-          isSpanish={isSpanish}
-          onReset={() => window.location.reload()}
-          onDashboard={
-            isAuthenticated ? () => setLocation("/dashboard") : undefined
-          }
-        />
+        <QuoteSubmissionConfirmation reference={reference} isSpanish={isSpanish} />
       ) : (
         <>
           {/* Hero */}
@@ -455,6 +454,8 @@ export default function UStorageEmbed() {
                   </div>
                 )}
                 <QuoteWizard
+                  submitBeforeAccess
+                  isSubmitting={isSubmitting}
                   skipAccountStep={isAuthenticated}
                   onSubmit={handleSubmit}
                   onStepChange={handleStepChange}

@@ -29,7 +29,7 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
   mock.method(clerkClient.sessions,"getSession",async(sid:string)=>({status:revoked?"revoked":"active",userId:sid}));
   mock.method(clerkClient.users,"getUser",async(subject:string)=>{
     const identity=identities.get(subject)!;
-    return {id:subject,primaryEmailAddressId:"primary",emailAddresses:[{
+    return {id:subject,passwordEnabled:true,primaryEmailAddressId:"primary",emailAddresses:[{
       id:"primary",emailAddress:identity.email,verification:{status:identity.verified?"verified":"unverified"},
     }]};
   });

@@ -7,7 +7,9 @@ import { captureAttribution, mergeAttributionParams } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
-import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
+import { readQuoteReceipt, rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 
 type ExchangeState = "loading" | "ready" | "manual" | "submitted";
 
@@ -23,13 +25,15 @@ function safeDate(value: string | null) {
 
 export default function MudanzaReserva() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
-  const [state, setState] = useState<ExchangeState>("loading");
+  const [reference, setReference] = useState(() => readQuoteReceipt("reservation"));
+  const [state, setState] = useState<ExchangeState>(reference ? "submitted" : "loading");
   const [message, setMessage] = useState("");
   const [context, setContext] = useState<ReservationContext | undefined>();
   const [manualUnitCode, setManualUnitCode] = useState("");
   const [manualUnitSize, setManualUnitSize] = useState("");
   const [manualRentalStart, setManualRentalStart] = useState("");
-  const [, setIsSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submissionPending = useRef(false);
   const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
   const resumedSignup = useRef(false);
   const { isAuthenticated } = useAuth();
@@ -39,7 +43,7 @@ export default function MudanzaReserva() {
     const key = "ruku_reservation_quote_session_id";
     const existing = sessionStorage.getItem(key);
     if (existing) return existing;
-    const id = `reservation_qs_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const id = `reservation_qs_${crypto.randomUUID()}`;
     sessionStorage.setItem(key, id);
     return id;
   }, []);
@@ -127,7 +131,8 @@ export default function MudanzaReserva() {
       if (value) safeParams.set(key, value);
     }
     const safeSearch = safeParams.toString();
-    window.history.replaceState({}, "", `/mudanza/reserva${safeSearch ? `?${safeSearch}` : ""}`);
+    window.history.replaceState(window.history.state, "", `/mudanza/reserva${safeSearch ? `?${safeSearch}` : ""}`);
+    if (reference) return;
     captureAttribution();
     mergeAttributionParams({
       partner: "u-storage",
@@ -152,27 +157,27 @@ export default function MudanzaReserva() {
 
   const cleanup = () => {
     sessionStorage.removeItem(`ruku_partial_quote_${quoteSessionId}`);
+    sessionStorage.removeItem(`ruku_quote_draft_${quoteSessionId}`);
     sessionStorage.removeItem("ruku_reservation_quote_session_id");
   };
   const finish = async (data: QuoteFormData, resumedContext = manualContext) => {
-    if (!isAuthenticated) {
-      beginManagedSignup(
-        { ...data, reservationContext: resumedContext },
-        window.location.pathname + window.location.search,
-      );
-      return;
-    }
+    if (submissionPending.current) return;
+    submissionPending.current = true;
     setIsSubmitting(true);
     try {
-      if (data.partialQuoteId) {
-        const link = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+      const draftId = data.partialQuoteId || sessionStorage.getItem(`ruku_partial_quote_${quoteSessionId}`);
+      if (draftId) {
+        const link = await fetch(`/api/quotes/${draftId}/submit`, {
+          method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": i18n.language.startsWith("es") ? "es" : "en" }, credentials: "include",
           body: JSON.stringify({ isPartial: false, partner: "u-storage", quoteSessionId }),
         });
         if (!link.ok) {
           const error = await link.json().catch(() => ({}));
           throw new Error(error.message || "No pudimos finalizar la cotización.");
         }
+        const receipt = await link.json();
+        rememberQuoteReceipt("reservation", receipt.reference);
+        setReference(receipt.reference);
       } else throw new Error("No encontramos tu cotización. Intenta de nuevo.");
       cleanup();
       clearManagedQuoteDraft();
@@ -181,7 +186,7 @@ export default function MudanzaReserva() {
       setState("submitted");
     } catch (error) {
       toast({ title: "No pudimos enviar la cotización", description: error instanceof Error ? error.message : "Intenta de nuevo.", variant: "destructive" });
-    } finally { setIsSubmitting(false); }
+    } finally { submissionPending.current = false; setIsSubmitting(false); }
   };
 
   useEffect(() => {
@@ -229,12 +234,7 @@ export default function MudanzaReserva() {
           </div>
         )}
         {state === "submitted" && (
-          <div className="mx-auto max-w-xl rounded-2xl bg-white p-8 text-center shadow-sm">
-            <CheckCircle2 className="mx-auto mb-3 h-8 w-8 text-emerald-600" />
-            <h1 className="text-2xl font-semibold">Recibimos tu información</h1>
-            <p className="mt-2 text-sm text-slate-600">Nuestro equipo revisará tu mudanza y te contactará pronto.</p>
-            <Link href="/" className="mt-5 inline-block font-semibold text-[#4E2069] underline">Volver al inicio</Link>
-          </div>
+          <QuoteSubmissionConfirmation reference={reference} isSpanish={i18n.language.startsWith("es")} />
         )}
         {(state === "ready" || state === "manual") && (
           <>
@@ -251,6 +251,8 @@ export default function MudanzaReserva() {
             </section>
           )}
           <QuoteWizard
+            submitBeforeAccess
+            isSubmitting={isSubmitting}
             onSubmit={finish}
             onStepChange={(step) => {
               if (step > 1) track("step_completed", { step: step - 1, verified: context?.confirmed === true });

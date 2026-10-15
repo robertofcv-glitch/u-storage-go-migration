@@ -3,6 +3,7 @@ import { Switch, Route, Redirect, useLocation } from "wouter";
 import { ClerkShell } from "@/components/ClerkShell";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import ManagedSignIn from "@/pages/ManagedSignIn";
+import { AuthenticateWithRedirectCallback } from "@clerk/react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { queryClient } from "./lib/queryClient";
@@ -21,6 +22,8 @@ import MoverCompany from "@/pages/mover/MoverCompany";
 import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 
 const Quote = lazy(() => import("@/pages/Quote"));
+
+const QuoteAccess = lazy(() => import("@/pages/QuoteAccess"));
 const QRLanding = lazy(() => import("@/pages/QRLanding"));
 const MudanzaReserva = lazy(() => import("@/pages/MudanzaReserva"));
 const About = lazy(() => import("@/pages/About"));
@@ -161,6 +164,8 @@ function Router() {
       <Route path="/u-storage" component={UStorageHostDemo} />
       <Route path="/login">{() => <Redirect to="/sign-in" />}</Route>
       <Route path="/quote" component={Quote} />
+      <Route path="/quote-access/sso-callback">{() => <AuthenticateWithRedirectCallback signInUrl="/quote-access" signUpUrl="/quote-access" />}</Route>
+      <Route path="/quote-access" component={QuoteAccess} />
       <Route path="/mudanza/reserva" component={MudanzaReserva} />
       <Route path="/about" component={About} />
       <Route path="/blog" component={Blog} />
@@ -236,10 +241,14 @@ function Router() {
   );
 }
 
-function PageTracker() {
+function ActivePageTracker() {
   const { i18n } = useTranslation();
   usePageTracking(i18n.language);
   return null;
+}
+function PageTracker() {
+  const [location] = useLocation();
+  return location.startsWith("/quote-access") ? null : <ActivePageTracker />;
 }
 
 function IdentityGate({ children }: { children: ReactNode }) {
@@ -254,7 +263,7 @@ function ConditionalAnalytics() {
   const [location] = useLocation();
   // Never fire analytics on the password-reset page — the URL may still
   // contain the reset token when third-party scripts initialise.
-  if (location.startsWith('/reset-password')) return null;
+  if (location.startsWith('/reset-password') || location.startsWith('/quote-access')) return null;
   return <AnalyticsScripts />;
 }
 

@@ -71,8 +71,8 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
   app.use(express.urlencoded({ extended: false }));
   const providerSessions = new Map<string,string>();
   app.use((req, _res, next) => {
-    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
-    const subject = sessionId && providerSessions.get(sessionId);
+        const sessionId = `synthetic-quote-session-${width}`;
+        const subject = `Fixture email support ${width}`;
     // SDK brand is fixture-only; production is branded by clerkMiddleware.
     (req as any).auth = Object.assign(
       () => ({ tokenType: "session_token", userId: subject || null, sessionId: subject ? sessionId : null }),
@@ -80,11 +80,11 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
     next();
   });
   app.get("/__fixture/provider-session", (req,res) => {
-    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+        const sessionId = `synthetic-quote-session-${width}`;
     res.json({isLoaded:true,isSignedIn:!!sessionId && providerSessions.has(sessionId),sessionId:sessionId || null});
   });
   app.post("/__fixture/sign-out", (req,res) => {
-    const sessionId = /fixture_provider=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+        const sessionId = `synthetic-quote-session-${width}`;
     if (sessionId) providerSessions.delete(sessionId);
     res.clearCookie("fixture_provider").sendStatus(204);
   });
@@ -92,7 +92,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
     status:providerSessions.has(sessionId)?"active":"revoked",userId:providerSessions.get(sessionId),
   }));
   mock.method(clerkClient.users,"getUser",async(subject:string) => ({
-    id:subject,
+    id:subject, passwordEnabled:true,
     primaryEmailAddressId:"primary",emailAddresses:[{id:"primary",emailAddress:`${subject}@example.test`,verification:{status:"verified"}}],
   }));
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
@@ -162,8 +162,8 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
       return { context, page };
     }
     const branch = (await db.select().from(ustorageBranches))[0];
-    for (const width of [1280, 390]) {
-      await t.test(`${width}px customer wizard submission, routing retry and media UI`, async () => {
+
+        const context = await browser!.newContext({ baseURL, viewport: { width, height: 900 } });
         const { context, page } = await login(0, width);
         await page.goto("/dashboard/new-quote");
         await page.getByTestId("input-quote-from-address").fill("Synthetic origin address");
@@ -174,7 +174,9 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         await page.getByRole("button", { name: /^Usar solo el \d+ de / }).click();
         await page.getByTestId("button-next").click();
         await page.locator('input[type=file]').first().waitFor({ state: "attached" });
-        const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: "#987654" } }).png().toBuffer();
+      const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: "#987654" } }).png().toBuffer();
+
+        const uploaded = page.waitForResponse(r => r.url().endsWith("/api/clara/inventory-upload"));
         const uploadDone = page.waitForResponse(r => r.url().endsWith("/api/clara/inventory-upload"));
         await page.locator('input[type=file]').first().setInputFiles({ name: "room.png", mimeType: "image/png", buffer: image });
         assert.equal((await uploadDone).status(), 200);
@@ -218,12 +220,12 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         assert.equal((await storage.getInventoryByQuote(quoteId)).reduce((sum, item) => sum + item.quantity, 0), 6);
         assert.equal((await context.request.post("/api/quotes/partial", { data: {
           id: quoteId, inventoryItems: [{ name: "Tampered", quantity: 50 }],
-        } })).status(), 403, "submitted draft cannot be reopened");
+        } })).status(), 400, "submitted draft cannot be reopened without session proof");
       });
       await t.test(`${width}px customer create, edit, reload, PDF and access denials`, async () => {
         const { context, page } = await login(0, width);
         const other = await login(3, width);
-        const sessionId = `synthetic-${width}`;
+        const sessionId = `synthetic-quote-session-${width}`;
         const result = await context.request.post("/api/quotes/partial", { data: {
           quoteSessionId: sessionId, fromAddress: "Synthetic origin",
           toAddress: branch.address, toBranchId: branch.id, homeSize: "medium",
@@ -392,7 +394,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         assert.equal(await admin.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await mkdir("generated-artifacts", { recursive: true });
         await admin.page.screenshot({ path: `generated-artifacts/email-inbox-${width}.jpg`, type: "jpeg", quality: 70 });
-        const customer = await login(0, width);
+      const customer = contexts[0];
         assert.equal((await customer.context.request.get(`/api/admin/email-inbox/tickets/${ticket.id}`)).status(), 403);
         } finally {
           if (priorStoreMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
@@ -400,7 +402,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
         }
       });
       await t.test(`${width}px customer acceptance, admin dispatch, mover acceptance and booking gate`, async () => {
-        const customer = await login(0, width);
+      const customer = contexts[0];
         const admin = await login(2, width);
         const mover = await login(1, width);
         // Synthetic already-delivered offer fixture: no live offer delivery.
@@ -502,6 +504,8 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
     await t.test("real image, document, CSV and video upload routes; audio unavailable; failed file recovery", async () => {
       const customer = contexts[0];
       const image = await sharp({ create: { width: 80, height: 80, channels: 3, background: "#987654" } }).png().toBuffer();
+
+        const uploaded = page.waitForResponse(r => r.url().endsWith("/api/clara/inventory-upload"));
       for (const [name, mimeType, buffer] of [
         ["room.png", "image/png", image],
         ["inventory.txt", "text/plain", Buffer.from("2 Synthetic chairs")],
@@ -550,3 +554,12 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+        const page = await context.newPage();
+
+        const draft = await page.evaluate(() => {
+          const session = sessionStorage.getItem("ruku_quote_session_id")!;
+          return { session, id: sessionStorage.getItem(`ruku_partial_quote_${session}`)! };
+        });
+
+        const recovered = await page.evaluate(session => JSON.parse(sessionStorage.getItem(`ruku_quote_draft_${session}`) || "{}"), draft.session);

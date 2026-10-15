@@ -1,0 +1,189 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import express from "express";
+import { createServer } from "node:http";
+import { clerkClient } from "@clerk/express";
+import { eq } from "drizzle-orm";
+import { db, pool } from "./db";
+import { freshLaunchState, guestQuoteSubmissions, quotes, users } from "@shared/schema";
+import { storage } from "./storage";
+import { registerRoutes } from "./routes";
+
+test("submit first: atomic receipts, no private guest access, verified cross-device claims and ownership isolation", { timeout: 90_000 }, async t => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.MIGRATION_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_quote_session_secret";
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  await storage.updateUstorageSettings({ generalMovesEnabled: true });
+  const provider: Record<string, { email: string; verified?: boolean }> = {
+    owner: { email: "quote-owner@example.test" },
+    other: { email: "other@example.test" },
+    collision: { email: "historical@example.test" },
+    unverified: { email: "quote-owner@example.test", verified: false },
+  };
+  let revoked = false;
+  mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: revoked ? "revoked" : "active", userId: subject }));
+  mock.method(clerkClient.users, "getUser", async (subject: string) => ({
+    id: subject, primaryEmailAddressId: "primary",
+    emailAddresses: [{ id: "primary", emailAddress: provider[subject].email, verification: { status: provider[subject].verified === false ? "unverified" : "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
+    (req as any).auth = Object.assign(() => ({
+      tokenType: "session_token", userId: subject || null, sessionId: subject || null,
+    }), { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  async function request(path: string, data?: unknown, subject?: string, language = "en") {
+    return fetch(`${base}${path}`, {
+      method: data === undefined ? "GET" : "POST",
+      headers: {
+        "Content-Type": "application/json", "Accept-Language": language,
+        ...(subject ? { Cookie: `fixture_provider=${subject}` } : {}),
+      },
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    });
+  }
+  function fields(session = `qs_${randomUUID()}`, email = provider.owner.email) {
+    return {
+      quoteSessionId: session, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+      homeSize: "medium", contactEmail: email, contactName: "Synthetic client",
+      moveAvailabilityStart: "2035-02-01", moveAvailabilityEnd: "2035-02-03",
+      preferredMoveDates: ["2035-02-02"], blockedMoveDates: [],
+      inventoryItems: [{ name: "Synthetic chair", quantity: 3, category: "chairs", room: "living" }],
+    };
+  }
+  async function draft(input = fields(), subject?: string) {
+    const response = await request("/api/quotes/partial", input, subject);
+    assert.equal(response.status, 200, await response.clone().text());
+    const { quote } = await response.json();
+    const saved = await request("/api/quotes/partial", { ...input, id: quote.id }, subject);
+    assert.equal(saved.status, 200, await saved.clone().text());
+    return { id: quote.id as string, input };
+  }
+  try {
+    await t.test("assisted drafts cannot use the public finalization path", async () => {
+      const assisted = await draft();
+      await storage.updateQuote(assisted.id, { quoteOrigin: "assisted" });
+      const response = await request(`/api/quotes/${assisted.id}/submit`, assisted.input);
+      assert.equal(response.status, 403);
+      assert.equal((await storage.getQuote(assisted.id))?.isPartial, true);
+    });
+    const guest = await draft();
+    let reference = "";
+    await t.test("concurrent submit and lost-response retries record once and expose receipt only", async () => {
+      const receipts = await Promise.all(Array.from({ length: 12 }, async () => {
+        const response = await request(`/api/quotes/${guest.id}/submit`, guest.input);
+        assert.equal(response.status, 200, await response.clone().text());
+        const receipt = await response.json();
+        assert.deepEqual(Object.keys(receipt), ["reference"]);
+        return receipt.reference as string;
+      }));
+      reference = receipts[0];
+      assert.ok(reference.startsWith("RK-"));
+      assert.ok(receipts.every(value => value === reference));
+      const saved = await storage.getQuote(guest.id);
+      assert.equal(saved?.isPartial, false);
+      assert.equal(saved?.userId, null);
+      assert.equal(saved?.workflowStatus, "intake");
+      assert.equal((await db.select().from(guestQuoteSubmissions).where(eq(guestQuoteSubmissions.quoteId, guest.id))).length, 1);
+      assert.equal((await storage.getInventoryByQuote(guest.id))[0].quantity, 3);
+      const retry = await request("/api/quotes/partial", { ...guest.input, contactEmail: "tamper@example.test", inventoryItems: [] });
+      assert.equal(retry.status, 200);
+      assert.deepEqual(await retry.json(), { submitted: true, reference });
+      assert.equal((await storage.getQuote(guest.id))?.contactEmail, provider.owner.email);
+      assert.equal((await storage.getInventoryByQuote(guest.id)).length, 1);
+    });
+    await t.test("guest sessions, references, contact email, wrong identities and unverified identities grant no private access", async () => {
+      for (const suffix of ["", "/pdf", "/pdf/generate", "/approved-bids", "/ratings"]) {
+        assert.equal((await request(`/api/quotes/${guest.id}${suffix}`)).status, 401);
+      }
+      assert.equal((await request(`/api/inventory/${guest.id}`)).status, 401);
+      assert.equal((await request("/api/quotes/calculate-estimate", { quoteId: guest.id, quoteSessionId: guest.input.quoteSessionId, items: [] })).status, 403);
+      assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email })).status, 401);
+      assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email }, "unverified")).status, 403);
+      const denied = await request("/api/quote-access/claim", { reference, email: provider.other.email }, "other");
+      const unknown = await request("/api/quote-access/claim", { reference: "RK-NOT-FOUND", email: provider.other.email }, "other");
+      assert.equal(denied.status, 403);
+      assert.deepEqual(await denied.json(), await unknown.json());
+      assert.equal((await request(`/api/quotes/${guest.id}/link-user`, guest.input, "other")).status, 200);
+      assert.equal((await storage.getQuote(guest.id))?.userId, null, "old endpoint cannot bypass verified-email claim");
+      const badProof = await request(`/api/quotes/${guest.id}/submit`, { quoteSessionId: `qs_${randomUUID()}` });
+      assert.equal(badProof.status, 403);
+      assert.equal((await request("/api/quotes", guest.input)).status, 401);
+    });
+    await t.test("cross-device verified identity claims only this newly submitted quote; repeat claims are idempotent", async () => {
+      const claims = await Promise.all([0, 1].map(() => request("/api/quote-access/claim", { reference, email: provider.owner.email }, "owner")));
+      assert.ok(claims.every(response => response.status === 200));
+      for (const response of claims) assert.deepEqual(await response.json(), { quoteId: guest.id });
+      const owner = await storage.getUserByEmail(provider.owner.email);
+      const quote = await storage.getQuote(guest.id);
+      assert.equal(quote?.userId, owner?.id);
+      assert.ok(quote?.companyId);
+      assert.equal(quote?.workflowStatus, "solicited");
+      assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 200);
+      assert.equal((await request(`/api/inventory/${guest.id}`, undefined, "owner")).status, 200);
+      assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "other")).status, 403);
+      assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email }, "other")).status, 403);
+      revoked = true;
+      assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 401);
+      revoked = false;
+    });
+    await t.test("historical unowned quotes and identity collisions never auto-link", async () => {
+      const historic = await storage.createQuote({
+        fromAddress: "Historical origin", toAddress: "Historical destination", homeSize: "small",
+        contactEmail: provider.owner.email, isPartial: false,
+      });
+      assert.equal((await request("/api/quote-access/claim", { reference: historic.quoteNumber, email: provider.owner.email }, "owner")).status, 403);
+      await db.insert(users).values({ email: provider.collision.email, fullName: "Historical user", userType: "client" });
+      const collision = await draft(fields(undefined, provider.collision.email));
+      assert.equal((await request(`/api/quotes/${collision.id}/submit`, collision.input)).status, 200);
+      const response = await request("/api/quote-access/claim", { reference: "RK-any", email: provider.collision.email }, "collision");
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).code, "ACCOUNT_LINK_REVIEW_REQUIRED");
+      assert.equal((await storage.getQuote(collision.id))?.userId, null);
+    });
+    await t.test("draft proof is required even when signed in; invalid finalization leaves inventory and state intact", async () => {
+      const incomplete = await draft();
+      const noProof = await request("/api/quotes/partial", { ...incomplete.input, id: incomplete.id, quoteSessionId: `qs_${randomUUID()}` }, "other");
+      assert.equal(noProof.status, 403);
+      await storage.updateQuote(incomplete.id, { contactEmail: "invalid" });
+      const invalid = await request(`/api/quotes/${incomplete.id}/submit`, incomplete.input, undefined, "es");
+      assert.equal(invalid.status, 422);
+      assert.match((await invalid.json()).message, /Revisa/);
+      assert.equal((await storage.getQuote(incomplete.id))?.isPartial, true);
+      assert.equal((await storage.getInventoryByQuote(incomplete.id))[0].quantity, 3);
+      const failedInventorySave = await request("/api/quotes/partial", {
+        ...incomplete.input, id: incomplete.id,
+        inventoryItems: [{ name: "Good", quantity: 2 }, { quantity: 1 }],
+      });
+      assert.equal(failedInventorySave.status, 500);
+      assert.equal((await storage.getInventoryByQuote(incomplete.id))[0].quantity, 3, "failed replacement rolls back inventory deletion");
+    });
+    await t.test("signed-in submission preserves ownership and concurrent session creation stays unique", async () => {
+      const signedIn = await draft(fields(), "owner");
+      assert.equal((await request(`/api/quotes/${signedIn.id}/link-user`, signedIn.input, "owner")).status, 200);
+      assert.equal((await storage.getQuote(signedIn.id))?.isPartial, false);
+      const input = fields();
+      const results = await Promise.all([0, 1, 2].map(() => request("/api/quotes/partial", input)));
+      assert.ok(results.every(result => result.status === 200));
+      const records = await db.select().from(quotes).where(eq(quotes.quoteSessionId, input.quoteSessionId));
+      assert.equal(records.length, 1);
+      assert.equal((await storage.getInventoryByQuote(records[0].id))[0].quantity, 3);
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end();
+    mock.restoreAll();
+  }
+});

@@ -15,4 +15,5 @@ export const useAuth = () => useContext(Context);
 export const useClerk = () => useContext(Context);
 export const SignIn = () => <div data-testid="controlled-sign-in">Controlled provider — no real email verification</div>;
 export const SignUp = SignIn;
+export const AuthenticateWithRedirectCallback = SignIn;
 export const UserProfile = () => <div>Controlled provider account — no real email verification</div>;

@@ -8,12 +8,15 @@ import { captureAttribution } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { SEO, structuredData } from "@/components/SEO";
-import { beginManagedSignup, clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
+import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
 
 export default function Quote() {
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [receipt, setReceipt] = useState<string | null>(() => sessionStorage.getItem("quote_submission_receipt"));
+  const submitting = useRef(false);
   const { toast } = useToast();
   const { user, isAuthenticated, isLoading } = useAuth();
   const isSpanish = i18n.language === "es";
@@ -31,19 +34,23 @@ export default function Quote() {
     const sessionId = sessionStorage.getItem('ruku_quote_session_id');
     if (sessionId) {
       sessionStorage.removeItem(`ruku_partial_quote_${sessionId}`);
+      sessionStorage.removeItem(`ruku_quote_draft_${sessionId}`);
       sessionStorage.removeItem('ruku_quote_session_id');
     }
   };
 
   const handleLoggedInSubmit = async (data: QuoteFormData) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setIsSubmitting(true);
     
     try {
-      if (data.partialQuoteId) {
+      const draftId = data.partialQuoteId || sessionStorage.getItem(`ruku_partial_quote_${sessionStorage.getItem("ruku_quote_session_id")}`);
+      if (draftId) {
         const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
-        const linkResponse = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
+        const linkResponse = await fetch(`/api/quotes/${draftId}/submit`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'Accept-Language': isSpanish ? "es" : "en" },
           credentials: 'include',
           body: JSON.stringify({
             isPartial: false,
@@ -56,6 +63,9 @@ export default function Quote() {
           const error = await linkResponse.json();
           throw new Error(error.message || (isSpanish ? 'Error al vincular la cotización' : 'Failed to link quote'));
         }
+        const result = await linkResponse.json();
+        sessionStorage.setItem("quote_submission_receipt", result.reference);
+        setReceipt(result.reference);
       } else {
         // For logged-in users, we should always have a partialQuoteId from the wizard
         // If missing, log an error and throw - don't create a duplicate quote
@@ -72,11 +82,10 @@ export default function Quote() {
       toast({
         title: isSpanish ? "¡Cotización enviada!" : "Quote submitted!",
         description: isSpanish 
-          ? "Tu cotización ha sido enviada. Puedes verla en tu panel." 
-          : "Your quote has been submitted. You can view it in your dashboard.",
+          ? "Guarda tu folio. Puedes verificar tu correo para consultar la cotización."
+          : "Save your reference. You can verify your email to view the quote.",
       });
 
-      setLocation('/dashboard');
     } catch (error: any) {
       toast({
         title: isSpanish ? "Error" : "Error",
@@ -84,12 +93,13 @@ export default function Quote() {
         variant: "destructive",
       });
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleGuestSubmit = async (data: QuoteFormData) => {
-    beginManagedSignup(data as unknown as Record<string, unknown>, window.location.pathname + window.location.search);
+    await handleLoggedInSubmit(data);
   };
 
   const handleSubmit = isAuthenticated ? handleLoggedInSubmit : handleGuestSubmit;
@@ -115,6 +125,18 @@ export default function Quote() {
       </div>
     );
   }
+
+  if (receipt) return (
+    <div className="min-h-screen bg-[#FBF9F6]">
+      <Navbar />
+      <QuoteSubmissionConfirmation reference={receipt} isSpanish={isSpanish} />
+      <div className="text-center pb-10">
+        <button className="underline text-[#4E2069]" onClick={() => {
+          sessionStorage.removeItem("quote_submission_receipt"); setReceipt(null);
+        }}>{isSpanish ? "Solicitar otra cotización" : "Request another quote"}</button>
+      </div>
+    </div>
+  );
 
   if (partnerTheme) {
     return (
@@ -144,6 +166,8 @@ export default function Quote() {
         
         <div className="w-full px-4 md:px-8 lg:px-12 pt-12">
           <QuoteWizard
+            submitBeforeAccess
+            isSubmitting={isSubmitting}
             skipAccountStep={isAuthenticated}
             onSubmit={handleSubmit}
             initialFromAddress={params.get('from') || ""}
@@ -194,6 +218,8 @@ export default function Quote() {
       
       <div className="w-full px-4 md:px-8 lg:px-12 pt-12">
         <QuoteWizard
+          submitBeforeAccess
+          isSubmitting={isSubmitting}
           skipAccountStep={isAuthenticated}
           onSubmit={handleSubmit}
           initialFromAddress={params.get('from') || ""}
