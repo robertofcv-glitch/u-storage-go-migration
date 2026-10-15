@@ -20,3 +20,4 @@
 - [Calendar selection verification](calendar-selection-verification.md) — verify rendered day highlights as well as summaries; DayPicker can silently use internal selection.
 - [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
+- [Demo access policy](demo-access-policy.md) — keep /iframe and /u-storage shareable by direct URL, but hide their links from public landing navigation.
