@@ -1,0 +1,60 @@
+---
+name: Quote commercial approval boundary
+description: Keep sales confirmation independent from dispatch and require explicit owner approval for financial and compatibility rules.
+---
+
+The owner-requested sales lifecycle is Nueva → En revisión → Enviada al cliente
+→ Confirmada, with Cancelada and Perdida outcomes; wizard drafts remain separate.
+Confirmation depends on verified required payment, not mover assignment. Offer
+expiry is a Sent indicator, not an automatic Lost outcome; paid quotes cannot
+be Lost.
+
+**Why:** The requested replacement deliberately separates sales from operations.
+Historical labels, service creation, waived/deferred collection states and partner
+acceptance cannot establish actual sending or paid money. No deposit or refund
+percentages may be silently enabled.
+
+**How to apply:** Read the approval ledger and contracts in
+`docs/quote-lifecycle-policy.md`, `docs/quote-lifecycle-compatibility.md` and
+`docs/quote-lifecycle-payment-migration.md` before downstream changes. Require
+explicit owner approval of exact financial rules and an evidence-backed
+record-level compatibility diff before activation or migration; task/plan
+acceptance is not financial approval.
+
+The owner selected full payment for confirmation, offer validity of 48 hours or
+until 24 hours before service (whichever is less), explicit customer acknowledgment,
+and automatic closure of unpaid expired offers with admin lead reactivation.
+All refunds initially require super-admin approval; eventually other approvers
+should be assignable. Allow policy changes later.
+
+**Why:** These were explicit owner decisions, not the original deadline/deposit
+proposals. Do not substitute the older 12-hour service cutoff.
+
+**How to apply:** Use the policy approval ledger for exact approved details.
+Future policy versions and assigned approvers
+must not retroactively change acknowledged terms or automatically broaden access.
+
+The owner resolved refunds as: first 24 hours after verified full payment, full
+minus the transaction fee; thereafter 50% of the total minus the fee; at or within
+48 hours before service, zero refund even during grace. On 10,000 paid with a 300
+fee, the 50% refund is 4,700, not 4,850. Automatic unpaid-expired closure requires
+24 hours after expiry **and** two recorded follow-up attempts. Partial, late,
+duplicate or reversed funds stay in finance review without automatic confirmation,
+refund or loss closure.
+
+**Why:** The owner's explicit clarification superseded an earlier inconsistent
+full-refund-until-48h statement and selected the exact fee calculation and closure
+conditions.
+
+**How to apply:** Keep service-cutoff precedence, fee evidence, super-admin
+refund approval and no-paid-loss guards across every API/job/UI path. Reactivating
+a lead requires a fresh review/offer, never reopening an expired payment link.
+
+Provide one central place in Admin Settings to adjust all commercial rules later,
+including refund approvers, not scattered hardcoded controls.
+
+**Why:** The owner explicitly requested a place to adjust all these rules later.
+
+**How to apply:** Use versioned draft/preview/approval/history and pin accepted
+terms to each offer so later adjustments do not silently rewrite commitments.
+The design contract names this workspace; documentation alone is not a built UI.

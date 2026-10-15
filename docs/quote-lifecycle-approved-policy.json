@@ -1,0 +1,107 @@
+{
+  "recordType": "owner-approved-policy-selections-not-runtime-configuration",
+  "recordedAt": "2026-10-15T03:08:43Z",
+  "approvalSource": "Project owner submitted two interactive approval forms; second response resolves conflicting initial refund statements",
+  "activationAuthorized": false,
+  "lifecycle": {
+    "stages": ["new", "under_review", "sent", "confirmed", "cancelled", "lost"],
+    "wizardDraftsOutsideFunnel": true,
+    "reviewChecklistPermissionsReasonsApproved": true,
+    "confirmationRequires": "verified-full-payment-and-exact-offer-acknowledgment",
+    "moverAssignmentRequiredForSalesConfirmation": false,
+    "paidQuotesMayBecomeLost": false
+  },
+  "payment": {
+    "mode": "full",
+    "requiredAmount": "full-disclosed-final-total",
+    "depositEnabled": false,
+    "waiverDeferralZeroPriceEnabled": false,
+    "exceptionHandling": "finance-review",
+    "exceptionTypes": ["partial", "late", "duplicate-real-transfer", "overpaid", "reversed", "mismatched"],
+    "automaticConfirmationRefundOrLossWhileExceptionUnresolved": false,
+    "duplicateWebhookHandling": "idempotent-event-recording-no-duplicate-money"
+  },
+  "offer": {
+    "expiry": "min(firstSuccessfulSendAt+48h,agreedServiceStartAt-24h)",
+    "afterSendHours": 48,
+    "beforeServiceHours": 24,
+    "payableInterval": "[firstSuccessfulSendAt,expiresAt)",
+    "expiryChangesSalesStage": false,
+    "sameRevisionResendExtendsExpiry": false,
+    "urgentOverride": "explicit-authorized-deadline-after-send-and-before-service-with-reason-and-customer-disclosure",
+    "dateWindowFallbackEnabled": false
+  },
+  "refund": {
+    "scope": "ordinary-fully-paid-customer-cancellation",
+    "graceAnchor": "verifiedFullPaymentAt",
+    "graceHours": 24,
+    "eligibilityTime": "original-authenticated-cancellation-request-recorded-at",
+    "serviceCutoffHours": 48,
+    "serviceCutoffOverridesGrace": true,
+    "bandsInPriorityOrder": [
+      {
+        "condition": "cancellationAt>=serviceStartAt-48h",
+        "fraction": 0,
+        "formula": "0"
+      },
+      {
+        "condition": "verifiedFullPaymentAt<=cancellationAt<verifiedFullPaymentAt+24h",
+        "fraction": 1,
+        "formula": "max(0,paidTotal-actualNonrefundableTransactionFee)"
+      },
+      {
+        "condition": "cancellationAt>=verifiedFullPaymentAt+24h",
+        "fraction": 0.5,
+        "formula": "max(0,0.5*paidTotal-actualNonrefundableTransactionFee)"
+      }
+    ],
+    "cap": "remaining-refundable-settled-funds-after-prior-refunds-and-reversals",
+    "unknownFeeTimingOrFunds": "finance-review",
+    "allAmountsRequireApprover": "super-admin",
+    "automaticRefundsEnabled": false,
+    "futureAssignableApproversRequested": true,
+    "delegatedApproversEnabledNow": false,
+    "example": {
+      "paidTotal": 10000,
+      "actualNonrefundableTransactionFee": 300,
+      "graceRefund": 9700,
+      "halfRefund": 4700,
+      "insideServiceCutoffRefund": 0
+    }
+  },
+  "automaticLoss": {
+    "fromStage": "sent",
+    "requiresExpiredUnpaidOffer": true,
+    "minimumHoursAfterExpiry": 24,
+    "requiredRecordedFollowupAttempts": 2,
+    "bothTimeAndAttemptsRequired": true,
+    "unresolvedIncomingPaymentBlocksClosure": true,
+    "reason": "expired_offer_closed",
+    "adminReactivation": "authorized-quote-admin-to-under-review-with-fresh-offer",
+    "reactivationReenablesOldPaymentLinks": false
+  },
+  "disclosure": {
+    "explicitExactRevisionAndTermsAcknowledgmentRequired": true,
+    "materialChangesRequireRenewedAcknowledgment": true,
+    "policyChangesMustNotRewritePreviouslyAcknowledgedTerms": true
+  },
+  "policyAdministration": {
+    "ownerRequestedCentralEditableRules": true,
+    "location": "Admin Settings > Commercial policies",
+    "existingSettingsRoute": "/admin/dashboard/settings",
+    "implementedByThisTask": false,
+    "scope": "all-commercial-policy-rules-with-protected-domain-invariants",
+    "draftPreviewApproveActivateAndHistoryRequired": true,
+    "initialActivationAuthority": "explicitly-authorized-super-admin",
+    "immutableVersionPinnedToOfferAcknowledgmentAndPaymentRequest": true,
+    "changesAffectPreviouslySentAcceptedOrPaidOffersAutomatically": false,
+    "futureRefundApproverAssignmentsRequireExplicitAuditedGrant": true
+  },
+  "downstreamActivationGates": [
+    "provider-method-currency-tax-rounding-and-actual-fee-evidence",
+    "versioned-customer-terms-effective-date-and-cohort",
+    "authorization-and-super-admin-refund-approval-controls",
+    "reviewed-read-only-record-level-legacy-mapping-diff",
+    "separate-rollout-and-financial-activation-approval"
+  ]
+}
