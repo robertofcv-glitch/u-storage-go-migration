@@ -98,6 +98,8 @@ import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRou
 import { quoteAuditContext } from "./quoteAuditContext";
 import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
+import { getQuoteFunnel } from "./services/quoteFunnel";
+import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
@@ -10830,6 +10832,8 @@ ${customRules}
 
   // ---------- ANALYTICS ROUTES (Admin) ----------
 
+  app.use("/api", registerQuoteFunnelRouter());
+
   // Get analytics data for admin dashboard
   app.get("/api/admin/analytics", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -10934,25 +10938,16 @@ ${customRules}
       
       // Calculate metrics
       const completedMoves = allQuotes.filter(q => q.workflowStatus === 'completed').length;
-      const quoteEvidence = await Promise.all(allQuotes.map(q => commercialEvidence(db, q)));
-      const submittedQuotes = allQuotes.filter(q => !q.isPartial);
-      const confirmedQuotes = quoteEvidence.filter((e, i) =>
-        !allQuotes[i].isPartial && allQuotes[i].commercialStage !== "cancelled" && e.fullyPaid).length;
-      
-      const totalRevenue = allQuotes
-        .filter((q, index) => !q.isPartial && q.commercialStage !== "cancelled" && quoteEvidence[index].fullyPaid)
-        .reduce((sum, q) => {
-          const evidence = quoteEvidence[allQuotes.indexOf(q)];
-          return sum + parseFloat(evidence.offer?.amount || q.priceProposalAmount || q.finalPrice || "0");
-        }, 0);
+      // Compatibility fields share the canonical cohort/payment semantics.
+      // The old single-currency field is explicitly MXN net retained only.
+      const funnel = await getQuoteFunnel();
+      const totalRevenue = Number(funnel.revenue.find(r => r.currency === "MXN")?.netRetained || "0");
       
       const avgValue = allQuotes.length > 0 
         ? allQuotes.filter(q => q.estimatedCost).reduce((sum, q) => sum + parseFloat(q.estimatedCost || '0'), 0) / allQuotes.filter(q => q.estimatedCost).length
         : 0;
       
-      const conversionRate = submittedQuotes.length > 0
-        ? (confirmedQuotes / submittedQuotes.length) * 100
-        : 0;
+      const conversionRate = funnel.stages.find(s => s.stage === "confirmed")?.conversion || 0;
       
       // Get ratings analytics
       const allRatings = await storage.getAllRatings();

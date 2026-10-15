@@ -8,7 +8,7 @@ import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisi
   crewAssignmentReservations, serviceTimelineEvents, quoteStatusHistory, users } from "@shared/schema";
 import { canonical } from "@shared/finalOffer";
 import { COMMERCIAL_POLICY, LOST_REASONS, CANCELLATION_REASONS, decimalMoney, refundCalculation } from "@shared/quoteFinance";
-import { moneyMinor } from "@shared/quoteLifecycle";
+import { moneyMinor, hasReviewedFullPayment } from "@shared/quoteLifecycle";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { applyCommercialStage, commercialEvidence, setAuditActor, QuoteLifecycleError } from "./quoteLifecycle";
 
@@ -74,7 +74,7 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
     eq(quoteCustomerDecisions.quoteId, q.id), eq(quoteCustomerDecisions.offerRevisionId, offer.id),
     eq(quoteCustomerDecisions.decision, "accepted"),
     q.userId ? eq(quoteCustomerDecisions.actorId, q.userId) : sql`false`) }) : null;
-  return { fullyPaid: totals.total > 0n && totals.verified === totals.total && !totals.unresolved && !!acknowledged, totals };
+  return { fullyPaid: hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), totals };
 }
 export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
   const e = await commercialEvidence(tx, q);

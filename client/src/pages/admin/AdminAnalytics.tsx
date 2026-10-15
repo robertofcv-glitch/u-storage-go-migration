@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileText, TrendingUp, Truck, Users, Star, DollarSign, MousePointer, Bot, RefreshCw } from "lucide-react";
+import { FileText, TrendingUp, Truck, Users, Star, MousePointer, Bot, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { 
@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import type { MarketingAnalyticsSummary } from "@shared/schema";
+import { QuoteFunnelPanel } from "@/components/analytics/QuoteFunnelPanel";
 
 interface AnalyticsData {
   quotesOverTime: Array<{ date: string; count: number }>;
@@ -75,16 +76,6 @@ export default function AdminAnalytics() {
     return labels[status]?.[lang === 'es' ? 'es' : 'en'] || status;
   };
 
-  if (isLoading) {
-    return (
-      <DashboardLayout links={sidebarLinks} userType="admin">
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-        </div>
-      </DashboardLayout>
-    );
-  }
-
   const data = analyticsData || {
     quotesOverTime: [],
     usersOverTime: [],
@@ -117,12 +108,25 @@ export default function AdminAnalytics() {
           </h1>
           <p className="text-muted-foreground mt-1">
             {lang === 'es' 
-              ? 'Métricas y estadísticas de la plataforma'
-              : 'Platform metrics and statistics'}
+              ? 'Rendimiento comercial y actividad de la plataforma'
+              : 'Sales performance and platform activity'}
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <QuoteFunnelPanel lang={lang === 'es' ? 'es' : 'en'} />
+
+        <section className="space-y-4">
+        <div className="border-l-2 border-muted-foreground/30 pl-4">
+          <h2 className="text-lg font-semibold text-foreground">
+            {lang === 'es' ? 'Resumen operativo y de plataforma heredado' : 'Legacy operational & platform overview'}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {lang === 'es'
+              ? `Estas métricas históricas no sustituyen el embudo canónico ni representan ingresos verificados.${isLoading ? ' Cargando actividad heredada…' : ''}`
+              : `These legacy metrics do not replace the canonical funnel and do not represent verified revenue.${isLoading ? ' Loading legacy activity…' : ''}`}
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
@@ -156,18 +160,8 @@ export default function AdminAnalytics() {
               <div className="text-2xl font-bold">{data.movesCompleted}</div>
             </CardContent>
           </Card>
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                {lang === 'es' ? 'Tasa de Conversión' : 'Conversion Rate'}
-              </CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{(data.conversionRate || 0).toFixed(1)}%</div>
-            </CardContent>
-          </Card>
         </div>
+        </section>
 
         <Tabs defaultValue="quotes" className="space-y-4">
           <TabsList className="w-full justify-start overflow-x-auto">
@@ -343,7 +337,7 @@ export default function AdminAnalytics() {
           </TabsContent>
 
           <TabsContent value="moves" className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2">
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">
@@ -353,28 +347,6 @@ export default function AdminAnalytics() {
                 </CardHeader>
                 <CardContent>
                   <div className="text-2xl font-bold">{data.movesCompleted}</div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">
-                    {lang === 'es' ? 'Ingresos Totales' : 'Total Revenue'}
-                  </CardTitle>
-                  <DollarSign className="h-4 w-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">${data.totalRevenue.toLocaleString()} MXN</div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">
-                    {lang === 'es' ? 'Valor Promedio' : 'Average Value'}
-                  </CardTitle>
-                  <TrendingUp className="h-4 w-4 text-muted-foreground" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">${data.averageQuoteValue.toLocaleString()} MXN</div>
                 </CardContent>
               </Card>
             </div>

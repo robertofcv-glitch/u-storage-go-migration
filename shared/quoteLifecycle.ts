@@ -37,6 +37,22 @@ export function hasFullVerifiedPayment(
     !!currency && collection.currency === currency;
 }
 
+/** Reviewed offers deliberately hold overpayments and unresolved receipts for
+ * reconciliation. This is the same gate used by commands and reporting. */
+export function hasReviewedFullPayment(
+  offer: { id: string; amount: unknown; currency: string } | null | undefined,
+  receipts: Array<{ offerRevisionId: string; currency: string; status: string; amount: unknown; verifiedAt?: unknown; verifiedBy?: unknown }>,
+  acknowledged: boolean,
+): boolean {
+  const total = moneyMinor(offer?.amount);
+  if (!offer || total === null || total <= 0n || !acknowledged ||
+    receipts.some(r => !["verified", "duplicate_replay"].includes(r.status))) return false;
+  const paid = receipts.filter(r => r.offerRevisionId === offer.id && r.currency === offer.currency &&
+    r.status === "verified" && r.verifiedAt && r.verifiedBy)
+    .reduce((n, r) => n + (moneyMinor(r.amount) || 0n), 0n);
+  return paid === total;
+}
+
 export type LifecycleEvidence = {
   currentSend: boolean;
   fullyPaid: boolean;

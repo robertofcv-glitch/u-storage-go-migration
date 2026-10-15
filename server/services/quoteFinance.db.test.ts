@@ -12,6 +12,7 @@ import { commercialEvidence, quoteCommand } from "./quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
 import { respondToAssignment } from "./dispatchService";
+import { getQuoteFunnel } from "./quoteFunnel";
 
 test.before(async () => {
   for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
@@ -31,7 +32,7 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: true }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
-    contactEmail: customer.email, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
+    contactEmail: customer.email, utmSource: `finance-fixture-${suffix}`, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", priceProposalVersion: 1,
     priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id)).returning();
   const start = new Date(Date.now() + (options.serviceInHours || 240) * 3600_000);
@@ -74,6 +75,10 @@ test("receipt upload and staff quote permission never verify money; full evidenc
   const history = await db.select().from(quoteStatusHistory).where(and(eq(quoteStatusHistory.quoteId, q.id), eq(quoteStatusHistory.toStatus, "confirmed")));
   assert.equal(history.length, 1);
   assert.equal((await commercialEvidence(db, q)).fullyPaid, true);
+  const funnel = await getQuoteFunnel();
+  assert.equal(funnel.opportunities.find(o => o.id === q.id)?.stage, "confirmed");
+  assert.ok(funnel.stages.find(s => s.stage === "confirmed")!.reached >= 1);
+  assert.ok(funnel.times.find(t => t.metric === "first_review")!.known >= 1);
   await assert.rejects(updateCollection(services[0].id, { status: "waived", actorId: f.admin.id }), /quote-scoped/);
   await assert.rejects(f.command({ action: "lost", reasonCode: "price_declined", notes: "test", evidenceReference: "test" }), /cannot be Lost/);
 });
@@ -86,6 +91,8 @@ test("partial receipts require explicit reconciliation; top-up plus acknowledgme
   await f.verify(a, "reconcile");
   assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "4000.00");
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  const partial = await getQuoteFunnel({ owner: "unassigned" });
+  assert.equal(partial.opportunities.find(o => o.id === f.q.id)?.stage, "sent");
   const b: any = await f.receive({ amount: "6000.00", transactionFee: "200.00" });
   await f.verify(b);
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
@@ -138,6 +145,7 @@ test("expiry is restart safe, equality disables payment, closure requires 24h AN
   await expireQuotePayments();
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "lost");
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialClosedReason, "expired_offer_closed");
+  assert.equal((await getQuoteFunnel()).opportunities.find(o => o.id === f.q.id)?.stage, "lost");
 });
 test("cancellation snapshots calculation, needs approval, releases resources and preserves partial refunds and failures", async () => {
   const f = await fixture(); await f.verify(await f.receive());
@@ -153,6 +161,7 @@ test("cancellation snapshots calculation, needs approval, releases resources and
   assert.equal(c.status, "pending_approval");
   await assert.rejects(f.command({ action: "approve_cancel", cancellationId: c.id, reason: "approved" }, f.operator.id), /super-admin/);
   await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved within snapshotted policy" });
+  const beforeRefund = (await getQuoteFunnel()).revenue.find(r => r.currency === "MXN")!;
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) }))?.stage, "cancelled");
   assert.equal((await db.query.assignmentReservations.findFirst({ where: eq(assignmentReservations.assignmentId, assignment.id) }))?.status, "released");
   await assert.rejects(transitionService(service.id, "confirmed", f.admin.id), /cannot be resumed/);
@@ -167,6 +176,17 @@ test("cancellation snapshots calculation, needs approval, releases resources and
   const second: any = await f.command({ action: "refund", cancellationId: c.id, key: "partial-refund-two", amount: "7700.00" });
   await f.command({ ...outcome, refundId: second.id, status: "failed" });
   assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).cancellation?.refundStatus, "failed");
+  const afterRefund = await getQuoteFunnel();
+  const amounts = afterRefund.revenue.find(r => r.currency === "MXN")!;
+  assert.equal(Number(amounts.refunded) - Number(beforeRefund.refunded), 2000);
+  assert.equal(Number(beforeRefund.refundPending) - Number(amounts.refundPending), 2000);
+  assert.equal(amounts.collected, beforeRefund.collected, "cancelled money remains collected; mirrored service collection never doubles it");
+  assert.equal(afterRefund.opportunities.find(o => o.id === f.q.id)?.stage, "cancelled");
+  const reconciled = await getQuoteFunnel({ source: f.q.utmSource! });
+  assert.equal(reconciled.submitted, 1);
+  assert.equal(reconciled.stages.find(s => s.stage === "confirmed")!.reached, 1);
+  assert.deepEqual(reconciled.revenue, [{ currency: "MXN", offered: "10000.00", collected: "10000.00",
+    refunded: "2000.00", netRetained: "8000.00", refundPending: "7700.00" }]);
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   assert.equal(q.commercialStage, "cancelled");
   assert.ok(q.commercialConfirmedAt);
