@@ -112,9 +112,6 @@ export function Navbar() {
       <Link href="/blog" className={navLinkClass(location === "/blog" || location.startsWith("/blog/"))}>
         Blog
       </Link>
-      <Link href="/u-storage" className={navLinkClass(location === "/u-storage")}>
-        U-Storage
-      </Link>
     </>
   );
 

@@ -157,6 +157,7 @@ function Router() {
       {/* Canonical, embeddable u-storage experience (single source of truth). */}
       <Route path="/embed/u-storage" component={UStorageEmbed} />
       {/* Demo of the embed hosted inside a recreation of the real u-storage.com.mx page. */}
+      <Route path="/iframe" component={UStorageHostDemo} />
       <Route path="/u-storage" component={UStorageHostDemo} />
       <Route path="/login">{() => <Redirect to="/sign-in" />}</Route>
       <Route path="/quote" component={Quote} />
