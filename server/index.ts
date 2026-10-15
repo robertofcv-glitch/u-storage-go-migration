@@ -11,9 +11,31 @@ import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
 
 const app = express();
+// Bearer checkout pages must not be cached or disclose their URL as a referrer.
+app.use("/pay/toku", (_req, res, next) => {
+  res.set({ "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()", "X-Content-Type-Options": "nosniff" });
+  next();
+});
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 const httpServer = createServer(app);
 app.use(requestLogging);
+
+// Dedicated bounded raw ingress BEFORE the general 15 MB JSON parser. It does
+// not need a browser session, CSRF exemption or a temporary authentication bypass.
+app.post("/api/webhooks/toku", rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }),
+  express.raw({ type: "application/json", limit: "256kb" }), async (req, res) => {
+    try {
+      const { ingestEvent } = await import("./services/toku/webhooks");
+      const { tokuApiError } = await import("./tokuRouter");
+      if (!Buffer.isBuffer(req.body)) return res.status(400).json({ message: "JSON requerido / JSON required" });
+      res.set("Cache-Control", "no-store");
+      res.status(200).json(await ingestEvent(req.body, req.get("toku-signature")));
+    } catch (error) {
+      const { tokuApiError } = await import("./tokuRouter");
+      tokuApiError(res, error);
+    }
+  });
 
 declare module "http" {
   interface IncomingMessage {

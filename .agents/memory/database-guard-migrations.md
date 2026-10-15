@@ -40,3 +40,16 @@ stage. Paid cancellation also must not remove the original financial truth.
 milestone, including after cancellation; serialize source edits with stage
 changes and test mutation attempts on already-confirmed records. Financial
 corrections/refunds need distinct approved records, not overwriting verification.
+
+Keep provider webhook authority distinct from human finance approval when
+extending the quote ledger.
+
+**Why:** The quote contract originally permits verification only by an active
+human finance authority. A provider settlement must not impersonate the link
+creator as that authority, and manual reconciliation must not become a way to
+declare a provider payment successful.
+
+**How to apply:** Retain attribution separately from verification authority.
+Require durable authenticated provider evidence plus matching local financial
+identity for provider projections, while preserving the existing human branch.
+Provider refunds must reserve the same quote-policy budget as manual refunds.

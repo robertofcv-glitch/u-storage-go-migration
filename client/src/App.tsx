@@ -72,6 +72,7 @@ const AdminAnalytics = lazy(() => import("@/pages/admin/AdminAnalytics"));
 const AdminSeoMarketing = lazy(() => import("@/pages/admin/AdminSeoMarketing"));
 const AdminBlog = lazy(() => import("@/pages/admin/AdminBlog"));
 const AdminPayments = lazy(() => import("@/pages/admin/AdminPayments"));
+const TokuCheckout = lazy(() => import("@/pages/TokuCheckout"));
 const AdminServices = lazy(() => import("@/pages/admin/AdminServices"));
 const AdminServiceDetails = lazy(() => import("@/pages/admin/AdminServiceDetails"));
 const AdminWhatsAppInbox = lazy(() => import("@/pages/admin/AdminWhatsAppInbox"));
@@ -152,6 +153,7 @@ function Router() {
     <Switch>
       {/* Public routes */}
       <Route path="/" component={Home} />
+      <Route path="/pay/toku/:token" component={TokuCheckout} />
       <Route path="/sign-in/*?">{() => <ManagedSignIn />}</Route>
       <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
       <Route path="/account/*?" component={ManagedAccount} />
@@ -248,7 +250,7 @@ function ActivePageTracker() {
 }
 function PageTracker() {
   const [location] = useLocation();
-  return location.startsWith("/quote-access") ? null : <ActivePageTracker />;
+  return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") ? null : <ActivePageTracker />;
 }
 
 function IdentityGate({ children }: { children: ReactNode }) {
@@ -263,7 +265,7 @@ function ConditionalAnalytics() {
   const [location] = useLocation();
   // Never fire analytics on the password-reset page — the URL may still
   // contain the reset token when third-party scripts initialise.
-  if (location.startsWith('/reset-password') || location.startsWith('/quote-access')) return null;
+  if (location.startsWith('/reset-password') || location.startsWith('/quote-access') || location.startsWith('/pay/toku/')) return null;
   return <AnalyticsScripts />;
 }
 

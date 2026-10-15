@@ -19,6 +19,7 @@ import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
+import { TokuPayments } from "@/components/admin/TokuPayments";
 
 interface StripeProfile {
   id: string;
@@ -208,6 +209,7 @@ export default function AdminPayments() {
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="flex flex-col gap-6">
         <PublicFeatureNotice feature="payments" />
+        <TokuPayments lang={lang} />
         <Card className="border-2 border-primary/20 bg-gradient-to-r from-primary/5 to-transparent">
           <CardContent className="py-4">
             <div className="flex items-center justify-between">
