@@ -4,18 +4,37 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { authIdentities, existingStaffSignupExemptions, userRoles, companyMemberships, companies } from "@shared/schema";
 import { getAccountDatabase } from "./db";
 
-/** Provider evidence only. Browser metadata and local legacy password hashes
- * are never evidence of a completed Clerk password setup. */
-export async function staffSignupReady(userId: string, providerPasswordEnabled?: boolean): Promise<boolean> {
+export type StaffSignInEvidence = {
+  id: string;
+  passwordEnabled?: boolean;
+  primaryEmailAddressId: string | null;
+  emailAddresses: Array<{ id: string; emailAddress: string; verification: { status: string } | null }>;
+  externalAccounts?: Array<{ provider: string; emailAddress: string; verification: { status: string } | null }>;
+};
+
+/** Only backend Clerk evidence counts. A verified Google identity must match
+ * the verified primary address; email codes, metadata and other providers do
+ * not satisfy the owner-approved staff credential policy. This grants no role. */
+export function hasStaffSignInCredential(provider: StaffSignInEvidence): boolean {
+  const primary = provider.emailAddresses.find(email => email.id === provider.primaryEmailAddressId);
+  if (primary?.verification?.status !== "verified") return false;
+  if (provider.passwordEnabled === true) return true;
+  return provider.externalAccounts?.some(account =>
+    ["google", "oauth_google"].includes(account.provider) &&
+    account.verification?.status === "verified" &&
+    account.emailAddress.trim().toLowerCase() === primary.emailAddress.trim().toLowerCase(),
+  ) === true;
+}
+
+export async function staffSignupReady(userId: string, providerEvidence?: StaffSignInEvidence): Promise<boolean> {
   const db = getAccountDatabase();
   const [existing] = await db.select().from(existingStaffSignupExemptions)
     .where(eq(existingStaffSignupExemptions.userId, userId));
   if (existing) return true;
-  if (providerPasswordEnabled !== undefined) return providerPasswordEnabled === true;
   const [identity] = await db.select().from(authIdentities).where(eq(authIdentities.userId, userId));
   if (!identity) return false;
-  const provider = await clerkClient.users.getUser(identity.subject);
-  return provider.id === identity.subject && provider.passwordEnabled === true;
+  const provider = providerEvidence ?? await clerkClient.users.getUser(identity.subject);
+  return provider.id === identity.subject && hasStaffSignInCredential(provider);
 }
 
 export async function hasStaffPrivileges(userId: string): Promise<boolean> {
@@ -34,8 +53,8 @@ export function staffSignupResponse(req: Request, res: Response) {
   return res.status(403).json({
     code: "STAFF_SIGNUP_REQUIRED", completionUrl: "/account",
     message: req.get("accept-language")?.startsWith("en")
-      ? "Partners and admins must set a Clerk password and complete full onboarding before receiving access."
-      : "Socios y administradores deben configurar una contraseña en Clerk y completar el registro antes de obtener acceso.",
+      ? "Partners and admins must use verified Google sign-in or a password. Full onboarding and access approval are still required."
+      : "Socios y administradores deben usar Google con correo verificado o una contraseña. El registro completo y la aprobación de acceso siguen siendo obligatorios.",
   });
 }
 

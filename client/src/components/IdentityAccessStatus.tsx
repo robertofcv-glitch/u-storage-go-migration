@@ -26,9 +26,9 @@ export function IdentityAccessStatus() {
       ? {
           eyebrow: "REGISTRO DE SOCIOS Y ADMINISTRADORES",
           title: "Completa tu cuenta antes de continuar.",
-          description: "Configura una contraseña en la sección de seguridad de tu cuenta Clerk. Después vuelve a intentar. Esto no sustituye el registro completo ni la aprobación de acceso.",
-          retry: "Ya configuré mi contraseña · Reintentar",
-          account: "Configurar mi cuenta",
+          description: "Usa Google con tu correo verificado o configura una contraseña. Si entraste solo con un código de correo, cierra sesión y vuelve a entrar con Google. El registro completo y la aprobación de acceso siguen siendo obligatorios.",
+          retry: "Volver a comprobar acceso",
+          account: "Configurar una contraseña",
         }
       : requiresVerification
       ? {
@@ -57,9 +57,9 @@ export function IdentityAccessStatus() {
       ? {
           eyebrow: "PARTNER AND ADMIN SIGNUP",
           title: "Complete your account before continuing.",
-          description: "Set a password in your Clerk account's security settings, then retry. This does not replace full onboarding or access approval.",
-          retry: "Password configured · Retry",
-          account: "Complete my account",
+          description: "Use Google with your verified email or set a password. If you signed in using only an email code, sign out and sign back in with Google. Full onboarding and access approval are still required.",
+          retry: "Check access again",
+          account: "Set a password",
         }
       : requiresVerification
       ? {

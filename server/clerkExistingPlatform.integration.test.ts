@@ -9,8 +9,9 @@ import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { existingAccountSchemaReady } from "./accountReadiness";
 import { requireAdmin } from "./authMiddleware";
-import { getCompanyMemberships } from "./companyAuthorization";
+import { getCompanyMemberships, requireCompanyPermission } from "./companyAuthorization";
 import { installPrivateConsole, logEvent } from "./privateLogging";
+import { staffSignupReady } from "./staffSignup";
 
 test("existing platform: reviewed operator binding, no import marker, collision isolation and revocation", async () => {
   process.env.FRESH_LAUNCH_MODE = "false";
@@ -31,6 +32,7 @@ test("existing platform: reviewed operator binding, no import marker, collision 
   await db.execute(sql`DROP TABLE fresh_launch_state`);
   assert.equal(await existingAccountSchemaReady(), true);
   let revoked = false;
+  let googleOnly = false, googleVerified = true, googleEmailMatches = true, googleLinked = true;
   const identities: Record<string, {email: string; verified: boolean}> = {
     root: {email: INITIAL_ADMIN_EMAIL, verified: true},
     client: {email: "new-client@example.test", verified: true},
@@ -43,10 +45,13 @@ test("existing platform: reviewed operator binding, no import marker, collision 
     ({status: revoked ? "revoked" : "active", userId: sid}));
   mock.method(clerkClient.users, "getUser", async (id: string) => {
     const entry = identities[id];
-    return {id, passwordEnabled: true, primaryEmailAddressId: "primary", emailAddresses: [{
+    return {id, passwordEnabled: !googleOnly, primaryEmailAddressId: "primary", emailAddresses: [{
       id: "primary", emailAddress: entry.email,
       verification: {status: entry.verified ? "verified" : "unverified"},
-    }]};
+    }], externalAccounts: googleLinked ? [{
+      provider: "google", emailAddress: googleEmailMatches ? entry.email : "different@example.test",
+      verification: {status: googleVerified ? "verified" : "unverified"},
+    }] : []};
   });
   const app = express();
   app.use(express.json());
@@ -59,6 +64,7 @@ test("existing platform: reviewed operator binding, no import marker, collision 
   });
   await setupAuth(app);
   app.get("/api/root", isAuthenticated, requireAdmin, (_req, res) => res.json({ok: true}));
+  app.get("/api/partner-operational", isAuthenticated, requireCompanyPermission("fleet:manage"), (_req, res) => res.json({ok: true}));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   const address = server.address();
@@ -76,6 +82,32 @@ test("existing platform: reviewed operator binding, no import marker, collision 
     assert.deepEqual(current.user.effectivePermissions, ["*"]);
     assert.equal(current.user.password, undefined);
     assert.equal((await request("root", "/api/root")).status, 200);
+    // Reproduce an existing Google-only staff account with no exemption.
+    googleOnly = true;
+    assert.equal((await request("root", "/api/root")).status, 200);
+    assert.equal((await (await request("root", "/api/auth/staff-signup-status")).json()).ready, true);
+    assert.equal((await request("root", "/api/partner-operational")).status, 403,
+      "Google credentials do not bypass pending partner approval or incomplete onboarding");
+    assert.equal(await staffSignupReady(operator.id), true, "mutation-time provider reads use the same Google policy");
+    assert.equal(await staffSignupReady(operator.id, {
+      id: "unrelated-subject", passwordEnabled: true, primaryEmailAddressId: "p",
+      emailAddresses: [{ id: "p", emailAddress: INITIAL_ADMIN_EMAIL, verification: { status: "verified" } }],
+    }), false, "a provider credential cannot be applied to a different local identity");
+    googleVerified = false;
+    const unverifiedGoogle = await request("root", "/api/root");
+    assert.equal(unverifiedGoogle.status, 403);
+    assert.equal((await unverifiedGoogle.json()).code, "STAFF_SIGNUP_REQUIRED");
+    assert.equal(await staffSignupReady(operator.id), false);
+    googleVerified = true;
+    googleEmailMatches = false;
+    assert.equal((await request("root", "/api/root")).status, 403);
+    googleEmailMatches = true;
+    googleLinked = false;
+    assert.equal((await request("root", "/api/root")).status, 403, "email-code-only staff stays blocked");
+    assert.equal((await (await request("root", "/api/auth/staff-signup-status")).json()).ready, false);
+    googleLinked = true;
+    assert.equal((await request("client", "/api/root")).status, 403, "Google sign-in does not grant staff roles");
+    googleOnly = false;
     assert.deepEqual(await db.select().from(users).where(eq(users.id, operator.id)), before);
     assert.equal((await db.select().from(initialAdminClaims)).length, 1);
     const companies = await getCompanyMemberships(operator.id);

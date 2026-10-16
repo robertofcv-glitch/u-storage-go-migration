@@ -130,7 +130,12 @@ export async function setupAuth(app: Express) {
       (req as any).clerkLocalUserId = user.id;
       // Trusted provider evidence for quote-scoped ownership acquisition.
       (req as any).clerkVerifiedEmail = email.emailAddress.trim().toLowerCase();
-      (req as any).clerkPasswordEnabled = providerUser.passwordEnabled === true;
+      (req as any).clerkStaffSignInEvidence = {
+        id: providerUser.id, passwordEnabled: providerUser.passwordEnabled,
+        primaryEmailAddressId: providerUser.primaryEmailAddressId,
+        emailAddresses: providerUser.emailAddresses,
+        externalAccounts: providerUser.externalAccounts,
+      };
       (req as any).user = { claims: { sub: user.id } };
       // Compatibility methods cannot authenticate a legacy Passport session.
       (req as any).isAuthenticated = () => true;
@@ -139,7 +144,7 @@ export async function setupAuth(app: Express) {
       step = "staff-signup";
       if (req.path !== "/auth/staff-signup-status" &&
           await hasStaffPrivileges(user.id) &&
-          !await staffSignupReady(user.id, providerUser.passwordEnabled === true)) {
+          !await staffSignupReady(user.id, (req as any).clerkStaffSignInEvidence)) {
         logEvent("auth.access_blocked", { stage: step, reason: "staff-signup-required", status: 403 }, "warn");
         return staffSignupResponse(req, res);
       }
@@ -188,7 +193,7 @@ export async function setupAuth(app: Express) {
   app.get("/api/auth/staff-signup-status", isAuthenticated, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      res.json({ ready: await staffSignupReady((req as any).clerkLocalUserId, (req as any).clerkPasswordEnabled) });
+      res.json({ ready: await staffSignupReady((req as any).clerkLocalUserId, (req as any).clerkStaffSignInEvidence) });
     } catch { res.status(503).json({ message: "Staff signup verification unavailable" }); }
   });
   app.post("/api/auth/partner-register", isAuthenticated, async (req, res) => {

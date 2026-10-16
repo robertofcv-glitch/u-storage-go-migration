@@ -17,3 +17,8 @@ Clerk identity, not account-free access. Preserve existing identities and requir
 the verified primary email plus the explicit new-submission claim boundary.
 Check Development and Production provider settings separately; missing legacy
 provider arrays are not proof that a configured social strategy is disabled.
+
+The owner separately approved verified Google identities as sufficient staff
+credentials without an additional password. Preserve tenant-wide password
+signup configuration; do not confuse it with the application's staff credential
+gate. See [Staff Google sign-in](staff-google-signin.md).
