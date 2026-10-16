@@ -26,6 +26,7 @@
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
 - [Reserved client identities](clerk-reserved-client-access.md) — unverified reserved Clerk addresses allow client OTP access without weakening shared staff signup requirements.
 - [Staff Google sign-in](staff-google-signin.md) — verified Google satisfies staff credentials without an extra password; keep onboarding, approval and role checks.
+- [Staff application policy](staff-access-policy.md) — internal applications require the two corporate domains; sign-in alone never grants staff permissions.
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.
 - [Quote funnel semantics](quote-funnel-semantics.md) — submission cohorts retain paid cancellation revenue and historical employee credit; legacy evidence gaps stay explicit.
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.

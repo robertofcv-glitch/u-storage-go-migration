@@ -30,6 +30,7 @@ const About = lazy(() => import("@/pages/About"));
 const PartnersLanding = lazy(() => import("@/pages/PartnersLanding"));
 const PartnerOnboarding = lazy(() => import("@/pages/PartnerOnboarding"));
 const ManagedAccount = lazy(() => import("@/pages/ManagedAccount"));
+const StaffAccess = lazy(() => import("@/pages/StaffAccess"));
 
 const ClientOverview = lazy(() => import("@/pages/client/ClientOverview"));
 const ClientQuotes = lazy(() => import("@/pages/client/ClientQuotes"));
@@ -156,6 +157,7 @@ function Router() {
       <Route path="/pay/toku/:token" component={TokuCheckout} />
       <Route path="/sign-in/*?">{() => <ManagedSignIn />}</Route>
       <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
+      <Route path="/staff-access" component={StaffAccess} />
       <Route path="/account/*?" component={ManagedAccount} />
       {/* Permanent printed-QR entry point; all case/slash variants share this page. */}
       <Route path={/^\/qr\/?$/i} component={QRLanding} />

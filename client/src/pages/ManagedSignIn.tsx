@@ -48,6 +48,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         footer: "Un poco más de espacio. Mucho menos de qué preocuparse.",
         language: "English",
         languageLabel: "Cambiar idioma a inglés",
+        staffAccess: "¿Eres parte del personal? Solicita acceso al espacio de trabajo",
       }
     : {
         secureAccess: "Secure account access",
@@ -62,6 +63,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         footer: "A little more space. A lot less to worry about.",
         language: "Español",
         languageLabel: "Switch language to Spanish",
+        staffAccess: "Are you staff? Request workspace access",
       };
 
   if (clerkSignedIn && identityError) return <IdentityAccessStatus />;
@@ -131,6 +133,12 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               appearance={clerkAuthAppearance}
             />
           )}
+          <a
+            href="/staff-access"
+            className="mt-5 block text-center text-xs font-semibold text-[var(--usg-purple)] underline-offset-4 hover:underline"
+          >
+            {copy.staffAccess}
+          </a>
         </div>
       </section>
 

@@ -102,6 +102,7 @@ import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRou
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
+import { registerStaffAccessRouter } from "./staffAccess";
 import { preQuoteAutomationStatus, processPreQuoteNotifications, startPreQuoteNotificationWorker } from "./services/preQuoteNotifications";
 import { workerAuthorized, trackWorker } from "./services/workerExecution";
 import { quoteAuditContext } from "./quoteAuditContext";
@@ -299,6 +300,7 @@ export async function registerRoutes(
   });
   app.use("/api", registerCompanyRouter());
   app.use("/api", registerAdminDeletionRouter());
+  app.use("/api", registerStaffAccessRouter());
   app.use("/api", registerSupportInboxRouter());
   // New support mail has exactly one approved primary sender. Legacy sender
   // management cannot introduce aliases or bypass the inbox approval gates.
@@ -10085,191 +10087,6 @@ Return the response as JSON with this exact format:
       res.json({ permissions: updated });
     } catch (error: any) {
       console.error("Error updating permissions:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // ---------- ADMIN ACCESS REQUESTS (Public + Super Admin) ----------
-
-  // Submit admin access request (public)
-  app.post("/api/admin/access-requests", isAuthenticated, async (req: Request, res: Response) => {
-    try {
-      const caller = await storage.getUser(getCallerUserId(req)!);
-      const email = caller?.email;
-      const { fullName, phone, company, justification } = req.body;
-
-      if (!email || !fullName) {
-        return res.status(400).json({ message: "Email and full name are required" });
-      }
-
-      // Check for existing pending request
-      const existingRequest = await storage.getPendingRequestByEmail(email);
-      if (existingRequest) {
-        return res.status(400).json({ message: "A pending request already exists for this email" });
-      }
-
-      // Check if user already exists as admin
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        const isAdmin = await storage.hasRole(existingUser.id, 'admin');
-        if (isAdmin) {
-          return res.status(400).json({ message: "This email is already associated with an admin account" });
-        }
-      }
-
-      const request = await storage.createAdminAccessRequest({
-        email: email.toLowerCase(),
-        fullName,
-        phone,
-        company,
-        justification,
-      });
-
-      await storage.logActivity({
-        actorRole: 'system',
-        action: 'admin.access_requested',
-        entityType: 'admin_access_request',
-        entityId: request.id,
-        details: { email, fullName },
-      });
-
-      res.status(201).json({ message: "Access request submitted successfully" });
-    } catch (error: any) {
-      console.error("Error submitting access request:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Get admin access requests (super admin only)
-  app.get("/api/admin/access-requests", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    try {
-      const status = req.query.status as string | undefined;
-      const requests = await storage.getAdminAccessRequests(status);
-      res.json({ requests });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Approve admin access request (super admin only)
-  app.post("/api/admin/access-requests/:id/approve", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const { permissions } = req.body;
-      const reviewerId = getCallerUserId(req)!;
-
-      const request = await storage.getAdminAccessRequest(id);
-      if (!request) {
-        return res.status(404).json({ message: "Request not found" });
-      }
-
-      if (request.status !== 'pending') {
-        return res.status(400).json({ message: "Request has already been processed" });
-      }
-
-      // Only a previously verified local Clerk identity can receive a grant.
-      const user = await storage.getUserByEmail(request.email);
-      if (!user) {
-        return res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED", message: "The applicant must complete verified Clerk signup first." });
-      }
-
-      // Full signup is required independently of operator approval.
-      if (!await requireCompletedStaffSignup(req, res, user.id)) return;
-      // Add admin role
-      await storage.addUserRole({
-        userId: user.id,
-        role: 'admin',
-        grantedBy: reviewerId,
-      });
-
-      // Create admin permissions
-      const defaultPerms = permissions || {
-        canManageUsers: true,
-        canManageMovers: true,
-        canManageQuotes: true,
-        canManageSettings: false,
-        canAccessDatabase: false,
-        canManageAdmins: false,
-        isSuperAdmin: false,
-      };
-      await storage.upsertAdminPermissions(user.id, {
-        ...defaultPerms,
-        updatedBy: reviewerId,
-      });
-
-      // Update request
-      await storage.updateAdminAccessRequest(id, {
-        status: 'approved',
-        reviewedBy: reviewerId,
-        reviewedAt: new Date(),
-        userId: user.id,
-      });
-
-      await storage.logActivity({
-        userId: reviewerId,
-        actorRole: 'admin',
-        action: 'admin.access_approved',
-        entityType: 'admin_access_request',
-        entityId: id,
-        details: { approvedEmail: request.email, newUserId: user.id },
-      });
-
-      // Native signup/recovery owns credentials; no local reset token or password.
-      const resetLink = `${req.protocol}://${req.get('host')}/sign-in`;
-      const emailSent = await sendAdminApprovalEmail(request.email, request.fullName, resetLink, 'es');
-      if (!emailSent) {
-        console.log("Admin approval delivery remains paused");
-      }
-
-      res.json({ 
-        message: "Request approved successfully",
-        passwordSetupLink: resetLink,
-        emailSent,
-      });
-    } catch (error: any) {
-      console.error("Error approving access request:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Deny admin access request (super admin only)
-  app.post("/api/admin/access-requests/:id/deny", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const { reason } = req.body;
-      const reviewerId = getCallerUserId(req)!;
-
-      const request = await storage.getAdminAccessRequest(id);
-      if (!request) {
-        return res.status(404).json({ message: "Request not found" });
-      }
-
-      if (request.status !== 'pending') {
-        return res.status(400).json({ message: "Request has already been processed" });
-      }
-
-      await storage.updateAdminAccessRequest(id, {
-        status: 'denied',
-        reviewedBy: reviewerId,
-        reviewedAt: new Date(),
-        reviewNotes: reason,
-      });
-
-      await storage.logActivity({
-        userId: reviewerId,
-        actorRole: 'admin',
-        action: 'admin.access_denied',
-        entityType: 'admin_access_request',
-        entityId: id,
-        details: { deniedEmail: request.email, reason },
-      });
-
-      // Send denial notification email
-      await sendAdminAccessDeniedEmail(request.email, request.fullName, reason, 'es');
-
-      res.json({ message: "Request denied successfully" });
-    } catch (error: any) {
-      console.error("Error denying access request:", error);
       res.status(500).json({ message: error.message });
     }
   });

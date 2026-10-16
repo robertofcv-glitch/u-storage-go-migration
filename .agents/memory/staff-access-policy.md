@@ -1,0 +1,18 @@
+---
+name: Staff application policy
+description: Staff-only corporate email eligibility, explicit permission requests, and owner-selected roles.
+---
+
+Only verified addresses at `u-storagelogistics.com` and `u-storage.com.mx`
+may apply for internal staff permissions. Other addresses must receive:
+“Este espacio está reservado para el personal de U-Storage y U-Storage Go.”
+
+**Why:** The owner asked to reserve staff applications for U-Storage and
+U-Storage Go staff and named those corporate domains.
+
+**How to apply:** Restrict applications, not ordinary customer or partner
+registration. Do not infer staff permissions from the domain alone. Staff
+authenticate with Google or email/password, submit a pending application,
+and wait for superadmin approval and role assignment. Preserve existing
+account access; this request did not authorize revoking existing staff.
+Keep outbound/migration protections unchanged.

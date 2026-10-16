@@ -14,6 +14,7 @@ import {
 } from "@/lib/organization";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
+import { StaffAccessRequests } from "@/components/admin/StaffAccessRequests";
 
 const PAGE_SIZE = 10;
 const display = (u: OrganizationUser) => u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "—";
@@ -90,6 +91,7 @@ export function AdminCompaniesUsers() {
   const currentQuery = tab === "companies" ? companies : users;
 
   return <div className="min-w-0 space-y-6">
+    <StaffAccessRequests />
     <header><h1 className="text-2xl font-bold">{es ? "Empresas y usuarios" : "Companies & users"}</h1><p className="text-muted-foreground">{es ? "Centro canónico de organizaciones, relaciones y acceso." : "Canonical command center for organizations, relationships and access."}</p></header>
     <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={es ? "Vista de organización" : "Organization view"}>
       {canManageCompanies && <Button role="tab" aria-selected={tab === "companies"} variant={tab === "companies" ? "default" : "outline"} onClick={() => { setTab("companies"); setPage(1); }}><Building2 className="mr-2 h-4 w-4" />{es ? "Empresas" : "Companies"}</Button>}
