@@ -9,6 +9,17 @@ The user wants an inbox inside this platform where staff can see automated outbo
 
 **How to apply:** Plan email conversations as part of the longer-term support workflow, not merely as outbound send logs.
 
+The user wants a pre-quote confirmation email and a corresponding WhatsApp
+message housed under Communications Hub → Automated Communications. WhatsApp
+is not set up yet.
+
+**Why:** The owner requested confirmation of the pre-quote, with WhatsApp prepared
+alongside email rather than treated as an already connected channel.
+
+**How to apply:** Distinguish acknowledgement from a final commercial offer,
+move confirmation or reservation. Keep the WhatsApp message visible as a draft
+until its setup and approvals are complete; preserve existing outbound gates.
+
 Use a new dedicated Google Workspace user mailbox and switch this app away from the old Gmail account. Do not reuse the old mailbox or plan a Google Group-backed inbox.
 
 **Why:** The user explicitly required a new account replacing the old one and then chose a dedicated Google Workspace mailbox.

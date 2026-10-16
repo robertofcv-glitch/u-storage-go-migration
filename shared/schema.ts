@@ -4,6 +4,7 @@ import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 export * from "./releaseOperations";
+export * from "./adminDeletionSchema";
 export * from "./freshLaunch";
 export * from "./emailInboxSchema";
 export * from "./quoteLifecycleSchema";
@@ -1545,6 +1546,22 @@ export const emailEventTypes = pgTable("email_event_types", {
 ]);
 
 // Email triggers - links database events to email templates
+// Immutable receipt snapshots are captured in the quote's submission transaction.
+export const preQuoteNotifications = pgTable("pre_quote_notifications", {
+  id: text("id").primaryKey(),
+  quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),
+  channel: text("channel").notNull(),
+  state: text("state").notNull(),
+  payload: jsonb("payload").notNull(),
+  supportMessageId: text("support_message_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, table => [
+  uniqueIndex("pre_quote_notification_identity").on(table.quoteId, table.channel),
+  index("pre_quote_notification_pending").on(table.state, table.createdAt),
+]);
+
 export const emailTriggers = pgTable("email_triggers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   eventTypeId: varchar("event_type_id").references(() => emailEventTypes.id), // Reference to event type
@@ -2330,6 +2347,8 @@ export interface ResolvedPricing {
 export interface QuoteWithDetails extends Quote {
   /** Read-only commercial projection; not a persisted column. */
   commercialState?: import("./quoteLifecycle").CommercialState;
+  /** Evidence schema is incomplete; never infer sent/payment status. */
+  commercialEvidenceUnavailable?: boolean;
   user?: User | null;
   creator?: User | null;
   followUpOwner?: User | null;

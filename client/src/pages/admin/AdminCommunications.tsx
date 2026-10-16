@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import PreQuoteAutomation from "@/components/admin/PreQuoteAutomation";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -913,7 +914,7 @@ export default function AdminCommunications() {
             </TabsTrigger>
             <TabsTrigger value="triggers" className="gap-2">
               <Zap className="w-4 h-4" />
-              <span className="hidden sm:inline">{isEs ? 'Disparadores' : 'Triggers'}</span>
+              <span className="hidden sm:inline">{isEs ? 'Comunicaciones automáticas' : 'Automated Communications'}</span>
             </TabsTrigger>
             <TabsTrigger value="logs" className="gap-2">
               <Send className="w-4 h-4" />
@@ -1739,6 +1740,7 @@ export default function AdminCommunications() {
           </TabsContent>
 
           <TabsContent value="triggers" className="space-y-4">
+            <PreQuoteAutomation />
             <Card>
               <CardHeader className="flex flex-row items-start justify-between">
                 <div>

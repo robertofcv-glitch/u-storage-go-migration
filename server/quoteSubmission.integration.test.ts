@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { freshLaunchState, guestQuoteSubmissions, quotes, users } from "@shared/schema";
+import { freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 
@@ -80,6 +80,8 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await storage.getQuote(assisted.id))?.isPartial, true);
     });
     const guest = await draft();
+    assert.equal((await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, guest.id))).length, 0,
+      "Saving a draft must not create a pre-quote acknowledgement");
     let reference = "";
     await t.test("concurrent submit and lost-response retries record once and expose receipt only", async () => {
       const receipts = await Promise.all(Array.from({ length: 12 }, async () => {
@@ -92,6 +94,11 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       reference = receipts[0];
       assert.ok(reference.startsWith("RK-"));
       assert.ok(receipts.every(value => value === reference));
+      const confirmations = await db.select().from(preQuoteNotifications)
+        .where(eq(preQuoteNotifications.quoteId, guest.id));
+      assert.equal(confirmations.length, 2, "Concurrent submit retries must not duplicate either channel");
+      assert.equal(confirmations.find(row => row.channel === "email")?.state, "held");
+      assert.equal(confirmations.find(row => row.channel === "whatsapp")?.state, "not_configured");
       const saved = await storage.getQuote(guest.id);
       assert.equal(saved?.isPartial, false);
       assert.equal(saved?.userId, null);

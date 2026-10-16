@@ -99,6 +99,11 @@ import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } 
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
+import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
+import { initializeAdminDeletion } from "./adminDeletion/schema";
+import { registerAdminDeletionRouter } from "./adminDeletion/router";
+import { preQuoteAutomationStatus, processPreQuoteNotifications, startPreQuoteNotificationWorker } from "./services/preQuoteNotifications";
+import { workerAuthorized, trackWorker } from "./services/workerExecution";
 import { quoteAuditContext } from "./quoteAuditContext";
 import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
@@ -251,11 +256,31 @@ export async function registerRoutes(
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
   await initializeQuotePersistence();
+  await initializePreQuoteNotifications();
+  await initializeAdminDeletion();
+  startPreQuoteNotificationWorker();
   app.use("/api", quotePersistenceAccess);
   app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
   app.post("/api/quotes/:id/link-user", isAuthenticated, lockQuoteDraft, finalizeQuote);
+  app.get("/api/admin/pre-quote-communications", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+    try {
+      res.set("Cache-Control", "no-store").json(await preQuoteAutomationStatus());
+    } catch (error) {
+      logEvent("quote.notification_failed", { error }, "error");
+      res.status(503).json({ message: "Pre-quote communication status is temporarily unavailable." });
+    }
+  });
+  app.post("/api/internal/workers/pre-quote-notifications", async (req, res) => {
+    if (!workerAuthorized(req.get("x-worker-authorization"))) return res.sendStatus(401);
+    try {
+      res.json(await trackWorker(() => processPreQuoteNotifications()));
+    } catch (error) {
+      logEvent("quote.notification_failed", { error }, "error");
+      res.status(503).json({ state: "failed" });
+    }
+  });
   app.get("/api/features", async (_req, res) => {
     try {
       const readiness = await getServiceReadiness();
@@ -273,6 +298,7 @@ export async function registerRoutes(
     catch { res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Service readiness could not be checked" }); }
   });
   app.use("/api", registerCompanyRouter());
+  app.use("/api", registerAdminDeletionRouter());
   app.use("/api", registerSupportInboxRouter());
   // New support mail has exactly one approved primary sender. Legacy sender
   // management cannot introduce aliases or bypass the inbox approval gates.
@@ -4053,7 +4079,8 @@ export async function registerRoutes(
       const quotes = await storage.getAdminQuotesList(status as string | undefined);
       res.json({ quotes });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      logEvent("quote.list_failed", { error }, "error");
+      res.status(503).json({ message: "Quotes could not be loaded. Please retry.", code: "QUOTE_LIST_UNAVAILABLE" });
     }
   });
 

@@ -11,6 +11,7 @@ import { storage } from "./storage";
 import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
 import { prepareQuoteIdentity } from "./quoteAccessIdentity";
 import { logEvent } from "./privateLogging";
+import { enqueuePreQuoteReceipts, preQuoteEmailAvailability, wakePreQuoteNotificationWorker } from "./services/preQuoteNotifications";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -75,6 +76,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
     const userId = getActiveUserId(req);
     const verifiedEmail = (req as any).clerkVerifiedEmail as string | undefined;
     const companyId = userId ? (await storage.ensureClientCompany(userId)).id : null;
+    const emailAvailability = await preQuoteEmailAvailability();
     const receipt = await db.transaction(async tx => {
       const [quote] = await tx.select().from(quotes).where(eq(quotes.id, req.params.id)).for("update");
       if (!quote || quote.quoteOrigin === "assisted" || quote.quoteSessionId !== req.body.quoteSessionId ||
@@ -102,9 +104,12 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
           ...(ownerId ? { claimedAt: new Date() } : {}),
         });
       }
+      await enqueuePreQuoteReceipts(tx, quote,
+        req.get("accept-language")?.startsWith("en") ? "en" : "es", emailAvailability);
       return { reference: quote.quoteNumber || quote.id };
     });
     if (!receipt) { res.status(403).json({ message: copyFor(req).denied }); return; }
+    res.once("finish", wakePreQuoteNotificationWorker);
     res.set("Cache-Control", "no-store").json(receipt);
   } catch (error) {
     const invalid = error instanceof QuoteEligibilityError || (error instanceof Error && error.message === "INVALID_SUBMISSION");

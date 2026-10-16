@@ -1,0 +1,293 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { readFile } from "node:fs/promises";
+import { sql } from "drizzle-orm";
+import { pool, getAccountDatabase, closeAccountDatabase } from "./db";
+import { AdminDeletionService } from "./adminDeletion/service";
+import { registerAdminDeletionRouter } from "./adminDeletion/router";
+import { initializeAdminDeletion } from "./adminDeletion/schema";
+import { installPrivateConsole } from "./privateLogging";
+import type { DeletionPreview, DeletionKind } from "@shared/adminDeletion";
+
+test("superadmin production-test deletion is confirmed, scoped, recoverable and read-only outside its writer", async t => {
+  process.env.CLERK_ACCOUNT_MODE = "existing-platform";
+  process.env.FRESH_LAUNCH_MODE = "false";
+  process.env.MIGRATION_MODE = "true";
+  process.env.SESSION_SECRET = "synthetic-deletion-test-only-not-a-real-secret";
+  pool.options.options = "-c default_transaction_read_only=on";
+  const db = getAccountDatabase();
+  const logs: string[] = [], providerCalls: string[] = [];
+  const restore = installPrivateConsole(line => logs.push(line));
+  let providerFailure = false, providerNotFound = false;
+  let providerPause: Promise<void> | undefined, providerEntered: (() => void) | undefined;
+  const service = new AdminDeletionService(async subject => {
+    providerCalls.push(subject);
+    if (providerFailure) throw { status: 503 };
+    if (providerNotFound) throw { status: 404 };
+    providerEntered?.();
+    await providerPause;
+    return { id: subject, deleted: true };
+  });
+  const app = express();
+  app.use(express.json());
+  // Isolated test authentication fixture only; never installed in the real app.
+  app.use((req, _res, next) => {
+    (req as any).clerkLocalUserId = req.headers["x-synthetic-actor"];
+    (req as any).session = req.headers["x-synthetic-impersonation"]
+      ? { impersonatedUser: { id: "target" }, originalAdminUser: { id: "sa" } } : {};
+    next();
+  });
+  app.use("/api", registerAdminDeletionRouter(service));
+  const server = app.listen(0);
+  await new Promise<void>(resolve => server.on("listening", resolve));
+  const address = server.address() as { port: number };
+  const request = async (path: string, actor = "sa", method = "GET", body?: unknown, impersonation = false) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
+      method, headers: { ...(actor ? { "x-synthetic-actor": actor } : {}), "Content-Type": "application/json",
+        ...(impersonation ? { "x-synthetic-impersonation": "true" } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const preview = async (kind: DeletionKind, id: string) => {
+    const result = await request(`/admin/deletions/${kind}/${id}`);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body as DeletionPreview;
+  };
+  const remove = (p: DeletionPreview, actor = "sa", patch: object = {}) => request(`/admin/deletions/${p.kind}/${p.id}`, actor, "DELETE", {
+    previewToken: p.previewToken, confirmation: p.confirmationText, reason: "Remove synthetic production test data", ...patch,
+  });
+  const newUser = (id: string, email = `${id}@example.test`) => db.execute(sql`INSERT INTO users(id,email) VALUES(${id},${email})`);
+  const newQuote = (id: string, userId: string | null = null, companyId: string | null = null) => db.execute(sql`INSERT INTO quotes
+    (id,quote_number,from_address,to_address,home_size,service_mode,user_id,company_id,is_partial)
+    VALUES(${id},${`TEST-${id}`},'Synthetic origin','Synthetic destination','medium','general_move',${userId},${companyId},false)`);
+  const count = async (table: string) => Number((await db.execute(sql.raw(`SELECT count(*) AS n FROM "${table}"`))).rows[0].n);
+  try {
+    await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+    for (const id of ["sa", "other-sa", "ordinary-admin", "client", "inactive-sa", "target"]) await newUser(id);
+    await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('sa','admin'),('other-sa','super_admin'),('ordinary-admin','admin'),('client','client'),('inactive-sa','admin'),('target','client')`);
+    await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin,can_manage_admins)
+      VALUES ('sa',true,true),('ordinary-admin',false,true),('inactive-sa',true,true)`);
+    await db.execute(sql`UPDATE users SET is_active=false WHERE id='inactive-sa'`);
+    await initializeAdminDeletion();
+
+    await t.test("only active, non-impersonating superadmins can inspect or execute deletion", async () => {
+      assert.equal((await request("/admin/deletion-capabilities", "")).status, 401);
+      for (const actor of ["ordinary-admin", "client", "inactive-sa"]) {
+        assert.equal((await request("/admin/deletion-capabilities", actor)).body.canDelete, false);
+        assert.equal((await request("/admin/deletions/users/target", actor)).status, 403);
+      }
+      assert.equal((await request("/admin/deletion-capabilities", "sa", "GET", undefined, true)).body.canDelete, false);
+      assert.equal((await request("/admin/deletion-capabilities")).body.canDelete, true);
+      const p = await preview("users", "target");
+      for (const actor of ["ordinary-admin", "client", "inactive-sa"])
+        assert.equal((await remove(p, actor)).status, 403);
+      assert.equal(providerCalls.length, 0);
+    });
+    await t.test("self and superadmin accounts are protected", async () => {
+      assert.equal((await preview("users", "sa")).canDelete, false);
+      assert.equal((await preview("users", "other-sa")).canDelete, false);
+      assert.ok((await preview("users", "sa")).blockers.some(b => b.code === "SELF_DELETION_DENIED"));
+    });
+    await t.test("linked quotes and companies are identified, not cascaded from account deletion", async () => {
+      await db.execute(sql`INSERT INTO companies(id,name,owner_user_id) VALUES('customer-company','Synthetic company','target')`);
+      await newQuote("linked", "target", "customer-company");
+      const user = await preview("users", "target"), company = await preview("companies", "customer-company");
+      assert.equal(user.canDelete, false);
+      assert.equal(company.canDelete, false);
+      assert.deepEqual(user.linkedQuotes.map(q => q.reference), ["TEST-linked"]);
+      assert.equal(user.linkedQuotes[0].href, "/admin/dashboard/quotes/linked");
+      assert.equal(company.linkedQuotes[0].id, "linked");
+      assert.equal(user.linkedCompanies[0].id, "customer-company");
+      assert.equal((await remove(user)).body.code, "DELETION_BLOCKED");
+      assert.equal((await remove(company)).body.code, "DELETION_BLOCKED");
+    });
+    await t.test("confirmation, reason and signed current preview are all required", async () => {
+      const p = await preview("quotes", "linked");
+      assert.equal(p.canDelete, true);
+      assert.equal((await remove(p, "sa", { confirmation: "DELETE another record" })).status, 400);
+      assert.equal((await remove(p, "sa", { reason: "" })).status, 400);
+      assert.equal((await remove(p, "sa", { force: true })).status, 400);
+      assert.equal((await remove(p, "sa", { previewToken: p.previewToken + "x" })).body.code, "REFRESH_PREVIEW");
+      assert.equal((await request("/admin/deletions/users/target", "sa", "DELETE", {
+        previewToken: p.previewToken, confirmation: p.confirmationText, reason: "Synthetic test cleanup",
+      })).body.code, "REFRESH_PREVIEW");
+      await db.execute(sql`INSERT INTO inventory_items(quote_id,item_name,quantity) VALUES ('linked','Synthetic chair',2)`);
+      assert.equal((await remove(p)).body.code, "REFRESH_PREVIEW");
+      assert.equal(await count("quotes"), 1);
+    });
+    await t.test("deleting a quote removes its owned data, retains immutable audit, and unlocks company deletion", async () => {
+      await db.execute(sql`INSERT INTO quote_audit_events(quote_id,event_type,actor_type) VALUES('linked','synthetic.audit','system')`);
+      const beforeAudit = await count("quote_audit_events");
+      const p = await preview("quotes", "linked");
+      assert.ok(p.affected.some(row => row.table === "inventory_items" && row.count === 1));
+      const deleted = await remove(p);
+      assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+      assert.equal(await count("quotes"), 0);
+      assert.equal(await count("inventory_items"), 0);
+      assert.ok(await count("quote_audit_events") >= beforeAudit);
+      assert.equal((await remove(p)).status, 200, "An uncertain HTTP response can be reconciled without repeating deletion");
+      const c = await preview("companies", "customer-company");
+      assert.equal(c.canDelete, true, JSON.stringify(c.blockers));
+      assert.equal((await remove(c)).status, 200);
+    });
+    await t.test("company deletion removes profile/configuration/memberships but not member accounts", async () => {
+      await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name) VALUES('partner-profile','target','Synthetic partner')`);
+      await db.execute(sql`INSERT INTO companies(id,name,classification,mover_profile_id,owner_user_id)
+        VALUES('partner-company','Synthetic partner','partner','partner-profile','target')`);
+      await db.execute(sql`INSERT INTO company_memberships(company_id,user_id,role,status)
+        VALUES('partner-company','target','owner','active')`);
+      await db.execute(sql`INSERT INTO partner_company_memberships(company_id,user_id,role,status)
+        VALUES('partner-profile','target','owner','active')`);
+      await db.execute(sql`INSERT INTO partner_vehicles(mover_profile_id,vehicle_type,name)
+        VALUES('partner-profile','truck','Synthetic truck')`);
+      const p = await preview("companies", "partner-company");
+      assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+      assert.equal((await remove(p)).status, 200);
+      assert.equal(await count("mover_profiles"), 0);
+      assert.equal(await count("company_memberships"), 0);
+      assert.equal(await count("partner_company_memberships"), 0);
+      assert.equal(await count("partner_vehicles"), 0);
+      assert.equal((await preview("users", "target")).canDelete, true);
+    });
+    await t.test("indirect user links identify the quote instead of leaving an unexplained dependency", async () => {
+      await newUser("reviewer");
+      await newUser("partner-owner");
+      await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name) VALUES('invited-profile','partner-owner','Synthetic invited partner')`);
+      await newQuote("indirect-quote");
+      await db.execute(sql`INSERT INTO quote_invitations(id,quote_id,mover_profile_id,invited_by)
+        VALUES('indirect-invitation','indirect-quote','invited-profile','reviewer')`);
+      const p = await preview("users", "reviewer");
+      assert.equal(p.canDelete, false);
+      assert.deepEqual(p.linkedQuotes.map(q => q.reference), ["TEST-indirect-quote"]);
+      assert.equal((await remove(p)).body.code, "DELETION_BLOCKED");
+      assert.equal((await remove(await preview("quotes", "indirect-quote"))).status, 200);
+      assert.equal((await remove(await preview("users", "reviewer"))).status, 200);
+    });
+    await t.test("pending work is removed with a quote, but in-flight/uncertain delivery blocks deletion", async () => {
+      await newQuote("pending-work");
+      await db.execute(sql`INSERT INTO pre_quote_notifications(id,quote_id,channel,state,payload,expires_at)
+        VALUES('pending-email','pending-work','email','pending','{}',now()+interval '1 day')`);
+      await db.execute(sql`INSERT INTO crm_outbox(partner,quote_id,payload) VALUES('synthetic','pending-work','{}')`);
+      const p = await preview("quotes", "pending-work");
+      assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+      assert.equal((await remove(p)).status, 200);
+      assert.equal(await count("pre_quote_notifications"), 0);
+      assert.equal(await count("crm_outbox"), 0);
+      await newQuote("uncertain-email");
+      await db.execute(sql`INSERT INTO pre_quote_notifications(id,quote_id,channel,state,payload,expires_at)
+        VALUES('sending-email','uncertain-email','email','sending','{}',now()+interval '1 day')`);
+      const blocked = await preview("quotes", "uncertain-email");
+      assert.equal(blocked.canDelete, false);
+      assert.ok(blocked.blockers.some(b => b.code === "DELIVERY_REQUIRES_REVIEW"));
+    });
+    await t.test("financial history blocks deletion even when its reference is deliberately soft", async () => {
+      await newQuote("financial");
+      await db.execute(sql`INSERT INTO quote_cancellation_authorizations
+        (quote_id,expected_version,policy_version,approved_by,approved_at,refund_obligation,reason_code)
+        VALUES('financial',1,'synthetic','sa',now(),'{}','synthetic')`);
+      const p = await preview("quotes", "financial");
+      assert.equal(p.canDelete, false);
+      assert.ok(p.blockers.some(b => b.code === "FINANCIAL_OR_OPERATIONAL_HISTORY"));
+      assert.equal((await remove(p)).body.code, "DELETION_BLOCKED");
+    });
+    await t.test("unexpected dependencies block automatic FK cascading, and changed row values invalidate a preview", async () => {
+      await newQuote("unexpected");
+      await db.execute(sql`CREATE TABLE synthetic_new_dependency(id text PRIMARY KEY,quote_id varchar REFERENCES quotes(id) ON DELETE CASCADE)`);
+      await db.execute(sql`INSERT INTO synthetic_new_dependency VALUES('keep','unexpected')`);
+      const p = await preview("quotes", "unexpected");
+      assert.equal(p.canDelete, false);
+      assert.ok(p.blockers.some(b => b.table === "synthetic_new_dependency"));
+      assert.equal((await remove(p)).body.code, "DELETION_BLOCKED");
+      await db.execute(sql`DELETE FROM synthetic_new_dependency`);
+      const clean = await preview("quotes", "unexpected");
+      await db.execute(sql`UPDATE quotes SET from_address='Synthetic changed origin' WHERE id='unexpected'`);
+      assert.equal((await remove(clean)).body.code, "REFRESH_PREVIEW");
+    });
+    await t.test("provider uncertainty leaves an inactive, recoverable local account; a fresh explicit retry completes it", async () => {
+      await newUser("identity", "signup-again@example.test");
+      await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
+        VALUES('user_synthetic_identity','identity','signup-again@example.test')`);
+      providerFailure = true;
+      const p = await preview("users", "identity");
+      assert.equal(p.removesSignInAccount, true);
+      assert.equal((await remove(p)).status, 503);
+      assert.equal((await db.execute(sql`SELECT is_active FROM users WHERE id='identity'`)).rows[0].is_active, false);
+      assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE target_id='identity'`)).rows[0].state, "review");
+      providerFailure = false;
+      const recovery = await preview("users", "identity");
+      assert.equal(recovery.recovery, true);
+      const result = await remove(recovery);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal((await db.execute(sql`SELECT count(*) AS n FROM auth_identities WHERE user_id='identity'`)).rows[0].n, "0");
+      await newUser("identity-again", "signup-again@example.test");
+      assert.deepEqual(providerCalls, ["user_synthetic_identity", "user_synthetic_identity"]);
+    });
+    await t.test("concurrent deletion never repeats provider calls, and a mapped provider 404 is safely reconciled", async () => {
+      await newUser("concurrent");
+      await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
+        VALUES('user_synthetic_concurrent','concurrent','concurrent@example.test')`);
+      let release!: () => void, entered!: () => void;
+      providerPause = new Promise<void>(resolve => { release = resolve; });
+      const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+      providerEntered = entered;
+      const p = await preview("users", "concurrent");
+      const first = remove(p);
+      await enteredPromise;
+      try {
+        const duplicate = await remove(p);
+        assert.equal(duplicate.status, 409);
+        assert.equal(duplicate.body.code, "DELETION_IN_PROGRESS");
+      } finally {
+        release();
+        providerPause = undefined;
+        providerEntered = undefined;
+      }
+      assert.equal((await first).status, 200);
+      assert.equal(providerCalls.filter(s => s === "user_synthetic_concurrent").length, 1);
+      await newUser("provider-absent");
+      await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
+        VALUES('user_synthetic_absent','provider-absent','provider-absent@example.test')`);
+      providerNotFound = true;
+      assert.equal((await remove(await preview("users", "provider-absent"))).status, 200);
+      providerNotFound = false;
+    });
+    await t.test("ordinary local-only users can be removed and re-register without touching any provider", async () => {
+      const calls = providerCalls.length;
+      const p = await preview("users", "target");
+      assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+      assert.equal((await remove(p)).status, 200);
+      await newUser("target-again", "target@example.test");
+      assert.equal(providerCalls.length, calls);
+    });
+    await t.test("commercial schema drift does not require activating finance or general writes", async () => {
+      await db.execute(sql`ALTER TABLE quote_offer_revisions DROP COLUMN snapshot`);
+      await newQuote("legacy-schema");
+      const p = await preview("quotes", "legacy-schema");
+      assert.equal(p.canDelete, true);
+      assert.equal((await remove(p)).status, 200);
+      assert.equal((await pool.query("SHOW transaction_read_only")).rows[0].transaction_read_only, "on");
+      assert.equal(process.env.MIGRATION_MODE, "true");
+      assert.ok(!logs.join("\n").includes("signup-again@example.test"));
+      assert.ok(!logs.join("\n").includes("Synthetic origin"));
+      assert.ok(await count("admin_deletion_operations") >= 5);
+    });
+    await t.test("missing audit storage disables deletion without self-migration or granting ordinary users", async () => {
+      await db.execute(sql`DROP INDEX admin_deletion_target`);
+      await initializeAdminDeletion();
+      const capabilities = await request("/admin/deletion-capabilities");
+      assert.equal(capabilities.body.canDelete, false);
+      assert.equal(capabilities.body.reason, "deletion_schema_not_ready");
+      assert.equal((await request("/admin/deletions/users/client")).status, 503);
+      assert.equal((await request("/admin/deletion-capabilities", "ordinary-admin")).body.canDelete, false);
+      assert.equal((await db.execute(sql`SELECT count(*) AS n FROM pg_indexes WHERE indexname='admin_deletion_target'`)).rows[0].n, "0");
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    restore();
+    await service.close();
+    await closeAccountDatabase();
+    await pool.end();
+  }
+});

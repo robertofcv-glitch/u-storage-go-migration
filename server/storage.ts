@@ -1742,12 +1742,16 @@ export class DatabaseStorage implements IStorage {
     // Commercial filters must not silently select a legacy operational label.
     // Drafts and unreconciled records remain separately reachable.
     const results = await baseQuery;
-    const { commercialQuoteState } = await import("./services/quoteLifecycle");
+    const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
+    const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
+    const evidenceSchemaReady = results.some(r => !r.quote.commercialStage && !r.quote.isPartial)
+      ? await commercialReadSchemaReady() : true;
     
     const quotesWithDetails: QuoteWithDetails[] = [];
     
     for (const r of results) {
-      const commercialState = await commercialQuoteState(r.quote);
+      const projection = await commercialQuoteReadProjection(r.quote, evidenceSchemaReady);
+      const { commercialState } = projection;
       if (status && status !== "all" && commercialState !== status) continue;
       const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
         this.getInventoryByQuote(r.quote.id),
@@ -1770,7 +1774,7 @@ export class DatabaseStorage implements IStorage {
       
       quotesWithDetails.push({
         ...r.quote,
-        commercialState,
+        ...projection,
         user: r.user,
         creator,
         followUpOwner,
@@ -1822,8 +1826,10 @@ export class DatabaseStorage implements IStorage {
       assignedMover = mover || null;
     }
     
+    const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     return {
       ...result.quote,
+      ...await commercialQuoteReadProjection(result.quote),
       user: result.user,
       creator,
       followUpOwner,

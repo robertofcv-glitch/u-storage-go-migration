@@ -6,6 +6,7 @@ import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisi
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
+import { commercialReadSchemaReady } from "./quoteReadSchema";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -13,10 +14,23 @@ export class QuoteLifecycleError extends Error {
 
 /** Shared read-only projection; never mutate or reconcile historical records. */
 export async function commercialQuoteState(quote: any) {
-  const evidence = quote.commercialStage || quote.isPartial
-    ? { currentSend: false, fullyPaid: false }
-    : await commercialEvidence(db, quote);
-  return classifyHistoricalQuote(quote, evidence).stage;
+  return (await commercialQuoteReadProjection(quote)).commercialState;
+}
+
+/** Keep saved quotes visible when optional commercial evidence schema is not
+ * installed. Unverifiable records are explicitly marked, never inferred paid
+ * or sent. Mutation paths still require the full, authoritative evidence.
+ */
+export async function commercialQuoteReadProjection(quote: any, schemaReady?: boolean) {
+  const needsEvidence = !quote.commercialStage && !quote.isPartial;
+  const available = !needsEvidence || (schemaReady ?? await commercialReadSchemaReady());
+  const evidence = needsEvidence && available
+    ? await commercialEvidence(db, quote)
+    : { currentSend: false, fullyPaid: false };
+  return {
+    commercialState: classifyHistoricalQuote(quote, evidence).stage,
+    commercialEvidenceUnavailable: needsEvidence && !available,
+  };
 }
 
 export async function commercialEvidence(tx: any, quote: any) {

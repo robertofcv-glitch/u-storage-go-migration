@@ -55,6 +55,10 @@ try {
   await verification.query(await readFile("migrations/0019_quote_access_rate_limits.sql", "utf8"));
   const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
   if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
+  // This additive outbox belongs only to the verified loopback rehearsal.
+  // Never run it against the restored source or implicitly enable delivery.
+  await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));
+  await verification.query(await readFile("migrations/admin_deletion_operations.sql", "utf8"));
   // Only this explicitly local, marker-verified rehearsal target may receive
   // reviewed business guards on restart. Never use the inherited/source URL.
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql"]) {

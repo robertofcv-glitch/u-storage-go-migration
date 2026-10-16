@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+import type { DeletionPreview } from "@shared/adminDeletion";
+
+test("real deletion dialogs identify linked quotes, require confirmation, and fail closed in both languages and phone layouts", { timeout: 180_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "admin-deletion-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ cacheDir: path.join(directory, "vite-cache"),
+    server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  app.get("/__deletion-fixture", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/adminDeletionBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    headless: true, args: ["--no-sandbox"] });
+  let authorized = true, failCapability = false, conflict = false;
+  const deletes: any[] = [], errors: string[] = [];
+  const context = await browser.newContext();
+  await context.route("**/api/**", async route => {
+    const request = route.request(), pathname = new URL(request.url()).pathname;
+    if (pathname === "/api/admin/deletion-capabilities")
+      return route.fulfill({ status: failCapability ? 503 : 200, json: {
+        canDelete: authorized, reason: authorized ? "ready" : "superadmin_required",
+      } });
+    const kind = pathname.split("/")[4] as DeletionPreview["kind"];
+    const id = `synthetic-${kind}`;
+    if (request.method() === "DELETE") {
+      deletes.push(request.postDataJSON());
+      return route.fulfill({ status: conflict ? 409 : 200, json: conflict ? { code: "REFRESH_PREVIEW" } : { deleted: true, kind, id } });
+    }
+    const preview: DeletionPreview = {
+      kind, id, label: kind === "quotes" ? "TEST-QUOTE-001" : "Synthetic account", canDelete: kind === "quotes",
+      blockers: kind === "quotes" ? [] : [{ code: "LINKED_QUOTES", count: 1 }],
+      linkedQuotes: kind === "quotes" ? [] : [{ id: "linked", reference: "TEST-LINKED-002", href: "/admin/dashboard/quotes/linked" }],
+      linkedCompanies: [], affected: [{ table: kind, count: 1, action: "delete" }],
+      retainedAudit: true, removesSignInAccount: kind === "users", recovery: false,
+      confirmationText: "DELETE TEST-QUOTE-001", previewToken: "synthetic-preview-token",
+    };
+    return route.fulfill({ json: preview });
+  });
+  const page = await context.newPage();
+  const confirmButton = page.getByRole("dialog").getByRole("button", { name: /^(Eliminar definitivamente|Delete permanently)$/ });
+  page.on("pageerror", error => errors.push(error.message));
+  const base = `http://127.0.0.1:${address.port}/__deletion-fixture`;
+  try {
+    for (const lang of ["en", "es"]) {
+      await page.setViewportSize({ width: lang === "es" ? 390 : 1280, height: 844 });
+      await page.goto(`${base}?lang=${lang}`);
+      await page.locator('[data-delete-kind="users"] button').click();
+      let dialog = page.getByRole("dialog");
+      await dialog.getByRole("link", { name: "TEST-LINKED-002" }).waitFor();
+      assert.equal(await dialog.getByRole("link", { name: "TEST-LINKED-002" }).getAttribute("href"), "/admin/dashboard/quotes/linked");
+      assert.equal(await confirmButton.isDisabled(), true);
+      assert.equal(deletes.length, lang === "en" ? 0 : 1);
+      await page.keyboard.press("Escape");
+      await page.locator('[data-delete-kind="quotes"] button').click();
+      dialog = page.getByRole("dialog");
+      await dialog.getByText("TEST-QUOTE-001", { exact: true }).waitFor();
+      assert.equal(await confirmButton.isDisabled(), true);
+      await dialog.locator("input").fill("DELETE wrong quote");
+      await dialog.locator("textarea").fill("Synthetic cleanup");
+      assert.equal(await confirmButton.isDisabled(), true);
+      await dialog.locator("input").fill("DELETE TEST-QUOTE-001");
+      await confirmButton.click();
+      await page.getByTestId("deleted-kind").getByText("quotes", { exact: true }).waitFor();
+      assert.equal(deletes.at(-1).confirmation, "DELETE TEST-QUOTE-001");
+    }
+    conflict = true;
+    await page.reload();
+    await page.locator('[data-delete-kind="quotes"] button').click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("input").fill("DELETE TEST-QUOTE-001");
+    await dialog.locator("textarea").fill("Synthetic cleanup");
+    await confirmButton.click();
+    await page.getByText("No se pudo eliminar. Actualiza la vista previa antes de intentarlo de nuevo.", { exact: true }).waitFor();
+    assert.equal(deletes.length, 3, "DELETE is never automatically retried");
+    assert.equal(await dialog.isVisible(), true);
+    authorized = false;
+    const ordinaryResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));
+    await page.reload();
+    await ordinaryResponse;
+    assert.equal(await page.getByRole("button").count(), 0);
+    authorized = true;
+    failCapability = true;
+    const deniedResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));
+    await page.reload();
+    await deniedResponse;
+    assert.equal(await page.getByRole("button").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

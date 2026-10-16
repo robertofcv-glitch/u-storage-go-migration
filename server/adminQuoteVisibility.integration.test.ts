@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sql } from "drizzle-orm";
+import { db, pool, getAccountDatabase, closeAccountDatabase } from "./db";
+import { storage } from "./storage";
+import { commercialReadSchemaReady } from "./services/quoteReadSchema";
+import { commercialEvidence } from "./services/quoteLifecycle";
+import { installPrivateConsole } from "./privateLogging";
+
+test("admin quotes remain visible on pre-commercial production schema without changing data or enabling finance", async () => {
+  process.env.CLERK_ACCOUNT_MODE = "existing-platform";
+  process.env.FRESH_LAUNCH_MODE = "false";
+  process.env.MIGRATION_MODE = "true";
+  pool.options.options = "-c default_transaction_read_only=on";
+  const admin = getAccountDatabase();
+  const logs: string[] = [];
+  const restore = installPrivateConsole(line => logs.push(line));
+  try {
+    assert.equal(await commercialReadSchemaReady(), true);
+    const records = await admin.execute(sql`INSERT INTO quotes
+      (id, from_address, to_address, home_size, service_mode, is_partial, workflow_status, commercial_stage, contact_email)
+      VALUES
+      ('synthetic-submitted', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'solicited', NULL, 'synthetic@example.test'),
+      ('synthetic-draft', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', true, 'intake', NULL, 'synthetic@example.test'),
+      ('synthetic-reviewed', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'intake', 'under_review', 'synthetic@example.test')
+      RETURNING id`);
+    assert.equal(records.rows.length, 3);
+    await admin.execute(sql`INSERT INTO inventory_items(quote_id,item_name,quantity)
+      VALUES ('synthetic-submitted','Synthetic chair',13)`);
+    const before = await admin.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS rows FROM quotes q`);
+    const completeSchemaList = await storage.getAdminQuotesList();
+    assert.equal(completeSchemaList.length, 3);
+    assert.equal(completeSchemaList.find(row => row.id === "synthetic-submitted")?.commercialEvidenceUnavailable, false);
+    // Match the independently observed production drift. Even an empty offer
+    // table fails SELECT * if newer snapshot columns are missing.
+    await admin.execute(sql.raw(`ALTER TABLE quote_offer_revisions DROP COLUMN snapshot, DROP COLUMN payment_request, DROP COLUMN prepared_at;
+      DROP TABLE quote_final_offer_states;
+      DROP TABLE quote_payment_receipts CASCADE;
+      ALTER TABLE service_collections DROP COLUMN offer_revision_id`));
+    assert.equal(await commercialReadSchemaReady(), false);
+    const list = await storage.getAdminQuotesList();
+    assert.equal(list.length, 3, "A missing optional schema must not look like an empty quote list");
+    const submitted = list.find(row => row.id === "synthetic-submitted")!;
+    assert.equal(submitted.isPartial, false);
+    assert.equal(submitted.inventoryItems?.[0].quantity, 13);
+    assert.equal(submitted.commercialState, "needs_review");
+    assert.equal(submitted.commercialEvidenceUnavailable, true);
+    assert.equal(list.find(row => row.id === "synthetic-draft")?.commercialState, "draft");
+    assert.equal(list.find(row => row.id === "synthetic-reviewed")?.commercialState, "under_review");
+    assert.equal((await storage.getAdminQuotesList("needs_review")).length, 1);
+    assert.equal((await storage.getAdminQuotesList("confirmed")).length, 0);
+    const details = await storage.getQuoteWithDetails("synthetic-submitted");
+    assert.equal(details?.inventoryItems?.[0].quantity, 13);
+    assert.equal(details?.commercialEvidenceUnavailable, true);
+    // Mutation/finance evidence remains strict: read compatibility is not a
+    // replacement for verified payment or permission to transition a record.
+    await assert.rejects(commercialEvidence(db, submitted));
+    assert.equal((await db.execute(sql`SELECT current_setting('transaction_read_only') AS mode`)).rows[0].mode, "on");
+    assert.deepEqual((await admin.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS rows FROM quotes q`)).rows, before.rows);
+    assert.ok(logs.some(line => line.includes('"event":"quote.read_schema"') && line.includes('"result":"not-ready"')));
+    assert.ok(!logs.join("\n").includes("synthetic@example.test"));
+    assert.equal(process.env.MIGRATION_MODE, "true");
+    // Unexpected query failures are not disguised as missing commercial
+    // evidence. Only the explicit schema capability check permits the marker.
+    await admin.execute(sql`ALTER TABLE inventory_items DROP COLUMN notes`);
+    await assert.rejects(storage.getAdminQuotesList());
+  } finally {
+    restore();
+    await closeAccountDatabase();
+    await pool.end();
+  }
+});

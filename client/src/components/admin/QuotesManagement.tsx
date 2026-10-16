@@ -52,6 +52,7 @@ import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
 import { useLocation } from "wouter";
 import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { useAuth } from "@/hooks/useAuth";
+import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 
 export function QuotesManagement() {
   const [, setLocation] = useLocation();
@@ -311,6 +312,13 @@ export function QuotesManagement() {
             </TabsList>
 
             <TabsContent value={statusFilter}>
+              {!isError && allQuotes?.some(quote => quote.commercialEvidenceUnavailable) && (
+                <div role="status" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                  {lang === "es"
+                    ? "Tus cotizaciones guardadas están disponibles. Algunas requieren revisión porque la verificación del estado comercial y de pagos aún no está disponible. No se han modificado sus datos ni confirmado pagos."
+                    : "Your saved quotes are available. Some require review because commercial and payment status verification is not yet available. Their data has not been changed and no payments have been confirmed."}
+                </div>
+              )}
               {isError ? <div role="alert"><p>{lang === "es" ? "No se pudieron cargar las cotizaciones." : "Could not load quotes."}</p><Button onClick={() => refetch()} variant="outline">{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : isLoading ? (
                 <div className="flex items-center justify-center h-40 text-slate-400">
                   {t('common.loading')}
@@ -379,6 +387,17 @@ export function QuotesManagement() {
                             <Eye className="h-4 w-4 mr-1" />
                             {t('common.view')}
                           </Button>
+                          <SuperAdminDelete
+                            kind="quotes"
+                            id={quote.id}
+                            compact
+                            onDeleted={() => {
+                              if (selectedQuote?.id === quote.id) {
+                                setSelectedQuote(null);
+                                setShowQuoteDetail(false);
+                              }
+                            }}
+                          />
                         </TableCell>
                       </TableRow>
                     ))}

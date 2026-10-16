@@ -17,3 +17,16 @@ work when the response ends. Preserve ownership, session-proof and audit checks.
 Treat next-publish preparation, production execution and real-provider verification
 as separate evidence. Inspect live schema rather than assuming a publish applied
 all previously prepared migrations.
+
+Keep basic quote visibility independent from unapproved commercial/finance
+schema activation. If evidence dependencies are incomplete, show saved quotes
+with an explicit unavailable-evidence marker and require review; do not infer
+sent/paid states, return an empty list, or auto-run the full financial migration.
+
+**Why:** The admin list's read-only commercial projection depended on newer offer
+columns even for quotes with no offers, so saved submissions became invisible
+despite working quote persistence.
+
+**How to apply:** Check read capabilities explicitly. Keep complete-schema
+evidence evaluation and all mutation/payment guards strict; propagate unexpected
+database failures rather than treating every failure as unavailable evidence.

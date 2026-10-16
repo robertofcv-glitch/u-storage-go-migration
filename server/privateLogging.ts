@@ -9,6 +9,8 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" |
   "catalog.branches_loaded" | "catalog.branches_failed" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
+  "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" |
+  "admin.deletion_schema" | "admin.deletion_failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();

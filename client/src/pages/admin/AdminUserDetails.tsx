@@ -25,6 +25,7 @@ import {
   Save, Loader2, FileText, Activity, MapPin, Star, MessageCircle, Lock, Truck, ChevronRight
 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
+import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 
 interface UserDetails {
   id: string;
@@ -465,6 +466,7 @@ export default function AdminUserDetails() {
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
                {user.isActive === false ? (lang === 'es' ? 'Reactivar usuario' : 'Reactivate user') : (lang === 'es' ? 'Suspender usuario' : 'Suspend user')}
              </Button>
+              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => setLocation('/admin/dashboard/usuarios')} />
            </CardContent>
          </Card>
 
