@@ -17,6 +17,18 @@ approved. When adding audit/idempotency/approval history, classify those tables
 as excluded from clean-launch exports; the export inventory deliberately fails
 closed on unclassified tables.
 
+Compare the workspace development database, isolated launch-preview database,
+and production separately before approving publishing schema changes.
+
+**Why:** The preview can have the expected tables while the workspace development
+database lacks tables that still exist in production and remain required by the
+code. Publishing can then propose unrelated tables as rename candidates or
+offer to delete required production tables.
+
+**How to apply:** Inspect actual schemas read-only, not just ORM declarations or
+the working preview. Require an additive diff preserving existing data; never
+resolve a missing-table mismatch by renaming an unrelated table.
+
 Verify authentication schema prerequisites against production read-only before
 publishing changes that expand account-readiness checks.
 
