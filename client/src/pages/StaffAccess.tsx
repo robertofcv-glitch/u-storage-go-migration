@@ -172,8 +172,8 @@ export default function StaffAccess() {
                 <p className="font-semibold">{copy.reserve}</p>
                 <p className="mt-2">{copy.eligibility}</p>
               </div> : !status.credentialReady ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
-                <p className="font-semibold">{es ? "Inicia sesión con Google o una contraseña" : "Sign in with Google or a password"}</p>
-                <p className="mt-2">{es ? "Un código de correo por sí solo no habilita solicitudes de personal. Cierra sesión y vuelve a entrar con Google, o configura una contraseña en tu cuenta." : "An email code alone cannot enable staff applications. Sign out and sign back in with Google, or set a password on your account."}</p>
+                <p className="font-semibold">{es ? "Verifica tu correo para continuar" : "Verify your email to continue"}</p>
+                <p className="mt-2">{es ? "Solo necesitas autenticarte y verificar tu correo. No es necesario configurar una contraseña adicional ni completar un perfil en Clerk." : "You only need to sign in and verify your email. No additional password or Clerk profile setup is required."}</p>
                 <Button variant="outline" className="mt-4" onClick={async () => {
                   setStaffReturn();
                   try { await auth.logout(); } catch { setFormError(copy.submitError); }

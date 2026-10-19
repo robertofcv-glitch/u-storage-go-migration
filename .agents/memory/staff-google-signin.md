@@ -1,19 +1,21 @@
 ---
-name: Staff Google sign-in
-description: Owner-approved Google credentials for staff without an extra password or required profile-settings detour.
+name: Clerk authentication boundary
+description: Clerk only authenticates identity and verified email; no separate staff password, OAuth-link or profile-completion gate.
 ---
 
-Accept verified Google sign-in for staff without requiring a separate password.
-Keep staff onboarding, approval and role authorization independent from that
-credential check. Do not route a qualifying Google user to the generic Clerk
-profile page as a required sign-in step.
+Use Clerk only for authentication and verified email. Do not require an additional
+staff password, Google-account linkage check, or Clerk profile completion after
+the user has authenticated. Signed-in users go to their role's permitted dashboard,
+not back to login. Keep staff application approval and role authorization in the app.
 
-**Why:** The owner explicitly selected “Accept Google sign-in for staff” after
-the app blocked a Google-registered staff account on its separate-password rule.
+**Why:** The owner first approved Google sign-in without another password, then
+clarified: “all we need from clerk is the authetification” and said signed-in users
+should reach their role's dashboard instead of bouncing back to Clerk.
 
-**How to apply:** Use backend provider evidence tied to the mapped identity and
-verified primary email. Google identity verification must match that address;
-browser metadata or an email-code-only account cannot establish eligibility.
-Preserve existing staff exemptions and password-based access. This changes the
-application's staff credential gate, not tenant-wide password signup settings,
-bootstrap grants, staff approval, or partner operating permissions.
+**How to apply:** Require a valid provider session, mapped subject, active local
+account and verified primary email. Any supported Clerk authentication method is
+sufficient; do not add a second credential gate. Preserve corporate-domain
+restrictions for staff applications, approvals, module permissions, partner
+onboarding and business operating restrictions. Pending applicants see application
+status. Identity/API failures stay in the app with explicit recovery, not an
+automatic login/profile redirect.

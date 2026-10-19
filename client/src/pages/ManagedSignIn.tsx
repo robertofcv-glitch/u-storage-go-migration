@@ -3,27 +3,12 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { clerkAuthAppearance } from "@/components/clerkAppearance";
+import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const signInPath = `${basePath}/sign-in`;
 const signUpPath = `${basePath}/sign-up`;
 const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
-
-function getSafeReturnUrl(): string {
-  const fallback = "/dashboard";
-  try {
-    const requested = window.sessionStorage.getItem("launch_return_to");
-    if (!requested || !requested.startsWith("/") || requested.startsWith("//")) {
-      return fallback;
-    }
-    const resolved = new URL(requested, window.location.origin);
-    return resolved.origin === window.location.origin
-      ? `${resolved.pathname}${resolved.search}${resolved.hash}`
-      : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 export interface ManagedSignInProps {
   signup?: boolean;
@@ -32,8 +17,8 @@ export interface ManagedSignInProps {
 export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
-  const { clerkSignedIn, identityError } = useAuth();
-  const forceRedirectUrl = getSafeReturnUrl();
+  const { clerkSignedIn, identityError, isLoading } = useAuth();
+  const forceRedirectUrl = "/auth/continue";
   const copy = isSpanish
     ? {
         secureAccess: "Acceso seguro a tu cuenta",
@@ -66,7 +51,9 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         staffAccess: "Are you staff? Request workspace access",
       };
 
+  if (isLoading) return <div role="status" className="flex min-h-screen items-center justify-center">{isSpanish ? "Comprobando tu sesión…" : "Checking your session…"}</div>;
   if (clerkSignedIn && identityError) return <IdentityAccessStatus />;
+  if (clerkSignedIn) return <PostSignInRedirect />;
 
   return (
     <main className="usg-auth-page">

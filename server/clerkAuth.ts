@@ -139,15 +139,8 @@ export async function setupAuth(app: Express) {
       (req as any).user = { claims: { sub: user.id } };
       // Compatibility methods cannot authenticate a legacy Passport session.
       (req as any).isAuthenticated = () => true;
-      // Defensive enforcement covers role grants AND company memberships.
-      // Existing staff are snapshotted by the one-time policy migration.
-      step = "staff-signup";
-      if (req.path !== "/auth/staff-signup-status" &&
-          await hasStaffPrivileges(user.id) &&
-          !await staffSignupReady(user.id, (req as any).clerkStaffSignInEvidence)) {
-        logEvent("auth.access_blocked", { stage: step, reason: "staff-signup-required", status: 403 }, "warn");
-        return staffSignupResponse(req, res);
-      }
+      // Clerk owns authentication. Approval, role permissions and partner
+      // operating restrictions are enforced by the application routes.
       step = "client-company";
       await storage.ensureClientCompany(user.id, getAccountDatabase());
       if (req.path === "/impersonate/current") {

@@ -89,16 +89,14 @@ test("verified staff applications, restricted review and atomic role assignment"
     const password = await localUser("password");
     const outsider = await localUser("outsider");
     let googleRequest = "";
-    await t.test("anonymous, unverified, outside-domain and email-code-only accounts cannot apply", async () => {
+    await t.test("anonymous, unverified and outside-domain accounts cannot apply; verified Clerk identity is enough", async () => {
       assert.equal((await request("", "/staff-access/status")).status, 401);
       assert.equal((await request("unverified", "/staff-access/status")).status, 403);
       const refused = await apply("outsider");
       assert.equal(refused.status, 403);
       assert.equal((await refused.json()).message, STAFF_RESERVED_ES);
       assert.equal((await (await request("outsider", "/staff-access/status")).json()).eligible, false);
-      const code = await apply("code");
-      assert.equal(code.status, 403);
-      assert.equal((await code.json()).code, "STAFF_CREDENTIAL_REQUIRED");
+      assert.equal((await (await request("code", "/staff-access/status")).json()).credentialReady, true);
       assert.equal((await request("outsider", "/admin/access-requests", "POST", {
         fullName: "Spoof", email: google.email, roleSlug: "super_admin",
       })).status, 400);
@@ -184,8 +182,7 @@ test("verified staff applications, restricted review and atomic role assignment"
       const [oldCode] = await db.insert(adminAccessRequests).values({
         email: fresh.email, userId: fresh.id, fullName: "Code-only request",
       }).returning();
-      assert.equal((await review(oldCode.id, { roleSlug: "staff_test_quotes" })).status, 403);
-      identities.code.password = true;
+      assert.equal((await (await request("code", "/staff-access/status")).json()).credentialReady, true);
       identities.code.wrongSubject = true;
       assert.equal((await review(oldCode.id, { roleSlug: "staff_test_quotes" })).status, 403);
       identities.code.wrongSubject = false;
@@ -194,6 +191,9 @@ test("verified staff applications, restricted review and atomic role assignment"
       identities.code.verified = true;
       await db.update(users).set({ isActive: false }).where(eq(users.id, fresh.id));
       assert.equal((await review(oldCode.id, { roleSlug: "staff_test_quotes" })).status, 401);
+      await db.update(users).set({ isActive: true }).where(eq(users.id, fresh.id));
+      assert.equal((await review(oldCode.id, { roleSlug: "staff_test_quotes" })).status, 200,
+        "verified Clerk staff can be approved without setting a password or completing a profile");
       revoked = true;
       assert.equal((await request("root", "/admin/access-requests")).status, 401);
     });

@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+test("signed-in users never mount Clerk login/setup; actual routing reaches permitted dashboards or application status", { timeout: 180_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "auth-redirect-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: false }, appType: "custom",
+    plugins: [{
+      name: "isolated-auth-redirect-provider", enforce: "pre",
+      resolveId(source) { if (source === "@clerk/react") return "\0test-clerk-provider"; },
+      load(id) {
+        if (id === "\0test-clerk-provider") return `
+          import React from "react";
+          export function SignIn(props) { window.__clerkMounted=true; window.__clerkProps=props; return React.createElement("div",{id:"clerk-login"},"Clerk login"); }
+          export const SignUp=SignIn;
+        `;
+        if (id.includes("/client/src/hooks/useAuth.")) return `
+          export function useAuth() {
+            const state=window.__authFixture;
+            const error=state.error ? Object.assign(new Error("Synthetic identity unavailable"),{status:503,code:"IDENTITY_BRIDGE_UNAVAILABLE"}) : null;
+            return {user:state.user||null,isLoading:!!state.loading,clerkSignedIn:state.signedIn!==false,
+              identityError:error,retryIdentity:async()=>{},logout:async()=>{}};
+          }
+          export function useCurrentIdentity() { return {isLoading:false}; }
+          export function currentIdentityQueryKey(id) { return ["/api/impersonate/current",id]; }
+        `;
+      },
+    }],
+  });
+  app.get(["/sign-in", "/sign-up", "/auth/continue"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/authRedirectBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    headless: true, args: ["--no-sandbox"] });
+  const base = `http://127.0.0.1:${address.port}`;
+  const errors: string[] = [];
+  try {
+    for (const fixture of [
+      { user: { email: "root@u-storage.com.mx", roles: [{ role: "admin" }, { role: "client" }], platformRoles: ["super_admin"], effectivePermissions: ["*"] }, destination: "/admin/dashboard" },
+      { user: { email: "sales@u-storage.com.mx", roles: [{ role: "admin" }, { role: "client" }], platformRoles: ["ventas"], effectivePermissions: ["module:quotes"] }, destination: "/admin/dashboard/quotes", returnTo: "/sign-in" },
+      { user: { email: "partner@example.test", roles: [{ role: "mover" }, { role: "client" }] }, destination: "/mover/dashboard" },
+      { user: { email: "client@example.test", roles: [{ role: "client" }] }, destination: "/dashboard" },
+      { user: { email: "applicant@u-storage.com.mx", roles: [{ role: "client" }] }, destination: "/staff-access", pending: true },
+    ]) {
+      const context = await browser.newContext();
+      await context.addInitScript(state => {
+        (window as any).__authFixture = state;
+        if (state.returnTo) sessionStorage.setItem("launch_return_to", state.returnTo);
+      }, fixture);
+      await context.route("**/api/staff-access/status", route => route.fulfill({ json: {
+        eligible: true, credentialReady: true, alreadyStaff: false,
+        application: fixture.pending ? { status: "pending" } : null,
+      } }));
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(base + (fixture.returnTo ? "/sign-up" : "/sign-in"));
+      await page.getByTestId("destination").waitFor({ timeout: 15_000 });
+      assert.equal(new URL(page.url()).pathname, fixture.destination);
+      assert.equal(await page.evaluate(() => (window as any).__clerkMounted), undefined);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), null);
+      await context.close();
+    }
+    for (const state of [{ signedIn: false, loading: true }, { signedIn: true, error: true }, { signedIn: false }]) {
+      const context = await browser.newContext();
+      await context.addInitScript(fixture => { (window as any).__authFixture = fixture; }, state);
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(base + "/sign-in");
+      if ("loading" in state) {
+        await page.getByRole("status").waitFor();
+        assert.equal(await page.locator("#clerk-login").count(), 0);
+      } else if ("error" in state) {
+        await page.getByRole("alert").waitFor();
+        assert.equal(new URL(page.url()).pathname, "/sign-in");
+        assert.equal(await page.locator("#clerk-login").count(), 0);
+      } else {
+        await page.locator("#clerk-login").waitFor();
+        assert.equal(await page.evaluate(() => (window as any).__clerkProps.forceRedirectUrl), "/auth/continue");
+      }
+      await context.close();
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

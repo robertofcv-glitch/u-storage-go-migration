@@ -25,10 +25,10 @@ export function IdentityAccessStatus() {
     ? requiresStaffSignup
       ? {
           eyebrow: "REGISTRO DE SOCIOS Y ADMINISTRADORES",
-          title: "Completa tu cuenta antes de continuar.",
-          description: "Usa Google con tu correo verificado o configura una contraseña. Si entraste solo con un código de correo, cierra sesión y vuelve a entrar con Google. El registro completo y la aprobación de acceso siguen siendo obligatorios.",
+          title: "No pudimos validar tu acceso.",
+          description: "Tu sesión está activa y no necesitas completar un perfil en Clerk ni crear otra contraseña. Vuelve a comprobar el acceso. Los permisos y la aprobación se administran en la aplicación.",
           retry: "Volver a comprobar acceso",
-          account: "Configurar una contraseña",
+          account: "Volver al inicio",
         }
       : requiresVerification
       ? {
@@ -56,10 +56,10 @@ export function IdentityAccessStatus() {
     : requiresStaffSignup
       ? {
           eyebrow: "PARTNER AND ADMIN SIGNUP",
-          title: "Complete your account before continuing.",
-          description: "Use Google with your verified email or set a password. If you signed in using only an email code, sign out and sign back in with Google. Full onboarding and access approval are still required.",
+          title: "We couldn't verify your access.",
+          description: "Your session is active. No Clerk profile setup or additional password is required. Check access again. Permissions and approval are managed in the app.",
           retry: "Check access again",
-          account: "Set a password",
+          account: "Back to home",
         }
       : requiresVerification
       ? {
@@ -133,7 +133,7 @@ export function IdentityAccessStatus() {
           </Button>
           <Button asChild variant="outline" className="usg-access-account">
             <a
-              href={`${basePath}/account`}
+              href={requiresStaffSignup ? `${basePath}/` : `${basePath}/account`}
               target={isEmbedded ? "_blank" : undefined}
               rel={isEmbedded ? "noreferrer" : undefined}
             >

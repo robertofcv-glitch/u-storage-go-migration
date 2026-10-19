@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { clerkClient } from "@clerk/express";
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { authIdentities, existingStaffSignupExemptions, userRoles, companyMemberships, companies } from "@shared/schema";
+import { authIdentities, userRoles, companyMemberships, companies } from "@shared/schema";
 import { getAccountDatabase } from "./db";
 
 export type StaffSignInEvidence = {
@@ -12,25 +12,15 @@ export type StaffSignInEvidence = {
   externalAccounts?: Array<{ provider: string; emailAddress: string; verification: { status: string } | null }>;
 };
 
-/** Only backend Clerk evidence counts. A verified Google identity must match
- * the verified primary address; email codes, metadata and other providers do
- * not satisfy the owner-approved staff credential policy. This grants no role. */
+/** Clerk authenticates identity; the app owns approval and roles. Do not
+ * impose a second password, OAuth-link or profile-completion requirement. */
 export function hasStaffSignInCredential(provider: StaffSignInEvidence): boolean {
   const primary = provider.emailAddresses.find(email => email.id === provider.primaryEmailAddressId);
-  if (primary?.verification?.status !== "verified") return false;
-  if (provider.passwordEnabled === true) return true;
-  return provider.externalAccounts?.some(account =>
-    ["google", "oauth_google"].includes(account.provider) &&
-    account.verification?.status === "verified" &&
-    account.emailAddress.trim().toLowerCase() === primary.emailAddress.trim().toLowerCase(),
-  ) === true;
+  return !!primary?.emailAddress && primary.verification?.status === "verified";
 }
 
 export async function staffSignupReady(userId: string, providerEvidence?: StaffSignInEvidence): Promise<boolean> {
   const db = getAccountDatabase();
-  const [existing] = await db.select().from(existingStaffSignupExemptions)
-    .where(eq(existingStaffSignupExemptions.userId, userId));
-  if (existing) return true;
   const [identity] = await db.select().from(authIdentities).where(eq(authIdentities.userId, userId));
   if (!identity) return false;
   const provider = providerEvidence ?? await clerkClient.users.getUser(identity.subject);
@@ -51,10 +41,10 @@ export async function hasStaffPrivileges(userId: string): Promise<boolean> {
 
 export function staffSignupResponse(req: Request, res: Response) {
   return res.status(403).json({
-    code: "STAFF_SIGNUP_REQUIRED", completionUrl: "/account",
+    code: "VERIFIED_SIGNIN_REQUIRED", completionUrl: "/sign-in",
     message: req.get("accept-language")?.startsWith("en")
-      ? "Partners and admins must use verified Google sign-in or a password. Full onboarding and access approval are still required."
-      : "Socios y administradores deben usar Google con correo verificado o una contraseña. El registro completo y la aprobación de acceso siguen siendo obligatorios.",
+      ? "Sign in with a verified email. Staff access approval and role permissions are managed by the app."
+      : "Inicia sesión con tu correo verificado. La aprobación de acceso y los permisos se administran en la aplicación.",
   });
 }
 

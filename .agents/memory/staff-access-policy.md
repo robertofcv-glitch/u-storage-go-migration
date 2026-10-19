@@ -12,7 +12,7 @@ U-Storage Go staff and named those corporate domains.
 
 **How to apply:** Restrict applications, not ordinary customer or partner
 registration. Do not infer staff permissions from the domain alone. Staff
-authenticate with Google or email/password, submit a pending application,
+authenticate through Clerk with a verified email, submit a pending application,
 and wait for superadmin approval and role assignment. Preserve existing
 account access; this request did not authorize revoking existing staff.
 Keep outbound/migration protections unchanged.

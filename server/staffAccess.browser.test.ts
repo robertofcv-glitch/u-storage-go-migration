@@ -108,7 +108,7 @@ test("real staff application and reviewer components: submit, wait, assign role,
     await page.getByText("This space is reserved for U-Storage and U-Storage Go staff.", { exact: true }).waitFor();
     eligible = true; credentialReady = false;
     await page.goto(url);
-    await page.getByText("Inicia sesión con Google o una contraseña", { exact: true }).waitFor();
+    await page.getByText("Verifica tu correo para continuar", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Nombre completo").count(), 0);
     canReview = false;
     await page.goto(`${url}?review=1`);

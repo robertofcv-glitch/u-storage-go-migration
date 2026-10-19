@@ -5,33 +5,20 @@ import { hasStaffSignInCredential, type StaffSignInEvidence } from "./staffSignu
 const evidence = (patch: Partial<StaffSignInEvidence> = {}): StaffSignInEvidence => ({
   id: "synthetic-provider-user", passwordEnabled: false, primaryEmailAddressId: "primary",
   emailAddresses: [{ id: "primary", emailAddress: "staff@example.test", verification: { status: "verified" } }],
-  externalAccounts: [{ provider: "google", emailAddress: "staff@example.test", verification: { status: "verified" } }],
   ...patch,
 });
-test("verified Google matching the verified primary address satisfies staff sign-in without a password", () => {
+test("Clerk authentication with a verified primary email needs no password, external-account or profile setup", () => {
   assert.equal(hasStaffSignInCredential(evidence()), true);
-  assert.equal(hasStaffSignInCredential(evidence({ externalAccounts: [
-    { provider: "oauth_google", emailAddress: "STAFF@example.test", verification: { status: "verified" } },
-  ] })), true);
+  assert.equal(hasStaffSignInCredential(evidence({ passwordEnabled: true })), true);
+  assert.equal(hasStaffSignInCredential(evidence({ externalAccounts: [{
+    provider: "google", emailAddress: "different@example.test", verification: null,
+  }] })), true, "provider identity verification is authoritative; OAuth linkage is not another signup gate");
 });
-test("password credentials remain supported, but verified primary email is still mandatory", () => {
-  assert.equal(hasStaffSignInCredential(evidence({ passwordEnabled: true, externalAccounts: [] })), true);
+test("missing or unverified primary email cannot be replaced by browser metadata or a password", () => {
   for (const passwordEnabled of [false, true]) {
     assert.equal(hasStaffSignInCredential(evidence({ passwordEnabled, emailAddresses: [] })), false);
     assert.equal(hasStaffSignInCredential(evidence({ passwordEnabled, emailAddresses: [
       { id: "primary", emailAddress: "staff@example.test", verification: { status: "unverified" } },
     ] })), false);
   }
-});
-test("email codes, unverified/mismatched Google, other providers and metadata cannot satisfy the staff policy", () => {
-  for (const externalAccounts of [
-    undefined, [],
-    [{ provider: "google", emailAddress: "staff@example.test", verification: null }],
-    [{ provider: "google", emailAddress: "staff@example.test", verification: { status: "unverified" } }],
-    [{ provider: "google", emailAddress: "other@example.test", verification: { status: "verified" } }],
-    [{ provider: "oauth_github", emailAddress: "staff@example.test", verification: { status: "verified" } }],
-  ]) assert.equal(hasStaffSignInCredential(evidence({ externalAccounts })), false);
-  assert.equal(hasStaffSignInCredential({ ...evidence({ externalAccounts: [] }),
-    publicMetadata: { googleVerified: true }, unsafeMetadata: { passwordEnabled: true },
-  } as StaffSignInEvidence), false);
 });

@@ -61,7 +61,6 @@ export async function submitStaffApplication(userId: string, fields: {
 }, evidence?: StaffSignInEvidence) {
   const current = await applicant(userId, evidence);
   if (!isStaffEmail(current.email)) throw new StaffAccessError("STAFF_EMAIL_NOT_ALLOWED", 403);
-  if (!current.credentialReady) throw new StaffAccessError("STAFF_CREDENTIAL_REQUIRED", 403);
   return getAccountDatabase().transaction(async tx => {
     const [locked] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
     const [identity] = await tx.select().from(authIdentities).where(eq(authIdentities.userId, userId)).for("share");
@@ -104,7 +103,6 @@ export async function reviewStaffApplication(actor: Actor, requestId: string,
     if (!target) throw new StaffAccessError("VERIFIED_SIGNIN_REQUIRED");
     proof = await applicant(target.id);
     if (!isStaffEmail(proof.email) || !sameEmail(request.email, proof.email)) throw new StaffAccessError("STAFF_EMAIL_NOT_ALLOWED", 403);
-    if (!proof.credentialReady) throw new StaffAccessError("STAFF_CREDENTIAL_REQUIRED", 403);
   }
   return getAccountDatabase().transaction(async tx => {
     await lockReviewer(tx, actor);

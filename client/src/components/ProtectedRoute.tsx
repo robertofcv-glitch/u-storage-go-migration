@@ -6,6 +6,7 @@ import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { canAccessAdminPage } from "@shared/adminPageAccess";
 import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
+import { roleDashboard } from "@/lib/authRedirect";
 
 interface UserWithRoles {
   id: string;
@@ -67,9 +68,7 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/sign-in"
     || (allowClientCompanyMembership && !!clientCompanies.data?.activeCompanyId);
 
   if (!hasAccess) {
-    const defaultPath = userRoles.includes('admin') ? '/admin/dashboard' :
-                        userRoles.includes('mover') ? '/mover/dashboard' :
-                        userRoles.includes('client') ? '/dashboard' : '/';
+    const defaultPath = roleDashboard(data.user);
     return <Redirect to={defaultPath} />;
   }
 

@@ -4,6 +4,7 @@ import { ClerkShell } from "@/components/ClerkShell";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import ManagedSignIn from "@/pages/ManagedSignIn";
 import { AuthenticateWithRedirectCallback } from "@clerk/react";
+import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { queryClient } from "./lib/queryClient";
@@ -157,6 +158,7 @@ function Router() {
       <Route path="/pay/toku/:token" component={TokuCheckout} />
       <Route path="/sign-in/*?">{() => <ManagedSignIn />}</Route>
       <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
+      <Route path="/auth/continue" component={PostSignInRedirect} />
       <Route path="/staff-access" component={StaffAccess} />
       <Route path="/account/*?" component={ManagedAccount} />
       {/* Permanent printed-QR entry point; all case/slash variants share this page. */}
@@ -177,7 +179,7 @@ function Router() {
       <Route path="/mover" component={PartnersLanding} />
       <Route path="/mover/onboarding" component={PartnerOnboarding} />
       <Route path="/mover/invitations/:token" component={AcceptCompanyInvitation} />
-      <Route path="/admin">{() => <Redirect to="/sign-in" />}</Route>
+      <Route path="/admin" component={PostSignInRedirect} />
       <Route path="/reset-password">{() => <Redirect to="/sign-in" />}</Route>
       <Route path="/accept-company-invitation/:token" component={AcceptClientCompanyInvitation} />
       <Route path="/pitch/slide4" component={PitchSlide4} />
