@@ -61,28 +61,28 @@ content_type = "image/png"
 id = "fkB6nCXEdCORNxcQzW1SA"
 uri = "file://generated-artifacts/flagship-truck/usg-flagship-realistic-qr-verified-transparent.png"
 type = "image"
-title = "Realistic flagship truck — verified QR"
-description = "4096 × 4096 transparent PNG. Original supplied QR composited with softly rounded white label corners. Finished image verified to decode to https://u-storage-go.com.mx/QR."
+title = "Realistic truck — transparent PNG"
+description = "Transparent-background version for use in designs."
 logical_id = "6a2584d6-92f4-4c30-8fee-783f2ee95c74"
 content_hash = "sha256:86c72e1dec99259002c88cefb9fd16b295d41191328bd71896c3933236cd3a2e"
 size = 9648979
 mtime_ms = 1792020539299
-storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/6a2584d6-92f4-4c30-8fee-783f2ee95c74/ad85a73e-c8c0-43e3-a233-48ec1d02399a"
-storage_version_token = "1792020589644035"
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/6a2584d6-92f4-4c30-8fee-783f2ee95c74/3a5994e2-d25a-4ec2-9853-a18af3ab6774"
+storage_version_token = "1792456978902045"
 content_type = "image/png"
 
 [[outputs]]
 id = "yIvtxMIwedBaEMfRKwDlp"
 uri = "file://generated-artifacts/flagship-truck/usg-flagship-cartoon-qr-verified-transparent.png"
 type = "image"
-title = "Cartoon flagship truck — verified QR"
-description = "4096 × 4096 transparent PNG. Preserves the branded cartoon personality with original QR artwork and rounded outer label corners. Finished image verified to decode to https://u-storage-go.com.mx/QR."
+title = "Cartoon truck — transparent PNG"
+description = "Transparent-background version for use in designs."
 logical_id = "907adbec-2395-4df4-98bd-b7721228373e"
 content_hash = "sha256:717d7be8361ebf1d0590ebf168d12cd723da44e8efca4283a0881a11503c8c74"
 size = 10152373
 mtime_ms = 1792020544251
-storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/907adbec-2395-4df4-98bd-b7721228373e/84a7e747-ddcf-455f-bd8d-99cf67d42fa0"
-storage_version_token = "1792020605235390"
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/907adbec-2395-4df4-98bd-b7721228373e/82fb66c1-0d11-42d6-a89a-031c82b2fda7"
+storage_version_token = "1792456977840059"
 content_type = "image/png"
 
 [[outputs]]
@@ -98,3 +98,31 @@ mtime_ms = 1792098913703
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/c3d32b79-b145-4059-a768-7bc3491d7c79/21ab1beb-d632-4b45-abe9-162ec8e2b023"
 storage_version_token = "1792098923651940"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "6Hm9F2DE1UZjq-UYaQZxp"
+uri = "file://generated-artifacts/flagship-truck/usg-flagship-cartoon-qr-verified-studio.png"
+type = "image"
+title = "Cartoon truck — studio background"
+description = "U-Storage Go flagship truck in cartoon style."
+logical_id = "c9710390-da5f-402b-aff0-4dea4ee3712e"
+content_hash = "sha256:5f16dc528d00b9e60587a13bf397e8688615280c5803aacd3df856303cfaf334"
+size = 10956424
+mtime_ms = 1792020541735
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/c9710390-da5f-402b-aff0-4dea4ee3712e/b221712d-24b8-4bd8-a52c-e3657d5d821b"
+storage_version_token = "1792456975471526"
+content_type = "image/png"
+
+[[outputs]]
+id = "Rv1DNibh41NjpgRxBln_q"
+uri = "file://generated-artifacts/flagship-truck/usg-flagship-realistic-qr-verified-studio.png"
+type = "image"
+title = "Realistic truck — studio background"
+description = "U-Storage Go flagship truck in realistic style."
+logical_id = "47c96691-9608-4cd6-a965-926ff091dfed"
+content_hash = "sha256:c0c03b738beed241d7a1536c22ad2d28431c3abe5db2c3a86d2ad93f009721f5"
+size = 11681831
+mtime_ms = 1792020536447
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/47c96691-9608-4cd6-a965-926ff091dfed/974acdc1-9526-4823-997b-52c3216a40dc"
+storage_version_token = "1792456976833842"
+content_type = "image/png"
