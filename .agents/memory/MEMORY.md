@@ -19,6 +19,7 @@
 - [Printed QR pre-launch](qr-prelaunch-policy.md) — keep /QR stable for materials being printed; branded Próximamente until launch, without quotation navigation.
 - [Calendar selection verification](calendar-selection-verification.md) — verify rendered day highlights as well as summaries; DayPicker can silently use internal selection.
 - [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
+- [Platform contact number](platform-contact-policy.md) — use 800 966 0000 throughout the platform, especially QR and customer/partner experiences.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
 - [Commercial lifecycle intent](commercial-lifecycle-intent.md) — six sales stages, evidence-gated sending/payment, stage-focused views; TOKU is separate scope.

@@ -20,40 +20,29 @@ try {
       await page.getByTestId("qr-landing").waitFor();
       await page.reload();
       await page.getByTestId("qr-landing").waitFor();
-      assert.equal(await page.locator("h1").innerText(), "Tus pertenencias, conectadas.");
+      assert.match(await page.locator("h1").innerText(), /^Próximamente\.?$/);
     }
     await page.getByRole("button", { name: "Cambiar idioma a inglés" }).click();
-    await page.getByRole("heading", { name: "Your belongings, connected." }).waitFor();
+    await page.getByRole("heading", { name: /^Coming soon\.?$/ }).waitFor();
     assert.equal(await page.getByTestId("qr-landing").getAttribute("lang"), "en");
-    for (const id of ["qr-quote", "qr-whatsapp", "qr-phone"]) {
+    for (const id of ["qr-phone"]) {
       const action = page.getByTestId(id);
       assert.ok((await action.innerText()).trim());
       const box = await action.boundingBox();
       assert.ok(box.height >= 48 && box.width >= 48, `${id} touch target at ${width}`);
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `overflow at ${width}`);
-    assert.equal(await page.getByTestId("qr-phone").getAttribute("href"), "tel:8001121068");
-    assert.match(await page.getByTestId("qr-phone").innerText(), /800 112 1068/);
-    const englishWhatsApp = new URL(await page.getByTestId("qr-whatsapp").getAttribute("href"));
-    assert.equal(englishWhatsApp.origin, "https://wa.me");
-    assert.equal(englishWhatsApp.pathname, "/12025550100");
-    assert.match(englishWhatsApp.searchParams.get("text"), /^Hello,/);
-    await page.getByText("Example WhatsApp; activation pending.", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("qr-phone").getAttribute("href"), "tel:8009660000");
+    assert.match(await page.getByTestId("qr-phone").innerText(), /800 966 0000/);
     await page.getByRole("button", { name: "Cambiar idioma a español" }).click();
-    await page.getByText("WhatsApp de ejemplo; pendiente de activar.", { exact: true }).waitFor();
-    const spanishWhatsApp = new URL(await page.getByTestId("qr-whatsapp").getAttribute("href"));
-    assert.match(spanishWhatsApp.searchParams.get("text"), /^Hola,/);
-    assert.equal(await page.getByTestId("qr-whatsapp").getAttribute("target"), "_blank");
-    assert.equal((await page.getByTestId("qr-whatsapp").innerText()).trim(), "Escríbenos");
-    assert.equal((await page.getByTestId("qr-quote").innerText()).trim(), "Cotiza tu mudanza");
-    await page.getByTestId("qr-quote").focus();
-    assert.equal(await page.getByTestId("qr-quote").evaluate((el) => el === document.activeElement), true);
-    // Do not send test visitors to the fictional WhatsApp number.
-    await page.keyboard.press("Enter");
-    await page.waitForURL(`${baseURL}/quote`);
-    await page.getByTestId("qr-landing").waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: /^Próximamente\.?$/ }).waitFor();
+    assert.match(await page.getByTestId("qr-phone").innerText(), /800 966 0000/);
+    assert.equal(await page.getByTestId("qr-quote").count(), 0);
+    assert.equal(await page.getByTestId("qr-whatsapp").count(), 0);
+    await page.getByTestId("qr-phone").focus();
+    assert.equal(await page.getByTestId("qr-phone").evaluate((el) => el === document.activeElement), true);
     assert.deepEqual(errors, [], `browser errors at ${width}`);
-    console.log(`PASS QR aliases, refresh, languages, touch targets, keyboard, phone, sample WhatsApp and quote links: ${width}px`);
+    console.log(`PASS QR aliases, refresh, languages, touch targets, keyboard, support phone and pre-launch restrictions: ${width}px`);
     await page.close();
   }
 } finally {

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
+import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -521,6 +522,11 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           </div>
         </header>
         <main className="flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-hidden">
+           <div className="flex justify-end text-sm">
+             <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
+               {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
+             </a>
+           </div>
            <div className="workspace-page">{children}</div>
         </main>
         <ClaraFloatingChat />

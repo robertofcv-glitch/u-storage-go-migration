@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { Mail, MapPin } from "lucide-react";
+import { Mail, MapPin, Phone } from "lucide-react";
+import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 
 export function Footer() {
   const { t } = useTranslation();
@@ -75,6 +76,10 @@ export function Footer() {
           <div>
             <h3 className="text-white font-semibold mb-4">{t('footer.contact', 'Contact Us')}</h3>
             <ul className="space-y-3 text-sm">
+              <li className="flex items-center gap-3">
+                <Phone className="h-4 w-4" aria-hidden="true" />
+                <a href={PLATFORM_PHONE_HREF} className="hover:text-white" data-testid="footer-phone">{PLATFORM_PHONE}</a>
+              </li>
               <li className="flex items-center gap-3">
                 <Mail className="h-4 w-4" />
                 <a href="mailto:hola@u-storage.com.mx" className="hover:text-white">hola@u-storage.com.mx</a>

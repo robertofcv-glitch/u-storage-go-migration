@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import path from "node:path";
 import { paymentPolicyText } from "@shared/quoteFinance";
+import { PLATFORM_PHONE } from "@shared/platformContact";
 
 /** No live quote/catalog reads: the customer gets exactly the approved revision. */
 export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
@@ -70,6 +71,7 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
       : "Verified payment of 100% of the total in the quoted currency is required. Acceptance and receipt uploads do not confirm the service.");
     line(es ? "Instrucciones de pago" : "Payment instructions", offer.paymentRequest.instructions);
     if (offer.paymentRequest.hostedUrl) line(es ? "Enlace de pago externo" : "External payment link", offer.paymentRequest.hostedUrl);
+    line(es ? "Teléfono U-Storage Go" : "U-Storage Go phone", PLATFORM_PHONE);
     doc.text(es ? "Verifica versión, importe y vigencia antes de pagar. Un enlace externo no es controlado por esta aplicación."
       : "Check version, amount and expiry before paying. External links are not enforced by this application.");
     doc.end();

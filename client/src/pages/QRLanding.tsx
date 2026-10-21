@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Globe2, Phone } from "lucide-react";
 import { SEO } from "@/components/SEO";
+import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 
 const copy = {
   es: {
@@ -116,12 +117,12 @@ export default function QRLanding() {
             <p className="text-sm font-semibold text-[#24152E]">{text.contactLabel}</p>
             <p className="mt-1 text-sm leading-6 text-[#6D6075]">{text.contactCopy}</p>
             <a
-              href="tel:8001121068"
+              href={PLATFORM_PHONE_HREF}
               data-testid="qr-phone"
               className="qr-focus mt-3 inline-flex min-h-12 items-center gap-2 rounded-lg text-[15px] font-semibold text-[#4E2069] transition-colors hover:text-[#FF6C00]"
             >
               <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
-              <span>{text.phoneLabel} 800 112 1068</span>
+              <span>{text.phoneLabel} {PLATFORM_PHONE}</span>
               <ArrowUpRight className="ml-0.5 h-4 w-4" aria-hidden="true" />
             </a>
           </div>

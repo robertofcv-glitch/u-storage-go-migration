@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { PLATFORM_PHONE } from '@shared/platformContact';
 import path from 'node:path';
 import sharp from 'sharp';
 import { storage } from './storage';
@@ -543,7 +544,7 @@ function addFooter(doc: PDFKit.PDFDocument, t: Translations) {
   doc.fillColor(BRAND_COLORS.white)
     .fontSize(9)
     .font('Helvetica')
-    .text('U-Storage Go', 0, footerY, { align: 'center', width: doc.page.width });
+    .text(`U-Storage Go · ${PLATFORM_PHONE}`, 0, footerY, { align: 'center', width: doc.page.width });
 }
 
 export async function saveQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'): Promise<QuoteDocument> {

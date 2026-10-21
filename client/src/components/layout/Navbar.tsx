@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { getDashboardRoles } from "@/lib/dashboardNavigation";
+import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 
 interface UserRole {
   role: string;
@@ -106,6 +107,9 @@ export function Navbar() {
       <Link href="/blog" className={navLinkClass(location === "/blog" || location.startsWith("/blog/"))}>
         Blog
       </Link>
+      <a href={PLATFORM_PHONE_HREF} className={navLinkClass(false)} data-testid="navbar-phone">
+        {PLATFORM_PHONE}
+      </a>
     </>
   );
 

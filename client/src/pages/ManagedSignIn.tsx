@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { clerkAuthAppearance } from "@/components/clerkAppearance";
 import { PostSignInRedirect } from "@/components/PostSignInRedirect";
+import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const signInPath = `${basePath}/sign-in`;
@@ -130,7 +131,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
       </section>
 
       <footer className="usg-auth-footer">
-        <span>{copy.footer}</span>
+        <span>{copy.footer} <a href={PLATFORM_PHONE_HREF} className="underline underline-offset-4">{PLATFORM_PHONE}</a></span>
       </footer>
 
       <style>{`
