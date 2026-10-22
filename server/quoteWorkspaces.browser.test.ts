@@ -37,6 +37,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   let commands = 0;
   let hasFinalOffer = false;
   let incomplete = false;
+  let origin: Record<string, unknown> = {};
   const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
   const quote = () => ({
     id: "workspace-fixture", quoteNumber: "QUOTE-FIXTURE", userId: customer.id,
@@ -54,6 +55,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
     quoteServices: [{ service: { id: "packing", nameEn: "Fixture packing", nameEs: "Empaque de prueba" } }], quoteAddOns: [],
     invitations: [], bids: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     adminNotes: "INTERNAL-NOTE-FIXTURE", quoteReviewVersion: 0,
+    ...origin,
   });
   await context.route("**/*", async route => {
     const url = new URL(route.request().url());
@@ -144,6 +146,63 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
       }
     }
     stage = "submitted_new";
+    const longName = "Creator".repeat(35);
+    const longCampaign = "Campaign".repeat(40);
+    const longUrl = `https://example.test/${"long-path".repeat(40)}`;
+    const originCases = [
+      { data: { quoteOrigin: "assisted", creator: { fullName: "Original creator" }, followUpOwner: { fullName: "Replacement owner" } }, capture: ["Assisted sale", "Venta asistida"], creator: "Original creator" },
+      { data: { quoteOrigin: "assisted", creator: { fullName: longName }, utmSource: "google", utmMedium: "cpc", partner: "partner".repeat(40), utmCampaign: longCampaign, utmTerm: "term-fixture", utmContent: "content-fixture", landingPage: longUrl, referrerUrl: longUrl }, capture: ["Assisted sale", "Venta asistida"], creator: longName, channel: "google" },
+      { data: { quoteOrigin: "assisted", creator: { fullName: " ", email: "creator@example.test" } }, capture: ["Assisted sale", "Venta asistida"], creator: "creator@example.test" },
+      { data: { quoteOrigin: "assisted", creator: null, createdBy: { fullName: "Not the creator" }, actingEmployeeId: "acting", followUpOwner: { fullName: "Not the creator" } }, capture: ["Assisted sale", "Venta asistida"], creator: null },
+      { data: { quoteOrigin: "assisted", creator: { fullName: " ", email: "" } }, capture: ["Assisted sale", "Venta asistida"], creator: null },
+      { data: { quoteOrigin: "self_service", creator: { fullName: "Must not disclose" } }, capture: ["Self-service", "Autoservicio"] },
+      { data: { quoteOrigin: "public" }, capture: ["Public form (self-service)", "Formulario público (autoservicio)"] },
+      { data: {}, capture: null },
+      { data: { quoteOrigin: "future_unknown", utmCampaign: "Campaign only", landingPage: "/landing-only" }, capture: null },
+      { data: { utmSource: "source-only" }, capture: null, channel: "source-only" },
+      { data: { utmMedium: "medium-only" }, capture: null, channel: "medium-only" },
+      { data: { referrerUrl: longUrl }, capture: null, channel: longUrl },
+    ];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [index, lang] of (["en", "es"] as const).entries()) {
+        const missing = lang === "en" ? "Not recorded" : "No registrado";
+        for (const scenario of originCases) {
+          origin = scenario.data;
+          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+          const card = page.getByTestId("lead-origin");
+          assert.equal(await card.count(), 0, "origin stays in the details tab");
+          await page.getByRole("tab").nth(1).click();
+          await card.waitFor();
+          assert.equal(await card.getByTestId("lead-capture").textContent(), scenario.capture?.[index] || missing);
+          const channel = await card.getByTestId("lead-channel").textContent();
+          if (scenario.channel) assert.ok(channel?.includes(scenario.channel));
+          else assert.equal(channel, missing, "missing tags never prove direct traffic or a contact channel");
+          if ("creator" in scenario) {
+            assert.equal((await card.getByTestId("lead-creator").textContent())?.trim(), scenario.creator || missing);
+            assert.equal(await card.getByText("Replacement owner", { exact: true }).count(), 0);
+            assert.equal(await card.getByText("Not the creator", { exact: true }).count(), 0);
+          } else {
+            assert.equal(await card.getByTestId("lead-creator").count(), 0);
+          }
+          if ("utmCampaign" in scenario.data && scenario.data.utmCampaign === longCampaign) {
+            for (const value of [longCampaign, longUrl, "term-fixture", "content-fixture"]) {
+              assert.ok(await card.getByText(value, { exact: true }).count(), `full value stays readable: ${value.slice(0, 30)}`);
+            }
+            await mkdir("generated-artifacts", { recursive: true });
+            await card.screenshot({ path: `generated-artifacts/lead-origin-${width}-${lang}.png` });
+          }
+          assert.ok(await card.evaluate(element => element.scrollWidth <= element.clientWidth + 1), "origin card must not overflow");
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} origin must fit viewport`);
+        }
+        origin = { quoteOrigin: "assisted", creator: { fullName: "Original creator" }, followUpOwner: { fullName: "Another owner" } };
+        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+        await page.getByRole("tab").nth(1).click();
+        await page.getByTestId("lead-creator").waitFor();
+        assert.equal((await page.getByTestId("lead-creator").textContent())?.trim(), "Original creator", "owner changes do not change original attribution");
+      }
+    }
+    origin = {};
     deny = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
     await page.getByText("Stage could not be verified. Changes are blocked.", { exact: true }).waitFor();

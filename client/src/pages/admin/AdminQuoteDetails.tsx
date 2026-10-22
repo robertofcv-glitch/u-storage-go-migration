@@ -48,6 +48,7 @@ import { CommercialGuardControls } from "@/components/quote/CommercialGuardContr
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
 import { quoteDeadlineOverdue, quotePendingAction, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 
 interface CrmOutboxEntry {
   id: string;
@@ -109,6 +110,7 @@ interface QuoteDetails {
   biddingClosesAt: string | null;
   clientConfirmedAt: string | null;
   partner: string | null;
+  quoteOrigin?: string | null;
   utmSource: string | null;
   utmMedium: string | null;
   utmCampaign: string | null;
@@ -1097,73 +1099,7 @@ export default function AdminQuoteDetails() {
 
         {quoteWorkspaceTab === "details" && <>
         {/* Lead Attribution Section */}
-        {(quote.partner || quote.utmSource || quote.utmCampaign || quote.landingPage) && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Activity className="h-5 w-5" />
-                {lang === 'es' ? 'Origen del Lead' : 'Lead Attribution'}
-              </CardTitle>
-              <CardDescription>
-                {lang === 'es' 
-                  ? 'Información sobre cómo llegó este cliente'
-                  : 'Information about how this customer found us'}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {quote.partner && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Partner' : 'Partner'}</p>
-                    <Badge variant="secondary" className="mt-1">{quote.partner}</Badge>
-                  </div>
-                )}
-                {quote.utmSource && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Fuente' : 'Source'}</p>
-                    <p className="font-medium mt-1">{quote.utmSource}</p>
-                  </div>
-                )}
-                {quote.utmMedium && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Medio' : 'Medium'}</p>
-                    <p className="font-medium mt-1">{quote.utmMedium}</p>
-                  </div>
-                )}
-                {quote.utmCampaign && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Campaña' : 'Campaign'}</p>
-                    <p className="font-medium mt-1">{quote.utmCampaign}</p>
-                  </div>
-                )}
-                {quote.utmTerm && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Término' : 'Term'}</p>
-                    <p className="font-medium mt-1">{quote.utmTerm}</p>
-                  </div>
-                )}
-                {quote.utmContent && (
-                  <div>
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Contenido' : 'Content'}</p>
-                    <p className="font-medium mt-1">{quote.utmContent}</p>
-                  </div>
-                )}
-                {quote.landingPage && (
-                  <div className="md:col-span-2">
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Página de Entrada' : 'Landing Page'}</p>
-                    <p className="font-medium mt-1 text-sm truncate" title={quote.landingPage}>{quote.landingPage}</p>
-                  </div>
-                )}
-                {quote.referrerUrl && (
-                  <div className="md:col-span-2">
-                    <p className="text-sm font-medium text-muted-foreground">{lang === 'es' ? 'Referente' : 'Referrer'}</p>
-                    <p className="font-medium mt-1 text-sm truncate" title={quote.referrerUrl}>{quote.referrerUrl}</p>
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        )}
+        <AdminLeadOrigin quote={quote} lang={lang} />
 
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
