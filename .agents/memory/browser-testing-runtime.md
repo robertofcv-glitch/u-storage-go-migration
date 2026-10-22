@@ -24,6 +24,16 @@ the React Refresh preamble before the dynamic import.
 its transformed hook modules can fail on undefined Refresh globals before any
 component mounts.
 
+Preview-injected controls and links can change independently of the app.
+Scope exact control inventories to the app's landmark, while retaining
+page-wide checks for forbidden navigation.
+
+**Why:** The development preview adds a close button and documentation link;
+counting them as application actions creates false browser-check failures.
+
+**How to apply:** Keep runtime errors and forbidden app destinations checked
+across the whole page; distinguish preview chrome from the product UI.
+
 **How to apply:** Keep this setup confined to the browser test document. Use the
 real hook and query library with browser-only identity responses; do not bypass
 the application's server authentication.

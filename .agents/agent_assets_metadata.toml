@@ -126,3 +126,31 @@ mtime_ms = 1792020536447
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/47c96691-9608-4cd6-a965-926ff091dfed/974acdc1-9526-4823-997b-52c3216a40dc"
 storage_version_token = "1792456976833842"
 content_type = "image/png"
+
+[[outputs]]
+id = "wBGlSkGsuglojzs92t0EU"
+uri = "file://generated-artifacts/qr-landing/desktop-preview.jpg"
+type = "image"
+title = "QR landing — desktop"
+description = "Purple reference-matched holding page with the locally served branded van."
+logical_id = "76888d00-5283-4261-99f8-382825d27d7b"
+content_hash = "sha256:c18041b6031d5e3cb727d74dc20257074c7c422db9c26af2d607c4e18bba1b73"
+size = 82756
+mtime_ms = 1792622302888
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/76888d00-5283-4261-99f8-382825d27d7b/732d8a7c-bd70-4795-91a9-a13974f55aa9"
+storage_version_token = "1792622500675687"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "9Zr8W6phiT8MUz4lyAu6h"
+uri = "file://generated-artifacts/qr-landing/mobile-preview.jpg"
+type = "image"
+title = "QR landing — mobile"
+description = "390px layout with readable text, phone action and the entire vehicle visible."
+logical_id = "727c162f-1062-4155-a030-7c4a18e4a60b"
+content_hash = "sha256:0bca841f3a54c063188c1016aa5f3a4f14005e6bf245304c61eced176242e9a9"
+size = 42693
+mtime_ms = 1792622305224
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/727c162f-1062-4155-a030-7c4a18e4a60b/f0b6f9ba-7b2a-4a86-ba4f-fa48d02660c1"
+storage_version_token = "1792622501311959"
+content_type = "image/jpeg"
