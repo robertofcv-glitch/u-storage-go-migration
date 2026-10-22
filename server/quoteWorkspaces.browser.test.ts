@@ -7,7 +7,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
-import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "../shared/quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "../shared/quoteLifecycle";
 
 // This harness renders actual pages with browser-only synthetic API responses.
 // Real route authorization/payment guards are covered by the DB integration tests.
@@ -31,7 +31,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
-  let stage = "submitted_new";
+   let stage: CommercialState = "submitted_new";
   let deny = false;
   let conflict = false;
   let commands = 0;
@@ -41,8 +41,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
   const quote = () => ({
     id: "workspace-fixture", quoteNumber: "QUOTE-FIXTURE", userId: customer.id,
-    commercialStage: stage, workflowStatus: stage === "confirmed" ? "closed_won" : stage,
-    workflowMode: "dispatch", isPartial: false, followUpOwnerId: "admin-fixture",
+     commercialStage: stage === "needs_review" ? null : stage,
+     workflowStatus: stage === "needs_review" ? "confirmed" : stage === "confirmed" ? "closed_won" : stage,
+     workflowMode: "dispatch", isPartial: stage === "draft", followUpOwnerId: "admin-fixture",
     followUpOwner: { id: "admin-fixture", fullName: "Owner fixture" },
     contactName: customer.fullName, contactEmail: customer.email, contactPhone: customer.phone, user: customer,
     fromAddress: incomplete ? "" : "Origin fixture", toAddress: incomplete ? "" : "Destination fixture", homeSize: "studio",
@@ -118,31 +119,90 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   page.on("pageerror", e => errors.push(e.message));
   const base = `http://127.0.0.1:${address.port}`;
   try {
-    for (const width of [1440, 390]) {
+     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
-        for (stage of COMMERCIAL_STAGES) {
+         for (stage of [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
           await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
           const tabs = page.getByRole("tablist");
           await tabs.waitFor();
           assert.equal(await tabs.getByRole("tab").count(), 4);
+           const stageTab = tabs.getByRole("tab").nth(0);
+           const stageLabel = stageTab.locator("span").nth(1);
+           const expectedLabel = COMMERCIAL_LABELS[stage][lang];
+           await stageLabel.getByText(expectedLabel, { exact: true }).waitFor();
+           assert.equal(await stageTab.locator("span").nth(0).textContent(), lang === "es" ? "Espacio de etapa" : "Stage workspace");
+           const checkStageTab = async (selected: boolean) => {
+             assert.equal(await stageTab.getAttribute("aria-selected"), String(selected));
+             assert.equal(await stageLabel.textContent(), expectedLabel);
+             assert.ok(await stageLabel.isVisible());
+             assert.ok(await stageTab.evaluate(button => {
+               const label = button.lastElementChild!;
+               const range = document.createRange();
+               range.selectNodeContents(label);
+               const box = button.getBoundingClientRect();
+               const style = getComputedStyle(label);
+               return style.visibility === "visible" && style.opacity !== "0" &&
+                 Array.from(range.getClientRects()).every(rect =>
+                   rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom) &&
+                 button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight;
+             }), `${width}/${lang}/${stage}: full stage label fits selected=${selected}`);
+           };
+           await checkStageTab(true);
           assert.ok(await page.getByLabel(lang === "en" ? "Persistent quote summary" : "Resumen permanente de cotización").getByText(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS][lang], { exact: false }).count());
           if (stage === "under_review" && lang === "en") {
             await mkdir("generated-artifacts", { recursive: true });
             await page.screenshot({ path: `generated-artifacts/quote-workspace-${width}.png` });
           }
           await tabs.getByRole("tab").nth(1).click();
+           await checkStageTab(false);
           await page.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
           await page.getByText("Fixture origin access", { exact: true }).waitFor();
           await page.getByTestId("toggle-inventory-collapse").click();
           await page.getByTestId("inventory-item-item-fixture").waitFor();
           await tabs.getByRole("tab").nth(2).click();
+           await checkStageTab(false);
           await page.getByText(/Fixture historical note/).waitFor();
           await tabs.getByRole("tab").nth(0).focus();
           await page.keyboard.press("End");
           assert.equal(await tabs.getByRole("tab").nth(3).getAttribute("aria-selected"), "true");
+           await checkStageTab(false);
+           assert.ok(await tabs.getByRole("tab").nth(3).evaluate(button => button === document.activeElement && button.matches(":focus-visible") && getComputedStyle(button).boxShadow !== "none"));
+           await page.keyboard.press("ArrowRight");
+           await checkStageTab(true);
+           assert.ok(await stageTab.evaluate(button => button === document.activeElement));
+           await page.keyboard.press("ArrowLeft");
+           assert.equal(await tabs.getByRole("tab").nth(3).getAttribute("aria-selected"), "true");
+           await page.keyboard.press("Home");
+           await checkStageTab(true);
+           assert.equal(await stageTab.getAttribute("tabindex"), "0");
+           assert.equal(await tabs.locator('[tabindex="0"]').count(), 1);
+           const panelId = await stageTab.getAttribute("aria-controls");
+           assert.equal(await page.locator(`[id="${panelId}"][role="tabpanel"]`).count(), 1);
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
         }
+     for (const width of [1440, 390]) {
+       await page.setViewportSize({ width, height: 900 });
+       for (const lang of ["en", "es"] as const) {
+         stage = "submitted_new";
+         await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+         const stageLabel = page.getByRole("tablist").getByRole("tab").nth(0).locator("span").nth(1);
+         await stageLabel.getByText(COMMERCIAL_LABELS.submitted_new[lang], { exact: true }).waitFor();
+         await page.getByLabel(lang === "es" ? "Motivo de la acción (obligatorio)" : "Action reason (required)").fill("Fixture successful transition");
+         let navigations = 0;
+         const onNavigate = () => { navigations++; };
+         page.on("framenavigated", onNavigate);
+         await page.getByRole("button", { name: COMMERCIAL_LABELS.under_review[lang], exact: true }).click();
+         await stageLabel.getByText(COMMERCIAL_LABELS.under_review[lang], { exact: true }).waitFor();
+         assert.equal(stage, "under_review");
+         assert.equal(navigations, 0, "successful transition updates the label without a reload");
+         page.off("framenavigated", onNavigate);
+         await page.getByRole("tablist").getByRole("tab").nth(1).click();
+         assert.equal(await stageLabel.textContent(), COMMERCIAL_LABELS.under_review[lang]);
+       }
+     }
+     assert.equal(commands, 4);
+     commands = 0;
       }
     }
     stage = "submitted_new";

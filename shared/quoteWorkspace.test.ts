@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMMERCIAL_STAGES, hasFullVerifiedPayment } from "./quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, hasFullVerifiedPayment } from "./quoteLifecycle";
 import { quoteWorkspaceStage, matchesQuoteOwner, quoteDeadlineOverdue, quotePendingAction, customerQuoteStageLabel, customerOfferItemName } from "./quoteWorkspace";
 
 test("workspace stages never infer paid or sent evidence from operational labels", () => {
@@ -11,6 +11,20 @@ test("workspace stages never infer paid or sent evidence from operational labels
     assert.equal(quoteWorkspaceStage({ commercialStage }), commercialStage);
   assert.equal(quoteWorkspaceStage({ commercialStage: "confirmed", isPartial: true }), "draft");
   assert.equal(quoteWorkspaceStage({ commercialState: "sent" }), "sent");
+});
+
+test("admin workspace resolves shared localized labels for all commercial and exceptional states", () => {
+  for (const state of [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+    // The lifecycle query's resolved state takes precedence over stale/raw quote fields.
+    const resolved = quoteWorkspaceStage({ commercialState: state, commercialStage: "confirmed", isPartial: true });
+    assert.equal(resolved, state);
+    for (const lang of ["es", "en"] as const) {
+      assert.equal(COMMERCIAL_LABELS[resolved][lang], COMMERCIAL_LABELS[state][lang]);
+      assert.notEqual(COMMERCIAL_LABELS[resolved][lang], state);
+    }
+  }
+  assert.equal(COMMERCIAL_LABELS[quoteWorkspaceStage({ isPartial: true })].es, "Borrador");
+  assert.equal(COMMERCIAL_LABELS[quoteWorkspaceStage({ commercialStage: "closed_won" })].en, "Historical record — review required");
 });
 
 test("owner filters and pending actions work across all stages without assuming an identity", () => {

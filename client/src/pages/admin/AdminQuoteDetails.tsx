@@ -964,8 +964,9 @@ export default function AdminQuoteDetails() {
                 setQuoteWorkspaceTab(next);
                 (event.currentTarget.parentElement?.querySelector(`[data-quote-tab="${next}"]`) as HTMLButtonElement | null)?.focus();
               }
-            }} className={`min-h-10 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6c00] ${quoteWorkspaceTab === key ? "bg-white text-[#351d3d] shadow-sm" : "text-[#6d6075] hover:bg-white/70"}`}>
-              {label}
+            }} className={`min-h-10 min-w-0 whitespace-normal break-words rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6c00] ${quoteWorkspaceTab === key ? "bg-white text-[#351d3d] shadow-sm" : "text-[#6d6075] hover:bg-white/70"}`}>
+              <span className="block">{label}</span>
+              {key === "stage" && <span className="mt-0.5 block text-xs font-normal leading-snug">{commercialStageLabel}</span>}
             </button>
           ))}
         </nav>
