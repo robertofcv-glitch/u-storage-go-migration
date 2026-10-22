@@ -134,6 +134,13 @@ export async function quoteCommand(input: {
         throw new QuoteLifecycleError("Owner must be an active admin with quote access", 400);
       [result] = await tx.update(quotes).set({ followUpOwnerId: input.ownerId || null, updatedAt: new Date() })
         .where(eq(quotes.id, quote.id)).returning();
+      if (quote.followUpOwnerId !== (input.ownerId || null)) {
+        await tx.insert(quoteActivityLog).values({
+          quoteId: quote.id, actorId: input.actorId, actorType: "admin", actionType: "follow_up_assigned",
+          description: "Follow-up ownership changed",
+          metadata: { previousOwnerId: quote.followUpOwnerId, followUpOwnerId: input.ownerId || null, reason: input.reason },
+        });
+      }
     } else if (input.command === "reopen") {
       const e = await commercialEvidence(tx, quote);
       const stage = classifyHistoricalQuote(quote, e).stage;

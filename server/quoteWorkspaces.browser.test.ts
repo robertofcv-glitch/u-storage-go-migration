@@ -87,6 +87,12 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [{ id: "file", fileName: "Fixture attachment.pdf", mimeType: "application/pdf", fileSize: 120, createdAt: "2026-01-01" }] } });
     if (p.endsWith("/history")) return route.fulfill({ json: { history: [{ id: "history", toStatus: stage, note: "Fixture historical note", createdAt: "2026-01-01" }] } });
     if (p.endsWith("/activity-log")) return route.fulfill({ json: { activityLog: [] } });
+    if (p.endsWith("/timeline")) return route.fulfill({ json: {
+      events: [{ id: "history:history", occurredAt: "2026-01-01", actor: { kind: "unknown", name: null, availability: "unknown" },
+        title: { en: "Historical activity", es: "Actividad histórica" }, details: [{ en: "Fixture historical note", es: "Fixture historical note" }],
+        category: "legacy", sources: ["history:history"] }],
+      sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" },
+    } });
     if (p.endsWith("/documents")) return route.fulfill({ json: { documents: [] } });
     if (p.endsWith("/crm-outbox")) return route.fulfill({ json: { entries: [] } });
     if (p.endsWith("/ratings")) return route.fulfill({ json: [] });

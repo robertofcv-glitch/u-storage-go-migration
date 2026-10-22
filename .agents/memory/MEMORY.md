@@ -34,3 +34,4 @@
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
+- [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.

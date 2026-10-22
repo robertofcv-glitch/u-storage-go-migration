@@ -195,7 +195,7 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
     <p>${es ? "Consulta el PDF adjunto de esta misma versión para inventario, alcance, horario, exclusiones, cargos y términos aprobados. Verifica vigencia antes de pagar." : "See this exact revision in the attached PDF for inventory, scope, timing, exclusions, fees and approved terms. Check expiry before paying."}</p>`;
 }
 type Transport = typeof sendAutomatedSupportEmail;
-async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string, messageId: string) {
+async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string, messageId: string, reconciled = false) {
   const now = new Date();
   // Freeze on first durable success. Preserve any earlier deadline already
   // disclosed in the immutable PDF; network latency must never extend terms.
@@ -211,7 +211,8 @@ async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string
     providerEvidence: { messageId, recipient: o.snapshot.quote.contactEmail, offerRevisionId: o.id, sendKey: s.sendKey }, updatedAt: now })
     .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   await tx.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: o.id, decision: "offer_sent", deliveryKey: hash(s.sendKey), actorId, note: "Provider accepted; delivery/read not established" });
-  await audit(tx, q, actorId, "quote.offer_sent", { offerRevisionId: o.id, providerAccepted: true, delivered: false });
+  await audit(tx, q, actorId, "quote.offer_sent", { offerRevisionId: o.id, providerAccepted: true, delivered: false,
+    acceptanceSource: reconciled ? "reconciliation" : "send" });
   await tx.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceProposedAt: now, updatedAt: now }).where(eq(quotes.id, q.id));
   return { state: "accepted" };
 }
@@ -229,7 +230,7 @@ export async function reconcileFinalOffer(quoteId: string, offerId: string, acto
     const message = result.rows.find((m: any) => canonical(m.to_addresses) === canonical([o.snapshot!.quote.contactEmail]) &&
       m.attachments?.some((a: any) => a.mimeType === "application/pdf" && a.data === expectedPdf));
     if (!message) fail("No durable provider acceptance found for this exact revision and recipient. Remains unresolved; do not resend");
-    return recordAcceptance(tx, q, o, s, actorId, message.id);
+    return recordAcceptance(tx, q, o, s, actorId, message.id, true);
   });
 }
 /** Hold the quote lock across provider dispatch: editing/reopening cannot overtake a send. */

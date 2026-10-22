@@ -10,9 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { 
-  Truck, Activity, MapPin, Calendar, 
+  Truck, MapPin, Calendar,
   Home, Clock, DollarSign, Mail, ArrowLeft, Download, 
-  Send, Package, User, Building2, Phone, History, Gavel, CheckCircle2, XCircle,
+  Send, Package, User, Building2, Phone, Gavel, CheckCircle2, XCircle,
   AlertCircle, Eye, FileDown, Loader2, FileText, Star, MessageSquare, ThumbsUp, ThumbsDown, Pencil,
   Warehouse
 } from "lucide-react";
@@ -51,6 +51,7 @@ import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
+import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
 
 interface CrmOutboxEntry {
   id: string;
@@ -270,20 +271,6 @@ interface QuoteRating {
   } | null;
 }
 
-interface ActivityLogEntry {
-  id: string;
-  quoteId: string;
-  actionType: string;
-  actorType: string | null;
-  actorId: string | null;
-  actorName: string | null;
-  description: string;
-  descriptionEs: string | null;
-  metadata: Record<string, any> | null;
-  createdAt: string;
-}
-
-
 const homeSizeLabels: Record<string, { es: string; en: string }> = {
   studio: { es: 'Estudio', en: 'Studio' },
   '1br': { es: '1 Habitación', en: '1 Bedroom' },
@@ -375,11 +362,6 @@ export default function AdminQuoteDetails() {
     enabled: !!quoteId,
   });
 
-  const { data: activityLogData } = useQuery<{ activityLog: ActivityLogEntry[] }>({
-    queryKey: [`/api/admin/quotes/${quoteId}/activity-log`],
-    enabled: !!quoteId,
-  });
-
   const { data: clientsData } = useQuery<{ users: ClientUser[] }>({
     queryKey: ['/api/admin/users'],
   });
@@ -434,6 +416,7 @@ export default function AdminQuoteDetails() {
 
   const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
   const documents = documentsData?.documents || [];
+  const history = historyData?.history || [];
 
   // Countdown timer for bidding deadline
   useEffect(() => {
@@ -471,8 +454,6 @@ export default function AdminQuoteDetails() {
     const interval = setInterval(updateCountdown, 1000);
     return () => clearInterval(interval);
   }, [quote?.biddingClosesAt, quote?.workflowStatus, lang]);
-  const history = historyData?.history || [];
-  const activityLog = activityLogData?.activityLog || [];
   const clients = clientsData?.users || [];
   const teamMembers = teamData?.teamMembers || [];
   const ratings = ratingsData || [];
@@ -1857,168 +1838,13 @@ export default function AdminQuoteDetails() {
         </div>}
         </>}
 
-        {quoteWorkspaceTab === "activity" && <div id="quote-workspace-activity" role="tabpanel" className="grid gap-4 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <History className="h-5 w-5" />
-                {lang === 'es' ? 'Registro de Actividad' : 'Activity Log'}
-              </CardTitle>
-              <CardDescription>
-                {lang === 'es' ? 'Historial completo de cambios en esta cotización' : 'Complete history of changes to this quote'}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {activityLog.length === 0 && history.length === 0 ? (
-                <p className="text-center text-muted-foreground py-8">
-                  {lang === 'es' ? 'Sin actividad registrada' : 'No activity recorded yet'}
-                </p>
-              ) : (
-                <div className="space-y-3 max-h-[400px] overflow-y-auto">
-                  {/* Show activity log entries */}
-                  {activityLog.map((entry) => {
-                    const actionIcons: Record<string, React.ReactNode> = {
-                      status_change: <Activity className="h-4 w-4 text-blue-600" />,
-                      data_update: <FileText className="h-4 w-4 text-amber-600" />,
-                      pricing_change: <DollarSign className="h-4 w-4 text-green-600" />,
-                      document_generated: <FileDown className="h-4 w-4 text-purple-600" />,
-                      document_sent: <Mail className="h-4 w-4 text-indigo-600" />,
-                      partner_assigned: <Building2 className="h-4 w-4 text-teal-600" />,
-                      bid_received: <Gavel className="h-4 w-4 text-orange-600" />,
-                      bid_accepted: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
-                      bid_rejected: <XCircle className="h-4 w-4 text-red-600" />,
-                      note_added: <MessageSquare className="h-4 w-4 text-gray-600" />,
-                      client_reassigned: <User className="h-4 w-4 text-cyan-600" />,
-                      assisted_created: <User className="h-4 w-4 text-violet-600" />,
-                      assisted_resumed: <Clock className="h-4 w-4 text-violet-600" />,
-                      assisted_converted: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
-                      follow_up_assigned: <User className="h-4 w-4 text-orange-600" />,
-                      first_follow_up_recorded: <Clock className="h-4 w-4 text-orange-600" />,
-                      'quote.review_workspace_updated': <Pencil className="h-4 w-4 text-amber-600" />,
-                      'quote.review_attachment_uploaded': <FileText className="h-4 w-4 text-violet-600" />,
-                      'quote.review_attachment_deleted': <XCircle className="h-4 w-4 text-red-600" />,
-                    };
-                    
-                    const actionLabels: Record<string, { es: string; en: string }> = {
-                      status_change: { es: 'Cambio de Estado', en: 'Status Change' },
-                      data_update: { es: 'Actualización de Datos', en: 'Data Update' },
-                      pricing_change: { es: 'Cambio de Precio', en: 'Pricing Change' },
-                      document_generated: { es: 'Documento Generado', en: 'Document Generated' },
-                      document_sent: { es: 'Documento Enviado', en: 'Document Sent' },
-                      partner_assigned: { es: 'Socio Asignado', en: 'Partner Assigned' },
-                      bid_received: { es: 'Oferta Recibida', en: 'Bid Received' },
-                      bid_accepted: { es: 'Oferta Aceptada', en: 'Bid Accepted' },
-                      bid_rejected: { es: 'Oferta Rechazada', en: 'Bid Rejected' },
-                      note_added: { es: 'Nota Agregada', en: 'Note Added' },
-                      client_reassigned: { es: 'Cliente Reasignado', en: 'Client Reassigned' },
-                      assisted_created: { es: 'Venta asistida creada', en: 'Assisted sale created' },
-                      assisted_resumed: { es: 'Borrador asistido retomado', en: 'Assisted draft resumed' },
-                      assisted_converted: { es: 'Venta asistida convertida', en: 'Assisted sale converted' },
-                      follow_up_assigned: { es: 'Seguimiento asignado', en: 'Follow-up assigned' },
-                      first_follow_up_recorded: { es: 'Primera atención registrada', en: 'First follow-up recorded' },
-                      'quote.review_workspace_updated': { es: 'Datos de cotización actualizados', en: 'Quote details updated' },
-                      'quote.review_attachment_uploaded': { es: 'Archivo de intake agregado', en: 'Intake file added' },
-                      'quote.review_attachment_deleted': { es: 'Archivo de intake eliminado', en: 'Intake file removed' },
-                    };
-
-                    const metadata = entry.metadata || {};
-                    
-                    return (
-                      <div key={entry.id} className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg" data-testid={`activity-${entry.id}`}>
-                        <div className="flex-shrink-0 mt-0.5">
-                          {actionIcons[entry.actionType] || <Activity className="h-4 w-4 text-gray-600" />}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium text-sm">
-                              {actionLabels[entry.actionType]?.[lang] || entry.actionType}
-                            </span>
-                            {entry.actionType === 'status_change' && metadata.fromStatus && metadata.toStatus && (
-                              <div className="flex items-center gap-1">
-                                <Badge variant="outline" className="text-xs">
-                                  {getStatusLabel(metadata.fromStatus)}
-                                </Badge>
-                                <span className="text-muted-foreground">→</span>
-                                <Badge 
-                                  style={{ 
-                                    backgroundColor: getStatusColor(metadata.toStatus).bgColor, 
-                                    color: getStatusColor(metadata.toStatus).color 
-                                  }}
-                                  className="text-xs"
-                                >
-                                  {getStatusLabel(metadata.toStatus)}
-                                </Badge>
-                              </div>
-                            )}
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {lang === 'es' ? entry.descriptionEs || entry.description : entry.description}
-                          </p>
-                          {metadata.note && (
-                            <p className="text-sm text-muted-foreground mt-1 italic border-l-2 border-action pl-2">
-                              "{metadata.note}"
-                            </p>
-                          )}
-                          {entry.actionType === 'quote.review_workspace_updated' && Array.isArray(metadata.changes) && (
-                            <div className="mt-2 flex flex-wrap gap-1">
-                              {metadata.changes.map((change: string) => (
-                                <Badge key={change} variant="outline" className="text-[10px]">
-                                  {change.replace(/^intake\./, '').replace(/^inventory\./, lang === 'es' ? 'inventario: ' : 'inventory: ')}
-                                </Badge>
-                              ))}
-                              {metadata.pricingImpact && (
-                                <Badge className="bg-amber-100 text-amber-800">
-                                  {lang === 'es' ? 'Estimado invalidado' : 'Estimate invalidated'}
-                                </Badge>
-                              )}
-                            </div>
-                          )}
-                          <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
-                            <span>{entry.actorName || (lang === 'es' ? 'Sistema' : 'System')}</span>
-                            <span>•</span>
-                            <span>{format(new Date(entry.createdAt), 'PP p', { locale })}</span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  
-                  {/* Legacy status history fallback if no activity log */}
-                  {activityLog.length === 0 && history.map((entry) => {
-                    const toColors = getStatusColor(entry.toStatus);
-                    return (
-                      <div key={entry.id} className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
-                        <Activity className="h-4 w-4 text-blue-600 flex-shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-sm">
-                              {lang === 'es' ? 'Cambio de Estado' : 'Status Change'}
-                            </span>
-                            {entry.fromStatus && (
-                              <>
-                                <Badge variant="outline" className="text-xs">
-                                  {getStatusLabel(entry.fromStatus)}
-                                </Badge>
-                                <span className="text-muted-foreground">→</span>
-                              </>
-                            )}
-                            <Badge style={{ backgroundColor: toColors.bgColor, color: toColors.color }} className="text-xs">
-                              {getStatusLabel(entry.toStatus)}
-                            </Badge>
-                          </div>
-                          {entry.note && <p className="text-sm text-muted-foreground mt-1 italic">"{entry.note}"</p>}
-                          <div className="text-xs text-muted-foreground mt-1">
-                            {format(new Date(entry.createdAt), 'PP p', { locale })}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
+        <div
+          id="quote-workspace-activity"
+          role="tabpanel"
+          aria-hidden={quoteWorkspaceTab !== "activity"}
+          className={`${quoteWorkspaceTab === "activity" ? "grid" : "hidden"} gap-4 lg:grid-cols-2`}
+        >
+          {quoteId && <OpportunityTimeline quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} />}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -2074,7 +1900,7 @@ export default function AdminQuoteDetails() {
               )}
             </CardContent>
           </Card>
-        </div>}
+        </div>
 
         {quoteWorkspaceTab === "details" && <>
         {quote.adminNotes && (

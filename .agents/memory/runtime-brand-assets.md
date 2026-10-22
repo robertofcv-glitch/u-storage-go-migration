@@ -14,3 +14,6 @@ prove those images would survive a merge or fresh checkout.
 **How to apply:** Preserve exact historical asset bytes and explicitly retain
 required runtime files in Git. Check source presence, the actual asset URLs and
 the final deletion list; do not regenerate brand artwork to repair tracking.
+An unanchored brand directory rule also ignores the application's nested runtime
+assets. Keep narrowly scoped runtime exceptions, including their parent
+directories, rather than exposing unrelated ignored authoring and runtime trees.

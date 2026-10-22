@@ -112,6 +112,7 @@ import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCom
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { getQuoteFunnel } from "./services/quoteFunnel";
 import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
+import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
@@ -329,6 +330,7 @@ export async function registerRoutes(
   guardAdminModule("module:users", ["admins", "users", "roles", "non-admin-users"]);
   guardAdminModule("module:companies", ["movers", "partners", "active-partners"]);
   guardAdminModule("module:quotes", ["quotes", "bids", "invitations", "documents", "document-types"]);
+  app.use("/api", opportunityTimelineRouter());
   guardAdminModule("module:analytics", ["analytics"]);
   guardAdminModule("module:ratings", ["ratings", "rating-requests"]);
   guardAdminModule("module:activity", ["activity-logs"]);
@@ -5197,7 +5199,7 @@ export async function registerRoutes(
           quoteId: quote.id, actionType: "quote.review_workspace_updated", actorType: "admin", actorId: actorId || null,
           actorName: actor?.fullName || actor?.email || null,
           description: "Admin updated quote intake review workspace", descriptionEs: "Administrador actualizó el espacio de revisión de la cotización",
-          metadata: { reason: body.reason || null, changes, before, after, pricingImpact, estimateInvalidated: pricingImpact, actorId, createdAt: now.toISOString() },
+          metadata: { reason: body.reason || null, changes, before, after, pricingImpact, estimateInvalidated: pricingImpact, actorId, createdAt: now.toISOString(), reviewVersion: updated.quoteReviewVersion },
         });
         return { quote: updated, changes, pricingImpact };
       });

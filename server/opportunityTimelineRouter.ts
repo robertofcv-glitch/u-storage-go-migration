@@ -1,0 +1,41 @@
+import { Router } from "express";
+import { and, eq, inArray } from "drizzle-orm";
+import { db, getAccountDatabase } from "./db";
+import { storage } from "./storage";
+import { activityLogs, quoteAuditEvents, users } from "@shared/schema";
+import { requireAuth, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
+import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
+import { buildOpportunityTimeline } from "./services/opportunityTimeline";
+
+export function opportunityTimelineRouter() {
+  const router = Router();
+  router.get("/admin/quotes/:quoteId/timeline", requireAuth, requireAdmin,
+    requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes"), async (req, res) => {
+      res.set("Cache-Control", "no-store");
+      try {
+        const quoteId = req.params.quoteId;
+        await assertDraftOpen(quoteId);
+        const quote = await storage.getQuote(quoteId);
+        if (!quote) return res.status(404).json({ message: "Quote not found" });
+        const timeline = await buildOpportunityTimeline(quote, {
+          activity: () => storage.getQuoteActivityLog(quoteId),
+          history: () => storage.getQuoteStatusHistory(quoteId),
+          audit: () => db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quoteId)),
+          platform: () => db.select().from(activityLogs).where(and(eq(activityLogs.entityType, "quote"), eq(activityLogs.entityId, quoteId))),
+          // Account identity may live on the independent account database.
+          // Select only display names; no email, phone, roles or credentials.
+          actors: async ids => {
+            const people = await getAccountDatabase().select({ id: users.id, fullName: users.fullName,
+              firstName: users.firstName, lastName: users.lastName }).from(users).where(inArray(users.id, ids));
+            return people.map(person => ({ id: person.id,
+              fullName: person.fullName || [person.firstName, person.lastName].filter(Boolean).join(" ") || null }));
+          },
+        });
+        res.json(timeline);
+      } catch (error) {
+        if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+        res.status(503).json({ message: "Opportunity history is temporarily unavailable" });
+      }
+    });
+  return router;
+}
