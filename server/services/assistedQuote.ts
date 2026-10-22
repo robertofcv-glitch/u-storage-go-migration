@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+const storageMeasurement = z.union([z.number(), z.string().trim().min(1)])
+  .transform(Number).pipe(z.number().finite().positive()).nullable().optional();
+
 export const assistedQuoteDraftSchema = z.object({
   customerId: z.string().trim().min(1).optional(),
   customerName: z.string().trim().max(200).optional(),
@@ -49,6 +52,8 @@ export const assistedQuoteDraftSchema = z.object({
   storageSizeM2: z.union([z.number(), z.string()]).optional().nullable(),
   storageAccepted: z.boolean().optional().nullable(),
   storageContractStatus: z.string().max(50).optional().nullable(),
+  storageExistingAreaM2: storageMeasurement,
+  storageExistingHeightM: storageMeasurement,
   storageRentalIntent: z.string().max(50).optional().nullable(),
   storageAvailabilityStatus: z.string().max(50).optional().nullable(),
   storageSelectedUnitCode: z.string().max(100).optional().nullable(),

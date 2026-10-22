@@ -53,3 +53,23 @@ test("assisted draft contract rejects invalid persisted inventory", () => {
   });
   assert.equal(result.success, false);
 });
+
+test("existing unit measurements persist independently from recommendation and rental sizes", () => {
+  const data = assistedQuoteDraftSchema.parse({
+    storageContractStatus: "existing", storageExistingAreaM2: "5.946",
+    storageExistingHeightM: 2.8, storageSizeM2: 10,
+  });
+  assert.equal(data.storageExistingAreaM2, 5.946);
+  assert.equal(data.storageExistingHeightM, 2.8);
+  assert.equal(data.storageSizeM2, 10);
+  assert.equal(assistedQuoteDraftSchema.safeParse({ storageContractStatus: "existing" }).success, true);
+  assert.equal(assistedQuoteDraftSchema.safeParse({ storageExistingAreaM2: null, storageExistingHeightM: null }).success, true);
+});
+
+test("invalid, nonfinite and nonpositive existing measurements cannot be persisted", () => {
+  for (const value of [0, -1, "", " ", "foo", "NaN", "Infinity", Infinity, NaN, true]) {
+    for (const field of ["storageExistingAreaM2", "storageExistingHeightM"]) {
+      assert.equal(assistedQuoteDraftSchema.safeParse({ [field]: value }).success, false, `${field}: ${value}`);
+    }
+  }
+});

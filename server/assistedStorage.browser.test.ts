@@ -1,0 +1,203 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+
+test("routed assisted storage: bilingual ownership, scraped sizes, override, fit, resume and public/move-out regressions", { timeout: 240_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "assisted-storage-browser-"));
+  const app = express();
+  const server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    server: { middlewareMode: true, hmr: false }, appType: "custom",
+  });
+  app.get("/__assisted-storage", async (req, res) => {
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+      `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/assistedStorageBrowser.tsx")}"></script></body></html>`));
+  });
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const branch = { id: "fixture-branch", name: "Fixture branch", address: "Fixture storage address", lat: 19, lng: -99 };
+  const options = [
+    { code: "fixture-unit", usableSizeM2: 5.946, heightM: 2.4, capacityM3: 14.2704, recommended: true, fit: "recommended" },
+    { code: "fixture-large", usableSizeM2: 10, heightM: null, capacityM3: 30, fit: "larger" },
+  ];
+  try {
+    for (const language of ["es", "en"]) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(20000);
+      let assisted = true;
+      let moveType = "into_storage";
+      let volume: number | null = 12;
+      let available = true;
+      let draft: Record<string, any> = {
+        fromAddress: "Fixture origin address", toAddress: branch.address,
+        moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
+        preferredMoveDates: ["2035-11-20"], blockedMoveDates: [], homeSize: "medium",
+        contactName: "Fixture customer", contactPhone: "5550000000",
+        storageBranchId: branch.id, storageMoveType: moveType, storageBranchSnapshot: branch,
+        inventoryItems: [{ id: "fixture-chair", itemName: "Chair", room: "living", category: "chairs", quantity: 2 }],
+      };
+      const writes: any[] = [];
+      let submitted: any = null;
+      const errors: string[] = [];
+      const unexpected: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.route("**/*", async route => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        if (pathname === "/__fixture/storage") return route.fulfill({ json: { language, assisted, draft } });
+        if (pathname === "/__fixture/submitted") {
+          submitted = request.postDataJSON();
+          return route.fulfill({ json: {} });
+        }
+        if (!pathname.startsWith("/api/")) return route.continue();
+        if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
+        if (pathname === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: {
+          moveType, branch, distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },
+          availability: { status: available ? "available" : "unavailable", options: available ? options : [] },
+        } } });
+        if (pathname === "/api/quotes/calculate-estimate") return route.fulfill({ json: {
+          distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
+          trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
+          estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
+          truckRecommendation: volume === null ? undefined : { totalVolumeM3: volume, totalWeightKg: 20, recommendedTruck: "Fixture", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
+        } });
+        if (pathname.startsWith("/api/admin/assisted-quotes/drafts/") || pathname === "/api/quotes/partial") {
+          writes.push(request.postDataJSON());
+          return route.fulfill({ json: { id: "fixture-draft" } });
+        }
+        if (request.method() === "GET") return route.fulfill({ json: [] });
+        unexpected.push(`${request.method()} ${pathname}`);
+        return route.abort();
+      });
+      const next = page.getByTestId("button-next");
+      const back = page.getByTestId("button-back");
+      const services = async () => {
+        await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+        await next.click();
+        await next.click();
+        await page.locator("#storage-contract-existing").waitFor({ state: "attached" });
+      };
+      await services();
+      await page.getByText(language === "es" ? "¿El cliente ya cuenta con una bodega?" : "Does the customer already have a storage unit?", { exact: true }).waitFor();
+      assert.equal(await page.locator('[role="radio"][aria-checked="true"]').count(), 0);
+      await next.click();
+      assert.equal(await page.getByTestId("existing-storage-assessment").count(), 0);
+      await page.locator('label[for="storage-contract-existing"]').click();
+      const area = page.locator("#existing-storage-area");
+      const height = page.locator("#existing-storage-height");
+      for (const invalid of ["", "0", "-1", "Infinity", "NaN", "bad"]) {
+        await area.fill(invalid);
+        await height.fill("2.4");
+        await next.click();
+        assert.equal(await area.count(), 1);
+      }
+      await area.fill("5");
+      for (const invalid of ["0", "-1", "Infinity", "bad"]) {
+        await height.fill(invalid);
+        await next.click();
+        assert.equal(await height.count(), 1);
+      }
+      await page.getByTestId("existing-storage-size-1").click();
+      assert.equal(await area.inputValue(), "10");
+      assert.equal(await height.inputValue(), "3", "height can be derived from scraped capacity divided by area");
+      await page.getByTestId("existing-storage-size-0").click();
+      assert.equal(await area.inputValue(), "5.946");
+      assert.equal(await height.inputValue(), "2.4");
+      assert.match(await page.getByTestId("existing-storage-fit").innerText(), /12 m³/);
+      await area.fill("1");
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /posiblemente insuficiente/ : /may be insufficient/).waitFor();
+      await area.fill("7.123");
+      await height.fill("3.1");
+      await page.waitForFunction(() => document.querySelector("#existing-storage-area")?.getAttribute("aria-invalid") === "false");
+      await new Promise(resolve => setTimeout(resolve, 750));
+      assert.equal(writes.at(-1).storageExistingAreaM2, 7.123);
+      await next.click();
+      assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /7.12 m²/);
+      await back.click();
+      assert.equal(await area.inputValue(), "7.123");
+      // Re-enter via inventory: the provider recommendation must not replace the answer.
+      await back.click();
+      volume = 100;
+      await next.click();
+      await area.waitFor();
+      assert.equal(await area.inputValue(), "7.123");
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /posiblemente insuficiente/ : /may be insufficient/).waitFor();
+      await next.click();
+      await page.getByTestId("button-submit-quote").click();
+      await page.waitForFunction(() => !document.querySelector('[data-testid="button-submit-quote"][disabled]'));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(submitted.storageExistingAreaM2, 7.123);
+      assert.equal(submitted.storageExistingHeightM, 3.1);
+      assert.equal(submitted.storageRentalIntent, "no_reservation");
+      assert.equal(submitted.storageSelectedUnitSnapshot, null);
+      draft = { ...draft, ...writes.at(-1), storageMoveType: moveType, storageBranchSnapshot: branch };
+      await services();
+      await area.waitFor();
+      assert.equal(await area.inputValue(), "7.123");
+      // No-unit branch clears existing measurements and retains optional rental selection.
+      await page.locator('label[for="storage-contract-needs-unit"]').click();
+      await page.getByTestId("storage-option-fixture-unit").click();
+      await next.click();
+      assert.equal(writes.at(-1).storageExistingAreaM2, null);
+      assert.equal(writes.at(-1).storageRentalIntent, "reserve");
+      await back.click();
+      await page.locator('label[for="storage-contract-existing"]').click();
+      assert.equal(await area.inputValue(), "");
+      await area.fill("10");
+      await height.fill("3");
+      await next.click();
+      assert.equal(writes.at(-1).storageSelectedUnitSnapshot, null);
+      assert.equal(writes.at(-1).storageRentalIntent, "no_reservation");
+      // Missing inventory volume must not reuse the last successful estimate.
+      await back.click();
+      await back.click();
+      volume = null;
+      await next.click();
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /no disponible/ : /unavailable/).waitFor();
+      available = false;
+      await page.getByRole("button", { name: language === "es" ? "Actualizar tamaños de la sucursal" : "Refresh branch sizes" }).click();
+      await page.getByText(language === "es" ? /No hay tamaños verificables/ : /No verifiable sizes/).waitFor();
+      assert.equal(await area.inputValue(), "10");
+      await page.locator('label[for="storage-contract-needs-unit"]').click();
+      await page.getByTestId("storage-availability-options").waitFor();
+      await next.click();
+      assert.equal(writes.at(-1).storageRentalIntent, "no_reservation");
+      // Public default and precision are unchanged.
+      assisted = false; available = true; draft = { ...draft, storageContractStatus: null };
+      await services();
+      await page.getByTestId("storage-option-fixture-unit").click();
+      await next.click();
+      assert.equal(writes.at(-1).storageSelectedUnitSnapshot.usableSizeM2, 5.946);
+      assert.equal("storageExistingAreaM2" in writes.at(-1), false);
+      // Move-out requires no destination assessment or new rental.
+      assisted = true; moveType = "out_of_storage";
+      draft = { ...draft, fromAddress: branch.address, toAddress: "Fixture destination address", storageMoveType: moveType, storageContractStatus: "existing" };
+      await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+      await next.click(); await next.click();
+      await page.getByTestId("storage-move-out").waitFor();
+      assert.equal(await page.getByTestId("existing-storage-assessment").count(), 0);
+      assert.equal(await page.getByTestId("storage-availability-options").count(), 0);
+      await next.click();
+      assert.equal(writes.at(-1).storageExistingAreaM2, null);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(unexpected, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

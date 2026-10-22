@@ -130,6 +130,7 @@ import { registerFinalOfferRouter } from "./finalOfferRouter";
 import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCollectionExpiryWorker, transitionQuoteStage } from "./services/serviceOperations";
 import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
+import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -4033,8 +4034,31 @@ export async function registerRoutes(
       if (body.estimatedCost !== undefined) data.estimatedCost = body.estimatedCost?.toString() ?? null;
       if (body.estimatedCostHigh !== undefined) data.estimatedCostHigh = body.estimatedCostHigh?.toString() ?? null;
       if (body.storageSizeM2 !== undefined) data.storageSizeM2 = body.storageSizeM2?.toString() ?? null;
+      if (body.storageExistingAreaM2 !== undefined) data.storageExistingAreaM2 = body.storageExistingAreaM2?.toString() ?? null;
+      if (body.storageExistingHeightM !== undefined) data.storageExistingHeightM = body.storageExistingHeightM?.toString() ?? null;
+      // Branch-specific facts must not become a rental selection or survive an
+      // ownership/direction change as active assessment data.
+      const contract = body.storageContractStatus === undefined ? existing.storageContractStatus : body.storageContractStatus;
+      const movingOut = body.fromBranchId || (body.fromBranchId === undefined && existing.storageMoveType === "out_of_storage");
+      const branchChanged = (body.toBranchId !== undefined && body.toBranchId !== existing.storageBranchId)
+        || (body.fromBranchId !== undefined && body.fromBranchId !== null && body.fromBranchId !== existing.storageBranchId);
+      if (contract !== "existing" || movingOut || branchChanged) {
+        data.storageExistingAreaM2 = null;
+        data.storageExistingHeightM = null;
+      }
+      if (contract === "existing" || contract === null) {
+        Object.assign(data, {
+          storageSelectedUnitCode: null, storageSelectedUnitSnapshot: null,
+          storageRentalIntent: "no_reservation", storageReservationStatus: null,
+          storageAvailabilityStatus: null, storageAvailabilityCheckedAt: null,
+        });
+      }
       if (body.storageSelectedUnitSnapshot !== undefined) data.storageSelectedUnitSnapshot = sanitizeUnitSnapshot(body.storageSelectedUnitSnapshot);
       if (body.storageAvailabilityCheckedAt !== undefined) data.storageAvailabilityCheckedAt = storageCheckedAtOrNull(body.storageAvailabilityCheckedAt);
+      if (contract === "existing" || contract === null) {
+        data.storageSelectedUnitSnapshot = null;
+        data.storageAvailabilityCheckedAt = null;
+      }
       Object.assign(data, endpointSelection(body));
       Object.assign(data, {
         actingEmployeeId: existing.actingEmployeeId || actorId,
@@ -4092,6 +4116,10 @@ export async function registerRoutes(
     try {
       const finalized = await withActiveAssistedDraft(req.params.id, async quote => {
       if (!quote.isPartial) return quote; // Preserve finalized-response retries without another event.
+      if (!validAssistedStorageDecision(quote)) {
+        throw new AssistedDraftError("INVALID_STORAGE_ASSESSMENT", 400,
+          "Indica si el cliente tiene bodega y captura área (m²) y altura estimada (m) positivas. / Choose whether the customer has a unit and enter positive area (m²) and estimated height (m).");
+      }
       if (!quote.contactName || (!quote.contactEmail && !quote.contactPhone)) {
         throw new AssistedDraftError("INVALID_DRAFT", 400, "Customer name and contact method are required");
       }

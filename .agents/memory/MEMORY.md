@@ -35,3 +35,4 @@
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.
+- [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.

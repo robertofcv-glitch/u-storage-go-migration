@@ -1,0 +1,120 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { clerkClient } from "@clerk/express";
+import { eq, sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { freshLaunchState, quotes, ustorageBranches } from "@shared/schema";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+
+test("assisted storage measurements: real authenticated routes, persistence, validation and finalization", { timeout: 120_000 }, async () => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_assisted_storage_session_secret";
+  // Exercise the reviewed migration itself; ORM export does not install CHECKs.
+  await db.execute(sql.raw(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8")));
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  mock.method(clerkClient.sessions, "getSession", async () => ({ status: "active", userId: "fixture-root" }));
+  mock.method(clerkClient.users, "getUser", async () => ({
+    id: "fixture-root", primaryEmailAddressId: "primary", passwordEnabled: true,
+    emailAddresses: [{ id: "primary", emailAddress: INITIAL_ADMIN_EMAIL, verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as any).auth = Object.assign(() => ({
+      tokenType: "session_token", userId: "fixture-root", sessionId: "fixture-root",
+    }), { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = (url: string, method = "GET", body?: unknown) => fetch(`${base}${url}`, {
+    method, headers: { "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const expectOk = async (response: Response) => {
+    assert.ok(response.status === 200 || response.status === 201, await response.clone().text());
+    return response.json();
+  };
+  try {
+    await expectOk(await request("/api/impersonate/current"));
+    const [branch] = await db.select().from(ustorageBranches);
+    assert.ok(branch);
+    const prefix = "/api/admin/assisted-quotes/drafts";
+    const created = await expectOk(await request(prefix, "POST", { customerName: "Synthetic storage customer", customerPhone: "5551234567", confirmNewLead: true }));
+    const id = created.quote.id;
+    for (const invalid of ["0", "-1", "'Infinity'", "'NaN'"]) {
+      await assert.rejects(db.execute(sql.raw(`UPDATE quotes SET storage_existing_area_m2 = ${invalid}::numeric WHERE id = '${id}'`)));
+    }
+    const endpoint = `${prefix}/${id}`;
+    await expectOk(await request(endpoint, "PATCH", {
+      fromAddress: "Synthetic origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
+      homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+      preferredMoveDates: ["2035-01-01"], storageContractStatus: null,
+    }));
+    assert.equal((await request(`${endpoint}/finalize`, "POST")).status, 400, "unanswered move-in cannot finalize");
+    await expectOk(await request(endpoint, "PATCH", { storageContractStatus: "existing" }));
+    const old = await expectOk(await request(`${endpoint}/resume`, "POST"));
+    assert.equal(old.quote.storageExistingAreaM2, null, "legacy draft remains resumable");
+    assert.equal((await request(`${endpoint}/finalize`, "POST")).status, 400, "missing measurements cannot finalize");
+    for (const invalid of [0, -1, "Infinity", "NaN", "", "garbage"]) {
+      assert.equal((await request(endpoint, "PATCH", { storageExistingAreaM2: invalid })).status, 400);
+      assert.equal((await request(endpoint, "PATCH", { storageExistingHeightM: invalid })).status, 400);
+    }
+    await expectOk(await request(endpoint, "PATCH", {
+      storageExistingAreaM2: 5.946, storageExistingHeightM: 2.4, storageSizeM2: 20,
+      storageRentalIntent: "reserve", storageSelectedUnitCode: "must-not-leak",
+      storageSelectedUnitSnapshot: { code: "must-not-leak", usableSizeM2: 20 },
+      storageAvailabilityStatus: "available",
+    }));
+    const resumed = await expectOk(await request(`${endpoint}/resume`, "POST"));
+    assert.equal(Number(resumed.quote.storageExistingAreaM2), 5.946);
+    assert.equal(Number(resumed.quote.storageExistingHeightM), 2.4);
+    assert.equal(Number(resumed.quote.storageSizeM2), 20);
+    assert.equal(resumed.quote.storageRentalIntent, "no_reservation");
+    assert.equal(resumed.quote.storageSelectedUnitSnapshot, null);
+    assert.equal(resumed.quote.storageSelectedUnitCode, null);
+    assert.equal(resumed.quote.storageAvailabilityStatus, null);
+    await expectOk(await request(endpoint, "PATCH", { storageContractStatus: "needs_unit", storageRentalIntent: "no_reservation" }));
+    const noUnit = await expectOk(await request(`${endpoint}/resume`, "POST"));
+    assert.equal(noUnit.quote.storageExistingAreaM2, null);
+    assert.equal(noUnit.quote.storageExistingHeightM, null);
+    // Optional reservation: needs-unit can finalize without selecting a unit.
+    await expectOk(await request(`${endpoint}/finalize`, "POST"));
+    const second = await expectOk(await request(prefix, "POST", { customerName: "Second synthetic customer", customerPhone: "5551234568", confirmNewLead: true }));
+    const secondEndpoint = `${prefix}/${second.quote.id}`;
+    await expectOk(await request(secondEndpoint, "PATCH", {
+      fromAddress: "Synthetic origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
+      homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+      preferredMoveDates: ["2035-01-01"], storageContractStatus: "existing",
+    }));
+    await expectOk(await request(secondEndpoint, "PATCH", { storageExistingAreaM2: 1, storageExistingHeightM: 1 }));
+    await expectOk(await request(`${secondEndpoint}/finalize`, "POST"));
+    const [stored] = await db.select().from(quotes).where(eq(quotes.id, second.quote.id));
+    assert.equal(stored.isPartial, false);
+    assert.equal(Number(stored.storageExistingAreaM2), 1, "small estimate does not block moving quote");
+    assert.equal(Number(stored.storageExistingHeightM), 1);
+    // Move-out needs no destination size, including stale fields sent by a client.
+    const third = await expectOk(await request(prefix, "POST", { customerName: "Third synthetic customer", customerPhone: "5551234569", confirmNewLead: true }));
+    const thirdEndpoint = `${prefix}/${third.quote.id}`;
+    await expectOk(await request(thirdEndpoint, "PATCH", {
+      fromAddress: branch.address, toAddress: "Synthetic destination", fromBranchId: branch.id, toBranchId: null,
+      homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+      storageContractStatus: "existing", storageExistingAreaM2: 10, storageExistingHeightM: 3,
+    }));
+    const out = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
+    assert.equal(out.quote.storageExistingAreaM2, null);
+    await expectOk(await request(`${thirdEndpoint}/finalize`, "POST"));
+  } finally {
+    mock.restoreAll();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end();
+  }
+});

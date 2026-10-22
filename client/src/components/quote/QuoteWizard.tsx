@@ -25,6 +25,8 @@ import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
+import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
+import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -57,6 +59,22 @@ export interface QuoteFormData {
   fromBranchId?: string | null;
   toBranchId?: string | null;
   storageContractStatus?: 'existing' | 'needs_unit' | null;
+  storageExistingAreaM2?: number | null;
+  storageExistingHeightM?: number | null;
+  moveDate?: string;
+  moveAvailabilityStart?: string;
+  moveAvailabilityEnd?: string;
+  preferredMoveDates?: string[];
+  blockedMoveDates?: string[];
+  storageOption?: string;
+  inventoryItems?: Array<{ id: string; name: string; room: string; category: string; quantity: number }>;
+  estimatedCost?: number;
+  estimatedCostHigh?: number;
+  estimatedCurrency?: string;
+  storageSelectedUnitCode?: string | null;
+  storageRentalStart?: string | null;
+  storageSizeM2?: number;
+  storageHandoffProvenance?: string;
   storageRentalIntent?: 'reserve' | 'no_reservation' | null;
   storageSelectedUnitSnapshot?: unknown;
   storageAvailabilityStatus?: string | null;
@@ -241,8 +259,23 @@ export function QuoteWizard({
   const [storageAvailabilityRetry, setStorageAvailabilityRetry] = useState(0);
   const [storageDecision, setStorageDecision] = useState<'accepted' | 'declined' | null>(null);
   const [storageContractStatus, setStorageContractStatus] = useState<'existing' | 'needs_unit' | null>(null);
+  const [existingArea, setExistingArea] = useState("");
+  const [existingHeight, setExistingHeight] = useState("");
+  const [inventoryVolumeEstimate, setInventoryVolumeEstimate] = useState<{ signature: string; volume: number | null } | null>(null);
+  const inventorySignature = JSON.stringify(inventoryItems);
+  const currentInventoryVolume = inventoryItems.length > 0 && inventoryVolumeEstimate?.signature === inventorySignature
+    ? inventoryVolumeEstimate.volume : null;
+  const storageContext = useRef<string | null>(initialDraftData?.storageBranchId && initialDraftData?.storageMoveType
+    ? `${initialDraftData.storageBranchId}|${initialDraftData.storageMoveType}` : null);
+  const assistedExistingActive = assistedMode && storageContractStatus === "existing"
+    && (storageRec?.moveType || initialDraftData?.storageMoveType) === "into_storage";
+  const existingMeasurements = assistedMode ? {
+    storageExistingAreaM2: assistedExistingActive ? positiveStorageMeasurement(existingArea) : null,
+    storageExistingHeightM: assistedExistingActive ? positiveStorageMeasurement(existingHeight) : null,
+  } : {};
   const [selectedStorageOption, setSelectedStorageOption] = useState<any>(null);
   const [storageHandoffLoading, setStorageHandoffLoading] = useState(false);
+  const assistedSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [storageHandoffError, setStorageHandoffError] = useState<string | null>(null);
   const [storageAvailability, setStorageAvailability] = useState<{
     status: 'available' | 'unavailable' | 'wrong_branch' | 'no_availability' | string;
@@ -325,8 +358,9 @@ export function QuoteWizard({
     const fromAddress = form.getValues('fromAddress');
     const toAddress = form.getValues('toAddress');
     if (!fromAddress || !toAddress) return;
-    const fetchKey = `${fromAddress.trim().toLowerCase()}|${toAddress.trim().toLowerCase()}`;
+    const fetchKey = `${fromAddress.trim().toLowerCase()}|${toAddress.trim().toLowerCase()}${assistedMode ? `|${currentInventoryVolume}` : ""}`;
     if (storageRecFetchedFor === fetchKey) return;
+    let cancelled = false;
     setStorageRecLoading(true);
     fetch('/api/quotes/storage-recommendation', {
       method: 'POST',
@@ -335,7 +369,7 @@ export function QuoteWizard({
       body: JSON.stringify({
         fromAddress,
         toAddress,
-        volumeM3: truckRecommendation?.totalVolumeM3,
+        volumeM3: assistedMode ? currentInventoryVolume : truckRecommendation?.totalVolumeM3,
       }),
     })
       .then(res => {
@@ -343,6 +377,7 @@ export function QuoteWizard({
         return res.json();
       })
       .then(async data => {
+        if (cancelled) return;
         // Only cache successful fetches so a transient failure can be retried.
         setStorageRecFetchedFor(fetchKey);
          const recommendation = data?.recommendation || null;
@@ -355,18 +390,29 @@ export function QuoteWizard({
          setStorageAvailability(
            rec && rec.moveType === 'into_storage' ? availability : null,
          );
-         setSelectedStorageOption(null);
+          const nextContext = rec ? `${rec.branch.id}|${rec.moveType}` : null;
+          const preserveAssistedDecision = assistedMode && nextContext !== null && storageContext.current === nextContext;
+          storageContext.current = nextContext;
+          if (!preserveAssistedDecision) {
+            setSelectedStorageOption(null);
+            setExistingArea("");
+            setExistingHeight("");
+          }
          const defaultContractStatus = rec?.moveType === 'out_of_storage'
            ? 'existing'
            : rec?.moveType === 'into_storage'
-             ? 'needs_unit'
+              ? assistedMode ? (preserveAssistedDecision ? storageContractStatus : null) : 'needs_unit'
              : null;
+          const refreshedSelectedOption = assistedMode && preserveAssistedDecision && defaultContractStatus === "needs_unit"
+            ? availability?.options?.find((option: any) => option.code === selectedStorageOption?.code) || null
+            : null;
+          if (assistedMode) setSelectedStorageOption(refreshedSelectedOption);
          setStorageContractStatus(defaultContractStatus);
-         if (rec?.moveType === 'into_storage') form.setValue('storage', 'need');
+          if (rec?.moveType === 'into_storage') form.setValue('storage', defaultContractStatus === 'existing' ? 'none' : 'need');
          if (rec?.moveType === 'out_of_storage') form.setValue('storage', 'ustorage');
         // Addresses changed: reset any previous decision and persist the new
         // (or cleared) classification on the quote right away.
-        setStorageDecision(null);
+        if (!preserveAssistedDecision) setStorageDecision(null);
         const endpointSelection = {
           fromBranchId: selectedBranches.from?.id || null,
           toBranchId: selectedBranches.to?.id || null,
@@ -379,7 +425,13 @@ export function QuoteWizard({
           storageSizeM2: rec.suggestedTier?.m2,
           storageAccepted: null,
             storageContractStatus: defaultContractStatus,
-            storageRentalIntent: rec?.moveType === 'into_storage' ? null : 'no_reservation',
+             ...(assistedMode ? {
+               storageExistingAreaM2: preserveAssistedDecision && defaultContractStatus === "existing" ? positiveStorageMeasurement(existingArea) : null,
+               storageExistingHeightM: preserveAssistedDecision && defaultContractStatus === "existing" ? positiveStorageMeasurement(existingHeight) : null,
+               storageSelectedUnitCode: refreshedSelectedOption?.code || null,
+               storageSelectedUnitSnapshot: refreshedSelectedOption,
+             } : {}),
+             storageRentalIntent: assistedMode ? storageRentalIntentForQuote(defaultContractStatus, refreshedSelectedOption) : rec?.moveType === 'into_storage' ? null : 'no_reservation',
            storageAvailabilityStatus: rec?.moveType === 'into_storage' ? availability?.status || null : null,
            storageAvailabilityCheckedAt: rec?.moveType === 'into_storage' ? availability?.checkedAt || null : null,
         } : {
@@ -392,14 +444,20 @@ export function QuoteWizard({
            storageAvailabilityStatus: null,
            storageAvailabilityCheckedAt: null,
            storageSelectedUnitSnapshot: null,
+           ...(assistedMode ? { storageExistingAreaM2: null, storageExistingHeightM: null } : {}),
         });
       })
-      .catch(err => console.error('Error fetching storage recommendation:', err))
+      .catch(err => {
+        if (cancelled) return;
+        if (assistedMode) setStorageRec(null);
+        console.error('Error fetching storage recommendation:', err);
+      })
       .finally(() => {
-        setStorageRecLoading(false);
+        if (!cancelled) setStorageRecLoading(false);
       });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, storageAvailabilityRetry]);
+  }, [step, storageAvailabilityRetry, assistedMode ? currentInventoryVolume : null]);
 
   // Define step order based on user state
   // Logged-in users: Details -> Inventory -> Services -> Review (4 steps)
@@ -538,6 +596,8 @@ export function QuoteWizard({
     setEligibilitySelection(restoredEndpoints.selection);
     setSelectedBranches(restoredEndpoints.branches);
     setStorageContractStatus(initialDraftData.storageContractStatus || null);
+    setExistingArea(initialDraftData.storageExistingAreaM2 == null ? "" : String(initialDraftData.storageExistingAreaM2));
+    setExistingHeight(initialDraftData.storageExistingHeightM == null ? "" : String(initialDraftData.storageExistingHeightM));
     setSelectedStorageOption(initialDraftData.storageSelectedUnitSnapshot || null);
     setStorageDecision(initialDraftData.storageAccepted === true ? "accepted" : initialDraftData.storageAccepted === false ? "declined" : null);
     if (initialDraftData.storageAvailabilityStatus) {
@@ -671,10 +731,11 @@ export function QuoteWizard({
              storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
              storageReservationStatus: selectedStorageOption ? 'not_started' : null,
           } : {}),
+          ...existingMeasurements,
           ...overrides,
       };
        const postPartialQuote = async (id: string | null) => {
-         const response = await fetch(assistedMode && assistedSessionId
+         const send = () => fetch(assistedMode && assistedSessionId
             ? `/api/admin/assisted-quotes/drafts/${assistedSessionId}`
             : assistedMode ? "/api/admin/assisted-quotes/drafts" : "/api/quotes/partial", {
            method: assistedMode && assistedSessionId ? "PATCH" : "POST",
@@ -682,6 +743,9 @@ export function QuoteWizard({
           credentials: "include",
            body: JSON.stringify({ ...requestBody, id, assistedSessionId: assistedSessionId || undefined }),
         });
+        const pending = assistedMode ? assistedSaveQueue.current.then(send, send) : send();
+        if (assistedMode) assistedSaveQueue.current = pending.catch(() => {});
+        const response = await pending;
         const responseData = await response.json().catch(() => ({}));
         return { response, responseData };
       };
@@ -724,6 +788,16 @@ export function QuoteWizard({
       return false;
     }
   };
+
+  // Debounce measurements, but serialize assisted writes so an older autosave
+  // cannot arrive after a newer ownership choice or final review save.
+  const latestSave = useRef(savePartialQuote);
+  latestSave.current = savePartialQuote;
+  useEffect(() => {
+    if (!assistedExistingActive || !storageRec || !partialQuoteId) return;
+    const timer = setTimeout(() => { void latestSave.current(); }, 500);
+    return () => clearTimeout(timer);
+  }, [assistedExistingActive, existingArea, existingHeight, partialQuoteId, storageRec]);
 
   const nextStep = async () => {
     if (routeCalculating) return;
@@ -833,6 +907,7 @@ export function QuoteWizard({
     if (currentStepType === 'inventory') {
       const isValid = await form.trigger(['homeSize']);
       if (!isValid) return;
+      if (assistedMode) setInventoryVolumeEstimate(null);
       
       // Recalculate estimate based on current inventory before moving to next step
       if (inventoryItems.length > 0 || (form.getValues('fromAddress') && form.getValues('toAddress'))) {
@@ -855,6 +930,10 @@ export function QuoteWizard({
             })
           });
           const calcData = await calcRes.json();
+          if (assistedMode) setInventoryVolumeEstimate({
+            signature: inventorySignature,
+            volume: calcRes.ok ? positiveStorageMeasurement(calcData.truckRecommendation?.totalVolumeM3) : null,
+          });
           if (!calcRes.ok || calcData.distanceSource !== 'google_maps' ||
               typeof calcData.durationMinutes !== 'number' || typeof calcData.distanceKm !== 'number' ||
               typeof calcData.trafficDepartureTime !== 'string' || typeof calcData.trafficTimeZone !== 'string') {
@@ -901,8 +980,18 @@ export function QuoteWizard({
     if (currentStepType === 'services') {
       const isValid = await form.trigger(['storage']);
       if (!isValid) return;
+      if (assistedMode && (selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
+        setShowStepWarning(isSpanish ? "Verifica la sucursal antes de continuar. Intenta de nuevo." : "Verify the branch before continuing. Please retry.");
+        return;
+      }
       if (storageRec?.moveType === 'into_storage' && !storageContractStatus) {
-        setShowStepWarning(isSpanish ? 'Selecciona si ya tienes un contrato o necesitas una bodega.' : 'Choose whether you already have a contract or need a storage unit.');
+        setShowStepWarning(assistedMode
+          ? (isSpanish ? "Indica si el cliente ya cuenta con una bodega." : "Choose whether the customer already has a storage unit.")
+          : (isSpanish ? 'Selecciona si ya tienes un contrato o necesitas una bodega.' : 'Choose whether you already have a contract or need a storage unit.'));
+        return;
+      }
+      if (assistedExistingActive && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))) {
+        setShowStepWarning(isSpanish ? "Captura el área de la bodega del cliente en m² y su altura estimada en metros: ambas deben ser números finitos mayores que cero." : "Enter the customer's unit area in m² and estimated height in meters: both must be finite numbers greater than zero.");
         return;
       }
       if (storageRec?.moveType === 'out_of_storage') {
@@ -941,9 +1030,11 @@ export function QuoteWizard({
       setStorageRecLoading(true);
       setStorageRec(null);
       setStorageAvailability(null);
-      setSelectedStorageOption(null);
-      setStorageContractStatus(null);
-      setStorageDecision(null);
+      if (!assistedMode) {
+        setSelectedStorageOption(null);
+        setStorageContractStatus(null);
+        setStorageDecision(null);
+      }
       setStorageRecFetchedFor(null);
     }
     setStep(newStep);
@@ -990,6 +1081,12 @@ export function QuoteWizard({
 
   const handleFormSubmit = async (values: z.infer<typeof formSchema>) => {
     if (isSubmitting) return;
+    if (assistedMode && selectedBranches.to && (!storageContractStatus
+      || (storageContractStatus === "existing" && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))))) {
+      setShowStepWarning(isSpanish ? "Confirma la bodega del cliente y captura área y altura estimada positivas." : "Confirm the customer's unit and enter positive area and estimated height.");
+      setStep(stepOrder.indexOf("services") + 1);
+      return;
+    }
     if (submitBeforeAccess && !skipAccountStep && !z.string().trim().email().safeParse(values.contactEmail).success) {
       form.setError("contactEmail", { type: "manual", message: t('quote.form.validation.email') });
       setStep(stepOrder.indexOf("contact") + 1);
@@ -1007,6 +1104,7 @@ export function QuoteWizard({
       ...values,
       date: legacyMoveDate,
       ...eligibilitySelection,
+      ...existingMeasurements,
       storageContractStatus,
       storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
       storageSelectedUnitCode: selectedStorageOption?.code || null,
@@ -1617,8 +1715,10 @@ export function QuoteWizard({
                   >
                     {storageRec?.moveType === 'out_of_storage' ? (
                       <div className="rounded-xl border-2 border-[#4E2069] bg-[#F7F1FA] p-5" data-testid="storage-move-out">
-                        <h2 className="text-lg font-bold text-[#351d3d]">{isSpanish ? 'Traslado desde tu bodega' : 'Moving out of your storage unit'}</h2>
-                        <p className="mt-2 text-sm text-slate-700">{isSpanish
+                        <h2 className="text-lg font-bold text-[#351d3d]">{assistedMode ? (isSpanish ? 'Traslado desde la bodega del cliente' : "Moving out of the customer's storage unit") : (isSpanish ? 'Traslado desde tu bodega' : 'Moving out of your storage unit')}</h2>
+                        <p className="mt-2 text-sm text-slate-700">{assistedMode
+                          ? (isSpanish ? 'El origen del cliente es una sucursal U-Storage aprobada. Coordina la salida de sus pertenencias; no necesita rentar otra bodega.' : "The customer's origin is an approved U-Storage branch. Coordinate the move out of their unit; they do not need to rent another one.")
+                          : isSpanish
                           ? 'Tu origen es una sucursal U-Storage aprobada. Coordinaremos la salida de tus pertenencias; no necesitas rentar otra bodega.'
                           : 'Your origin is an approved U-Storage branch. We will coordinate the move out of your unit; you do not need to rent another one.'}</p>
                         <Badge className="mt-3 bg-[#4E2069]">{isSpanish ? 'Bodega existente' : 'Existing unit'}</Badge>
@@ -1626,7 +1726,7 @@ export function QuoteWizard({
                     ) : storageRec?.moveType === 'into_storage' ? (
                       <div className="space-y-4">
                         <div>
-                          <h2 className="text-lg font-bold" style={{ color: primaryColor }}>{isSpanish ? '¿Ya tienes contrato en esta sucursal?' : 'Do you already have a contract at this branch?'}</h2>
+                          <h2 className="text-lg font-bold" style={{ color: primaryColor }}>{assistedMode ? (isSpanish ? '¿El cliente ya cuenta con una bodega?' : 'Does the customer already have a storage unit?') : (isSpanish ? '¿Ya tienes contrato en esta sucursal?' : 'Do you already have a contract at this branch?')}</h2>
                           <p className="mt-1 text-sm text-slate-600">{storageRec.branch.name}</p>
                         </div>
                         <RadioGroup value={storageContractStatus || undefined} onValueChange={async (value) => {
@@ -1634,35 +1734,48 @@ export function QuoteWizard({
                           setStorageContractStatus(status);
                           setStorageDecision(status === 'existing' ? 'declined' : null);
                           setSelectedStorageOption(null);
+                          setExistingArea("");
+                          setExistingHeight("");
+                          setShowStepWarning(null);
                           form.setValue('storage', status === 'existing' ? 'none' : 'need');
                           if (partialQuoteId) await savePartialQuote({
                             storageContractStatus: status,
                             storageRentalIntent: status === 'needs_unit' ? null : 'no_reservation',
                             storageAccepted: status === 'needs_unit' ? null : false,
                             storageSelectedUnitSnapshot: null,
+                            storageSelectedUnitCode: null,
+                            ...(assistedMode ? { storageExistingAreaM2: null, storageExistingHeightM: null } : {}),
                           });
                         }} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <label htmlFor="storage-contract-needs-unit" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
                               <RadioGroupItem id="storage-contract-needs-unit" value="needs_unit" className="sr-only" />
-                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{isSpanish ? 'Quiero reservar una bodega U-Storage' : 'I want to reserve a U-Storage unit'}</div><p className="mt-1 text-xs text-muted-foreground">{isSpanish ? 'Consulta opciones disponibles.' : 'See currently available options.'}</p></div>
+                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'No, el cliente necesita una bodega' : 'No, the customer needs a storage unit') : (isSpanish ? 'Quiero reservar una bodega U-Storage' : 'I want to reserve a U-Storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{isSpanish ? 'Consulta opciones disponibles.' : 'See currently available options.'}</p></div>
                           </label>
                           <label htmlFor="storage-contract-existing" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
                               <RadioGroupItem id="storage-contract-existing" value="existing" className="sr-only" />
-                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{isSpanish ? 'Ya tengo una bodega' : 'I already have a storage unit'}</div><p className="mt-1 text-xs text-muted-foreground">{isSpanish ? 'Continúa a servicios adicionales.' : 'Continue to ancillary services.'}</p></div>
+                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'Sí, el cliente ya cuenta con una bodega' : 'Yes, the customer already has a storage unit') : (isSpanish ? 'Ya tengo una bodega' : 'I already have a storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{assistedMode ? (isSpanish ? 'Captura su área y altura estimada.' : 'Enter its area and estimated height.') : (isSpanish ? 'Continúa a servicios adicionales.' : 'Continue to ancillary services.')}</p></div>
                           </label>
                         </RadioGroup>
                       </div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
-                        {isSpanish ? 'Verificando la relación de tu mudanza con una sucursal U-Storage…' : 'Checking how your move relates to a U-Storage branch…'}
+                        {assistedMode ? (isSpanish ? 'Verificando la sucursal para la mudanza del cliente…' : "Checking the branch for the customer's move…") : (isSpanish ? 'Verificando la relación de tu mudanza con una sucursal U-Storage…' : 'Checking how your move relates to a U-Storage branch…')}
+                        {assistedMode && !storageRecLoading && <Button type="button" variant="outline" onClick={() => { setStorageRecFetchedFor(null); setStorageAvailabilityRetry(value => value + 1); }}>{isSpanish ? "Reintentar" : "Retry"}</Button>}
                       </div>
                     )}
+
+                    {assistedExistingActive && <ExistingStorageAssessment isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
+                      options={storageAvailability?.options || []} loading={storageRecLoading}
+                      onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}
+                      onRetry={() => { setStorageRecFetchedFor(null); setStorageAvailabilityRetry(value => value + 1); }} />}
 
                     {storageRec?.moveType === 'into_storage' && storageContractStatus === 'needs_unit' && (
                       <div className="space-y-4 rounded-xl border-2 border-[#FF6C00] bg-[#FFF1E6] p-5" data-testid="storage-availability-options">
                         <div>
-                          <h3 className="font-bold text-slate-900">{isSpanish ? 'Opciones disponibles en tu sucursal' : 'Available options at your branch'}</h3>
-                          {storageRec.suggestedTier && <p className="mt-1 text-sm text-slate-700">{isSpanish
+                          <h3 className="font-bold text-slate-900">{assistedMode ? (isSpanish ? 'Opciones disponibles en la sucursal del cliente' : "Available options at the customer's branch") : (isSpanish ? 'Opciones disponibles en tu sucursal' : 'Available options at your branch')}</h3>
+                          {storageRec.suggestedTier && <p className="mt-1 text-sm text-slate-700">{assistedMode
+                            ? (isSpanish ? `Recomendación por el inventario del cliente: ${storageRec.suggestedTier.labelEs} (${storageRec.suggestedTier.m2} m²)` : `Recommended from the customer's inventory: ${storageRec.suggestedTier.labelEn} (${storageRec.suggestedTier.m2} m²)`)
+                            : isSpanish
                             ? `Recomendación por tu inventario: ${storageRec.suggestedTier.labelEs} (${storageRec.suggestedTier.m2} m²)`
                             : `Recommended from your inventory: ${storageRec.suggestedTier.labelEn} (${storageRec.suggestedTier.m2} m²)`}</p>}
                         </div>
@@ -2169,8 +2282,10 @@ export function QuoteWizard({
                           <div className="col-span-2 rounded-lg border border-[#4E2069]/20 bg-[#4E2069]/5 p-3" data-testid="storage-review-snapshot">
                             <span className="text-slate-500 block">{isSpanish ? 'Decisión de bodega' : 'Storage decision'}</span>
                             <span className="font-semibold">{storageContractStatus === 'existing'
-                              ? (isSpanish ? 'Ya tengo contrato en esta sucursal' : 'I already have a contract at this branch')
-                              : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit')}</span>
+                              ? (assistedMode ? (isSpanish ? 'El cliente ya cuenta con una bodega' : 'The customer already has a storage unit') : (isSpanish ? 'Ya tengo contrato en esta sucursal' : 'I already have a contract at this branch'))
+                              : (assistedMode ? (isSpanish ? 'El cliente necesita una bodega' : 'The customer needs a storage unit') : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit'))}</span>
+                            {assistedExistingActive && <ExistingStorageAssessment readOnly isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
+                              options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
                             {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${Number(selectedStorageOption.priceMxn).toLocaleString()} MXN/mes` : ''}</span>}
                           </div>
                         )}

@@ -21,10 +21,10 @@ test("move-in records existing-contract and needs-unit decisions separately", ()
   assert.match(source, /storageRentalIntent/);
 });
 
-test("move-in defaults to reserving a unit and renders availability immediately", () => {
-  assert.match(source, /rec\?\.moveType === 'into_storage'\s*\?\s*'needs_unit'/);
+test("public move-in retains its default while assisted move-in requires a choice", () => {
+  assert.match(source, /assistedMode \? \(preserveAssistedDecision \? storageContractStatus : null\) : 'needs_unit'/);
   assert.match(source, /setStorageContractStatus\(defaultContractStatus\)/);
-  assert.match(source, /form\.setValue\('storage', 'need'\)/);
+  assert.match(source, /form\.setValue\('storage', defaultContractStatus === 'existing' \? 'none' : 'need'\)/);
   assert.match(source, /storageContractStatus === 'needs_unit'/);
 });
 
