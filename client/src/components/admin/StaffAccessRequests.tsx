@@ -4,6 +4,7 @@ import { AlertCircle, Check, Clock3, RefreshCw, ShieldCheck, X } from "lucide-re
 import { useTranslation } from "react-i18next";
 import type { StaffApplication, StaffReviewAccess } from "@shared/staffAccess";
 import { apiRequest } from "@/lib/queryClient";
+import { invalidateOrganizationQueries } from "@/lib/organization";
 import { currentIdentityQueryKey, useCurrentIdentity } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,7 @@ export function StaffAccessRequests() {
   const reviewSuccess = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["/api/admin/access-requests"] }),
+      invalidateOrganizationQueries(queryClient),
       queryClient.invalidateQueries({ queryKey: ["/api/admin/admins"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/admin/non-admin-users"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/impersonate/users"] }),
@@ -75,7 +77,7 @@ export function StaffAccessRequests() {
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div>
           <CardTitle id="staff-applications-heading" className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-[var(--usg-purple)]" />{es ? "Solicitudes de acceso del personal" : "Staff access applications"} <Badge variant="secondary">{pending.length}</Badge></CardTitle>
-          <CardDescription className="mt-2">{es ? "Revisa cada solicitud y asigna un rol de plataforma específico. La aprobación no es automática." : "Review each application and assign a specific platform role. Approval never grants access automatically."}</CardDescription>
+          <CardDescription className="mt-2">{es ? "Revisa cada solicitud y asigna un rol de plataforma específico. La aprobación no es automática." : "Review each application and assign a specific platform role. Registration never grants staff access automatically."}</CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={() => void requests.refetch()} disabled={requests.isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${requests.isFetching ? "animate-spin" : ""}`} />{es ? "Actualizar" : "Refresh"}</Button>
       </CardHeader>

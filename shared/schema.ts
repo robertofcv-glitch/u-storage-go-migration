@@ -145,6 +145,27 @@ export const ADMIN_REQUEST_STATUS = {
 } as const;
 
 // Admin access requests - for users requesting admin access
+export const platformInvitations = pgTable("platform_invitations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull(),
+  roleSlug: text("role_slug").notNull(),
+  roleFingerprint: text("role_fingerprint").notNull(),
+  issuerId: varchar("issuer_id").references(() => users.id),
+  status: text("status").notNull().default("draft"),
+  deliveryStatus: text("delivery_status").notNull().default("not_sent"),
+  tokenHash: text("token_hash"),
+  version: integer("version").notNull().default(1),
+  expiresAt: timestamp("expires_at"),
+  acceptedAt: timestamp("accepted_at"),
+  acceptedUserId: varchar("accepted_user_id").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, table => [
+  uniqueIndex("platform_invitations_pending_email").on(table.email)
+    .where(sql`${table.status} in ('draft','pending')`),
+]);
+
 export const adminAccessRequests = pgTable("admin_access_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   email: text("email").notNull(),

@@ -65,7 +65,7 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
         // This one-time grant also covers an already provisioned development
         // account. Existing grants are activated without creating duplicates.
         const existingRoles = await tx.select().from(userRoles).where(eq(userRoles.userId, user.id));
-        for (const role of ["mover", "admin", "super_admin"]) {
+        for (const role of ["client", "mover", "admin", "super_admin"]) {
           if (existingRoles.some(r => r.role === role)) {
             await tx.update(userRoles).set({ isActive: true }).where(and(eq(userRoles.userId, user.id), eq(userRoles.role, role)));
           } else {

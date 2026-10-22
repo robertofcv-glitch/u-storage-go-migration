@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldCheck } from "lucide-react";
@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StaffApplicationStatus } from "@shared/staffAccess";
+import { roleDashboard } from "@/lib/authRedirect";
 
 function errorMessage(error: unknown, fallback: string) {
   if (!(error instanceof Error) || !error.message) return fallback;
@@ -42,6 +43,13 @@ export default function StaffAccess() {
     staleTime: 0,
   });
   const status = statusQuery.data;
+  const refreshedGrant = useRef(false);
+  useEffect(() => {
+    if (!status?.alreadyStaff || refreshedGrant.current) return;
+    refreshedGrant.current = true;
+    void auth.refetch();
+  }, [status?.alreadyStaff, auth.refetch]);
+  const workspacePath = auth.user ? roleDashboard(auth.user) : "/admin/dashboard";
   const copy = useMemo(() => es ? {
     eyebrow: "ACCESO PARA PERSONAL",
     title: "Solicita acceso al espacio de trabajo",
@@ -167,7 +175,7 @@ export default function StaffAccess() {
                 <Button variant="outline" size="sm" onClick={() => void statusQuery.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
               </div> : status?.alreadyStaff ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-950">
                 <CheckCircle2 className="mb-3 h-6 w-6" /><p className="font-semibold">{copy.alreadyStaff}</p><p className="mt-2 text-emerald-900/75">{copy.workspace}</p>
-                <Button asChild className="mt-4"><a href="/admin/dashboard">{es ? "Entrar al espacio de trabajo" : "Open workspace"}</a></Button>
+                <Button asChild className="mt-4"><a href={workspacePath}>{es ? "Entrar al espacio de trabajo" : "Open workspace"}</a></Button>
               </div> : !status?.eligible ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
                 <p className="font-semibold">{copy.reserve}</p>
                 <p className="mt-2">{copy.eligibility}</p>
@@ -200,6 +208,7 @@ export default function StaffAccess() {
       </section>
       <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--usg-border)] pt-5 text-xs text-muted-foreground">
         <span>U-Storage Go · {copy.eyebrow}</span>
+        {auth.clerkSignedIn && <Link href="/dashboard" className="underline-offset-4 hover:underline">{es ? "Ir a mi espacio de cliente" : "Open my client dashboard"}</Link>}
         <Link href="/" className="underline-offset-4 hover:underline">{es ? "Volver al inicio" : "Back to home"}</Link>
       </footer>
     </div>

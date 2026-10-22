@@ -18,7 +18,7 @@ test("real staff application and reviewer components: submit, wait, assign role,
     plugins: [{ name: "isolated-staff-test-identity", enforce: "pre", load(id) {
       // Test-only module substitution, never an application auth bypass.
       if (id.includes("/client/src/hooks/useAuth.")) return `
-        export function useAuth() { return {clerkSignedIn:true,identityError:null,retryIdentity:async()=>{},logout:async()=>{}}; }
+        export function useAuth() { return {clerkSignedIn:true,identityError:null,refetch:async()=>{},retryIdentity:async()=>{},logout:async()=>{}}; }
         export function useCurrentIdentity() { return {isLoading:false,data:{user:{fullName:"Synthetic employee"}}}; }
         export function currentIdentityQueryKey(sessionId) { return ["/api/impersonate/current",sessionId]; }
       `;

@@ -36,6 +36,9 @@ export function referenceAction(kind: DeletionKind, schema: string, child: strin
   if (kind === "companies" && companyChildren.has(child)) return "delete";
   if (kind === "companies" && nullable && ["conversations", "whatsapp_conversations"].includes(child)) return "unlink";
   if (kind === "users") {
+    // Preserve consumed capability evidence. Null issuer fails closed for pending grants.
+    if (child === "platform_invitations" && nullable &&
+        ["issuer_id", "accepted_user_id"].includes(column)) return "unlink";
     if (userChildren[child]?.includes(column)) return "delete";
     // Preserve other people's permissions/memberships and their history.
     if (nullable && (

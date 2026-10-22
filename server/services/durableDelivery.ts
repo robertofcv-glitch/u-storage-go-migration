@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { pool } from "../db";
 import { safeErrorMetadata } from "../privateLogging";
+import { platformInvitationOperationWriter } from "./platformInvitationPersistence";
 
 export const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class DefinitiveRejection extends Error {
@@ -17,7 +18,8 @@ export async function durableDelivery(
 ): Promise<string> {
   const hash = fingerprint(payload);
   const token = randomUUID();
-  const client = await pool.connect();
+  const operationPool = platformInvitationOperationWriter(key) || pool;
+  const client = await operationPool.connect();
   try {
     await client.query("BEGIN");
     await client.query(`INSERT INTO delivery_operations(key,provider,payload_hash)
@@ -46,14 +48,14 @@ export async function durableDelivery(
   try {
     const id = await send();
     if (!id) throw new Error("Provider acceptance unconfirmed");
-    const saved = await pool.query(`UPDATE delivery_operations SET state='accepted',provider_id=$3,updated_at=now()
+    const saved = await operationPool.query(`UPDATE delivery_operations SET state='accepted',provider_id=$3,updated_at=now()
       WHERE key=$1 AND claim_token=$2 AND state='sending' RETURNING key`, [key, token, id]);
     if (!saved.rowCount) throw new DeliveryNeedsReview();
     return id;
   } catch (error) {
     // Includes provider-accepted/local-write-failed windows. Leaving review
     // durable is more important than surfacing provider error text.
-    await pool.query(`UPDATE delivery_operations SET state=$3,updated_at=now()
+    await operationPool.query(`UPDATE delivery_operations SET state=$3,updated_at=now()
       WHERE key=$1 AND claim_token=$2 AND state='sending'`, [key, token,
       error instanceof DefinitiveRejection || options.safeUpsert ? "pending" : "review"]);
     throw error;

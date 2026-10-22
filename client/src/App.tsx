@@ -36,6 +36,7 @@ const PartnersLanding = lazy(() => import("@/pages/PartnersLanding"));
 const PartnerOnboarding = lazy(() => import("@/pages/PartnerOnboarding"));
 const ManagedAccount = lazy(() => import("@/pages/ManagedAccount"));
 const StaffAccess = lazy(() => import("@/pages/StaffAccess"));
+const AdminInvitation = lazy(() => import("@/pages/AdminInvitation"));
 
 const ClientOverview = lazy(() => import("@/pages/client/ClientOverview"));
 const ClientQuotes = lazy(() => import("@/pages/client/ClientQuotes"));
@@ -190,6 +191,7 @@ function Router() {
       <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
       <Route path="/auth/continue" component={PostSignInRedirect} />
       <Route path="/staff-access" component={StaffAccess} />
+      <Route path="/admin-invitation" component={AdminInvitation} />
       <Route path="/account/*?" component={ManagedAccount} />
       {/* Permanent printed-QR entry point; all case/slash variants share this page. */}
       <Route path={/^\/qr\/?$/i} component={QRLanding} />
@@ -252,7 +254,7 @@ function ActivePageTracker() {
 }
 function PageTracker() {
   const [location] = useLocation();
-  return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") ? null : <ActivePageTracker />;
+  return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") || location === "/admin-invitation" || location.startsWith("/sign-in") || location.startsWith("/sign-up") || location.startsWith("/auth/continue") ? null : <ActivePageTracker />;
 }
 
 function IdentityGate({ children }: { children: ReactNode }) {
@@ -271,7 +273,7 @@ function IdentityGate({ children }: { children: ReactNode }) {
     client.removeQueries(filter);
     setReadyScope(scope);
   }, [scope, readyScope, client]);
-  const isAccountManagement = location === "/account" || location.startsWith("/account/");
+  const isAccountManagement = location === "/account" || location.startsWith("/account/") || location === "/admin-invitation";
   if (clerkSignedIn && identityError && !isAccountManagement) return <IdentityAccessStatus />;
   if (scope !== readyScope) return <RouteFallback />;
   return <>{children}</>;
@@ -291,7 +293,7 @@ function ConditionalAnalytics() {
   const [location] = useLocation();
   // Never fire analytics on the password-reset page — the URL may still
   // contain the reset token when third-party scripts initialise.
-  if (location.startsWith('/reset-password') || location.startsWith('/quote-access') || location.startsWith('/pay/toku/')) return null;
+  if (location.startsWith('/reset-password') || location.startsWith('/quote-access') || location.startsWith('/pay/toku/') || location === '/admin-invitation' || location.startsWith('/sign-in') || location.startsWith('/sign-up') || location.startsWith('/auth/continue')) return null;
   return <AnalyticsScripts />;
 }
 

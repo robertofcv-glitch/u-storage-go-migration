@@ -25,4 +25,6 @@ test("auth/profile return paths cannot trap an authenticated user; only authoriz
   assert.equal(postSignInPath(client, "/staff-access"), "/staff-access");
   assert.equal(postSignInPath(root, "/staff-access"), "/admin/dashboard");
   assert.equal(postSignInPath(client, "/dashboard/quotes/q1"), "/dashboard/quotes/q1");
+  assert.equal(postSignInPath(client, "/admin-invitation"), "/admin-invitation");
+  assert.equal(postSignInPath(root, "/admin-invitation"), "/admin-invitation");
 });

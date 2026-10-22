@@ -16,3 +16,13 @@ authenticate through Clerk with a verified email, submit a pending application,
 and wait for superadmin approval and role assignment. Preserve existing
 account access; this request did not authorize revoking existing staff.
 Keep outbound/migration protections unchanged.
+
+Ordinary clients start immediately without manual approval, and every active
+platform administrator must also retain client access. A pending or denied staff
+application is not a reason to block otherwise permitted client use.
+
+**Why:** The owner explicitly confirmed these lifecycle requirements.
+
+**How to apply:** Keep staff preapproval separate from authentication and company
+membership. Preserve client access when granting or maintaining administrator
+roles; historical missing-client repairs require review, not a silent live backfill.

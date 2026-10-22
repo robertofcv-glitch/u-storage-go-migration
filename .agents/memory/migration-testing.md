@@ -15,6 +15,17 @@ The original production backup is staged in destination development, but the cur
 
 **How to apply:** Verify preserved setup in a separate clean dataset before production initialization. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
 
+Verify existing-platform account workflows with the general pool genuinely
+read-only, not only with writable fresh-launch fixtures.
+
+**Why:** A fresh-launch transport fixture hid a durable-email write through the
+read-only general pool, so approved account invitation sends could not complete
+in the existing-platform deployment.
+
+**How to apply:** Exercise the real persistence/transport chain with an injected
+provider and read-only general connections. Scope approved account-operation
+writes narrowly; never relax migration or outbound safeguards to make tests pass.
+
 Prefer an isolated test database for database-writing integration tests; the restored dataset must never be copied wholesale at first Publish.
 
 **Why:** Temporary test records may be cleaned up while audit records, sessions, telemetry, and advanced sequences remain. Those changes can be unintentionally included in the initial production copy.

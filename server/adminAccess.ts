@@ -1,6 +1,45 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
 import { activityLogs, adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
+import type { InsertAdminPermissions } from "@shared/schema";
+
+/** Ordinary profile edits never replace platform assignments or remove client from staff. */
+export async function syncAccountProfiles(userId: string, requested: string[], actorId: string) {
+  return getAccountDatabase().transaction(async tx => {
+    await tx.select().from(users).where(eq(users.id, userId)).for("update");
+    const current = await tx.select().from(userRoles).where(eq(userRoles.userId, userId));
+    const active = current.filter(row => row.isActive);
+    if (requested.includes("admin") !== active.some(row => row.role === "admin"))
+      throw new Error("Use administrator invitation, approval or management");
+    const staff = active.some(row => !["client", "mover"].includes(row.role));
+    const selected = new Set([...requested, ...(staff ? ["client"] : [])]);
+    for (const role of ["client", "mover"]) {
+      const existing = current.find(row => row.role === role);
+      if (existing) await tx.update(userRoles).set({ isActive: selected.has(role) }).where(eq(userRoles.id, existing.id));
+      else if (selected.has(role)) await tx.insert(userRoles).values({ userId, role, grantedBy: actorId });
+    }
+    await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: "user.roles_synced",
+      entityType: "user", entityId: userId, details: { roles: [...selected] } });
+  });
+}
+
+/** Existing-policy edits do not create new staff; preserve mandatory client access atomically. */
+export async function updateExistingAdminPermissions(userId: string, permissions: Partial<InsertAdminPermissions>, actorId: string) {
+  return getAccountDatabase().transaction(async tx => {
+    await tx.select().from(users).where(eq(users.id, userId)).for("update");
+    const [admin] = await tx.select().from(userRoles).where(and(eq(userRoles.userId, userId),
+      eq(userRoles.role, "admin"), eq(userRoles.isActive, true)));
+    if (!admin) throw new Error("Administrator approval or invitation is required");
+    const [client] = await tx.select().from(userRoles).where(and(eq(userRoles.userId, userId), eq(userRoles.role, "client")));
+    if (client) await tx.update(userRoles).set({ isActive: true }).where(eq(userRoles.id, client.id));
+    else await tx.insert(userRoles).values({ userId, role: "client", grantedBy: actorId });
+    const [result] = await tx.insert(adminPermissions).values({ ...permissions, userId, updatedBy: actorId })
+      .onConflictDoUpdate({ target: adminPermissions.userId, set: { ...permissions, updatedBy: actorId, updatedAt: new Date() } }).returning();
+    await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: "admin.permissions_updated",
+      entityType: "user", entityId: userId, details: { permissions } });
+    return result;
+  });
+}
 
 export async function assignPlatformAdminRole(input: {
   targetUserId: string;
@@ -38,7 +77,7 @@ export async function assignPlatformAdminRole(input: {
         ));
     }
 
-    for (const assignedRole of ["admin", input.newRole]) {
+    for (const assignedRole of ["client", "admin", input.newRole]) {
       const [existingRole] = await tx.select()
         .from(userRoles)
         .where(and(eq(userRoles.userId, input.targetUserId), eq(userRoles.role, assignedRole)));

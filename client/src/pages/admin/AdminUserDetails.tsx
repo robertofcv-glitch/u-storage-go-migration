@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
+import { invalidateOrganizationQueries } from "@/lib/organization";
 
 interface UserDetails {
   id: string;
@@ -368,6 +369,7 @@ export default function AdminUserDetails() {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/admins'] });
       queryClient.invalidateQueries({ queryKey: identity.queryKey });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/workspace-layout'] });
+      void invalidateOrganizationQueries(queryClient);
       toast({
         title: lang === 'es' ? 'Rol administrativo actualizado' : 'Admin role updated',
         description: lang === 'es' ? 'El acceso al panel ya refleja el nuevo rol.' : 'Dashboard access now reflects the new role.',

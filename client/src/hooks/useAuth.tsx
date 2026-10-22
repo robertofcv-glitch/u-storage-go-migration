@@ -117,6 +117,7 @@ export function useAuth() {
     identityError: identity.error,
     retryIdentity: identity.refetch,
     identityQueryKey: identity.queryKey,
+    sessionId: identity.sessionId,
     logout,
     refetch: identity.refetch,
   };

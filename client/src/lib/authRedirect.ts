@@ -24,6 +24,7 @@ export function postSignInPath(user: DashboardIdentity, requested: string | null
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const roles = user.roles?.filter(role => role.isActive !== false).map(role => role.role) || [];
   if (["/", "/dashboard", "/auth/continue"].includes(path)) return fallback;
+  if (path === "/admin-invitation") return requested;
   if (path === "/staff-access") return fallback.startsWith("/admin/") ? fallback : requested;
   if (path.startsWith("/admin/dashboard") && fallback.startsWith("/admin/") &&
       canAccessAdminPage(path, user.effectivePermissions || [])) return requested;

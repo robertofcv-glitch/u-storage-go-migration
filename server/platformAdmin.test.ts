@@ -352,7 +352,7 @@ test("platform role assignment replaces disabled roles and records the actor and
       .filter((role) => role.isActive)
       .map((role) => role.role)
       .sort();
-    assert.deepEqual(activeRoles, ["admin", nextSlug].sort());
+    assert.deepEqual(activeRoles, ["admin", "client", nextSlug].sort());
     const [target] = await db.select().from(users).where(eq(users.id, targetUserId));
     assert.equal(target.userType, "admin");
     const [permissions] = await db.select().from(adminPermissions).where(eq(adminPermissions.userId, targetUserId));

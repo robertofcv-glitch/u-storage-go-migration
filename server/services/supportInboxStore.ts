@@ -2,6 +2,7 @@ import { Pool, type PoolClient } from "pg";
 import { pool as businessPool } from "../db";
 import { assertIsolatedTestTarget } from "../testSupport/databaseTarget";
 import { InboxError } from "./supportGmailProvider";
+import { platformInvitationInboxWriter } from "./platformInvitationPersistence";
 
 // Before launch, explicitly approved development storage is local and inert.
 // After launch, inbox tables live in the managed production database.
@@ -31,7 +32,7 @@ export function assertInboxProviderActivationAllowed() {
     throw new InboxError("PRELAUNCH_PAUSED", "Live inbox intake and sending remain paused until shared production storage is approved.", 423);
 }
 async function connect(): Promise<PoolClient> {
-  if (isolated) return businessPool.connect();
+  if (isolated) return (platformInvitationInboxWriter() || businessPool).connect();
   const binding = sharedStoreBinding();
   if (binding === "missing")
     throw new InboxError("SHARED_STORE_REQUIRED", "Approve prelaunch development storage or shared production inbox storage. Email remains paused.", 423);
@@ -40,7 +41,7 @@ async function connect(): Promise<PoolClient> {
   if (binding === "production-remote")
     shared ??= new Pool({ connectionString: process.env.SUPPORT_INBOX_DATABASE_URL,
       max: 5, connectionTimeoutMillis: 10_000, statement_timeout: 15_000 });
-  const client = await (binding === "production-remote" ? shared! : businessPool).connect();
+  const client = await (binding === "production-remote" ? shared! : platformInvitationInboxWriter() || businessPool).connect();
   try {
     const { rows } = await client.query("SELECT id FROM support_store_identity WHERE id=$1", ["ustorage-go-support"]);
     if (rows.length !== 1) throw new InboxError("SHARED_STORE_MISMATCH", "Shared support datastore identity is not approved.", 423);

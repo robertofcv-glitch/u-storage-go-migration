@@ -121,12 +121,15 @@ import {
   isInventoryParserResponse,
   isPresetInventoryResponse,
 } from "./aiContracts";
+import { updateExistingAdminPermissions, syncAccountProfiles } from "./adminAccess";
 
 // Use the imported middleware - getUserId alias for backward compatibility
 import { requireCompletedStaffSignup } from "./staffSignup";
 import { generateQuotePdf, saveQuotePdf, getPdfBuffer, assertLegacyPdfAvailable } from "./pdfService";
 import { registerFinalOfferRouter } from "./finalOfferRouter";
 import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCollectionExpiryWorker, transitionQuoteStage } from "./services/serviceOperations";
+import { registerPlatformInvitationRouter } from "./platformInvitations";
+import { isAdminImpersonating } from "./authMiddleware";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -304,6 +307,7 @@ export async function registerRoutes(
   app.use("/api", registerCompanyRouter());
   app.use("/api", registerAdminDeletionRouter());
   app.use("/api", registerStaffAccessRouter());
+  app.use("/api", registerPlatformInvitationRouter());
   app.use("/api", registerSupportInboxRouter());
   // New support mail has exactly one approved primary sender. Legacy sender
   // management cannot introduce aliases or bypass the inbox approval gates.
@@ -9564,20 +9568,17 @@ Return the response as JSON with this exact format:
     try {
       const { userId, role } = req.params;
       const user = req.user as any;
+      if (role === "client" && ((await storage.hasRole(userId, "admin")) ||
+          (await getPlatformAdminAccess(userId)).platformRoles.length)) {
+        return res.status(409).json({ code: "ADMIN_CLIENT_ACCESS_REQUIRED" });
+      }
       if (await isManagedPlatformRole(role)) {
         return res.status(400).json({ message: "Platform admin roles must be changed from Admin management" });
       }
 
       // Removing the admin role requires super admin or canManageAdmins
       if (role === 'admin') {
-        const currentUserId = getActiveUserId(req);
-        if (!currentUserId) {
-          return res.status(401).json({ message: "Not authenticated" });
-        }
-        const callerPerms = await storage.getAdminPermissions(currentUserId);
-        if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
-          return res.status(403).json({ message: "Only super admins can remove the admin role" });
-        }
+        return res.status(400).json({ message: "Use Admin management to remove administrator access and its platform role" });
       }
 
       await storage.removeUserRole(userId, role);
@@ -9619,7 +9620,7 @@ Return the response as JSON with this exact format:
       
       // Check if adding admin role - requires super admin
       const currentRoles = await storage.getUserRoles(userId);
-      const currentRoleNames = currentRoles.map(r => r.role);
+      const currentRoleNames = currentRoles.filter(r => r.isActive).map(r => r.role);
       const addingAdmin = roles.includes('admin') && !currentRoleNames.includes('admin');
       const removingAdmin = !roles.includes('admin') && currentRoleNames.includes('admin');
       
@@ -9627,23 +9628,12 @@ Return the response as JSON with this exact format:
         return res.status(400).json({ message: "Use Admin management to change administrator access" });
       }
       
-      const preservedPlatformRoles = (await getPlatformAdminAccess(userId)).platformRoles;
-      await storage.syncUserRoles(userId, [...roles, ...preservedPlatformRoles], user?.id);
+      await syncAccountProfiles(userId, roles, getCallerUserId(req)!);
       
       // If mover role is included, ensure mover profile exists
       if (roles.includes('mover')) {
         await storage.ensureMoverProfile(userId);
       }
-      
-      // Log activity
-      await storage.logActivity({
-        userId: user?.id,
-        actorRole: 'admin',
-        action: 'user.roles_synced',
-        entityType: 'user',
-        entityId: userId,
-        details: { roles },
-      });
       
       const updatedRoles = await storage.getUserRoles(userId);
       res.json({ roles: updatedRoles });
@@ -9674,6 +9664,7 @@ Return the response as JSON with this exact format:
   // ---------- ADMIN MANAGEMENT ROUTES ----------
 
   const requireEffectiveSuperAdmin = async (req: Request, res: Response, next: any) => {
+    if (isAdminImpersonating(req)) return res.status(403).json({ code: "IMPERSONATION_NOT_ALLOWED" });
     const callerId = getCallerUserId(req);
     const access = callerId ? await getPlatformAdminAccess(callerId, (req as any).session?.activePlatformRole) : null;
     if (!access?.effectivePermissions.includes("*")) {
@@ -9941,69 +9932,8 @@ Return the response as JSON with this exact format:
 
   // Add admin role to user
   app.post("/api/admin/admins", isAuthenticated, requireAdmin, requireAdminPermission('canManageAdmins'), async (req: Request, res: Response) => {
-    try {
-      const { userId, permissions } = req.body;
-      
-      if (!userId) {
-        return res.status(400).json({ message: "User ID is required" });
-      }
-
-      const user = await storage.getUser(userId);
-      if (!user) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      // Only super admins can grant super admin permission
-      if (permissions?.isSuperAdmin) {
-        const currentUserId = getCallerUserId(req);
-        if (!currentUserId) {
-          return res.status(401).json({ message: "Not authenticated" });
-        }
-        if (!(await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole))) {
-          return res.status(403).json({ message: "Only super admins can grant super admin privileges" });
-        }
-      }
-
-      // Add admin role
-      const hasAdminRole = await storage.hasRole(userId, 'admin');
-      if (!await requireCompletedStaffSignup(req, res, userId)) return;
-      if (!hasAdminRole) {
-        await storage.addUserRole({
-          userId,
-          role: 'admin',
-        });
-      }
-      if (!(await storage.hasRole(userId, "operations"))) {
-        await storage.addUserRole({ userId, role: "operations", grantedBy: getCallerUserId(req) });
-      }
-
-      // Update user type
-      await storage.updateUser(userId, { userType: 'admin' });
-
-      // Create permissions (strip isSuperAdmin if caller is not super admin)
-      if (permissions) {
-        const currentUserId = getActiveUserId(req);
-        const callerPerms = currentUserId ? await storage.getAdminPermissions(currentUserId) : null;
-        const safePermissions = callerPerms?.isSuperAdmin
-          ? permissions
-          : { ...permissions, isSuperAdmin: false };
-        await storage.upsertAdminPermissions(userId, safePermissions);
-      }
-
-      // Log activity
-      await storage.logActivity({
-        actorRole: 'admin',
-        action: 'admin.added',
-        entityType: 'user',
-        entityId: userId,
-        details: { permissions },
-      });
-
-      res.json({ message: "Admin added successfully" });
-    } catch (error: any) {
-      console.error("Error adding admin:", error);
-      res.status(500).json({ message: error.message });
-    }
+    res.status(410).json({ code: "ADMIN_GRANT_REQUIRES_INVITATION_OR_APPROVAL",
+      message: "Save an administrator invitation in Companies & users, or approve a verified staff application with a selected role." });
   });
 
   app.put("/api/admin/admins/:userId/platform-role", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
@@ -10018,6 +9948,9 @@ Return the response as JSON with this exact format:
       const user = await storage.getUser(req.params.userId);
       if (!user) return res.status(404).json({ message: "User not found" });
       const targetAccess = await getPlatformAdminAccess(req.params.userId);
+      if (!(await storage.hasRole(req.params.userId, "admin")) && !targetAccess.platformRoles.length) {
+        return res.status(409).json({ code: "ADMIN_GRANT_REQUIRES_INVITATION_OR_APPROVAL" });
+      }
       const changesSuperAdmin = role === "super_admin" || targetAccess.platformRoles.includes("super_admin");
       if (changesSuperAdmin && !callerAccess?.effectivePermissions.includes("*")) {
         return res.status(403).json({ message: "Only super admins can assign or remove the super admin role" });
@@ -10087,6 +10020,9 @@ Return the response as JSON with this exact format:
     try {
       const { userId } = req.params;
       const { permissions } = req.body;
+      if (isAdminImpersonating(req) || !await storage.hasRole(userId, "admin")) {
+        return res.status(409).json({ code: "ADMIN_GRANT_REQUIRES_INVITATION_OR_APPROVAL" });
+      }
 
       if (!permissions) {
         return res.status(400).json({ message: "Permissions are required" });
@@ -10109,16 +10045,7 @@ Return the response as JSON with this exact format:
         ? permissions
         : { ...permissions, isSuperAdmin: false };
 
-      const updated = await storage.upsertAdminPermissions(userId, safePermissions);
-
-      // Log activity
-      await storage.logActivity({
-        actorRole: 'admin',
-        action: 'admin.permissions_updated',
-        entityType: 'user',
-        entityId: userId,
-        details: { permissions },
-      });
+      const updated = await updateExistingAdminPermissions(userId, safePermissions, currentUserId!);
 
       res.json({ permissions: updated });
     } catch (error: any) {

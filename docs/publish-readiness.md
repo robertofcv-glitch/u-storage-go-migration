@@ -2,6 +2,10 @@
 
 **Prepared for isolated rehearsal; not authorized or declared ready for publication.**
 
+Administrator invitation schema, safety controls and separately authorized
+real-provider checks: [`admin-invitations-readiness.md`](admin-invitations-readiness.md).
+These features do not enable email or authorize production schema/data changes.
+
 Navigation stability evidence and remaining real-session limitations:
 [`dashboard-navigation-readiness.md`](dashboard-navigation-readiness.md). This
 local pass does not change any publication, data or outbound-service approvals.

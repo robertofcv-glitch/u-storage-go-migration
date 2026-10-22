@@ -52,7 +52,9 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
       { user: { email: "sales@u-storage.com.mx", roles: [{ role: "admin" }, { role: "client" }], platformRoles: ["ventas"], effectivePermissions: ["module:quotes"] }, destination: "/admin/dashboard/quotes", returnTo: "/sign-in" },
       { user: { email: "partner@example.test", roles: [{ role: "mover" }, { role: "client" }] }, destination: "/mover/dashboard" },
       { user: { email: "client@example.test", roles: [{ role: "client" }] }, destination: "/dashboard" },
-      { user: { email: "applicant@u-storage.com.mx", roles: [{ role: "client" }] }, destination: "/staff-access", pending: true },
+      { user: { email: "applicant@u-storage.com.mx", roles: [{ role: "client" }] }, destination: "/dashboard", pending: true },
+      { user: { email: "applicant@u-storage.com.mx", roles: [{ role: "client" }] }, destination: "/staff-access", pending: true, returnTo: "/staff-access" },
+      { user: { email: "invitee@u-storage.com.mx", roles: [{ role: "client" }] }, destination: "/admin-invitation", pending: true, returnTo: "/admin-invitation" },
     ]) {
       const context = await browser.newContext();
       await context.addInitScript(state => {

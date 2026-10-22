@@ -13,12 +13,13 @@ import { logEvent } from "./privateLogging";
 export class StaffAccessError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
 }
-type Actor = { id: string; activeRole?: string; impersonating?: boolean };
+export type StaffActor = { id: string; activeRole?: string; impersonating?: boolean };
+type Actor = StaffActor;
 const sameEmail = (a: string | null | undefined, b: string) => a?.trim().toLowerCase() === b;
 const staffRoles = async (database: any, id: string) => database.select({ id: userRoles.id }).from(userRoles)
   .where(and(eq(userRoles.userId, id), eq(userRoles.isActive, true), notInArray(userRoles.role, ["client", "mover"])));
 
-async function applicant(userId: string, supplied?: StaffSignInEvidence) {
+export async function applicant(userId: string, supplied?: StaffSignInEvidence) {
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   const [identity] = await db.select().from(authIdentities).where(eq(authIdentities.userId, userId));
   if (!user?.isActive || !identity) throw new StaffAccessError("VERIFIED_SIGNIN_REQUIRED", 401);
@@ -37,7 +38,7 @@ export async function canReviewStaff(actor: Actor) {
   const access = await getPlatformAdminAccess(actor.id, actor.activeRole);
   return access.activePlatformRole === "super_admin" && access.effectivePermissions.includes("*");
 }
-async function assignableRoles(database: any = db) {
+export async function assignableRoles(database: any = db) {
   const definitions = await database.select().from(platformRoles)
     .where(and(eq(platformRoles.isActive, true), notInArray(platformRoles.slug, ["super_admin", "legacy_admin", "admin", "client", "mover"])));
   const modules = await database.select().from(platformRoleModules);
@@ -81,7 +82,7 @@ export async function submitStaffApplication(userId: string, fields: {
   });
 }
 
-async function lockReviewer(tx: any, actor: Actor) {
+export async function lockReviewer(tx: any, actor: Actor) {
   await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("share");
   await tx.select({ id: userRoles.id }).from(userRoles).where(eq(userRoles.userId, actor.id)).for("share");
   await tx.select({ id: adminPermissions.id }).from(adminPermissions).where(eq(adminPermissions.userId, actor.id)).for("share");
@@ -98,8 +99,8 @@ export async function reviewStaffApplication(actor: Actor, requestId: string,
     const [request] = await db.select().from(adminAccessRequests).where(eq(adminAccessRequests.id, requestId));
     if (!request || request.status !== "pending") throw new StaffAccessError("REQUEST_NOT_PENDING");
     if (!isStaffEmail(request.email)) throw new StaffAccessError("STAFF_EMAIL_NOT_ALLOWED", 403);
-    const [target] = await db.select().from(users).where(request.userId
-      ? eq(users.id, request.userId) : sql`lower(${users.email})=${request.email.toLowerCase()}`);
+    if (!request.userId) throw new StaffAccessError("ACCOUNT_LINK_REVIEW_REQUIRED");
+    const [target] = await db.select().from(users).where(eq(users.id, request.userId));
     if (!target) throw new StaffAccessError("VERIFIED_SIGNIN_REQUIRED");
     proof = await applicant(target.id);
     if (!isStaffEmail(proof.email) || !sameEmail(request.email, proof.email)) throw new StaffAccessError("STAFF_EMAIL_NOT_ALLOWED", 403);
@@ -117,13 +118,15 @@ export async function reviewStaffApplication(actor: Actor, requestId: string,
       if (!target?.isActive || !sameEmail(target.email, proof.email) || identity?.subject !== proof.identity.subject)
         throw new StaffAccessError("ACCOUNT_LINK_REVIEW_REQUIRED");
       if ((await staffRoles(tx, target.id)).length) throw new StaffAccessError("ALREADY_STAFF");
+      const [existingPolicy] = await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, target.id));
+      if (existingPolicy) throw new StaffAccessError("EXISTING_STAFF_REVIEW_REQUIRED");
       const selected = (await assignableRoles(tx)).find((role: any) => role.slug === decision.roleSlug);
       if (!selected) throw new StaffAccessError("ROLE_NOT_ASSIGNABLE", 400);
       const restricted = { canManageUsers: false, canManageMovers: false, canManageQuotes: false,
         canManageSettings: false, canAccessDatabase: false, canManageAdmins: false, isSuperAdmin: false };
       await tx.insert(adminPermissions).values({ userId: target.id, ...restricted, updatedBy: actor.id })
         .onConflictDoUpdate({ target: adminPermissions.userId, set: { ...restricted, updatedBy: actor.id, updatedAt: new Date() } });
-      for (const role of ["admin", selected.slug]) {
+      for (const role of ["client", "admin", selected.slug]) {
         const [existing] = await tx.select().from(userRoles).where(and(eq(userRoles.userId, target.id), eq(userRoles.role, role)));
         if (existing) await tx.update(userRoles).set({ isActive: true, grantedBy: actor.id, grantedAt: new Date() }).where(eq(userRoles.id, existing.id));
         else await tx.insert(userRoles).values({ userId: target.id, role, isActive: true, grantedBy: actor.id });
