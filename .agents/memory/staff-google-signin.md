@@ -19,3 +19,15 @@ restrictions for staff applications, approvals, module permissions, partner
 onboarding and business operating restrictions. Pending applicants see application
 status. Identity/API failures stay in the app with explicit recovery, not an
 automatic login/profile redirect.
+
+Sign-in and registration should feel like native platform pages, not a separate
+Clerk destination: use the platform's navigation, typography and controls, with
+a clear back arrow.
+
+**Why:** The owner explicitly requested an embedded, native login/registration
+experience and then clarified that the existing branded page still felt separate
+and needed redesigning.
+
+**How to apply:** Keep Clerk behind the scenes for authentication. Preserve
+verified-identity checks and role-based continuation; visual integration does not
+remove the external verification step required by a social sign-in provider.

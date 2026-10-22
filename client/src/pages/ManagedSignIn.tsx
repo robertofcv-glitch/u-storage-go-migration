@@ -1,5 +1,5 @@
 import { SignIn, SignUp } from "@clerk/react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Menu } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
@@ -12,6 +12,315 @@ const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const signInPath = `${basePath}/sign-in`;
 const signUpPath = `${basePath}/sign-up`;
 const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
+
+const authStyles = `
+  .usg-auth-page {
+    min-height: 100dvh;
+    overflow-x: hidden;
+    color: var(--usg-ink);
+    background: var(--usg-paper);
+    font-family: Montserrat, system-ui, sans-serif;
+  }
+  .usg-auth-topline {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    min-height: 72px;
+    padding: 12px max(24px, calc((100vw - 1240px) / 2));
+    border-bottom: 1px solid color-mix(in srgb, var(--usg-purple) 10%, transparent);
+    background: color-mix(in srgb, var(--usg-paper) 94%, white);
+  }
+  .usg-auth-brand {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: 178px;
+    align-items: center;
+    text-decoration: none;
+  }
+  .usg-auth-brand img { display: block; width: 100%; height: auto; }
+  .usg-auth-brand:focus-visible,
+  .usg-auth-nav a:focus-visible,
+  .usg-auth-language:focus-visible,
+  .usg-auth-quote:focus-visible,
+  .usg-auth-back:focus-visible,
+  .usg-auth-staff:focus-visible,
+  .usg-auth-contact a:focus-visible {
+    outline: 3px solid var(--usg-purple);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+  .usg-auth-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(18px, 3vw, 38px);
+    margin-left: auto;
+  }
+  .usg-auth-nav a {
+    color: var(--usg-ink);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: color .16s ease;
+  }
+  .usg-auth-nav a:hover { color: var(--usg-purple); }
+  .usg-auth-mobile-menu { display: none; }
+  .usg-auth-header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 12px;
+    margin-left: 10px;
+    padding-left: 18px;
+    border-left: 1px solid var(--usg-border);
+  }
+  .usg-auth-language {
+    min-height: 38px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    color: var(--usg-purple);
+    background: transparent;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .usg-auth-language:hover { background: var(--usg-lavender); }
+  .usg-auth-quote {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 17px;
+    border-radius: 8px;
+    color: var(--usg-ink);
+    background: var(--usg-orange);
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: background-color .16s ease;
+  }
+  .usg-auth-quote:hover { background: color-mix(in srgb, var(--usg-orange) 88%, var(--usg-ink)); }
+  .usg-auth-content {
+    width: min(100% - 40px, 1080px);
+    margin: 0 auto;
+    padding: clamp(28px, 5vw, 58px) 0 24px;
+  }
+  .usg-auth-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(390px, 460px);
+    align-items: center;
+    gap: clamp(42px, 8vw, 104px);
+    max-width: 1010px;
+    min-height: min(640px, calc(100dvh - 140px));
+    margin: 0 auto;
+  }
+  .usg-auth-story { max-width: 450px; }
+  .usg-auth-back {
+    display: inline-flex;
+    min-height: 36px;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 28px;
+    color: var(--usg-purple);
+    font-size: 13px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .usg-auth-back:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .usg-auth-eyebrow {
+    display: block;
+    margin: 0 0 12px;
+    color: var(--usg-purple);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .usg-auth-story h1 {
+    max-width: 440px;
+    margin: 0;
+    color: var(--usg-ink);
+    font-size: clamp(28px, 3vw, 38px);
+    font-weight: 700;
+    line-height: 1.18;
+    letter-spacing: -.035em;
+  }
+  .usg-auth-story > p {
+    max-width: 390px;
+    margin: 15px 0 0;
+    color: var(--usg-muted);
+    font-size: 15px;
+    line-height: 1.75;
+  }
+  .usg-auth-caption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 29px;
+    color: var(--usg-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .usg-auth-caption-mark {
+    width: 25px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--usg-orange);
+  }
+  .usg-auth-form {
+    width: 100%;
+    padding: 28px 30px 25px;
+    border: 1px solid color-mix(in srgb, var(--usg-purple) 13%, var(--usg-border));
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--usg-paper) 82%, white);
+    box-shadow: 0 14px 38px color-mix(in srgb, var(--usg-purple) 8%, transparent);
+    animation: usg-auth-arrive .35s ease-out both;
+  }
+  .usg-auth-form-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 7px 17px;
+    color: var(--usg-ink);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+  .usg-auth-form-accent {
+    width: 22px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--usg-orange);
+  }
+  .usg-auth-staff {
+    display: block;
+    margin-top: 18px;
+    color: var(--usg-purple);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.6;
+    text-align: center;
+    text-decoration: none;
+  }
+  .usg-auth-staff:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .usg-auth-contact {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 15px 12px 24px;
+    color: var(--usg-muted);
+    font-size: 12px;
+  }
+  .usg-auth-contact a {
+    color: var(--usg-purple);
+    font-weight: 700;
+    text-underline-offset: 3px;
+  }
+  .usg-auth-loading {
+    width: min(100% - 40px, 1010px);
+    min-height: calc(100dvh - 72px);
+    margin: 0 auto;
+    padding: 35px 0;
+  }
+  .usg-auth-loading-center {
+    display: grid;
+    min-height: 55dvh;
+    place-content: center;
+    justify-items: center;
+    gap: 18px;
+    color: var(--usg-muted);
+    font-size: 14px;
+  }
+  .usg-auth-loading-skeleton {
+    width: min(340px, 72vw);
+    height: 10px;
+    border-radius: 20px;
+    background: var(--usg-lavender);
+    animation: usg-auth-pulse 1.5s ease-in-out infinite;
+  }
+  @keyframes usg-auth-arrive {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes usg-auth-pulse {
+    0%, 100% { opacity: .55; }
+    50% { opacity: 1; }
+  }
+  @media (max-width: 800px) {
+    .usg-auth-topline { min-height: 64px; padding: 10px 16px; gap: 9px; }
+    .usg-auth-brand { width: clamp(122px, 38vw, 164px); }
+    .usg-auth-nav { display: none; }
+    .usg-auth-mobile-menu { position: relative; display: block; }
+    .usg-auth-mobile-menu summary {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border-radius: 8px;
+      color: var(--usg-ink);
+      cursor: pointer;
+      list-style: none;
+    }
+    .usg-auth-mobile-menu summary::-webkit-details-marker { display: none; }
+    .usg-auth-mobile-menu summary:focus-visible { outline: 3px solid var(--usg-purple); outline-offset: 2px; }
+    .usg-auth-mobile-panel {
+      position: absolute;
+      z-index: 4;
+      top: calc(100% + 10px);
+      right: -4px;
+      display: grid;
+      width: min(250px, calc(100vw - 24px));
+      padding: 9px;
+      border: 1px solid var(--usg-border);
+      border-radius: 12px;
+      background: var(--usg-paper);
+      box-shadow: 0 12px 30px color-mix(in srgb, var(--usg-purple) 14%, transparent);
+    }
+    .usg-auth-mobile-panel a {
+      display: flex;
+      min-height: 42px;
+      align-items: center;
+      padding: 0 12px;
+      border-radius: 7px;
+      color: var(--usg-ink);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .usg-auth-mobile-panel a:hover { background: var(--usg-lavender); color: var(--usg-purple); }
+    .usg-auth-mobile-panel a:focus-visible { outline: 2px solid var(--usg-purple); outline-offset: 1px; }
+    .usg-auth-header-actions { gap: 4px; margin-left: auto; padding-left: 8px; border-left: 0; }
+    .usg-auth-language { min-height: 36px; padding: 0 7px; font-size: 11px; }
+    .usg-auth-quote { min-height: 36px; padding: 0 11px; font-size: 11px; }
+    .usg-auth-content { width: min(100% - 32px, 520px); padding: 25px 0 12px; }
+    .usg-auth-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; min-height: 0; }
+    .usg-auth-story { max-width: none; }
+    .usg-auth-back { margin-bottom: 18px; }
+    .usg-auth-story h1 { font-size: clamp(27px, 8vw, 34px); }
+    .usg-auth-story > p { margin-top: 9px; font-size: 14px; line-height: 1.6; }
+    .usg-auth-caption { display: none; }
+    .usg-auth-form { padding: 20px 17px 19px; border-radius: 15px; }
+    .usg-auth-form-heading { margin: 0 7px 13px; font-size: 18px; }
+    .usg-auth-contact { padding: 16px 10px 20px; }
+    .usg-auth-loading { width: min(100% - 32px, 520px); min-height: calc(100dvh - 64px); padding-top: 24px; }
+  }
+  @media (max-width: 360px) {
+    .usg-auth-topline { padding-inline: 12px; }
+    .usg-auth-brand { width: 116px; }
+    .usg-auth-header-actions { gap: 0; }
+    .usg-auth-language { padding-inline: 5px; }
+    .usg-auth-quote { padding-inline: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .usg-auth-form, .usg-auth-loading-skeleton { animation: none; }
+  }
+`;
 
 export interface ManagedSignInProps {
   signup?: boolean;
@@ -36,337 +345,155 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   });
   const copy = isSpanish
     ? {
-        secureAccess: "Acceso seguro a tu cuenta",
-        memberAccess: "TU MUDANZA, MÁS SENCILLA",
-        signupHeadline: "Haz espacio para lo que sigue.",
-        signinHeadline: "Qué gusto tenerte de vuelta.",
-        signupDescription: "Crea tu cuenta y mantén cada detalle de tu mudanza en un solo lugar.",
-        signinDescription: "Inicia sesión para retomar tu proceso y encontrar todos los detalles de tu mudanza.",
+        secureAccess: "Acceso a tu cuenta",
+        memberAccess: "U-STORAGE GO",
+        signupHeadline: "Crea tu cuenta",
+        signinHeadline: "Te damos la bienvenida",
+        signupDescription: "Guarda los detalles de tu mudanza y continúa cuando quieras.",
+        signinDescription: "Inicia sesión para continuar con los detalles de tu mudanza.",
         createAccount: "Crear cuenta",
         welcomeBack: "Te damos la bienvenida",
-        tagline: "Espacio para tu siguiente capítulo.",
-        footer: "Un poco más de espacio. Mucho menos de qué preocuparse.",
         language: "English",
         languageLabel: "Cambiar idioma a inglés",
         staffAccess: "¿Eres parte del personal? Solicita acceso al espacio de trabajo",
         back: "Volver",
+        home: "Inicio",
+        about: "Nosotros",
+        blog: "Blog",
+        quote: "Cotizar",
+        menu: "Abrir menú",
+        needHelp: "¿Necesitas ayuda?",
+        loading: "Comprobando tu sesión…",
       }
     : {
-        secureAccess: "Secure account access",
-        memberAccess: "YOUR MOVE, MADE SIMPLE",
-        signupHeadline: "Make room for what’s next.",
-        signinHeadline: "Good to have you back.",
-        signupDescription: "Create your account and keep every detail of your move in one place.",
-        signinDescription: "Sign in to pick up where you left off, with your move details right at hand.",
+        secureAccess: "Account access",
+        memberAccess: "U-STORAGE GO",
+        signupHeadline: "Create your account",
+        signinHeadline: "Welcome back",
+        signupDescription: "Keep your move details together and pick up whenever you're ready.",
+        signinDescription: "Sign in to continue with your moving details.",
         createAccount: "Create account",
         welcomeBack: "Welcome back",
-        tagline: "Space for the next chapter.",
-        footer: "A little more space. A lot less to worry about.",
         language: "Español",
         languageLabel: "Switch language to Spanish",
         staffAccess: "Are you staff? Request workspace access",
         back: "Back",
+        home: "Home",
+        about: "About",
+        blog: "Blog",
+        quote: "Get a quote",
+        menu: "Open menu",
+        needHelp: "Need help?",
+        loading: "Checking your session…",
       };
 
-  if (isLoading) return (
-    <main className="usg-auth-page">
-      <a
-        href={backHref}
-        className="usg-auth-back usg-auth-back-loading"
-        aria-label={copy.back}
-      >
-        <ArrowLeft aria-hidden="true" size={17} />
-        <span>{copy.back}</span>
+  const platformHeader = (
+    <header className="usg-auth-topline">
+      <a className="usg-auth-brand" href={`${basePath}/`}>
+        <img src={brandLogoPath} alt="U-Storage Go" />
       </a>
-      <div role="status" className="flex min-h-[70dvh] items-center justify-center text-sm text-[var(--usg-muted)]">
-        {isSpanish ? "Comprobando tu sesión…" : "Checking your session…"}
+      <nav className="usg-auth-nav" aria-label={isSpanish ? "Navegación principal" : "Main navigation"}>
+        <a href={`${basePath}/`}>{copy.home}</a>
+        <a href={`${basePath}/about`}>{copy.about}</a>
+        <a href={`${basePath}/blog`}>{copy.blog}</a>
+      </nav>
+      <details className="usg-auth-mobile-menu">
+        <summary aria-label={copy.menu}>
+          <Menu aria-hidden="true" size={20} />
+          <span className="sr-only">{copy.menu}</span>
+        </summary>
+        <nav className="usg-auth-mobile-panel" aria-label={isSpanish ? "Navegación principal" : "Main navigation"}>
+          <a href={`${basePath}/`}>{copy.home}</a>
+          <a href={`${basePath}/about`}>{copy.about}</a>
+          <a href={`${basePath}/blog`}>{copy.blog}</a>
+          <a href={`${basePath}/quote`}>{copy.quote}</a>
+        </nav>
+      </details>
+      <div className="usg-auth-header-actions">
+        <button
+          type="button"
+          className="usg-auth-language"
+          aria-label={copy.languageLabel}
+          onClick={() => void i18n.changeLanguage(isSpanish ? "en" : "es")}
+        >
+          {copy.language}
+        </button>
+        <a className="usg-auth-quote" href={`${basePath}/quote`}>{copy.quote}</a>
       </div>
-      <style>{`
-        .usg-auth-page { min-height: 100dvh; padding: 28px clamp(22px, 6.3vw, 92px) 20px; color: var(--usg-ink); background: var(--usg-paper); font-family: Montserrat, system-ui, sans-serif; }
-        .usg-auth-back { display: inline-flex; align-items: center; gap: 9px; color: var(--usg-purple); font-size: 13px; font-weight: 700; text-decoration: none; }
-        .usg-auth-back:focus-visible { outline: 3px solid var(--usg-purple); outline-offset: 4px; border-radius: 4px; }
-        .usg-auth-back:hover { text-decoration: underline; text-underline-offset: 4px; }
-        @media (max-width: 800px) { .usg-auth-page { padding: 18px; } }
-      `}</style>
-    </main>
+    </header>
+  );
+
+  if (isLoading) return (
+    <div className="usg-auth-page">
+      {platformHeader}
+      <main className="usg-auth-loading" aria-busy="true">
+        <a href={backHref} className="usg-auth-back" aria-label={copy.back}>
+          <ArrowLeft aria-hidden="true" size={17} />
+          <span>{copy.back}</span>
+        </a>
+        <div role="status" className="usg-auth-loading-center">
+          <span className="usg-auth-loading-skeleton" aria-hidden="true" />
+          <span>{copy.loading}</span>
+        </div>
+      </main>
+      <style>{authStyles}</style>
+    </div>
   );
   if (clerkSignedIn && identityError) return <IdentityAccessStatus />;
   if (clerkSignedIn) return <PostSignInRedirect />;
 
   return (
-    <main className="usg-auth-page">
-      <div className="usg-auth-topline">
-         <a className="usg-auth-brand" href={`${basePath}/`}>
-          <img src={brandLogoPath} alt="U-Storage Go" />
-        </a>
-        <div className="usg-auth-top-actions">
-          <span className="usg-auth-topnote">{copy.secureAccess}</span>
-          <button
-            type="button"
-            className="usg-auth-language"
-            aria-label={copy.languageLabel}
-            onClick={() => void i18n.changeLanguage(isSpanish ? "en" : "es")}
-          >
-            {copy.language}
-          </button>
-        </div>
-      </div>
-
-      <section className="usg-auth-grid">
-        <div className="usg-auth-story">
-          <span className="usg-auth-eyebrow">
-            {copy.memberAccess}
-          </span>
-          <h1>
-            {signup
-              ? copy.signupHeadline
-              : copy.signinHeadline}
-          </h1>
-          <p>
-            {signup
-              ? copy.signupDescription
-              : copy.signinDescription}
-          </p>
-          <div className="usg-auth-caption">
-            <span className="usg-auth-caption-mark" />
-            <span>{copy.tagline}</span>
+    <div className="usg-auth-page">
+      {platformHeader}
+      <main className="usg-auth-content">
+        <section className="usg-auth-grid">
+          <div className="usg-auth-story">
+            <a href={backHref} className="usg-auth-back" aria-label={copy.back}>
+              <ArrowLeft aria-hidden="true" size={17} />
+              <span>{copy.back}</span>
+            </a>
+            <span className="usg-auth-eyebrow">{copy.memberAccess}</span>
+            <h1>{signup ? copy.signupHeadline : copy.signinHeadline}</h1>
+            <p>{signup ? copy.signupDescription : copy.signinDescription}</p>
+            <div className="usg-auth-caption" aria-hidden="true">
+              <span className="usg-auth-caption-mark" />
+              <span>{copy.secureAccess}</span>
+            </div>
           </div>
-        </div>
 
-        <div className="usg-auth-form">
-          <a href={backHref} className="usg-auth-back" aria-label={copy.back}>
-            <ArrowLeft aria-hidden="true" size={17} />
-            <span>{copy.back}</span>
-          </a>
-          <div className="usg-auth-form-heading">
-            <span>{signup
-              ? copy.createAccount
-              : copy.welcomeBack}
-            </span>
-            <span className="usg-auth-form-accent" />
+          <div className="usg-auth-form">
+            <div className="usg-auth-form-heading">
+              <span>{signup ? copy.createAccount : copy.welcomeBack}</span>
+              <span className="usg-auth-form-accent" aria-hidden="true" />
+            </div>
+            {signup ? (
+              <SignUp
+                routing="path"
+                path={signUpPath}
+                signInUrl={signInPath}
+                forceRedirectUrl={forceRedirectUrl}
+                appearance={clerkAuthAppearance}
+              />
+            ) : (
+              <SignIn
+                routing="path"
+                path={signInPath}
+                signUpUrl={signUpPath}
+                forceRedirectUrl={forceRedirectUrl}
+                appearance={clerkAuthAppearance}
+              />
+            )}
+            <a href={`${basePath}/staff-access`} className="usg-auth-staff">
+              {copy.staffAccess}
+            </a>
           </div>
-          {signup ? (
-            <SignUp
-              routing="path"
-              path={signUpPath}
-              signInUrl={signInPath}
-              forceRedirectUrl={forceRedirectUrl}
-              appearance={clerkAuthAppearance}
-            />
-          ) : (
-            <SignIn
-              routing="path"
-              path={signInPath}
-              signUpUrl={signUpPath}
-              forceRedirectUrl={forceRedirectUrl}
-              appearance={clerkAuthAppearance}
-            />
-          )}
-          <a
-            href="/staff-access"
-            className="mt-5 block text-center text-xs font-semibold text-[var(--usg-purple)] underline-offset-4 hover:underline"
-          >
-            {copy.staffAccess}
-          </a>
+        </section>
+        <div className="usg-auth-contact">
+          <span>{copy.needHelp}</span>
+          <a href={PLATFORM_PHONE_HREF}>{PLATFORM_PHONE}</a>
         </div>
-      </section>
-
-      <footer className="usg-auth-footer">
-        <span>{copy.footer} <a href={PLATFORM_PHONE_HREF} className="underline underline-offset-4">{PLATFORM_PHONE}</a></span>
-      </footer>
-
-      <style>{`
-        .usg-auth-page {
-          --auth-purple: var(--usg-purple);
-          --auth-ink: var(--usg-ink);
-          --auth-paper: var(--usg-paper);
-          --auth-lavender: var(--usg-lavender);
-          --auth-orange: var(--usg-orange);
-          min-height: 100dvh;
-          overflow-x: hidden;
-          overflow-y: auto;
-          position: relative;
-          padding: 28px clamp(22px, 6.3vw, 92px) 20px;
-          color: var(--auth-ink);
-          background: var(--auth-paper);
-          font-family: Montserrat, system-ui, sans-serif;
-        }
-        .usg-auth-page::before {
-          content: "";
-          position: absolute;
-          z-index: 0;
-          width: min(60vw, 760px);
-          aspect-ratio: 1;
-          top: 13%;
-          left: -34%;
-          border-radius: 50%;
-          background: radial-gradient(circle, var(--usg-lavender) 0 42%, transparent 42.4%);
-          pointer-events: none;
-        }
-        .usg-auth-topline, .usg-auth-grid, .usg-auth-footer { position: relative; z-index: 1; }
-        .usg-auth-top-actions { display: flex; align-items: center; gap: 18px; }
-        .usg-auth-language {
-          border: 1px solid var(--usg-border);
-          border-radius: 999px;
-          padding: 7px 12px;
-          color: var(--auth-purple);
-          background: var(--usg-paper);
-          font: inherit;
-          font-size: 11px;
-          font-weight: 700;
-          cursor: pointer;
-        }
-        .usg-auth-language:focus-visible, .usg-auth-brand:focus-visible {
-          outline: 3px solid var(--usg-purple);
-          outline-offset: 4px;
-        }
-        .usg-auth-back {
-          display: inline-flex;
-          align-items: center;
-          gap: 9px;
-          margin: 0 8px 16px;
-          color: var(--auth-purple);
-          font-size: 12px;
-          font-weight: 700;
-          text-decoration: none;
-        }
-        .usg-auth-back:hover { text-decoration: underline; text-underline-offset: 4px; }
-        .usg-auth-back:focus-visible {
-          outline: 3px solid var(--usg-purple);
-          outline-offset: 4px;
-          border-radius: 4px;
-        }
-        .usg-auth-language:hover { background: var(--auth-lavender); }
-        .usg-auth-topline {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          max-width: 1320px;
-          margin: 0 auto;
-        }
-        .usg-auth-brand {
-          display: inline-flex;
-          align-items: center;
-          width: clamp(168px, 21vw, 232px);
-          text-decoration: none;
-        }
-        .usg-auth-brand img { display: block; width: 100%; height: auto; }
-        .usg-auth-topnote {
-          color: var(--usg-muted);
-          font-size: 11px;
-          font-weight: 600;
-          letter-spacing: .12em;
-          text-transform: uppercase;
-        }
-        .usg-auth-grid {
-          display: grid;
-          grid-template-columns: minmax(280px, 1fr) minmax(360px, 480px);
-          gap: clamp(42px, 9vw, 142px);
-          align-items: center;
-          max-width: 1120px;
-          min-height: calc(100dvh - 112px);
-          margin: 0 auto;
-          padding: 32px 0 48px;
-        }
-        .usg-auth-story { position: relative; min-height: 520px; display: flex; flex-direction: column; justify-content: center; }
-        .usg-auth-eyebrow {
-          color: var(--auth-orange);
-          font-size: 11px;
-          font-weight: 700;
-          letter-spacing: .19em;
-          margin-bottom: 23px;
-        }
-        .usg-auth-story h1 {
-          position: relative;
-          z-index: 1;
-          max-width: 570px;
-          margin: 0;
-          color: var(--auth-purple);
-          font-size: clamp(42px, 5.7vw, 72px);
-          line-height: .99;
-          font-weight: 700;
-          letter-spacing: -.065em;
-        }
-        .usg-auth-story > p {
-          position: relative;
-          z-index: 1;
-          max-width: 390px;
-          margin: 24px 0 0;
-          color: var(--usg-muted);
-          font-size: 15px;
-          line-height: 1.8;
-        }
-        .usg-auth-caption {
-          display: flex;
-          align-items: center;
-          gap: 11px;
-          position: absolute;
-          left: 0;
-          bottom: 14px;
-          color: var(--auth-purple);
-          font-size: 12px;
-          font-weight: 600;
-          letter-spacing: .02em;
-        }
-        .usg-auth-caption-mark { width: 23px; height: 2px; background: var(--auth-orange); }
-        .usg-auth-form {
-          position: relative;
-          width: 100%;
-          padding: 18px 18px 20px;
-          border: 1px solid color-mix(in srgb, var(--usg-purple) 12%, var(--usg-border));
-          border-radius: 22px;
-          background: var(--usg-paper);
-          box-shadow: 0 22px 65px color-mix(in srgb, var(--usg-purple) 8%, transparent), 0 3px 10px color-mix(in srgb, var(--usg-purple) 6%, transparent);
-          animation: usg-auth-arrive .55s cubic-bezier(.2,.8,.2,1) both;
-        }
-        .usg-auth-form-heading {
-          display: flex;
-          align-items: center;
-          gap: 11px;
-          margin: 0 8px 2px;
-          color: var(--auth-purple);
-          font-size: 11px;
-          font-weight: 700;
-          letter-spacing: .16em;
-          text-transform: uppercase;
-        }
-        .usg-auth-form-accent { width: 24px; height: 2px; background: var(--auth-orange); }
-        .usg-auth-footer {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          max-width: 1320px;
-          margin: 0 auto;
-          color: color-mix(in srgb, var(--usg-muted) 76%, var(--usg-paper));
-          font-size: 10px;
-          letter-spacing: .02em;
-        }
-        @keyframes usg-auth-arrive {
-          from { opacity: 0; transform: translateY(12px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @media (max-width: 800px) {
-          .usg-auth-page { padding: 18px 18px 16px; }
-          .usg-auth-topnote { display: none; }
-          .usg-auth-grid {
-            grid-template-columns: minmax(0, 1fr);
-            gap: 24px;
-            max-width: 500px;
-            min-height: auto;
-            padding: 54px 0 30px;
-          }
-          .usg-auth-story { min-height: auto; padding-bottom: 14px; }
-          .usg-auth-story h1 { max-width: 500px; font-size: clamp(39px, 11vw, 58px); }
-          .usg-auth-story > p { max-width: 440px; margin-top: 14px; font-size: 14px; }
-          .usg-auth-brand { width: 176px; }
-          .usg-auth-caption { position: relative; bottom: auto; margin-top: 21px; }
-          .usg-auth-form { padding: 13px 10px 15px; border-radius: 18px; }
-          .usg-auth-footer { justify-content: flex-end; gap: 12px; font-size: 9px; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .usg-auth-form { animation: none; }
-        }
-      `}</style>
-    </main>
+      </main>
+      <style>{authStyles}</style>
+    </div>
   );
 }

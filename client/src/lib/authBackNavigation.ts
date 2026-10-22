@@ -1,13 +1,18 @@
 const AUTH_BACK_STORAGE_KEY = "auth_back_to";
 
-const AUTH_ROUTE_SEGMENTS = new Set([
-  "auth",
-  "sign-in",
-  "sign-up",
-  "login",
-  "register",
-  "forgot-password",
-  "staff-access",
+const PUBLIC_BACK_PATHS = new Set([
+  "/",
+  "/about",
+  "/blog",
+  "/quote",
+  "/mudanza/reserva",
+  "/mover",
+  "/mover/onboarding",
+  "/staff-access",
+  "/qr",
+  "/embed/u-storage",
+  "/iframe",
+  "/u-storage",
 ]);
 
 /**
@@ -19,7 +24,9 @@ export function getSafePublicBackPath(
   origin: string,
   basePath = "",
 ): string | null {
-  if (!candidate || !origin || candidate.trim() !== candidate) return null;
+  if (!candidate || !origin || candidate.trim() !== candidate ||
+      /[\u0000-\u001f\u007f\\]/.test(candidate) ||
+      (!candidate.startsWith("/") && !/^https?:\/\//i.test(candidate))) return null;
 
   try {
     const url = new URL(candidate, origin);
@@ -27,11 +34,13 @@ export function getSafePublicBackPath(
 
     const normalizedBase = basePath.replace(/\/$/, "");
     let pathname = url.pathname;
-    if (normalizedBase && (pathname === normalizedBase || pathname.startsWith(`${normalizedBase}/`))) {
+    if (normalizedBase) {
+      if (pathname !== normalizedBase && !pathname.startsWith(`${normalizedBase}/`)) return null;
       pathname = pathname.slice(normalizedBase.length) || "/";
     }
 
     const segments = pathname.split("/").filter(Boolean);
+    const decodedSegments: string[] = [];
     for (const segment of segments) {
       let decodedSegment: string;
       try {
@@ -40,12 +49,18 @@ export function getSafePublicBackPath(
         return null;
       }
       if (
-        AUTH_ROUTE_SEGMENTS.has(decodedSegment) ||
         decodedSegment.includes("/") ||
-        decodedSegment.includes("\\")
+        decodedSegment.includes("\\") ||
+        decodedSegment.includes("%") ||
+        /[\u0000-\u001f\u007f]/.test(decodedSegment)
       ) return null;
+      decodedSegments.push(decodedSegment);
     }
     if (pathname.startsWith("//") || pathname.includes("\\")) return null;
+    const decodedPath = `/${decodedSegments.join("/")}`;
+    // Returning to protected pages or API endpoints can restart the sign-in
+    // redirect. Only ordinary public pages are eligible back destinations.
+    if (!PUBLIC_BACK_PATHS.has(decodedPath) && !/^\/blog\/[^/]+$/.test(decodedPath)) return null;
 
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
