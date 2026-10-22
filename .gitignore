@@ -18,5 +18,6 @@ client/public/brand/v1/*
 !client/public/brand/v1/logos/
 client/public/brand/v1/logos/*
 !client/public/brand/v1/logos/official-reverse.svg
+!client/public/brand/v1/logos/official-color.svg
 exports/
 screenshots/
