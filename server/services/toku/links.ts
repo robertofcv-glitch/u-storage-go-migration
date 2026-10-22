@@ -115,6 +115,14 @@ export async function approveOperation(id: string, actorId: string, payloadHash:
   return db.transaction(async tx => {
     const [op] = await tx.select().from(tokuOperations).where(eq(tokuOperations.id, id)).for("update");
     if (!op || op.dryRun || op.state !== "approval_required" || op.payloadHash !== payloadHash || !["create", "expire", "refund"].includes(op.kind)) throw new TokuError("operation_not_releasable");
+    if (op.kind === "refund" && op.linkId) {
+      const link = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.id, op.linkId) });
+      if (link?.quoteId) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + link.quoteId},0))`);
+        const { hasAdditionalFundsForReview } = await import("../quoteFinance");
+        if (await hasAdditionalFundsForReview(tx, link.quoteId)) throw new TokuError("additional_funds_require_finance_review", 409);
+      }
+    }
     await tx.update(tokuOperations).set({ approvedBy: actorId, approvedHash: payloadHash, approvedAt: new Date(), approvalEvidence: evidence, state: "pending", nextAttemptAt: new Date() }).where(eq(tokuOperations.id, id));
     await audit(tx, actorId, "operation_approved", id);
     return { state: "pending" };
@@ -156,6 +164,11 @@ export async function executeOperation(id: string) {
     if (op.kind === "create") {
       if (link.status !== "approval_required" || link.expiresAt <= new Date()) throw new TokuError("link_not_payable");
       await assertLinkOffer(tx, link);
+    }
+    if (op.kind === "refund" && link.quoteId) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + link.quoteId},0))`);
+      const { hasAdditionalFundsForReview } = await import("../quoteFinance");
+      if (await hasAdditionalFundsForReview(tx, link.quoteId)) throw new TokuError("additional_funds_require_finance_review", 409);
     }
     // A committed sending intent must survive provider-accepted/local-commit
     // failures. Use a separate durable claim before sending (see worker module).

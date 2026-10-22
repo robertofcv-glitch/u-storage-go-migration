@@ -307,3 +307,23 @@ test("a shortened successful-send window is the client deadline and blocks accep
     assert.equal(decisions.length, 0, "expired acknowledgment is not persisted");
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+test("concurrent refunds reserve the same policy balance and cannot replay external execution across records", async () => {
+  const f = await fixture(); await f.verify(await f.receive());
+  const c: any = await f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation",
+    initiator: "customer", evidenceReference: "Synthetic customer request" });
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).remainingRefundable, null, "a requested cancellation is not approved refund authority");
+  await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Synthetic approval" });
+  const results = await Promise.allSettled(["concurrent-refund-one", "concurrent-refund-two"].map(key =>
+    f.command({ action: "refund", key, cancellationId: c.id, amount: "6000.00" })));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).remainingRefundable, "3700.00");
+  const r = (results.find(result => result.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+  const second: any = await f.command({ action: "refund", key: "concurrent-refund-rest", cancellationId: c.id, amount: "3700.00" });
+  const outcome = { action: "refund_status", status: "processing", reference: "distinct-bank-refund-operation",
+    evidenceReference: "Synthetic bank evidence", reason: "External operation observed" };
+  await f.command({ ...outcome, refundId: r.id });
+  await assert.rejects(f.command({ ...outcome, refundId: second.id }), /already belongs/);
+  const foreign = await fixture();
+  await assert.rejects(foreign.command({ ...outcome, refundId: r.id }), /not found/);
+});

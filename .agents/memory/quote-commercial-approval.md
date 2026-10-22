@@ -58,3 +58,17 @@ including refund approvers, not scattered hardcoded controls.
 **How to apply:** Use versioned draft/preview/approval/history and pin accepted
 terms to each offer so later adjustments do not silently rewrite commitments.
 The design contract names this workspace; documentation alone is not a built UI.
+
+An additional collection does not inherit the original offer's cancellation or
+refund authorization. Do not extend an original-offer refund formula to those
+funds without a separate financial-policy decision.
+
+**Why:** The owner explicitly requires additional charges to preserve the original
+offer and confirmation, while excluding changes to approved fees, refund limits
+or authority. Existing approval does not authorize a new remedy for that money.
+
+**How to apply:** Keep additional funds separate from original full-payment
+confirmation and require individual finance review for cancellation involving
+them until a supplemental-funds policy is approved. Late incoming evidence can
+arrive after a cancellation request or approval, so recheck obligations at each
+approval and new execution intent, not only when cancellation is requested.

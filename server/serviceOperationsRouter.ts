@@ -14,6 +14,7 @@ import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleEr
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
+import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
@@ -25,6 +26,27 @@ const errors = (res: any, error: any) => {
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  r.post("/admin/quotes/:quoteId/additional-charges", ...admin, async (req, res) => {
+    try { res.json(await additionalChargeCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.get("/additional-payment-requests/:token", async (req, res) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" });
+    try {
+      const payment = await manualPaymentRequest(req.params.token);
+      const esc = (v: unknown) => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+      res.type("html").send(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>U-Storage Go — Solicitud de pago / Payment request</title>
+        <style>body{font:16px/1.6 system-ui;background:#fbf9f6;color:#351d3d;margin:0;padding:24px}main{max-width:640px;margin:4vh auto;background:white;padding:24px;border:1px solid #d9d0df;border-radius:16px}h1{font-size:24px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}small{display:block;color:#6d6075}</style><main>
+        <small>U-Storage Go</small><h1>Cobro adicional / Additional payment request</h1>
+        <p>${esc(payment.concept)}</p><p><b>${esc(payment.amount)} ${esc(payment.currency)}</b></p>
+        <p>Saldo / Balance: ${esc(payment.balance)} ${esc(payment.currency)}</p>
+        <p>Vence / Expires: ${esc(payment.expiresAt.toISOString())}</p>
+        ${payment.available ? `<h2>Instrucciones / Instructions</h2><pre>${esc(payment.paymentInstructions)}</pre>` :
+          "<p>Esta solicitud no acepta pagos. Consulta al equipo antes de transferir.<br>This request is not accepting payments. Contact the team before transferring.</p>"}
+        <p>Esta página no realiza cargos ni verifica pagos. La oferta original no cambia.<br>This page does not charge a payment method or verify payment. The original offer remains unchanged.</p></main></html>`);
+    } catch (e) { errors(res, e); }
+  });
   r.get("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
     try { res.json(await getQuoteFinance(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });

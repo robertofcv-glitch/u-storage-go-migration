@@ -1,7 +1,7 @@
 import { and, eq, lte, sql } from "drizzle-orm";
 import { db } from "../../db";
 import { tokuLinks, tokuOperations, tokuRefunds, quoteRefunds } from "@shared/schema";
-import { requireFinanceAuthority } from "../quoteFinance";
+import { requireFinanceAuthority, hasAdditionalFundsForReview } from "../quoteFinance";
 import { durableDelivery, DefinitiveRejection } from "../durableDelivery";
 import { exclusiveWorker } from "../workerExecution";
 import { runtimeGate, tokuAdapter, TokuError, trustedUrl } from "./adapter";
@@ -34,6 +34,10 @@ export async function deliverOperation(id: string, api = tokuAdapter) {
           if (hashPayload(checkoutPayload(currentLink)) !== (row.payload as any).providerRequestHash) throw new TokuError("provider_payload_changed");
         }
         if (op.kind === "refund") {
+          if (link.quoteId) {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + link.quoteId},0))`);
+            if (await hasAdditionalFundsForReview(tx, link.quoteId)) throw new TokuError("additional_funds_require_finance_review", 409);
+          }
           await requireFinanceAuthority(op.approvedBy!, "approve");
           const refund = await tx.query.tokuRefunds.findFirst({where:eq(tokuRefunds.id,op.refundId!)});
           if (!refund || refund.dryRun || refund.status !== "requested") throw new TokuError("refund_review_required");
@@ -95,7 +99,10 @@ export async function deliverOperation(id: string, api = tokuAdapter) {
     await db.update(tokuOperations).set({ state, safeError: error instanceof TokuError ? error.code : "acceptance_unconfirmed",
       nextAttemptAt: retry ? new Date(Date.now() + Math.min(3600_000, 60_000 * 2 ** op.attempts)) : null,
       updatedAt: new Date() }).where(eq(tokuOperations.id, op.id));
-    if (op.refundId) await db.transaction(async tx=>{
+    // A local policy hold before the committed dispatch intent is not an
+    // ambiguous provider outcome. Keep the existing reservation for review.
+    const localPolicyHold = error instanceof TokuError && error.code === "additional_funds_require_finance_review";
+    if (op.refundId && !localPolicyHold) await db.transaction(async tx=>{
       await tx.update(tokuRefunds).set({ status: state === "failed" ? "failed" : "ambiguous" }).where(and(eq(tokuRefunds.id, op.refundId!),sql`${tokuRefunds.status}<>'successful'`));
       if(state==="failed"){
         await tx.execute(sql`select set_config('app.toku_refund_intent', ${op.refundId!}, true)`);

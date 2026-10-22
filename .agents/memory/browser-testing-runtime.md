@@ -48,3 +48,11 @@ in a custom fixture document. An explicit config kept these tests isolated.
 
 **How to apply:** Keep these overrides confined to tests, use a separate cache,
 and test real components and queries without altering application authentication.
+
+Keep component-fixture tooling failures separate from application failures.
+
+**Why:** An isolated fixture can fail before mounting without a JavaScript
+exception even while the real application is healthy.
+
+**How to apply:** Diagnose the fixture's own startup and asset-loading evidence;
+do not change working application configuration or authentication to repair it.

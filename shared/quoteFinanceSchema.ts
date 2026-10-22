@@ -54,3 +54,31 @@ export const quoteRefunds = pgTable("quote_refunds", {
   reference: text("reference"), evidenceReference: text("evidence_reference"), actorId: varchar("actor_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [uniqueIndex("quote_refund_key").on(t.quoteId, t.key)]);
+
+// Independent obligations: never allocated to original-offer receipts/confirmation.
+export const quoteAdditionalCharges = pgTable("quote_additional_charges", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(), customerId: varchar("customer_id"),
+  offerRevisionId: varchar("offer_revision_id").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(), currency: text("currency").notNull(),
+  concept: text("concept").notNull(), paymentInstructions: text("payment_instructions").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  token: text("token").notNull().unique(), hostedUrl: text("hosted_url"),
+  linkCreatedAt: timestamp("link_created_at", { withTimezone: true }),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  actorId: varchar("actor_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("quote_additional_charge_quote").on(t.quoteId)]);
+
+export const quoteAdditionalChargeReceipts = pgTable("quote_additional_charge_receipts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(), chargeId: varchar("charge_id").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(), currency: text("currency").notNull(),
+  reference: text("reference").notNull(), evidenceReference: text("evidence_reference").notNull(),
+  effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
+  status: text("status").notNull().default("awaiting_validation"),
+  actorId: varchar("actor_id").notNull(), verifiedBy: varchar("verified_by"),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [uniqueIndex("quote_additional_receipt_reference").on(t.reference),
+  index("quote_additional_receipt_quote").on(t.quoteId)]);

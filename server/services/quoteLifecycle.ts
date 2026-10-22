@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
-  quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users } from "@shared/schema";
+  quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
@@ -47,6 +47,7 @@ export async function commercialEvidence(tx: any, quote: any) {
     where: eq(quoteFinalOfferStates.offerRevisionId, offer.id),
   }) : null;
   const ledger = await (await import("./quoteFinance")).quoteLedgerEvidence(tx, quote, offer);
+  const additionalFunds = await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: eq(quoteAdditionalChargeReceipts.quoteId, quote.id) });
   return {
     currentSend: !!send && !!offer && (!offer.snapshot || (!!finalState?.acceptedAt && !finalState.supersededAt &&
       finalState.providerEvidence?.offerRevisionId === offer.id && finalState.providerEvidence?.recipient === offer.snapshot.quote.contactEmail)) &&
@@ -54,7 +55,7 @@ export async function commercialEvidence(tx: any, quote: any) {
     fullyPaid: offer?.snapshot ? ledger.fullyPaid : !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
     // A receipt awaiting validation, refunded/reversed money or a partially paid
     // legacy collection is not an unpaid opportunity that sales may discard.
-    hasFundsOrUncertainty: ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
+    hasFundsOrUncertainty: !!additionalFunds || ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
     offer, collection, service,
   };
 }

@@ -5,7 +5,8 @@ import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quotePaymentReceipts,
   quoteOfferPaymentWindows, quoteFinanceEvents, quoteFollowupAttempts, quoteCancellations, quoteRefunds,
   quoteCancellationAuthorizations, operationalServices, dispatchAssignments, assignmentReservations,
-  crewAssignmentReservations, serviceTimelineEvents, quoteStatusHistory, users } from "@shared/schema";
+   crewAssignmentReservations, serviceTimelineEvents, quoteStatusHistory, users, quoteActivityLog,
+   quoteAdditionalChargeReceipts, quoteAdditionalCharges } from "@shared/schema";
 import { canonical } from "@shared/finalOffer";
 import { COMMERCIAL_POLICY, LOST_REASONS, CANCELLATION_REASONS, decimalMoney, refundCalculation } from "@shared/quoteFinance";
 import { moneyMinor, hasReviewedFullPayment } from "@shared/quoteLifecycle";
@@ -46,6 +47,8 @@ export async function requireFinanceAuthority(actorId: string, kind: "verify" | 
 }
 async function event(tx: any, quoteId: string, type: string, actorId: string | null, reason: string, entityId?: string, evidenceReference?: string, data: any = {}) {
   await tx.insert(quoteFinanceEvents).values({ quoteId, type, actorId, reason, entityId, evidenceReference, data });
+  if (type.startsWith("refund.")) await tx.insert(quoteActivityLog).values({ quoteId, actorId,
+    actorType: actorId ? "admin" : "automation", actionType: type, description: type, metadata: { entityId } });
 }
 export async function financeQuoteLock(tx: any, quoteId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId}, 0))`);
@@ -57,13 +60,23 @@ export async function paymentWindow(tx: any, quoteId: string, offerId: string) {
   return tx.query.quoteOfferPaymentWindows.findFirst({ where: and(eq(quoteOfferPaymentWindows.quoteId, quoteId),
     eq(quoteOfferPaymentWindows.offerRevisionId, offerId)) });
 }
+/** Call under the shared quote lock before any new financial approval/intent.
+ * No supplemental-funds resolution policy is approved; every recorded receipt
+ * remains an obligation requiring individual review, including late evidence. */
+export async function hasAdditionalFundsForReview(tx: any, quoteId: string) {
+  return !!await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: eq(quoteAdditionalChargeReceipts.quoteId, quoteId) });
+}
+async function assertAdditionalFundsReviewed(tx: any, quoteId: string) {
+  if (await hasAdditionalFundsForReview(tx, quoteId))
+    fail("Additional-charge obligations require individual finance review before cancellation approval or refund authorization; the original-offer policy cannot dispose of those funds");
+}
 export async function receiptTotals(tx: any, q: any, offer: any) {
   const receipts = await tx.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id));
   const sum = (rows: any[]) => rows.reduce((n, r) => n + (moneyMinor(r.amount) || 0n), 0n);
   const valid = receipts.filter((r: any) => r.offerRevisionId === offer?.id && r.currency === offer?.currency && r.status === "verified");
   const verified = sum(valid);
   const total = moneyMinor(offer?.amount) || 0n;
-  return { receipts, valid, verified, received: sum(receipts.filter((r: any) => r.currency === offer?.currency)),
+  return { receipts, valid, verified, received: sum(receipts.filter((r: any) => r.currency === offer?.currency && r.offerRevisionId === offer?.id)),
     balance: total > verified ? total - verified : 0n, total,
     unresolved: receipts.some((r: any) => r.status !== "verified" && r.status !== "duplicate_replay"),
     hasFunds: receipts.length > 0 };
@@ -74,7 +87,9 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
     eq(quoteCustomerDecisions.quoteId, q.id), eq(quoteCustomerDecisions.offerRevisionId, offer.id),
     eq(quoteCustomerDecisions.decision, "accepted"),
     q.userId ? eq(quoteCustomerDecisions.actorId, q.userId) : sql`false`) }) : null;
-  return { fullyPaid: hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), totals };
+  const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
+    sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
+  return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), totals };
 }
 export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
   const e = await commercialEvidence(tx, q);
@@ -168,6 +183,9 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         if (previous.fingerprint !== fingerprint) fail("Receipt key reused with a different payload");
         return previous;
       }
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"payment-reference:" + b.reference}, 0))`);
+      if (await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: eq(quoteAdditionalChargeReceipts.reference, b.reference) }))
+        fail("Reference already belongs to an additional-charge receipt");
       const duplicate = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, b.reference)) });
       const exception = duplicate ? "duplicate_reference" : await eligibleReceipt(tx, q, { ...b, id: "" }, now);
       const { action, ...values } = b;
@@ -214,6 +232,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (b.action === "cancel") {
       const existing = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
       if (existing) return existing;
+      await assertAdditionalFundsReviewed(tx, quoteId);
       if (!["submitted_new", "under_review", "sent", "confirmed"].includes(q.commercialStage || "")) fail("Quote is not cancellable");
       const o = await current(tx, q), e = await commercialEvidence(tx, q);
       const totals = await receiptTotals(tx, q, o);
@@ -224,7 +243,9 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         if (!w || !o?.snapshot) fail("Legacy funds require policy-pinned individual finance review");
         if (now >= w.serviceStart) fail("Service start has passed; use an approved claims exception");
         const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
-        if (!q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
+        const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
+          sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
+        if (reversal || !q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
           calculation = { ...calculation, paid: decimalMoney(totals.verified), received: decimalMoney(totals.received), fee: decimalMoney(fees),
             eligible: null, nonRefundable: null, band: "individual_finance_review", eligibility: "pending_finance_review",
             receiptEvidence: totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception })),
@@ -245,6 +266,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (b.action === "approve_cancel") {
       const c = await tx.query.quoteCancellations.findFirst({ where: and(eq(quoteCancellations.id, b.cancellationId), eq(quoteCancellations.quoteId, quoteId)) });
       if (!c) fail("Cancellation not found", 404);
+      await assertAdditionalFundsReviewed(tx, quoteId);
       if (c.status === "cancelled") return c;
       // Incoming funds after request must never be omitted from approval.
       const o = await current(tx, q), totals = await receiptTotals(tx, q, o);
@@ -262,6 +284,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (b.action === "refund") {
       const c = await tx.query.quoteCancellations.findFirst({ where: and(eq(quoteCancellations.id, b.cancellationId), eq(quoteCancellations.quoteId, quoteId)) });
       if (!c || c.status !== "cancelled" || !c.approvedBy) fail("Approved cancellation is required");
+      await assertAdditionalFundsReviewed(tx, quoteId);
       const rows = await tx.select().from(quoteRefunds).where(eq(quoteRefunds.quoteId, quoteId));
       const previous = rows.find(r => r.key === b.key);
       if (previous) {
@@ -270,6 +293,14 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       }
       const reserved = rows.filter(r => r.status !== "failed").reduce((n, r) => n + moneyMinor(r.amount)!, 0n);
       if (moneyMinor(b.amount)! <= 0n || reserved + moneyMinor(b.amount)! > moneyMinor(c.refundAmount)!) fail("Refund exceeds approved remaining refundable funds");
+      const ledger = await receiptTotals(tx, q, await current(tx, q));
+      if (await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, quoteId),
+        sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) }))
+        fail("Provider reversals require individual finance review before refunds");
+      if (ledger.unresolved || decimalMoney(ledger.verified) !== (c.calculation as any)?.paid)
+        fail("Funds changed; reconcile before authorizing a refund");
+      if (ledger.valid.some((r: any) => r.key?.startsWith("toku:") || r.reference?.startsWith("toku:")))
+        fail("Managed-provider receipts require the provider refund workspace and verified provider outcomes");
       const [r] = await tx.insert(quoteRefunds).values({ quoteId, cancellationId: c.id, key: b.key, amount: b.amount, status: "approved_pending_execution", actorId }).returning();
       await tx.update(quoteCancellations).set({ refundStatus: "approved_pending_execution" }).where(eq(quoteCancellations.id, c.id));
       await event(tx, quoteId, "refund.authorized", actorId, "no_provider_operation_performed", r.id);
@@ -278,9 +309,17 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (b.action === "refund_status") {
       const r = await tx.query.quoteRefunds.findFirst({ where: and(eq(quoteRefunds.id, b.refundId), eq(quoteRefunds.quoteId, quoteId)) });
       if (!r) fail("Refund not found", 404);
+      if (r.key.startsWith("toku:")) fail("Managed-provider refund outcomes require verified provider evidence; use the provider workspace");
       if (r.status === b.status) {
         if (r.reference !== b.reference || r.evidenceReference !== b.evidenceReference) fail("Refund outcome evidence differs");
         return r;
+      }
+      if (b.status === "processing") await assertAdditionalFundsReviewed(tx, quoteId);
+      if (b.status !== "failed") {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"refund-reference:" + b.reference}, 0))`);
+        const duplicate = await tx.query.quoteRefunds.findFirst({ where: and(eq(quoteRefunds.reference, b.reference),
+          sql`${quoteRefunds.id} <> ${r.id} and ${quoteRefunds.status} in ('processing','succeeded')`) });
+        if (duplicate) fail("External refund execution reference already belongs to another refund");
       }
       if (r.status === "succeeded" || r.status === "failed" || (b.status === "succeeded" && r.status !== "processing")) fail("Invalid refund outcome transition");
       const [updated] = await tx.update(quoteRefunds).set({ status: b.status, reference: b.reference, evidenceReference: b.evidenceReference }).where(eq(quoteRefunds.id, r.id)).returning();
@@ -330,14 +369,48 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     alreadyReturned: decimalMoney(returned), eligible: (cancellation.calculation as any)?.eligibility === "pending_finance_review" ? null : decimalMoney(moneyMinor(cancellation.refundAmount)! - returned) },
     remainingRefundable: decimalMoney(moneyMinor(cancellation.refundAmount)! - reserved) } : null;
   const now = new Date();
+  const additionalFundsReviewRequired = await hasAdditionalFundsForReview(db, quoteId);
+  const state = o ? await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+  const { additionalChargeRows, additionalChargeAuthority } = await import("./quoteAdditionalCharges");
+  const active = user?.isActive === true;
+  const providerReversals = await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, quoteId),
+    sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`));
+  const providerManaged = totals.valid.some((r: any) => r.key?.startsWith("toku:") || r.reference?.startsWith("toku:"));
+  const verifiedAt = totals.valid.reduce((latest: Date | null, r: any) => r.verifiedAt && (!latest || r.verifiedAt > latest) ? r.verifiedAt : latest, null);
+  const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
+  const refundPreview = !cancellation && o ? {
+    policy: (o.snapshot as any)?.paymentPolicy || null,
+    calculation: q.commercialConfirmedAt && totals.verified === totals.total && !totals.unresolved &&
+      !providerReversals.length && w && now < w.serviceStart && (o.snapshot as any)?.paymentPolicy?.version === COMMERCIAL_POLICY.version
+      ? refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees),
+          alreadyReturned: decimalMoney(returned), taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency,
+          requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart })
+      : { paid: decimalMoney(totals.verified), fee: decimalMoney(fees), currency: o.currency,
+          eligible: null, eligibility: "pending_finance_review" },
+    authorized: false,
+  } : null;
   return { offer: o, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
+    refundPreview,
+    state: state ? { deliveryState: state.deliveryState, acceptedAt: state.acceptedAt, supersededAt: state.supersededAt } : null,
+    sentAt: state?.acceptedAt || w?.sentAt || null, verifiedAt,
+    additionalFundsReviewRequired,
+    remainingRefundable: !additionalFundsReviewRequired && cancellation?.status === "cancelled" && (cancellation.calculation as any)?.eligibility !== "pending_finance_review"
+      ? obligation?.remainingRefundable ?? null : null,
+    canCreateCharge: active && ["sent", "confirmed"].includes(q.commercialStage || "") && !q.isPartial &&
+      !!state?.acceptedAt && !state.supersededAt && !cancellation && await additionalChargeAuthority(actorId),
+    charges: await additionalChargeRows(db, quoteId), refundPath: "evidence_based_manual",
+    refundProviderManaged: providerManaged, providerReversals: providerReversals.length > 0,
+    refundNotice: "Cancellation and super-admin approval are required. Manual execution requires external bank evidence. Managed-provider refunds must use their existing authorized workspace.",
     payable: q.commercialStage === "sent" && !!w && now >= w.sentAt && now < w.expiresAt && !cancellation &&
       ["application_only", "external_unverified"].includes(w.deactivationStatus),
     paymentRequestStatus: w?.deactivationStatus || "missing_send_or_timing",
     received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),
-    receipts: totals.receipts, exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation, refunds,
+    receipts: totals.receipts, exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation,
+    refunds: refunds.map(r => ({ ...r, providerManaged: r.key.startsWith("toku:") })),
     nextFollowUpAt: q.commercialStage === "sent" ? w?.expiresAt || null : null,
-    canVerify: superAdmin || a.effectivePermissions.includes("capability:quotes:finance"), canApprove: superAdmin };
+    canOperate: await additionalChargeAuthority(actorId),
+    canSupervise: active && (superAdmin || a.effectivePermissions.includes("capability:quotes:supervise")),
+    canVerify: active && (superAdmin || a.effectivePermissions.includes("capability:quotes:finance")), canApprove: superAdmin };
 }
 /** Database scan is restart safe. Quote locks recheck payment and closure at execution. */
 export async function expireQuotePayments(now = new Date()) {

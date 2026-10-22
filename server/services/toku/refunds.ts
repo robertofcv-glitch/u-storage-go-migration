@@ -5,7 +5,7 @@ import { tokuTransactions, tokuRefunds, tokuLinks, tokuOperations, quoteCancella
 import { tokuMoney, minor } from "@shared/toku";
 import { runtimeGate, TokuError } from "./adapter";
 import { audit, hashPayload } from "./links";
-import { requireFinanceAuthority } from "../quoteFinance";
+import { requireFinanceAuthority, hasAdditionalFundsForReview } from "../quoteFinance";
 
 export const refundInput = z.object({
   key: z.string().uuid(), amount: tokuMoney, reason: z.string().trim().min(1).max(500),
@@ -39,6 +39,7 @@ export async function requestRefund(transactionId: string, input: unknown, actor
     if (minor(b.amount) > await remainingRefundable(tx, transaction)) throw new TokuError("refund_limit");
     if (link.quoteId) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + link.quoteId},0))`);
+      if (await hasAdditionalFundsForReview(tx, link.quoteId)) throw new TokuError("additional_funds_require_finance_review", 409);
       const approval = b.policyApprovalId ? await tx.query.quoteCancellations.findFirst({ where: and(eq(quoteCancellations.id, b.policyApprovalId), eq(quoteCancellations.quoteId, link.quoteId)) }) : null;
       if (!approval?.approvedAt || !approval.approvedBy || approval.status !== "cancelled") throw new TokuError("refund_policy_approval_required", 403);
       const all = await tx.select().from(tokuRefunds).where(eq(tokuRefunds.policyApprovalId, approval.id));

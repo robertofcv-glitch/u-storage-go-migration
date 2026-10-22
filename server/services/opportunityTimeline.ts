@@ -27,6 +27,15 @@ export function safeTimelineText(value: unknown): string | null {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 1200);
 }
 const labels: Record<string, TimelineText> = {
+  "additional_charge.create": text("Preparó un cobro adicional", "Prepared an additional charge"),
+  "additional_charge.link": text("Creó la solicitud de pago adicional", "Created the additional payment request"),
+  "additional_charge.sent": text("Registró evidencia de envío del cobro adicional", "Recorded additional-charge sending evidence"),
+  "additional_charge.receipt": text("Registró un comprobante de cobro adicional", "Recorded an additional-charge receipt"),
+  "additional_charge.verified": text("Verificó el pago de un cobro adicional", "Verified an additional-charge payment"),
+  "refund.authorized": text("Autorizó un reembolso sin ejecutarlo", "Authorized a refund without executing it"),
+  "refund.processing": text("Registró evidencia de reembolso en proceso", "Recorded evidence of a processing refund"),
+  "refund.succeeded": text("Registró evidencia de reembolso completado", "Recorded evidence of a completed refund"),
+  "refund.failed": text("Registró evidencia de reembolso fallido", "Recorded evidence of a failed refund"),
   assisted_draft_created: text("Creó un borrador en nombre del cliente", "Created a draft on behalf of the customer"),
   assisted_created: text("Creó la oportunidad en nombre del cliente", "Created the opportunity on behalf of the customer"),
   assisted_started: text("Inició la captura asistida", "Started assisted intake"),

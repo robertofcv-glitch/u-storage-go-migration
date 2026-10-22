@@ -10,6 +10,7 @@ import { users, userRoles, adminPermissions, quotes, quoteOfferRevisions, quoteF
 import { minor, decimal, providerMoney, csvCell, localDateBoundary, createTokuLink } from "@shared/toku";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand } from "../quoteFinance";
+import { additionalChargeCommand } from "../quoteAdditionalCharges";
 import { issueCfdi } from "./cfdi";
 import { finalReviewContext } from "../finalOffers";
 import { TokuAdapter, runtimeGate } from "./adapter";
@@ -312,6 +313,34 @@ test("linked Toku refund reserves upstream policy budget and only verified rever
   const projected=await db.execute(sql`select status from quote_refunds where key=${"toku:"+refund.id}`);
   assert.equal(projected.rows[0].status,"succeeded");
 });
+test("late additional funds block Toku refund requests, approvals and last-moment dispatch without losing receipts", async () => {
+  const f=await quotedFixture(), id="trs_"+randomUUID(), eventId="wheve_"+randomUUID();
+  await ingestEvent(Buffer.from(JSON.stringify({id:eventId,event_type:"transaction.success",transaction:{id}})),sign(eventId));
+  await db.transaction(tx=>applyEventFacts(tx,{eventId},fact(f.link,id)));
+  const charge:any=await additionalChargeCommand(f.q.id,{action:"create",key:randomUUID(),offerRevisionId:f.link.offerRevisionId,
+    amount:"10.00",currency:"MXN",concept:"Synthetic supplemental packing",paymentInstructions:"Synthetic bank instructions",
+    expiresAt:new Date(Date.now()+86400_000).toISOString()},admin.id);
+  const c:any=await financeCommand(f.q.id,{action:"cancel",reasonCode:"customer_requested",reason:"Synthetic request",
+    initiator:"customer",evidenceReference:"Synthetic customer evidence"},admin.id);
+  await financeCommand(f.q.id,{action:"approve_cancel",cancellationId:c.id,reason:"Synthetic approval"},admin.id);
+  const original=(await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,id)}))!;
+  const request=()=>requestRefund(original.id,{key:randomUUID(),amount:"10.00",reason:"Synthetic partial refund",confirmed:true,policyApprovalId:c.id},admin.id);
+  const [first,second]=await Promise.all([request(),request()]);
+  const op1=(await db.query.tokuOperations.findFirst({where:eq(tokuOperations.refundId,first.id)}))!;
+  const op2=(await db.query.tokuOperations.findFirst({where:eq(tokuOperations.refundId,second.id)}))!;
+  await approveOperation(op1.id,admin.id,op1.payloadHash,"Synthetic outbound approval");
+  const receipt:any=await additionalChargeCommand(f.q.id,{action:"receipt",key:randomUUID(),chargeId:charge.id,amount:"10.00",currency:"MXN",
+    reference:randomUUID(),evidenceReference:"Synthetic late incoming evidence",effectiveAt:new Date().toISOString()},admin.id);
+  assert.equal(receipt.status,"awaiting_validation");
+  await assert.rejects(request(),/additional_funds_require_finance_review/);
+  await assert.rejects(approveOperation(op2.id,admin.id,op2.payloadHash,"Synthetic approval"),/additional_funds_require_finance_review/);
+  let outbound=0;
+  const api=new TokuAdapter(()=>process.env,(async()=>{outbound++;throw new Error("must never send");}) as typeof fetch);
+  assert.equal((await deliverOperation(op1.id,api)).state,"review");
+  assert.equal(outbound,0);
+  assert.equal((await db.query.tokuRefunds.findFirst({where:eq(tokuRefunds.id,first.id)}))?.status,"requested");
+});
+
 test("access/completed/void events never establish paid; actual receipts survive expiry and document snapshots cannot be rewritten",async()=>{
   const link=await liveFixture(),event={eventId:"wheve_"+randomUUID()};
   const session={id_checkout_session:link.providerSessionId,external_id:link.id,billing_data:{id_account:link.accountId,id_customer:link.providerCustomerId},state:"COMPLETED"};

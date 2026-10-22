@@ -388,7 +388,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         </Card>
         <CommercialGuardControls quoteId={quoteId} lang={lang} />
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
-        {["sent", "confirmed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel quoteId={quoteId} lang={lang} />}
+        {["sent", "confirmed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>}
 
       {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
@@ -504,7 +504,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           {transition.error && <p className="text-sm text-[#a52b3b]">{(transition.error as Error).message}</p>}
         </CardContent>
       </Card>}
-      {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">{quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}<QuoteFinancePanel quoteId={quoteId} lang={lang} /></section>}
+      {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">
+        {offerAllowed && quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
+        <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />
+        {!offerAllowed && quote?.workflowMode === "dispatch" && <details className="rounded-xl border p-4">
+          <summary className="cursor-pointer font-semibold">{t(lang, "Ofertas anteriores, documentos y envío", "Offer history, documents and sending")}</summary>
+          <div className="mt-4"><FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={false} linkedService={!!service.data?.id} /></div>
+        </details>}
+      </section>}
        <Dialog open={workspaceOpen} onOpenChange={open => { if (!open) resetWorkspaceDraft(); setWorkspaceOpen(open); }}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
            <DialogHeader><DialogTitle>{t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle><DialogDescription>{t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>
