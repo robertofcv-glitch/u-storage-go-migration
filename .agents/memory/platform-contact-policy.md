@@ -12,3 +12,11 @@ then clarified that this includes partners and customers.
 **How to apply:** Keep platform support contact consistent across interfaces and
 new documents. Do not replace customer or partner personal/company contact data
 with the platform number.
+
+Do not display the phone number in the top navigation bar.
+
+**Why:** The owner explicitly said the phone number has no place on the top bar
+and requested its removal.
+
+**How to apply:** Keep the support number in appropriate contact/support areas,
+including the footer and QR page, but do not add it to navigation links.
