@@ -37,3 +37,14 @@ across the whole page; distinguish preview chrome from the product UI.
 **How to apply:** Keep this setup confined to the browser test document. Use the
 real hook and query library with browser-only identity responses; do not bypass
 the application's server authentication.
+
+For provider-isolated component fixtures, prefer an explicit minimal Vite config
+rather than inheriting all preview plugins. Stub filesystem-resolved module IDs
+as well as aliases when replacing a provider-dependent layout.
+
+**Why:** Alias resolution can occur before fixture stubs, mounting the real
+Clerk-dependent layout; preview plugin injection also produced a syntax error
+in a custom fixture document. An explicit config kept these tests isolated.
+
+**How to apply:** Keep these overrides confined to tests, use a separate cache,
+and test real components and queries without altering application authentication.

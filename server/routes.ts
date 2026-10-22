@@ -98,6 +98,7 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
+import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
@@ -11193,16 +11194,16 @@ ${customRules}
         }));
       }
       
-      // Log activity
+      // Do not turn a successful read into an error under read-only safeguards.
       if (userId) {
-        await storage.logActivity({
+        await recordDatabaseView(() => storage.logActivity({
           userId,
           actorRole: 'admin',
           action: 'db.table_viewed',
           entityType: 'table',
           entityId: tableName,
           details: { page, pageSize },
-        });
+        }));
       }
       
       res.json(result);

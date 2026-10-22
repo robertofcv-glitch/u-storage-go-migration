@@ -95,18 +95,18 @@ export default function AdminDatabase() {
 
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
 
-  const { data: tablesData, isLoading: loadingTables } = useQuery({
+  const { data: tablesData, isLoading: loadingTables, isError: tablesError, refetch: refetchTables } = useQuery({
     queryKey: ['/api/admin/db/tables'],
     queryFn: () => fetchJson('/api/admin/db/tables'),
   });
 
-  const { data: metadataData } = useQuery({
+  const { data: metadataData, isError: metadataError, refetch: refetchMetadata } = useQuery({
     queryKey: ['/api/admin/db/tables', selectedTable, 'metadata'],
     queryFn: () => fetchJson(`/api/admin/db/tables/${selectedTable}/metadata`),
     enabled: !!selectedTable,
   });
 
-  const { data: rowsData, isLoading: loadingRows, refetch: refetchRows } = useQuery({
+  const { data: rowsData, isLoading: loadingRows, isError: rowsError, refetch: refetchRows } = useQuery({
     queryKey: ['/api/admin/db/tables', selectedTable, 'rows', page, pageSize],
     queryFn: () => fetchJson(`/api/admin/db/tables/${selectedTable}/rows?page=${page}&pageSize=${pageSize}`),
     enabled: !!selectedTable,
@@ -491,6 +491,13 @@ export default function AdminDatabase() {
           </p>
         </div>
 
+        {tablesError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 p-4 text-sm">
+            <p>{lang === 'es' ? 'No se pudieron cargar los conteos de tablas. La lista disponible es una referencia local, no indica que las tablas estén vacías.' : 'Table counts could not be loaded. The available list is a local reference, not an indication that the tables are empty.'}</p>
+            <Button variant="outline" onClick={() => void refetchTables()}>{lang === 'es' ? 'Volver a intentar' : 'Try again'}</Button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           <Card className="lg:col-span-1">
             <CardHeader className="pb-3">
@@ -555,7 +562,12 @@ export default function AdminDatabase() {
           </Card>
 
           <Card className="lg:col-span-3">
-            {selectedTable && metadata ? (
+            {selectedTable && metadataError && !metadata ? (
+              <CardContent role="alert" className="flex min-h-64 flex-col items-center justify-center gap-3 p-6 text-center">
+                <p>{lang === 'es' ? 'No pudimos cargar la definición de esta tabla. No se puede determinar si hay registros.' : 'The table definition could not be loaded. Record availability cannot be determined.'}</p>
+                <Button variant="outline" onClick={() => void refetchMetadata()}>{lang === 'es' ? 'Volver a intentar' : 'Try again'}</Button>
+              </CardContent>
+            ) : selectedTable && metadata ? (
               <>
                 <CardHeader className="flex flex-row items-center justify-between pb-3">
                   <div>
@@ -564,7 +576,7 @@ export default function AdminDatabase() {
                       {metadata.displayName[lang]}
                     </CardTitle>
                     <CardDescription>
-                      {totalRows} {lang === 'es' ? 'registros' : 'records'}
+                      {rowsError ? (lang === 'es' ? 'No se pudieron cargar los registros' : 'Records could not be loaded') : `${totalRows} ${lang === 'es' ? 'registros' : 'records'}`}
                     </CardDescription>
                   </div>
                   <div className="flex gap-2">
@@ -590,7 +602,14 @@ export default function AdminDatabase() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  {loadingRows ? (
+                  {rowsError || metadataError ? (
+                    <div role="alert" className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-destructive/30 p-6 text-center">
+                      <p>{lang === 'es' ? 'No pudimos cargar esta tabla. Esto no significa que esté vacía. Tu sesión o permisos pueden requerir revisión, o el servicio puede no estar disponible.' : 'This table could not be loaded. This does not mean it is empty. Your session or permissions may need review, or the service may be unavailable.'}</p>
+                      <Button variant="outline" onClick={() => { void refetchRows(); void refetchMetadata(); }}>
+                        {lang === 'es' ? 'Volver a intentar' : 'Try again'}
+                      </Button>
+                    </div>
+                  ) : loadingRows ? (
                     <div className="h-64 flex items-center justify-center text-muted-foreground">
                       {lang === 'es' ? 'Cargando datos...' : 'Loading data...'}
                     </div>

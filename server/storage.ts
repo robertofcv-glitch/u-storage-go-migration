@@ -138,6 +138,10 @@ import {
   inventoryRoomKeywords,
   truckTypes,
   partnerVehicles,
+  vehicleAvailabilityWindows,
+  dispatchAssignments,
+  assignmentVehicles,
+  assignmentReservations,
   pricingTemplates,
   countries,
   cities,
@@ -196,6 +200,11 @@ const tableSchemas: Record<string, any> = {
   email_config: emailConfig,
   website_config: websiteConfig,
   ai_agent_config: aiAgentConfig,
+  partner_vehicles: partnerVehicles,
+  vehicle_availability_windows: vehicleAvailabilityWindows,
+  dispatch_assignments: dispatchAssignments,
+  assignment_vehicles: assignmentVehicles,
+  assignment_reservations: assignmentReservations,
 };
 
 export interface IStorage {
