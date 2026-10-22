@@ -124,6 +124,39 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   const base = `http://127.0.0.1:${address.port}`;
+  const guidanceByStage: Record<CommercialState, { en: string; es: string }> = {
+    draft: { en: "Complete and submit request", es: "Completar y enviar solicitud" },
+    needs_review: { en: "Reconcile historical evidence", es: "Conciliar evidencia histórica" },
+    submitted_new: { en: "Check intake and start review", es: "Validar intake e iniciar revisión" },
+    under_review: { en: "Contact customer and prepare final offer", es: "Contactar cliente y preparar oferta final" },
+    sent: { en: "Offer expired · record follow-up", es: "Oferta vencida · registrar seguimiento" },
+    confirmed: { en: "Review evidence and operational handoff", es: "Revisar evidencia y entrega a operaciones" },
+    cancelled: { en: "Review refund and obligations", es: "Revisar reembolso y obligaciones" },
+    lost: { en: "Review reason and possible requote", es: "Revisar motivo y posible recotización" },
+  };
+  const checkGuidance = async (lang: "en" | "es", expected: string) => {
+    const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
+    const guidance = summary.locator("p").filter({ hasText: lang === "es" ? /^Siguiente acción:/ : /^Next action:/ });
+    await guidance.waitFor();
+    assert.equal((await guidance.textContent())?.trim(), `${lang === "es" ? "Siguiente acción" : "Next action"}: ${expected}`);
+    assert.equal(await page.getByRole("button", { name: /^(Abrir acción|Open action)$/ }).count(), 0);
+    assert.equal(await summary.locator("button, a, [role=button], [tabindex]").count(), 0, "summary remains non-interactive");
+    assert.ok(await guidance.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const lines = Array.from(range.getClientRects());
+      const textBottom = Math.max(...lines.map(rect => rect.bottom));
+      return style.visibility === "visible" && style.opacity !== "0" &&
+        element.scrollWidth <= element.clientWidth &&
+        lines.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+          rect.top >= box.top && rect.bottom <= box.bottom) &&
+        box.bottom - textBottom <= parseFloat(style.lineHeight) &&
+        Math.abs(box.bottom - (element.parentElement!.getBoundingClientRect().bottom -
+          parseFloat(getComputedStyle(element.parentElement!).paddingBottom) - 1)) <= 1;
+    }), "guidance wraps fully without clipping or empty control space");
+  };
   try {
      for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -156,6 +189,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
            };
            await checkStageTab(true);
           assert.ok(await page.getByLabel(lang === "en" ? "Persistent quote summary" : "Resumen permanente de cotización").getByText(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS][lang], { exact: false }).count());
+           await checkGuidance(lang, guidanceByStage[stage][lang]);
           if (stage === "under_review" && lang === "en") {
             await mkdir("generated-artifacts", { recursive: true });
             await page.screenshot({ path: `generated-artifacts/quote-workspace-${width}.png` });
@@ -169,6 +203,18 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
           await tabs.getByRole("tab").nth(2).click();
            await checkStageTab(false);
           await page.getByText(/Fixture historical note/).waitFor();
+           await tabs.getByRole("tab").nth(3).click();
+           await page.locator("#quote-workspace-finance[role=tabpanel]").waitFor();
+           // Every panel is reachable using keyboard navigation as well as clicks.
+           await stageTab.focus();
+           for (const index of [1, 2, 3]) {
+             await page.keyboard.press("ArrowRight");
+             const tab = tabs.getByRole("tab").nth(index);
+             assert.equal(await tab.getAttribute("aria-selected"), "true");
+             assert.ok(await tab.evaluate(button => button === document.activeElement));
+             const id = await tab.getAttribute("aria-controls");
+             await page.locator(`[id="${id}"][role="tabpanel"]`).waitFor();
+           }
           await tabs.getByRole("tab").nth(0).focus();
           await page.keyboard.press("End");
           assert.equal(await tabs.getByRole("tab").nth(3).getAttribute("aria-selected"), "true");
@@ -211,6 +257,25 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
      commands = 0;
       }
     }
+    stage = "submitted_new";
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const lang of ["en", "es"] as const) {
+        for (const scenario of [
+          { stage: "submitted_new", data: { followUpOwnerId: null, followUpOwner: null }, en: "Assign an owner", es: "Asignar responsable" },
+          { stage: "sent", data: { followUpOwnerId: null, followUpOwner: null }, en: "Assign an owner", es: "Asignar responsable" },
+          { stage: "confirmed", data: { followUpOwnerId: null, followUpOwner: null }, en: "Assign an owner", es: "Asignar responsable" },
+          { stage: "sent", data: { paymentDeadline: "2099-12-31T12:00:00Z" }, en: "Verify full payment and follow up", es: "Verificar pago completo y dar seguimiento" },
+          { stage: "sent", data: { priceClientResponse: "change_requested" }, en: "Review customer changes", es: "Revisar cambios solicitados" },
+        ] as const) {
+          stage = scenario.stage;
+          origin = scenario.data;
+          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+          await checkGuidance(lang, scenario[lang]);
+        }
+      }
+    }
+    origin = {};
     stage = "submitted_new";
     const longName = "Creator".repeat(35);
     const longCampaign = "Campaign".repeat(40);

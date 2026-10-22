@@ -938,7 +938,9 @@ export default function AdminQuoteDetails() {
               {quote.paymentDeadline && <span className={quoteDeadlineOverdue(quote) ? "font-semibold text-[#a52b3b]" : ""}><b>{lang === 'es' ? 'Fecha límite' : 'Deadline'}:</b> {format(new Date(quote.paymentDeadline), 'PP p', { locale })}{quoteDeadlineOverdue(quote) ? ` · ${lang === 'es' ? 'Vencida' : 'Overdue'}` : ''}</span>}
             </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#4e2069]/10 pt-2 text-xs text-[#6d6075]"><p><b>{lang === 'es' ? 'Siguiente acción' : 'Next action'}:</b> {pendingQuoteAction}</p><Button size="sm" variant="outline" onClick={() => setQuoteWorkspaceTab(!quote.followUpOwnerId ? "stage" : ["sent", "confirmed", "cancelled"].includes(commercialStage) ? "finance" : commercialStage === "lost" ? "activity" : "details")}>{lang === 'es' ? 'Abrir acción' : 'Open action'}</Button></div>
+          <p className="mt-2 break-words border-t border-[#4e2069]/10 pt-2 text-xs text-[#6d6075]">
+            <b>{lang === 'es' ? 'Siguiente acción' : 'Next action'}:</b> {pendingQuoteAction}
+          </p>
         </section>
 
         <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
