@@ -1076,9 +1076,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getQuotesByUser(userId: string): Promise<Quote[]> {
+    const { discardedDraftIds } = await import("./services/assistedDraftClosure");
+    const discarded = await discardedDraftIds();
     return db.select({ quote: quotes }).from(quotes).leftJoin(companies, eq(quotes.companyId, companies.id))
       .where(and(eq(quotes.userId, userId), or(isNull(quotes.companyId), eq(companies.classification, "client"), eq(companies.classification, "both"))))
-      .orderBy(desc(quotes.createdAt)).then(rows => rows.map(row => row.quote));
+      .orderBy(desc(quotes.createdAt)).then(rows => rows.filter(row => !discarded.has(row.quote.id)).map(row => row.quote));
   }
 
   async getAllQuotes(): Promise<Quote[]> {
@@ -1751,6 +1753,8 @@ export class DatabaseStorage implements IStorage {
     // Commercial filters must not silently select a legacy operational label.
     // Drafts and unreconciled records remain separately reachable.
     const results = await baseQuery;
+    const { discardedDraftIds } = await import("./services/assistedDraftClosure");
+    const discarded = await discardedDraftIds();
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
     const evidenceSchemaReady = results.some(r => !r.quote.commercialStage && !r.quote.isPartial)
@@ -1759,6 +1763,7 @@ export class DatabaseStorage implements IStorage {
     const quotesWithDetails: QuoteWithDetails[] = [];
     
     for (const r of results) {
+      if (discarded.has(r.quote.id)) continue;
       const projection = await commercialQuoteReadProjection(r.quote, evidenceSchemaReady);
       const { commercialState } = projection;
       if (status && status !== "all" && commercialState !== status) continue;

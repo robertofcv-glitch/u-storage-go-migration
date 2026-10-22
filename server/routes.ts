@@ -80,6 +80,7 @@ import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
+import { AssistedDraftError, assistedDiscardReady, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
 import { z } from "zod";
@@ -3892,7 +3893,7 @@ export async function registerRoutes(
   });
 
   app.get(["/api/admin/assisted-quotes/metrics", "/api/admin/quotes/assisted/metrics"], ...assistedGuard, async (_req: Request, res: Response) => {
-    const quotes = (await storage.getAdminQuotesList()).filter((q: any) => q.quoteOrigin === "assisted");
+    const quotes = (await storage.getAllQuotes()).filter((q: any) => q.quoteOrigin === "assisted");
     const durations = { startedToSubmittedMs: [] as number[], submittedToFirstFollowUpMs: [] as number[] };
     for (const quote of quotes) {
       const events = await storage.getQuoteActivityLog(quote.id);
@@ -3912,9 +3913,28 @@ export async function registerRoutes(
     });
   });
 
-  app.get(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (_req: Request, res: Response) => {
+  app.get(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
     const quotes = (await storage.getAdminQuotesList()).filter((q: any) => q.quoteOrigin === "assisted" && q.isPartial);
-    res.json({ drafts: quotes });
+    const actorId = getCallerUserId(req)!;
+    const [permissions, access, ready] = await Promise.all([
+      storage.getAdminPermissions(actorId), getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole), assistedDiscardReady(),
+    ]);
+    const canDiscard = access.effectivePermissions.includes("*") || permissions?.canManageQuotes === true;
+    res.set("Cache-Control", "no-store").json({ drafts: quotes, discard: { allowed: canDiscard, available: ready } });
+  });
+
+  app.post(["/api/admin/assisted-quotes/drafts/:id/discard", "/api/admin/quotes/assisted/drafts/:id/discard"], ...assistedGuard, requireAdminPermission("canManageQuotes"), async (req: Request, res: Response) => {
+    if (!z.object({ confirm: z.literal(true) }).strict().safeParse(req.body).success)
+      return res.status(400).json({ code: "CONFIRMATION_REQUIRED", message: "Confirm discard before continuing." });
+    try {
+      const closure = await discardAssistedDraft(req.params.id, getCallerUserId(req)!);
+      res.set("Cache-Control", "no-store").json({ discarded: true, closure });
+    } catch (error) {
+      res.status(error instanceof AssistedDraftError ? error.status : 503).json({
+        code: error instanceof AssistedDraftError ? error.code : "ASSISTED_DISCARD_FAILED",
+        message: error instanceof AssistedDraftError ? error.message : "Could not discard draft. Nothing changed; retry or reload Quotes.",
+      });
+    }
   });
 
   app.post(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
@@ -3974,20 +3994,24 @@ export async function registerRoutes(
   });
 
   app.get(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedGuard, async (req: Request, res: Response) => {
-    const quote = await storage.getQuoteWithDetails(req.params.id);
-    if (!quote || quote.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted draft not found" });
-    res.json({ quote });
+    try {
+      const quote = await storage.getQuoteWithDetails(req.params.id);
+      if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+      await assertDraftOpen(quote.id);
+      if (!quote.isPartial) throw new AssistedDraftError("DRAFT_ALREADY_SUBMITTED", 409, "Quote is already finalized. Return to Quotes.");
+      res.json({ quote });
+    } catch (error) {
+      res.status(error instanceof AssistedDraftError ? error.status : 503).json({ code: error instanceof AssistedDraftError ? error.code : "DRAFT_UNAVAILABLE", message: error instanceof Error ? error.message : "Draft unavailable" });
+    }
   });
 
   app.patch(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedGuard, async (req: Request, res: Response) => {
     try {
       const actorId = getCallerUserId(req);
-      const existing = await storage.getQuote(req.params.id);
-      if (!existing || existing.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted draft not found" });
-      if (!existing.isPartial) return res.status(409).json({ message: "Quote is already finalized" });
       const parsed = assistedQuoteDraftSchema.safeParse(req.body || {});
       if (!parsed.success) return res.status(400).json({ message: "Invalid assisted quote data", issues: parsed.error.issues });
       const body = parsed.data;
+      const savedQuote = await withActiveAssistedDraft(req.params.id, async existing => {
       const allowed = [
         "fromAddress", "toAddress", "moveAvailabilityStart", "moveAvailabilityEnd",
         "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption",
@@ -4034,33 +4058,39 @@ export async function registerRoutes(
         description: "Assisted quote draft updated", metadata: { fields: Object.keys(data) },
       });
       await assistedEvent(quote.id, "draft_saved", actorId, { fields: Object.keys(data) });
-      res.json({ quote });
+      return quote;
+      });
+      res.json({ quote: savedQuote });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
-      res.status(400).json({ message: error.message });
+      res.status(error instanceof AssistedDraftError ? error.status : 400).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
     }
   });
 
   app.post(["/api/admin/assisted-quotes/drafts/:id/resume", "/api/admin/quotes/assisted/drafts/:id/resume"], ...assistedGuard, async (req: Request, res: Response) => {
-    const quote = await storage.getQuoteWithDetails(req.params.id);
-    if (!quote || quote.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted draft not found" });
-    await storage.createQuoteActivityLog({
-      quoteId: quote.id, actionType: "assisted_draft_resumed", actorType: "admin", actorId: getCallerUserId(req),
+    try {
+      const quote = await withActiveAssistedDraft(req.params.id, async draft => {
+        await storage.createQuoteActivityLog({
+      quoteId: draft.id, actionType: "assisted_draft_resumed", actorType: "admin", actorId: getCallerUserId(req),
       description: "Assisted quote draft resumed",
     });
+        return storage.getQuoteWithDetails(draft.id);
+      });
     res.json({ quote });
+    } catch (error) {
+      res.status(error instanceof AssistedDraftError ? error.status : 503).json({ code: error instanceof AssistedDraftError ? error.code : "DRAFT_UNAVAILABLE", message: error instanceof Error ? error.message : "Draft unavailable" });
+    }
   });
 
   app.post(["/api/admin/assisted-quotes/drafts/:id/finalize", "/api/admin/quotes/assisted/drafts/:id/finalize"], ...assistedGuard, async (req: Request, res: Response) => {
     try {
-      const quote = await storage.getQuote(req.params.id);
-      if (!quote || quote.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted draft not found" });
-      if (!quote.isPartial) return res.json({ quote });
+      const finalized = await withActiveAssistedDraft(req.params.id, async quote => {
+      if (!quote.isPartial) return quote; // Preserve finalized-response retries without another event.
       if (!quote.contactName || (!quote.contactEmail && !quote.contactPhone)) {
-        return res.status(400).json({ message: "Customer name and contact method are required" });
+        throw new AssistedDraftError("INVALID_DRAFT", 400, "Customer name and contact method are required");
       }
       if (!quote.fromAddress || quote.fromAddress === "Pending" || !quote.toAddress || quote.toAddress === "Pending" || !quote.moveAvailabilityStart || !quote.moveAvailabilityEnd) {
-        return res.status(400).json({ message: "Complete route and availability before submitting" });
+        throw new AssistedDraftError("INVALID_DRAFT", 400, "Complete route and availability before submitting");
       }
       const finalized = await storage.updateQuote(quote.id, { isPartial: false, workflowStatus: "intake" });
       await storage.createQuoteActivityLog({
@@ -4068,10 +4098,12 @@ export async function registerRoutes(
         description: "Assisted quote finalized",
       });
       await assistedEvent(quote.id, "quote_submitted", getCallerUserId(req));
+      return finalized;
+      }, { allowSubmitted: true });
       res.json({ quote: finalized });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
-      res.status(400).json({ message: error.message });
+      res.status(error instanceof AssistedDraftError ? error.status : 400).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
     }
   });
 
@@ -4308,13 +4340,14 @@ export async function registerRoutes(
   app.get("/api/admin/quotes/:id", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
+      await assertDraftOpen(id);
       const quote = await storage.getQuoteWithDetails(id);
       if (!quote) {
         return res.status(404).json({ message: "Quote not found" });
       }
       res.json({ quote });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(error instanceof AssistedDraftError ? error.status : 500).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
     }
   });
 
@@ -10695,7 +10728,8 @@ ${customRules}
   app.get("/api/admin/analytics", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
     try {
       // Get quotes data
-      const allQuotes = await storage.getAllQuotes();
+      const discarded = await discardedDraftIds();
+      const allQuotes = (await storage.getAllQuotes()).filter(quote => !discarded.has(quote.id));
       const allUsers = await storage.getAllUsers();
       
       // Calculate quotes over time (last 30 days)

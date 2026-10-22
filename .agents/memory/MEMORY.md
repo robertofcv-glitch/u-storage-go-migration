@@ -32,3 +32,4 @@
 - [Quote funnel semantics](quote-funnel-semantics.md) — submission cohorts retain paid cancellation revenue and historical employee credit; legacy evidence gaps stay explicit.
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.
+- [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.

@@ -1,0 +1,76 @@
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
+
+export type AssistedDraftCard = {
+  id: string; quoteNumber?: string | null; customerName?: string; customerEmail?: string; customerPhone?: string;
+  contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null;
+  status?: string; createdBy?: { fullName?: string; email?: string }; creator?: { fullName?: string | null; email?: string | null };
+  followUpOwner?: { fullName?: string | null; email?: string | null };
+};
+
+export function AssistedDraftCards({ drafts, discard, spanish, open }: {
+  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean }; spanish: boolean; open: (id: string) => void;
+}) {
+  const queries = useQueryClient();
+  const [selected, setSelected] = useState<AssistedDraftCard | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+  const label = (draft: AssistedDraftCard) => draft.customerName || draft.contactName || draft.customerEmail || draft.contactEmail || draft.customerPhone || draft.contactPhone || (spanish ? "Prospecto" : "Lead");
+  const discardDraft = async () => {
+    if (!selected || pending.current) return;
+    pending.current = true; setBusy(true); setError(""); setSuccess(false);
+    try {
+      const response = await fetch(`/api/admin/assisted-quotes/drafts/${encodeURIComponent(selected.id)}/discard`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
+      });
+      if (!response.ok) throw new Error("discard_failed");
+      // Keep the confirmed result out of all active caches immediately, even
+      // when the subsequent refresh fails. The full list replenishes preview #6.
+      queries.setQueriesData({ queryKey: ["/api/admin/assisted-quotes/drafts"] }, (old: any) =>
+        old ? { ...old, drafts: old.drafts?.filter((d: AssistedDraftCard) => d.id !== selected.id) } : old);
+      setSelected(null); setSuccess(true);
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
+        queries.invalidateQueries({ queryKey: ["/api/admin/quotes/assisted/drafts"] }),
+        queries.invalidateQueries({ queryKey: ["/api/admin/quotes"], exact: true }),
+        queries.invalidateQueries({ queryKey: ["/api/admin/analytics"], exact: true }),
+        queries.invalidateQueries({ queryKey: ["/api/client/quotes"], exact: true }),
+        queries.invalidateQueries({ queryKey: ["/api/client/dashboard"], exact: true }),
+      ]);
+    } catch {
+      setError(spanish ? "No se pudo descartar el borrador. Reintenta o recarga Cotizaciones para verificar su estado." : "Could not discard the draft. Retry or reload Quotes to check its status.");
+    } finally { pending.current = false; setBusy(false); }
+  };
+  return <>
+    {success && <p role="status" className="mb-3 text-sm">{spanish ? "Borrador descartado. Su historial se conserva." : "Draft discarded. Its history is retained."}</p>}
+    {discard?.allowed && !discard.available && <p role="status" className="mb-3 text-sm">{spanish ? "Descartar no está disponible. Pide a un administrador verificar la actualización y las protecciones de escritura." : "Discard is unavailable. Ask an administrator to check the update and write safeguards."}</p>}
+    {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "Los borradores de tu equipo aparecerán aquí." : "Your team's drafts will appear here."}</p> :
+      <div className="grid gap-2 md:grid-cols-2">{drafts.slice(0, 6).map(draft =>
+        <div key={draft.id} data-testid={`assisted-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
+          <div className="flex items-start justify-between gap-2"><strong className="break-words">{label(draft)}</strong><Badge className="bg-[#4e2069]">{spanish ? "Asistida" : "Assisted"}</Badge></div>
+          <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (spanish ? "Equipo de ventas" : "Sales team")} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => open(draft.id)}>{spanish ? "Continuar borrador" : "Resume draft"}</Button>
+            {discard?.allowed && <Button type="button" variant="ghost" disabled={!discard.available || busy} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
+          </div>
+        </div>)}</div>}
+    <AlertDialog open={!!selected} onOpenChange={value => { if (!value && !pending.current) setSelected(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{spanish ? "¿Descartar borrador?" : "Discard draft?"}</AlertDialogTitle>
+          <AlertDialogDescription>{selected && `${label(selected)} · ${selected.quoteNumber || selected.id.slice(0, 8)}. `}{spanish ? "Saldrá de los pendientes y no podrá continuarse. Se conservarán el cliente, inventario e historial. Esto no elimina ni cancela una cotización enviada." : "It will leave pending work and cannot be resumed. Customer, inventory and history will be retained. This does not delete or cancel a submitted quote."}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>{spanish ? "Conservar borrador" : "Keep draft"}</AlertDialogCancel>
+          <Button type="button" variant="destructive" disabled={busy} onClick={discardDraft}>{busy ? (spanish ? "Descartando…" : "Discarding…") : (spanish ? "Descartar borrador" : "Discard draft")}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>;
+}

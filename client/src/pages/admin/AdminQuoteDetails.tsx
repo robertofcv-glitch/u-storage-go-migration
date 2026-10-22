@@ -348,9 +348,15 @@ export default function AdminQuoteDetails() {
     queryKey: [`/api/admin/quotes/${quoteId}/commercial`], enabled: !!quoteId,
   });
 
-  const { data: quoteData, isLoading, refetch } = useQuery<{ quote?: QuoteDetails } | QuoteDetails>({
+  const { data: quoteData, isLoading, refetch, error: quoteLoadError } = useQuery<{ quote?: QuoteDetails } | QuoteDetails>({
     queryKey: [`/api/admin/quotes/${quoteId}`],
     enabled: !!quoteId,
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}`, { credentials: "include" });
+      const body = await response.json();
+      if (!response.ok) throw Object.assign(new Error(body.message || "Quote unavailable"), { code: body.code });
+      return body;
+    },
   });
 
   const { data: documentsData, refetch: refetchDocuments } = useQuery<{ documents: QuoteDocument[] }>({
@@ -797,13 +803,16 @@ export default function AdminQuoteDetails() {
     );
   }
 
-  if (!quote) {
+  const discardedDraft = (quoteLoadError as (Error & { code?: string }) | null)?.code === "ASSISTED_DRAFT_DISCARDED";
+  if (!quote || discardedDraft) {
     return (
       <DashboardLayout links={sidebarLinks} userType="admin">
         <div className="flex flex-col items-center justify-center h-64 gap-4">
           <AlertCircle className="h-12 w-12 text-red-500" />
           <p className="text-lg text-muted-foreground">
-            {lang === 'es' ? 'Cotización no encontrada' : 'Quote not found'}
+            {discardedDraft
+              ? (lang === 'es' ? 'Este borrador fue descartado. Su historial se conserva y no puede continuarse.' : 'This draft was discarded. Its history is retained and it cannot be resumed.')
+              : (lang === 'es' ? 'Cotización no encontrada' : 'Quote not found')}
           </p>
           <Button variant="outline" onClick={() => setLocation('/admin/dashboard/quotes')} data-testid="button-back-not-found">
             <ArrowLeft className="h-4 w-4 mr-2" />

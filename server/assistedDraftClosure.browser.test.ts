@@ -1,0 +1,158 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+
+test("actual Quotes cards: accessible bilingual discard, cancel, errors, replenishment and stale direct entry", { timeout: 180_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "assisted-discard-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "vite-cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    server: { middlewareMode: true, hmr: false }, appType: "custom",
+  });
+  app.get(["/admin/dashboard/quotes", "/admin/dashboard/quotes/:quoteId", "/admin/dashboard/quotes/assisted/:draftId"], async (req, res) => {
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx")}"></script></body></html>`));
+  });
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
+  const context = await browser.newContext();
+  let removed = new Set<string>(), requests = 0, resumes = 0, fail = false, allowed = true, available = true;
+  let release: (() => void) | undefined;
+  const fixture = async (route: any) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
+    if (!p.startsWith("/api/")) return route.continue();
+    if (p === "/api/impersonate/current") return route.fulfill({ json: { user: {
+      id: "admin-fixture", email: "admin@example.test", roles: [{ role: "super_admin" }], platformRoles: ["super_admin"], effectivePermissions: ["*"],
+    } } });
+    if (p.endsWith("/discard")) {
+      requests++;
+      assert.deepEqual(route.request().postDataJSON(), { confirm: true });
+      await new Promise<void>(resolve => { release = resolve; });
+      if (fail) return route.fulfill({ status: 503, json: { code: "ASSISTED_DISCARD_FAILED" } });
+      removed.add(p.split("/").at(-2)!);
+      return route.fulfill({ json: { discarded: true } });
+    }
+    if (p.endsWith("/resume")) {
+      resumes++;
+      return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
+    }
+    if (p === "/api/admin/quotes/draft-0") return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
+    if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: {
+      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" } })).filter(d => !removed.has(d.id)),
+      discard: { allowed, available },
+    } });
+    if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
+    if (p.endsWith("/eligible-owners")) return route.fulfill({ json: { teamMembers: [] } });
+    if (["/api/inventory-categories", "/api/truck-types", "/api/quote-workflow-statuses"].includes(p)) return route.fulfill({ json: [] });
+    return route.fulfill({ json: {} });
+  };
+  await context.route("**/*", fixture);
+  const page = await context.newPage(); page.setDefaultTimeout(12000);
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const waitForRequest = async (before: number) => {
+    const deadline = Date.now() + 10000;
+    while (requests === before && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(requests, before + 1);
+  };
+  try {
+    for (const width of [1440, 390]) for (const lang of ["es", "en"]) {
+      const spanish = lang === "es", name = spanish ? "Descartar borrador" : "Discard draft";
+      removed = new Set(); allowed = true; available = true; fail = false;
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+      const first = page.getByTestId("assisted-draft-draft-0");
+      await first.waitFor();
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 6);
+      assert.equal(await page.locator("button button").count(), 0);
+      const beforeCancel = requests;
+      await first.getByRole("button", { name, exact: true }).focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("alertdialog");
+      await dialog.waitFor();
+      await dialog.getByText(/Synthetic lead 0/).waitFor();
+      assert.match(await dialog.innerText(), spanish ? /historial/ : /history/);
+      await dialog.getByRole("button", { name: spanish ? "Conservar borrador" : "Keep draft" }).click();
+      assert.equal(requests, beforeCancel, "cancel does not submit");
+      assert.equal(await first.count(), 1);
+      assert.equal(resumes, 0, "discard never opens or resumes the wizard");
+      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
+      // Recoverable server failure leaves the card and confirmation available.
+      fail = true;
+      await first.getByRole("button", { name, exact: true }).click();
+      let before = requests;
+      await dialog.getByRole("button", { name, exact: true }).click();
+      await waitForRequest(before);
+      assert.equal(await dialog.getByRole("button", { name: spanish ? "Descartando…" : "Discarding…" }).isDisabled(), true);
+      release!();
+      await dialog.getByRole("alert").waitFor();
+      assert.equal(await first.count(), 1);
+      // Retry only by explicit confirmation. Double clicks cannot submit twice.
+      fail = false; before = requests;
+      await dialog.getByRole("button", { name, exact: true }).dblclick();
+      await waitForRequest(before);
+      assert.equal(requests, before + 1);
+      release!();
+      await page.getByRole("status").filter({ hasText: spanish ? "Borrador descartado" : "Draft discarded" }).waitFor();
+      await first.waitFor({ state: "detached" });
+      await page.getByTestId("assisted-draft-draft-6").waitFor();
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 6);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      if (width === 390 && spanish) {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.screenshot({ path: "generated-artifacts/assisted-discard-mobile.png" });
+      }
+      await page.reload();
+      await page.getByTestId("assisted-draft-draft-6").waitFor();
+      assert.equal(await first.count(), 0);
+      // New browser context reads retained closure rather than session-local state.
+      const otherContext = await browser.newContext();
+      await otherContext.route("**/*", fixture);
+      const other = await otherContext.newPage();
+      await other.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+      await other.getByTestId("assisted-draft-draft-6").waitFor();
+      assert.equal(await other.getByTestId("assisted-draft-draft-0").count(), 0);
+      await otherContext.close();
+    }
+    for (const lang of ["es", "en"]) {
+      await page.goto(`${base}/admin/dashboard/quotes/assisted/draft-0?lang=${lang}`);
+      await page.getByRole("alert").filter({ hasText: lang === "es" ? "fue descartado" : "was discarded" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /Start quote|Empezar cotización/ }).count(), 0);
+      await page.getByRole("button", { name: lang === "es" ? "Cotizaciones" : "Quotes", exact: true }).click();
+      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
+      await page.goto(`${base}/admin/dashboard/quotes/draft-0?lang=${lang}`);
+      await page.getByText(lang === "es" ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.", { exact: true }).waitFor();
+      await page.getByTestId("button-back-not-found").click();
+      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
+    }
+    available = false;
+    await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
+    await page.getByText("Discard is unavailable. Ask an administrator to check the update and write safeguards.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
+    allowed = false;
+    await page.reload(); await page.getByTestId("assisted-draft-draft-1").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).count(), 0);
+    await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Resume draft" }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Browser page:", (await page.locator("body").innerText()).slice(0, 3500), errors);
+    throw error;
+  } finally {
+    release?.();
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

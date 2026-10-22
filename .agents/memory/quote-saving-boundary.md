@@ -30,3 +30,14 @@ despite working quote persistence.
 **How to apply:** Check read capabilities explicitly. Keep complete-schema
 evidence evaluation and all mutation/payment guards strict; propagate unexpected
 database failures rather than treating every failure as unavailable evidence.
+
+New optional draft metadata must not add required columns to the fully selected
+quote row before its rollout has been approved.
+
+**Why:** Quote visibility and the scoped saving-readiness check both inspect the
+complete ORM quote shape. Adding an uninstalled column would break unrelated
+reads or block quote saving, even when only a new staff action needs it.
+
+**How to apply:** Keep separately rolled-out closure/history metadata behind an
+independent capability check. Install its database guards explicitly; an ORM
+schema push alone is not feature readiness. Read-only safeguards still apply.

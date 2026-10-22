@@ -21,7 +21,7 @@ const clearQuoteSession = () => {
 async function jsonRequest(url: string, init?: RequestInit) {
   const response = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.message || "Request failed");
+  if (!response.ok) throw Object.assign(new Error(body.message || "Request failed"), { code: body.code, status: response.status });
   return body;
 }
 
@@ -44,12 +44,14 @@ export default function AdminAssistedQuote() {
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(isResume);
   const [error, setError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     if (!params.draftId) {
       clearQuoteSession();
       return;
     }
+     setDraft(null); setUnavailable(false); setError("");
      jsonRequest(`/api/admin/assisted-quotes/drafts/${params.draftId}/resume`, { method: "POST" }).then((data) => {
       const value = data.quote || data.draft || data;
       setDraft(value);
@@ -57,7 +59,12 @@ export default function AdminAssistedQuote() {
       setPhone(value.customerPhone || value.customer?.phone || "");
       setEmail(value.customerEmail || value.customer?.email || "");
       setSelected(value.customer || null);
-    }).catch(() => setError(isSpanish ? "No pudimos cargar este borrador." : "We couldn't load this draft."));
+    }).catch((caught) => {
+      setUnavailable(true);
+      setError(caught.code === "ASSISTED_DRAFT_DISCARDED"
+        ? (isSpanish ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.")
+        : (isSpanish ? "Este borrador no está disponible. Regresa a Cotizaciones para verificar su estado." : "This draft is unavailable. Return to Quotes to check its status."));
+    });
   }, [params.draftId, isSpanish]);
 
   const identityReady = name.trim().length >= 2 && (phone.trim().length > 0 || email.trim().length > 0);
@@ -123,7 +130,12 @@ export default function AdminAssistedQuote() {
           : "The quote was saved successfully and now appears in Quotes.",
       });
       setLocation("/admin/dashboard/quotes");
-    } catch {
+    } catch (caught: any) {
+      if (caught.code === "ASSISTED_DRAFT_DISCARDED") {
+        setUnavailable(true); setDraft(null); clearQuoteSession();
+        setError(isSpanish ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.");
+        return;
+      }
       const message = isSpanish ? "No pudimos finalizar la cotización." : "We couldn't finalize the quote.";
       setError(message);
       toast({
@@ -134,6 +146,11 @@ export default function AdminAssistedQuote() {
     }
     finally { setBusy(false); }
   };
+
+  if (unavailable || (isResume && !draft)) return <div className="workspace-page space-y-4">
+    <Button variant="outline" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
+    <p role={unavailable ? "alert" : "status"}>{error || (isSpanish ? "Cargando borrador…" : "Loading draft…")}</p>
+  </div>;
 
   if (started && draft) return (
     <div className="workspace-page space-y-5">

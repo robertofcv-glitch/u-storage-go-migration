@@ -20,6 +20,7 @@ import { getStorageMoveContext, type StorageMoveQuoteLike } from "@shared/storag
 import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { useAuth } from "@/hooks/useAuth";
+import { AssistedDraftCards, type AssistedDraftCard } from "@/components/quote/AssistedDraftCards";
 
 interface Quote extends StorageMoveQuoteLike {
   commercialStage?: string | null;
@@ -107,14 +108,14 @@ export default function AdminQuotes() {
   const { data: quotesData, isLoading, isError, refetch } = useQuery<{ quotes?: Quote[] } | Quote[]>({
     queryKey: ['/api/admin/quotes'],
   });
-  const { data: assistedData, isLoading: assistedLoading } = useQuery<{ drafts: Array<{ id: string; customerName?: string; customerEmail?: string; customerPhone?: string; status?: string; createdAt?: string; updatedAt?: string; createdBy?: { fullName?: string; email?: string }; followUpOwner?: { fullName?: string; email?: string } }>; summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null } }>({
+  const { data: assistedData, isLoading: assistedLoading } = useQuery<{ drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean }; summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null } }>({
     queryKey: ['/api/admin/assisted-quotes/drafts'],
     queryFn: async () => {
       const response = await fetch('/api/admin/assisted-quotes/drafts', { credentials: 'include' });
       if (!response.ok) throw new Error('Failed to load assisted sales');
       const body = await response.json();
       const payload = body.data || body;
-      return Array.isArray(payload) ? { drafts: payload } : { drafts: payload.drafts || payload.quotes || [], summary: payload.summary };
+      return Array.isArray(payload) ? { drafts: payload } : { drafts: payload.drafts || payload.quotes || [], summary: payload.summary, discard: payload.discard };
     },
   });
   const { data: salesMetrics } = useQuery<{ submittedCount?: number; firstFollowUpCount?: number; submittedToFirstFollowUp?: { averageMs?: number | null } }>({
@@ -255,7 +256,7 @@ export default function AdminQuotes() {
                     {assistedData.summary.averageMinutesToFirstFollowUp != null && <Badge variant="outline">{i18n.language === "es" ? "Primera atención" : "First follow-up"} {Math.round(assistedData.summary.averageMinutesToFirstFollowUp)}m</Badge>}
                   </div>
                 )}
-                {assistedLoading ? <div className="workspace-skeleton h-16" /> : !assistedData?.drafts?.length ? <p className="text-sm text-muted-foreground">{i18n.language === "es" ? "Los borradores de tu equipo aparecerán aquí." : "Your team's drafts will appear here."}</p> : <div className="grid gap-2 md:grid-cols-2">{assistedData.drafts.slice(0, 6).map((draft) => <button key={draft.id} type="button" onClick={() => setLocation(`/admin/dashboard/quotes/assisted/${draft.id}`)} className="flex items-center justify-between rounded-lg border bg-white p-3 text-left hover:border-[#ff6c00]"><span><span className="block font-semibold">{draft.customerName || draft.customerEmail || draft.customerPhone || (i18n.language === "es" ? "Prospecto" : "Lead")}</span><span className="text-xs text-muted-foreground">{i18n.language === "es" ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.createdBy?.email || (i18n.language === "es" ? "Equipo de ventas" : "Sales team")} · {i18n.language === "es" ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"} · {draft.status || (i18n.language === "es" ? "Borrador" : "Draft")}</span></span><Badge className="bg-[#4e2069]">{i18n.language === "es" ? "Asistida" : "Assisted"}</Badge></button>)}</div>}
+                {assistedLoading ? <div className="workspace-skeleton h-16" /> : <AssistedDraftCards drafts={assistedData?.drafts || []} discard={assistedData?.discard} spanish={lang === "es"} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} />}
               </CardContent>
             </Card>
             <div className="grid gap-4 md:grid-cols-4">

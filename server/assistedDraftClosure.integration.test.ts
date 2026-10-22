@@ -1,0 +1,257 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import express from "express";
+import { createServer } from "node:http";
+import { clerkClient } from "@clerk/express";
+import { eq, sql } from "drizzle-orm";
+import { db, pool, inDatabaseTransaction } from "./db";
+import { freshLaunchState, users, userRoles, adminPermissions, quotes, inventoryItems, assistedDraftClosures, quoteActivityLog, operationalServices, quotePaymentReceipts, platformRoles, platformRoleModules } from "@shared/schema";
+import { storage } from "./storage";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { assistedDiscardReady, discardAssistedDraft, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+
+test("real assisted routes: retained discard, authorization, rollout, stale and concurrent writers", { timeout: 120_000 }, async t => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_assisted_session_secret";
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, sales: "synthetic-sales@u-storagelogistics.com", viewer: "synthetic-viewer@u-storagelogistics.com", client: "synthetic-client@example.test" };
+  mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
+  mock.method(clerkClient.users, "getUser", async (subject: string) => ({
+    id: subject, primaryEmailAddressId: "primary", passwordEnabled: true,
+    emailAddresses: [{ id: "primary", emailAddress: emails[subject], verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: subject || null, sessionId: subject || null }), { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = (path: string, method = "GET", body?: unknown, actor: string | null = "root") => fetch(`${base}${path}`, {
+    method, headers: { "Content-Type": "application/json", ...(actor ? { Cookie: `fixture_provider=${actor}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const prefixes = ["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"];
+  const errorMatches = (re: RegExp) => (error: any) => re.test(error.cause?.message || error.message);
+  try {
+    const identities: Record<string, string> = {};
+    for (const subject of Object.keys(emails)) {
+      const response = await request("/api/impersonate/current", "GET", undefined, subject);
+      assert.equal(response.status, 200, await response.clone().text());
+      identities[subject] = (await response.json()).user.id;
+    }
+    for (const subject of ["sales", "viewer"]) {
+      await db.insert(userRoles).values({ userId: identities[subject], role: subject === "sales" ? "ventas" : "admin" }).onConflictDoNothing();
+      await db.insert(adminPermissions).values({ userId: identities[subject], canManageQuotes: subject === "viewer" }).onConflictDoNothing();
+    }
+    // The actual managed sales definition, not an invented permission fallback.
+    const [salesRole] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "ventas"));
+    assert.ok(salesRole);
+    await db.insert(platformRoleModules).values([
+      { roleId: salesRole.id, moduleKey: "module:quotes" },
+      { roleId: salesRole.id, moduleKey: "capability:quotes:assisted" },
+    ]).onConflictDoNothing();
+    const [customer] = await db.insert(users).values({ fullName: "Synthetic retained customer", userType: "client" }).returning();
+    const create = async (overrides: Partial<typeof quotes.$inferInsert> = {}) => {
+      const [quote] = await db.insert(quotes).values({
+        quoteOrigin: "assisted", createdByAdminId: identities.root, actingEmployeeId: identities.root,
+        followUpOwnerId: identities.root, userId: customer.id, leadCustomerId: customer.id,
+        isPartial: true, commercialStage: "draft", workflowStatus: "intake", status: "pending",
+        fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio",
+        moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-03",
+        contactName: "Synthetic customer", contactEmail: "synthetic@example.test",
+        serviceMode: "general_point_to_point", ...overrides,
+      }).returning();
+      await db.insert(inventoryItems).values({ quoteId: quote.id, itemName: "Retained chair", room: "living", quantity: 3 });
+      return quote;
+    };
+    const draft = await create();
+    await t.test("missing table or guards disables only discard, not quote visibility", async () => {
+      assert.equal(await assistedDiscardReady(), false, "ORM export does not install guards");
+      await db.execute(sql`DROP TABLE assisted_draft_closures`);
+      for (const prefix of prefixes) {
+        const list = await request(prefix);
+        assert.equal(list.status, 200);
+        const payload = await list.json();
+        assert.equal(payload.discard.available, false);
+        assert.ok(payload.drafts.some((q: any) => q.id === draft.id));
+        const response = await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true });
+        assert.equal(response.status, 503);
+        assert.equal((await response.json()).code, "ASSISTED_DISCARD_UNAVAILABLE");
+      }
+      assert.ok((await storage.getAdminQuotesList()).some(q => q.id === draft.id));
+      await db.execute(sql.raw(await readFile("migrations/0022_assisted_draft_closure.sql", "utf8")));
+      assert.equal(await assistedDiscardReady(), true);
+      await inDatabaseTransaction(async () => {
+        await db.execute(sql`SET LOCAL transaction_read_only=on`);
+        assert.equal(await assistedDiscardReady(), false, "read-only safeguards must not be relaxed by discard");
+      });
+    });
+    await t.test("real guards deny anonymous, clients, missing capability and missing management grant", async () => {
+      for (const prefix of prefixes) {
+        for (const [actor, expected] of [[null, 401], ["client", 403], ["viewer", 403], ["sales", 403]] as const) {
+          const response = await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true }, actor);
+          assert.equal(response.status, expected, `${prefix}/${actor}: ${await response.text()}`);
+        }
+        assert.equal((await request(`${prefix}/${draft.id}/discard`, "POST", {})).status, 400);
+      }
+      await db.update(adminPermissions).set({ canManageQuotes: true }).where(eq(adminPermissions.userId, identities.sales));
+      const list = await request(prefixes[0], "GET", undefined, "sales");
+      assert.equal(list.status, 200, await list.clone().text());
+      assert.equal((await list.json()).discard.allowed, true);
+    });
+    await t.test("duplicate confirmations retain exact quote, customer, inventory, provenance and one event", async () => {
+      const before = await storage.getQuote(draft.id);
+      const inventory = await storage.getInventoryByQuote(draft.id);
+      const metricsBefore = await (await request("/api/admin/assisted-quotes/metrics")).json();
+      const outboundBefore = await db.execute(sql`SELECT
+        (SELECT count(*) FROM pre_quote_notifications) AS notifications,
+        (SELECT count(*) FROM toku_links) AS payments,
+        (SELECT count(*) FROM operational_services) AS services`);
+      const responses = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+        request(`${prefixes[i % 2]}/${draft.id}/discard`, "POST", { confirm: true }, "sales")));
+      for (const response of responses) assert.equal(response.status, 200, await response.clone().text());
+      const results = await Promise.all(responses.map(response => response.json()));
+      assert.ok(results.every(r => r.closure.discardedAt === results[0].closure.discardedAt));
+      assert.equal(results[0].closure.discardedBy, identities.sales);
+      assert.deepEqual(await storage.getQuote(draft.id), before);
+      assert.deepEqual(await storage.getInventoryByQuote(draft.id), inventory);
+      const events = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, draft.id));
+      assert.equal(events.filter(e => e.actionType === "assisted_draft_discarded").length, 1);
+      assert.equal(events.filter(e => /submitted|cancelled|lost/.test(e.actionType)).length, 0);
+      assert.deepEqual(await (await request("/api/admin/assisted-quotes/metrics")).json(), metricsBefore);
+      assert.deepEqual((await db.execute(sql`SELECT
+        (SELECT count(*) FROM pre_quote_notifications) AS notifications,
+        (SELECT count(*) FROM toku_links) AS payments,
+        (SELECT count(*) FROM operational_services) AS services`)).rows, outboundBefore.rows);
+      for (const prefix of prefixes) {
+        assert.ok(!(await (await request(prefix)).json()).drafts.some((q: any) => q.id === draft.id));
+      }
+      assert.ok(!(await storage.getAdminQuotesList()).some(q => q.id === draft.id));
+      assert.ok(!(await storage.getQuotesByUser(customer.id)).some(q => q.id === draft.id));
+    });
+    await t.test("stale aliases, generic writes, relinks and direct SQL cannot resume or change closed history", async () => {
+      for (const prefix of prefixes) {
+        for (const [suffix, method, body] of [
+          ["", "GET", undefined], ["/resume", "POST", {}], ["", "PATCH", { contactName: "Stale tab" }], ["/finalize", "POST", {}],
+        ] as const) {
+          const response = await request(`${prefix}/${draft.id}${suffix}`, method, body);
+          assert.equal(response.status, 410, await response.clone().text());
+          assert.equal((await response.json()).code, "ASSISTED_DRAFT_DISCARDED");
+        }
+      }
+      await assert.rejects(storage.updateQuote(draft.id, { isPartial: false }), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(storage.updateQuote(draft.id, { adminNotes: "Stale generic write" }), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(storage.deleteInventoryByQuote(draft.id), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(db.insert(operationalServices).values({ quoteId: draft.id, snapshot: {} }), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(db.update(assistedDraftClosures).set({ discardedAt: new Date() }).where(eq(assistedDraftClosures.quoteId, draft.id)), errorMatches(/immutable/));
+      await assert.rejects(db.delete(quoteActivityLog).where(eq(quoteActivityLog.quoteId, draft.id)), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      const generic = await request(`/api/quotes/${draft.id}`, "PATCH", { contactName: "Generic stale mutation" });
+      assert.ok(generic.status >= 400);
+      assert.equal((await request(`/api/admin/quotes/${draft.id}`)).status, 410);
+      assert.equal((await storage.getQuote(draft.id))?.contactName, "Synthetic customer");
+      const other = await create();
+      await assert.rejects(db.update(inventoryItems).set({ quoteId: draft.id }).where(eq(inventoryItems.quoteId, other.id)), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(db.update(inventoryItems).set({ quoteId: other.id }).where(eq(inventoryItems.quoteId, draft.id)), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+    });
+    await t.test("submitted, public, financial and operational records cannot be discarded", async () => {
+      const blocked = [
+        await create({ isPartial: false, commercialStage: "submitted_new" }),
+        await create({ quoteOrigin: "public" }),
+        await create({ finalPrice: "100" }),
+        await create({ storageReservationStatus: "confirmed" }),
+        await create({ workflowStatus: "cancelled" }),
+      ];
+      const operational = await create();
+      await db.insert(operationalServices).values({ quoteId: operational.id, snapshot: {} });
+      blocked.push(operational);
+      const financial = await create();
+      await db.insert(quotePaymentReceipts).values({
+        quoteId: financial.id, offerRevisionId: "synthetic", key: "synthetic", fingerprint: "synthetic",
+        amount: "100", currency: "MXN", status: "awaiting_validation", evidenceReference: "synthetic",
+        actorId: identities.root, effectiveAt: new Date(), reference: "synthetic", transactionFee: "0", feeEvidence: "synthetic",
+      });
+      blocked.push(financial);
+      for (const row of blocked) {
+        const response = await request(`${prefixes[0]}/${row.id}/discard`, "POST", { confirm: true });
+        assert.ok([404, 409].includes(response.status), await response.text());
+        assert.equal((await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, row.id))).length, 0);
+      }
+    });
+    await t.test("discard/finalize and commitment races serialize under the same parent lock", async () => {
+      for (let i = 0; i < 5; i++) {
+        const quote = await create();
+        const results = await Promise.allSettled([
+          discardAssistedDraft(quote.id, identities.root),
+          withActiveAssistedDraft(quote.id, q => storage.updateQuote(q.id, { isPartial: false })),
+        ]);
+        assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+        const closed = await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, quote.id));
+        assert.equal((await storage.getQuote(quote.id))?.isPartial, closed.length === 1);
+        const commitment = await create();
+        const race = await Promise.allSettled([
+          discardAssistedDraft(commitment.id, identities.root),
+          db.insert(operationalServices).values({ quoteId: commitment.id, snapshot: {} }),
+        ]);
+        assert.equal(race.filter(r => r.status === "fulfilled").length, 1);
+      }
+    });
+    await t.test("multi-write save rollback and discard wait for each other, including failed inventory saves", async () => {
+      const quote = await create();
+      let release!: () => void, locked!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const acquired = new Promise<void>(resolve => { locked = resolve; });
+      const edit = withActiveAssistedDraft(quote.id, async q => {
+        await storage.updateQuote(q.id, { contactName: "Must roll back" });
+        await storage.deleteInventoryByQuote(q.id);
+        locked(); await gate;
+        throw new Error("Synthetic interrupted save");
+      });
+      await acquired;
+      const discard = discardAssistedDraft(quote.id, identities.root);
+      release();
+      await assert.rejects(edit, /Synthetic interrupted/);
+      await discard;
+      assert.equal((await storage.getQuote(quote.id))?.contactName, "Synthetic customer");
+      assert.equal((await storage.getInventoryByQuote(quote.id))[0].quantity, 3);
+    });
+    await t.test("closure guards coexist with the reviewed commercial foundation without reclassifying discard", async () => {
+      await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+      const quote = await create();
+      await discardAssistedDraft(quote.id, identities.root);
+      assert.equal((await storage.getQuote(quote.id))?.commercialStage, "draft");
+      await assert.rejects(storage.updateQuote(quote.id, { isPartial: false }), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+    });
+    await t.test("actual save/finalize routes preserve normal submission and idempotent metrics", async () => {
+      const quote = await create();
+      const response = await request(`${prefixes[1]}/${quote.id}`, "PATCH", {
+        contactName: "Updated synthetic customer",
+        inventoryItems: [{ name: "Updated chair", room: "living", quantity: 4 }],
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      assert.equal((await storage.getInventoryByQuote(quote.id))[0].quantity, 4);
+      const resumed = await request(`${prefixes[0]}/${quote.id}/resume`, "POST", {});
+      assert.equal(resumed.status, 200, await resumed.clone().text());
+      assert.equal((await resumed.json()).quote.contactName, "Updated synthetic customer");
+      for (const prefix of prefixes) {
+        const finalized = await request(`${prefix}/${quote.id}/finalize`, "POST", {});
+        assert.equal(finalized.status, 200, await finalized.clone().text());
+        assert.equal((await finalized.json()).quote.isPartial, false);
+      }
+      const events = await storage.getQuoteActivityLog(quote.id);
+      assert.equal(events.filter(e => e.actionType === "quote_submitted").length, 1);
+      assert.equal((await request(`${prefixes[0]}/${quote.id}/discard`, "POST", { confirm: true })).status, 409);
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end(); mock.restoreAll();
+  }
+});

@@ -4,6 +4,7 @@ import * as schema from "@shared/schema";
 import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 import { quoteAuditContext } from "./quoteAuditContext";
 import { hasQuoteWriteScope } from "./quotePersistenceContext";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -68,6 +69,12 @@ targetPool.on("connect", client => {
 }
 attachQuoteAuditContext(pool);
 const readOnlyDb = drizzle({ client: pool, schema });
+const transactionContext = new AsyncLocalStorage<typeof readOnlyDb>();
+/** Reuse the current request's transaction in storage helpers, without granting
+ * any additional write capability or selecting a different connection pool. */
+export function inDatabaseTransaction<T>(work: () => Promise<T>): Promise<T> {
+  return db.transaction(tx => transactionContext.run(tx as unknown as typeof readOnlyDb, work));
+}
 let quotePool: Pool | undefined;
 let quoteDb: typeof readOnlyDb | undefined;
 function getQuoteDatabase(): typeof readOnlyDb {
@@ -86,7 +93,7 @@ function getQuoteDatabase(): typeof readOnlyDb {
 // can select the dedicated writer. General application writes stay read-only.
 export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
   get(target, property) {
-    const selected = hasQuoteWriteScope() ? getQuoteDatabase() : target;
+    const selected = transactionContext.getStore() || (hasQuoteWriteScope() ? getQuoteDatabase() : target);
     const value = Reflect.get(selected, property);
     return typeof value === "function" ? value.bind(selected) : value;
   },
