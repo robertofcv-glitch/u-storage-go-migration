@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Router, type Request } from "express";
 import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, getAccountDatabase } from "./db";
+import { getAccountDatabase } from "./db";
 import { platformInvitations, users, userRoles, authIdentities, adminPermissions, adminAccessRequests,
   activityLogs, platformRoleModules, companyMemberships, companies } from "@shared/schema";
 import { isStaffEmail } from "@shared/staffAccess";
@@ -14,6 +14,7 @@ import { DefinitiveRejection } from "./services/durableDelivery";
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { withPlatformInvitationPersistence } from "./services/platformInvitationPersistence";
 import type { GmailProvider } from "./services/supportGmailProvider";
+import { logEvent, safeErrorMetadata } from "./privateLogging";
 
 type Invitation = typeof platformInvitations.$inferSelect;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -149,7 +150,7 @@ export function parseInvitationToken(token: string): InvitationContext {
 }
 async function contextRow(context?: InvitationContext) {
   if (!context) return fail("INVITATION_CONTEXT_REQUIRED", 404);
-  const [row] = await db.select().from(platformInvitations).where(eq(platformInvitations.id, context.id));
+  const [row] = await getAccountDatabase().select().from(platformInvitations).where(eq(platformInvitations.id, context.id));
   if (!row || !row.tokenHash || row.tokenHash !== context.tokenHash) return fail("INVITATION_REPLACED_OR_REVOKED", 404);
   return row;
 }
@@ -209,20 +210,33 @@ export function registerPlatformInvitationRouter() {
   router.use(["/admin/platform-invitations", "/platform-invitation"], (_req, res, next) => {
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }); next();
   });
-  const errorResponse = (res: any, error: unknown) => res.status(error instanceof StaffAccessError ? error.status : 503)
-    .json({ code: error instanceof StaffAccessError ? error.code : "INVITATION_UNAVAILABLE",
-      message: "Review the invitation status. Contact your superadministrator if review is required." });
+  const errorResponse = (res: any, error: unknown, stage = "invitation-operation") => {
+    const known = error instanceof StaffAccessError;
+    const databaseCode = safeErrorMetadata(error).code;
+    const setup = ["42P01", "42703", "42501", "25006"].includes(String(databaseCode));
+    const code = known ? error.code : setup ? "INVITATION_SETUP_REQUIRED" : "INVITATION_UNAVAILABLE";
+    const supportReference = randomUUID();
+    logEvent("admin.invitation_failed", { error, stage, supportReference,
+      result: "failed", accountMode: process.env.CLERK_ACCOUNT_MODE }, "warn");
+    // Reference is server-generated, never derived from request headers or exception text.
+    // Keep it in its own field in logs even when request logging has an active context.
+    res.status(known ? error.status : 503).json({ code, supportReference,
+      message: "Invitation operation could not be completed." });
+  };
   router.use("/admin/platform-invitations", requireAuth, async (req, res, next) => {
     try { if (!await canReviewStaff(actor(req))) return fail("SUPERADMIN_REQUIRED", 403); next(); }
-    catch (error) { errorResponse(res, error); }
+    catch (error) { errorResponse(res, error, "invitation-authorization"); }
   });
   router.get("/admin/platform-invitations", async (_req, res) => {
+    let stage = "invitation-roles";
     try {
-      const roles = (await assignableRoles()).map((r: any) => ({ slug: r.slug, name: r.name }));
-      res.json({ invitations: (await db.select().from(platformInvitations).orderBy(desc(platformInvitations.createdAt)))
+      const database = getAccountDatabase();
+      const roles = (await assignableRoles(database)).map((r: any) => ({ slug: r.slug, name: r.name }));
+      stage = "invitation-history";
+      res.json({ invitations: (await database.select().from(platformInvitations).orderBy(desc(platformInvitations.createdAt)))
         .map(row => ({ ...dto(row), roleName: roles.find((r: any) => r.slug === row.roleSlug)?.name || row.roleSlug })), roles });
     }
-    catch (error) { errorResponse(res, error); }
+    catch (error) { errorResponse(res, error, stage); }
   });
   router.post("/admin/platform-invitations", async (req, res) => {
     try {

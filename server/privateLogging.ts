@@ -11,7 +11,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "catalog.branches_loaded" | "catalog.branches_failed" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
   "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" |
-  "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" |
+   "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
@@ -76,6 +76,7 @@ const authReasons = new Set([
 
 export function logEvent(event: Event, metadata: {
   error?: unknown; method?: string; route?: string; status?: number;
+  supportReference?: string;
   durationMs?: number; requestId?: string; port?: number; stage?: string;
   result?: string; reason?: string; component?: string; missingCount?: number;
   accountMode?: string;
@@ -85,10 +86,12 @@ export function logEvent(event: Event, metadata: {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
   if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
+  if (metadata.supportReference && /^[0-9a-f-]{36}$/.test(metadata.supportReference)) record.supportReference = metadata.supportReference;
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
   if (metadata.stage && ["schema-readiness", "provider-session", "provider-user",
-    "local-identity", "preferences", "staff-signup", "client-company"].includes(metadata.stage)) record.stage = metadata.stage;
+     "local-identity", "preferences", "staff-signup", "client-company",
+     "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation"].includes(metadata.stage)) record.stage = metadata.stage;
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
   if (metadata.reason && authReasons.has(metadata.reason)) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;

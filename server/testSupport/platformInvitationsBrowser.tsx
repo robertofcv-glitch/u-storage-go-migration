@@ -8,7 +8,7 @@ import AdminInvitation from "../../client/src/pages/AdminInvitation";
 import { Route, Switch, useLocation } from "wouter";
 import "../../client/src/index.css";
 const i18n = createInstance();
-await i18n.init({ lng: "en", resources: {} });
+await i18n.init({ lng: new URLSearchParams(location.search).get("lang") || "en", resources: {} });
 const client = new QueryClient({ defaultOptions: { queries: { retry: false,
   queryFn: async ({ queryKey }) => (await fetch(String(queryKey[0]))).json() } } });
 function Fixture() {

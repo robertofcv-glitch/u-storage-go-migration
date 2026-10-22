@@ -17,7 +17,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
     plugins: [{ name: "isolated-invitation-identity", enforce: "pre", load(id) {
       if (id.includes("/client/src/hooks/useAuth.")) return `
         const user={id:"synthetic-root",email:"employee@u-storage.com.mx",roles:[{role:"client"}],platformRoles:["super_admin"],effectivePermissions:["*"]};
-        export function useCurrentIdentity() {return {isSuccess:true,sessionId:"synthetic",data:{user,isImpersonated:false}};}
+        export function useCurrentIdentity() {return {isSuccess:true,sessionId:"synthetic",data:{user,isImpersonated:new URLSearchParams(location.search).has("impersonated")}};}
         export function useAuth() {return {sessionId:"synthetic",clerkSignedIn:window.__signedIn!==false,isLoading:false,user,
           identityError:null,refetch:async()=>({data:{user:{...user,roles:[{role:"admin"},{role:"client"}],platformRoles:["quotes"],effectivePermissions:["module:quotes"]}}})};}
         export function currentIdentityQueryKey(id){return ["/api/impersonate/current",id];}
@@ -35,14 +35,25 @@ test("real invitation components save before sending, show lifecycle recovery, a
   const calls: Array<{ path: string; body: any }> = [];
   let rows: any[] = [];
   let recipientStatus = "pending";
+  let loadState = "ready";
+  let loads = 0;
   await context.route("**/api/**", async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
     const body = req.method() === "GET" ? undefined : req.postDataJSON();
     if (body) calls.push({ path: pathname, body });
     let json: any = {};
     if (pathname === "/api/admin/platform-invitations") {
+      if (!body) {
+        loads++;
+        if (["setup", "transient", "denied", "signedout"].includes(loadState)) return route.fulfill({
+          status: loadState === "denied" ? 403 : loadState === "signedout" ? 401 : 503,
+          json: { code: loadState === "setup" ? "INVITATION_SETUP_REQUIRED" : loadState === "denied" ? "SUPERADMIN_REQUIRED" : "INVITATION_UNAVAILABLE",
+            message: "Contact your superadministrator. private SQL must not render",
+            supportReference: "11111111-1111-4111-8111-111111111111" },
+        });
+      }
       if (body) rows.push({ ...body, id: "synthetic-invitation", status: "draft", deliveryStatus: "not_sent", version: 1 });
-      json = body ? { invitation: rows[0] } : { invitations: rows, roles: [{ slug: "quotes", name: "Quotes only" }] };
+      json = body ? { invitation: rows[0] } : { invitations: rows, roles: loadState === "empty" ? [] : [{ slug: "quotes", name: "Quotes only" }] };
     } else if (pathname.includes("/platform-invitations/")) {
       rows[0] = { ...rows[0], version: rows[0].version + 1,
         status: pathname.endsWith("/revoke") ? "revoked" : "pending",
@@ -56,6 +67,40 @@ test("real invitation components save before sending, show lifecycle recovery, a
   page.on("pageerror", error => errors.push(error.message));
   const base = `http://127.0.0.1:${address.port}`;
   try {
+    for (const language of ["en", "es"]) {
+      loadState = "setup";
+      await page.goto(base + "/__invitation-manager?lang=" + language);
+      const create = page.getByRole("button", { name: language === "en" ? "New invitation" : "Nueva invitación", exact: true });
+      await page.getByRole("alert").filter({ hasText: language === "en" ? "setup review" : "revisión de configuración" }).waitFor();
+      assert.equal(await create.isDisabled(), true);
+      assert.equal(await page.getByText("private SQL", { exact: false }).count(), 0);
+      await page.getByText(/11111111-1111-4111-8111-111111111111/).waitFor();
+      loadState = "transient";
+      await page.getByRole("button", { name: language === "en" ? "Retry" : "Reintentar", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: language === "en" ? "Roles and history could not be loaded" : "No se pudieron cargar los roles" }).waitFor();
+      assert.equal(await create.isDisabled(), true);
+      loadState = "empty";
+      await page.getByRole("button", { name: language === "en" ? "Retry" : "Reintentar", exact: true }).click();
+      await page.getByRole("note").waitFor();
+      assert.equal(await create.isDisabled(), true);
+      loadState = "ready";
+      await page.getByRole("button", { name: language === "en" ? "Refresh" : "Actualizar", exact: true }).click();
+      await create.click();
+      await page.getByRole("button", { name: language === "en" ? "Cancel" : "Cancelar", exact: true }).click();
+    }
+    for (const state of ["denied", "signedout"]) {
+      loadState = state;
+      await page.goto(base + "/__invitation-manager");
+      await page.getByRole("alert").filter({ hasText: state === "denied" ? "Access denied" : "Sign in again" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "New invitation", exact: true }).isDisabled(), true);
+      assert.equal(await page.getByRole("button", { name: "Retry", exact: true }).count(), 0);
+    }
+    const previousLoads = loads;
+    await page.goto(base + "/__invitation-manager?impersonated");
+    await page.getByRole("alert").filter({ hasText: "non-impersonating" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).isDisabled(), true);
+    assert.equal(loads, previousLoads);
+    loadState = "ready";
     await page.goto(base + "/__invitation-manager");
     await page.getByRole("button", { name: "New invitation", exact: true }).click();
     await page.getByLabel("Full name", { exact: true }).fill("Synthetic employee");
@@ -64,6 +109,14 @@ test("real invitation components save before sending, show lifecycle recovery, a
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Not invited", { exact: true }).waitFor();
     assert.equal(calls.filter(c => c.path.endsWith("/send")).length, 0);
+    // A background refresh failure must also retire the stale role payload.
+    loadState = "transient";
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Roles and history could not be loaded" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "New invitation", exact: true }).isDisabled(), true);
+    loadState = "ready";
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByText("Not invited", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Send invitation", exact: true }).click();
     await page.getByText("Provider accepted", { exact: true }).waitFor();
     await page.getByText("The provider accepted the send request; this does not confirm that the email was delivered.", { exact: true }).waitFor();

@@ -31,14 +31,16 @@ interface PlatformRole { slug: string; name: string }
 interface InvitationPayload { invitations: PlatformInvitation[]; roles: PlatformRole[] }
 interface ApiError extends Error { code?: string }
 
-function describeApiError(error: unknown, fallback: string): { message: string; code?: string } {
+function describeApiError(error: unknown, fallback: string): { message: string; code?: string; supportReference?: string; status?: number } {
   if (!(error instanceof Error)) return { message: fallback };
   const raw = error.message.replace(/^\d{3}:\s*/, "");
   try {
-    const payload = JSON.parse(raw) as { message?: string; code?: string; error?: { code?: string; message?: string } };
-    return { message: payload.message || payload.error?.message || fallback, code: payload.code || payload.error?.code };
+    const payload = JSON.parse(raw) as { message?: string; code?: string; supportReference?: string; error?: { code?: string; message?: string } };
+    return { message: fallback, code: payload.code || payload.error?.code,
+      status: Number(error.message.slice(0, 3)),
+      supportReference: /^[0-9a-f-]{36}$/.test(payload.supportReference || "") ? payload.supportReference : undefined };
   } catch {
-    return { message: raw || fallback, code: (error as ApiError).code };
+    return { message: fallback, code: (error as ApiError).code, status: Number(error.message.slice(0, 3)) };
   }
 }
 
@@ -72,6 +74,7 @@ export function PlatformAdminInvitations() {
     },
     enabled: identity.isSuccess && !identity.data?.isImpersonated,
     staleTime: 15_000,
+    retry: false,
   });
 
   const resetForm = useCallback(() => {
@@ -137,7 +140,8 @@ export function PlatformAdminInvitations() {
     },
   });
 
-  const roles = invitations.data?.roles || [];
+  const canManage = identity.isSuccess && !identity.data?.isImpersonated && invitations.isSuccess;
+  const roles = canManage ? invitations.data?.roles || [] : [];
   const openCreate = () => {
     resetForm();
     setRoleSlug(roles[0]?.slug || "");
@@ -156,6 +160,17 @@ export function PlatformAdminInvitations() {
   const listError = invitations.isError
     ? describeApiError(invitations.error, es ? "No se pudieron cargar las invitaciones." : "Invitations could not be loaded.")
     : null;
+  const accessDenied = identity.data?.isImpersonated || listError?.status === 403 ||
+    ["SUPERADMIN_REQUIRED", "IMPERSONATION_NOT_ALLOWED"].includes(listError?.code || "");
+  const signInRequired = listError?.status === 401;
+  const setupRequired = listError?.code === "INVITATION_SETUP_REQUIRED";
+  const loadGuidance = accessDenied
+    ? es ? "Acceso denegado. Usa una sesión sin suplantación y el rol activo de superadministrador." : "Access denied. Use a non-impersonating session with the active superadministrator role."
+    : signInRequired
+    ? es ? "Tu sesión no está disponible. Inicia sesión de nuevo y actualiza este panel." : "Your session is unavailable. Sign in again, then refresh this panel."
+    : setupRequired
+    ? es ? "Las invitaciones requieren una revisión de configuración. El responsable técnico debe verificar el esquema y los permisos de la base de datos mediante el proceso de liberación aprobado. No se modificó la configuración." : "Invitations require a setup review. The technical operator must verify database schema and privileges through the approved release process. No setup was changed."
+    : es ? "No se pudieron cargar los roles y el historial. Reintenta; si el problema continúa, comparte la referencia con soporte técnico. No se envió ninguna invitación." : "Roles and history could not be loaded. Retry; if the problem continues, share the reference with technical support. No invitation was sent.";
   const statusText = (status: string) => ({
     draft: es ? "No invitado" : "Not invited",
     pending: es ? "Pendiente" : "Pending",
@@ -181,7 +196,7 @@ export function PlatformAdminInvitations() {
           </CardDescription>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => void invitations.refetch()} disabled={invitations.isFetching}>
+          <Button variant="outline" size="sm" onClick={() => void invitations.refetch()} disabled={invitations.isFetching || !!identity.data?.isImpersonated || !identity.isSuccess}>
             <RefreshCw className={`mr-2 h-4 w-4 ${invitations.isFetching ? "animate-spin" : ""}`} />{es ? "Actualizar" : "Refresh"}
           </Button>
           <Button size="sm" onClick={openCreate} disabled={!roles.length}>
@@ -190,11 +205,11 @@ export function PlatformAdminInvitations() {
         </div>
       </CardHeader>
       <CardContent className="space-y-7">
-        {invitations.isLoading ? <div role="status" aria-label={es ? "Cargando invitaciones" : "Loading invitations"} className="space-y-3">
+        {identity.data?.isImpersonated ? <div role="alert" className="rounded-lg border p-4 text-sm">{loadGuidance}</div> : invitations.isLoading ? <div role="status" aria-label={es ? "Cargando invitaciones" : "Loading invitations"} className="space-y-3">
           <div className="h-16 animate-pulse rounded-lg bg-muted" /><div className="h-16 animate-pulse rounded-lg bg-muted" />
         </div> : invitations.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
-          <span>{listError?.message}{listError?.code && <span className="ml-2 font-mono text-xs">{es ? "Código" : "Code"}: {listError.code}</span>}</span>
-          <Button variant="outline" size="sm" onClick={() => void invitations.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
+          <span>{loadGuidance}{listError?.supportReference && <span className="ml-2 break-all font-mono text-xs">{es ? "Referencia" : "Reference"}: {listError.supportReference}</span>}</span>
+          {!accessDenied && !signInRequired && <Button variant="outline" size="sm" disabled={invitations.isFetching} onClick={() => void invitations.refetch()}>{es ? "Reintentar" : "Retry"}</Button>}
         </div> : <>
           <div>
             <div className="mb-3 flex items-center gap-2"><Mail className="h-4 w-4 text-[var(--usg-orange)]" /><h3 className="font-semibold">{es ? "Invitaciones pendientes" : "Pending invitations"}</h3><Badge variant="secondary">{pending.length}</Badge></div>
@@ -235,7 +250,7 @@ export function PlatformAdminInvitations() {
                 <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{item.roleName || item.roleSlug}</Badge><Badge>{statusText(item.status)}</Badge>{item.acceptedAt && <span className="text-xs text-muted-foreground">{es ? "Aceptada" : "Accepted"} · {dateLabel(item.acceptedAt, es ? "es-MX" : "en-US")}</span>}</div>
               </div>)}</div>}
           </div>
-          {roles.length === 0 && <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-950"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{es ? "No hay roles de plataforma disponibles para asignar." : "No platform roles are available to assign."}</div>}
+          {roles.length === 0 && <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-950"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{es ? "No hay roles activos con una política válida para asignar. Revisa las definiciones y módulos en la administración de roles; después actualiza este panel. No se crean roles automáticamente." : "No active roles with a valid policy are available to assign. Review role definitions and modules in role administration, then refresh this panel. Roles are not created automatically."}</div>}
           {actionError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{actionError}</p>}
         </>}
       </CardContent>
@@ -252,7 +267,7 @@ export function PlatformAdminInvitations() {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => { setDialogOpen(false); resetForm(); }}>{es ? "Cancelar" : "Cancel"}</Button>
-          <Button onClick={() => saveMutation.mutate({ fullName: fullName.trim(), email: email.trim(), roleSlug, ...(editing ? { id: editing.id, version: editing.version } : {}) })} disabled={!fullName.trim() || !email.trim() || !roleSlug || saveMutation.isPending}>
+          <Button onClick={() => saveMutation.mutate({ fullName: fullName.trim(), email: email.trim(), roleSlug, ...(editing ? { id: editing.id, version: editing.version } : {}) })} disabled={!canManage || !roles.some(role => role.slug === roleSlug) || !fullName.trim() || !email.trim() || !roleSlug || saveMutation.isPending}>
             {saveMutation.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar" : "Save")}
           </Button>
         </DialogFooter>

@@ -9,6 +9,24 @@ an application; a non-impersonating effective superadministrator selects an acti
 assignable role before approval. Pending/denied applications do not remove client
 access. Company membership links do not send email or grant platform roles.
 
+The owner's clarified acceptance scope is application-level superadministrator
+recognition and invitation availability; a live delivery test is **not** a
+prerequisite to completing that code verification. The existing assigned
+`super_admin` role with its approved `*` policy works independently of the legacy
+`isSuperAdmin` flag. The explicit legacy grant remains supported only with an
+active admin assignment. No separate invitation feature flag needs activation.
+The admin directory displays the panel for effective `*` permissions outside
+impersonation; the API independently rechecks an active account, effective active
+superadmin role and policy before listing, saving or explicitly sending.
+
+Focused disposable-database regressions separately test modern-only and
+legacy-only grants, rejection of a role name without its approved policy,
+inactive accounts, restricted active contexts and impersonation. An explicit
+authorized send reaches only an injected fake transport; no real recipient is
+contacted. This verifies code behavior, not resolution of the screenshot's live
+503. Missing database prerequisites must remain visible rather than being
+bypassed to enable a button.
+
 **Not a live-provider readiness claim.** Isolated tests substitute Clerk and email
 transport, use synthetic records and disposable PostgreSQL databases, and deny
 external network calls. No customer/staff invitation was actually sent. No
@@ -36,6 +54,113 @@ Clerk tenant configuration change is part of this work.
    rehearsing an existing disposable preview, install the additive migration
    explicitly on that verified loopback rehearsal database, never the restored
    source or production database.
+
+### Invitation-panel runtime diagnosis and separately approved remedy
+
+Read-only inspection on 2026-10-22 found `public.platform_invitations` absent
+in the preserved **development** database, while `platform_roles` and
+`platform_role_modules` exist. This is a verified prerequisite failure there,
+not proof of the published database's state. The clean-launch preview uses a
+different database; a working preview does not establish production readiness.
+
+Production database inspection was refused by the platform because this task
+session has no authenticated production database access. Deployment metadata
+reports a public, successful autoscale build; an anonymous GET to the published
+invitation endpoint returns 401. The telemetry readers reported no deployment
+despite the metadata result. Subsequently the workspace's saved deployment-log
+snapshot confirmed two invitation-list 503 responses at 21:32:27 and 21:32:41 UTC,
+but neither request has a correlated exception code or failed-stage diagnostic.
+Unrelated quote-query `42703` errors do not prove an invitation schema failure.
+No successful authenticated published invitation-list response, production schema
+or production privilege evidence could be obtained. Therefore the published root cause remains
+**unconfirmed**; do not assert that a migration or permission grant will fix it
+without checking the actual application database and runtime principal.
+
+The list operation now distinguishes authorization, assignable-role reads and
+history reads in `admin.invitation_failed`. Logs contain only authored stages,
+allowlisted nested error codes, account mode, request correlation and a generated
+`supportReference` returned to the UI. They contain no exception message, SQL,
+parameters, identity, invitation content or provider credentials.
+
+| Evidence | Classification / response |
+| --- | --- |
+| HTTP 401 | Sign in again; the request has not established an authenticated operator. |
+| Effective role denied or impersonation | HTTP 403; use a non-impersonating effective superadministrator session. No role/history results are returned. |
+| Nested PostgreSQL `42P01` / `42703` | HTTP 503 `INVITATION_SETUP_REQUIRED`; missing/incompatible schema. |
+| Nested PostgreSQL `42501` / `25006` | Same setup response; database privileges or read-only routing need review, not a user-role grant. |
+| Connectivity/timeout or unexpected role/mapping error | HTTP 503 `INVITATION_UNAVAILABLE`; retry, then correlate the support reference with the failed stage. |
+| Successful list, no valid assignable policies | Empty roles with explicit guidance; history remains visible and creation remains disabled. Do not manufacture a role or bypass module validation. |
+
+`APP_URL`, Gmail and outbound settings are not consulted when listing or saving
+a draft. Do not change them to repair history loading. All invitation-table reads
+use the same account database selection as invitation writes; the ordinary
+application pool stays read-only in existing-platform mode.
+
+An authorized release operator should run these **read-only metadata checks**
+against the database actually selected by the published application's
+`DATABASE_URL`, using its runtime principal. Managed production-replica results
+alone cannot establish writer privileges if the runtime target/principal differs.
+Do not print connection strings or invitation rows.
+
+```sql
+SELECT name, to_regclass('public.' || name) IS NOT NULL AS present,
+       CASE WHEN to_regclass('public.' || name) IS NOT NULL
+            THEN has_table_privilege(current_user, 'public.' || name, 'SELECT')
+       END AS can_select
+FROM (VALUES ('users'), ('user_roles'), ('admin_permissions'),
+             ('platform_roles'), ('platform_role_modules'),
+             ('platform_invitations'), ('activity_logs')) AS required(name);
+
+SELECT column_name, data_type, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'platform_invitations'
+ORDER BY ordinal_position;
+
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public' AND tablename = 'platform_invitations';
+
+SELECT conname, pg_get_constraintdef(oid) AS definition
+FROM pg_constraint
+WHERE conrelid = to_regclass('public.platform_invitations');
+```
+
+**Narrow release remedy, not executed by this task:**
+
+1. Establish the actual target, principal, failed stage and safe PostgreSQL code.
+   Compare the metadata above with `migrations/0023_platform_invitations.sql`.
+   Check the account writer's transaction read-only setting separately from the
+   intentionally read-only general pool. Never disable the general safeguard.
+2. If the table is confirmed absent, the exact additive schema remedy is the
+   reviewed contents of `migrations/0023_platform_invitations.sql`: one invitation
+   table with its status/delivery checks and nullable user references, plus the
+   partial unique pending-email index. No other migration is required by this
+   repair. For Replit-managed production, use the approved Publish schema review
+   (review the diff; do not blindly accept unrelated changes); do not create a
+   startup/build migration runner. An external production database requires its
+   own separately authorized database-owner release process.
+3. If a table exists but is incompatible, **stop**. `CREATE TABLE IF NOT EXISTS`
+   does not repair missing columns, wrong types, constraints or indexes. Have the
+   database owner review an exact additive before/after diff based on the verified
+   mismatch. Do not drop/recreate, reset data, rerun all migrations or auto-backfill.
+4. If `42501` is evidenced, inspect table/schema/column privileges with the
+   runtime principal. Approve only the missing privileges on the evidenced
+   objects, not `GRANT ALL`, blanket schema grants or a new superuser. Listing
+   needs SELECT on the authorization, role and invitation tables. Draft creation
+   additionally needs INSERT on invitations and activity logs, UPDATE on
+   invitations for editing, and the existing row-lock privileges used by
+   `lockReviewer` (PostgreSQL `FOR SHARE` needs SELECT plus UPDATE on at least one
+   column of each locked table). Account/role policy changes remain out of scope.
+   A grant cannot be specified safely until the real principal and missing
+   privilege are known; retain the exact approved grant/reversal in the private
+   release record. Do not change table ownership or grant broader user access.
+5. Recheck metadata and use an approved non-impersonating superadmin session:
+   list roles/history, open New invitation and save one controlled draft.
+   Confirm `draft` / `not_sent`, no new account/role grants and no send intent.
+   Retry after a safe simulated read failure; denied/impersonated callers must
+   stay denied. Never press Send as part of load recovery verification.
+6. Roll back the application release if needed; preserve any saved invitation
+   evidence. Do not drop the additive table as an automatic rollback.
 
 ## Lifecycle and recovery
 
@@ -77,6 +202,7 @@ Relevant isolated checks:
 node scripts/run-isolated-tests.mjs \
   server/platformInvitations.integration.test.ts \
   server/platformInvitationsExisting.integration.test.ts \
+  server/platformInvitationsLoad.integration.test.ts \
   server/platformInvitations.browser.test.ts \
   server/staffAccess.integration.test.ts server/staffAccess.browser.test.ts \
   server/authRedirect.test.ts server/authRedirect.browser.test.ts \
@@ -96,6 +222,27 @@ claims, consumed replay after access removal, audit rollback, client role
 preservation, fresh permission reads, mobile UI, local auth return paths and
 clean-launch/deletion classification. Existing durable-mailbox tests separately
 cover transport dispatch restrictions and ambiguous provider outcomes.
+
+Load-recovery regressions additionally exercise actual missing table/column and
+SELECT-privilege failures on disposable PostgreSQL, injected nested privilege/read-only/network/
+unexpected query failures at both role tables and history, empty valid roles,
+safe correlated diagnostics, successful retry and draft creation, and denied
+anonymous/restricted/impersonated contexts. Existing-platform fixtures keep the
+general pool read-only throughout. Browser fixtures verify English/Spanish
+setup/transient/access/session/empty-role guidance, successful retries, stale
+role retirement after a background load failure, and no request while
+impersonating. They are not production privilege or real-provider evidence.
+
+Recovery verification on 2026-10-22: all six focused isolated files passed
+(`platformInvitationsLoad.integration`, `platformInvitations.integration`,
+`platformInvitationsExisting.integration`, `platformInvitations.browser`,
+`privateLogging` and `staffAccess.integration`), as did `npm run check`,
+`npm run build` and whitespace validation. The workflow restarted and served the
+public invitation recovery page, visually checked at 390×844. Existing build
+warnings about large chunks and the seed file's CommonJS/import.meta remain.
+The signed-in invitation manager was verified only in browser fixtures; no real
+signed-in published UI or live invitation delivery was verified. No schema/data
+changes were made outside disposable test databases.
 
 Local verification on 2026-10-22: all 13 relevant isolated test files passed
 (the invitation integration file was rerun after correcting its expected inactive
