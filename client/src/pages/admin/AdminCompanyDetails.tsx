@@ -33,7 +33,7 @@ export default function AdminCompanyDetails() {
   const [inviteLink, setInviteLink] = useState("");
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const detail = useQuery<any>({ queryKey: [`/api/admin/companies/${id}`], queryFn: () => req(`/api/admin/companies/${id}`), enabled: !!id });
-  const company = detail.data?.company || detail.data;
+  const company = detail.isError ? undefined : detail.data?.company || detail.data;
   const memberships = detail.data?.memberships || company?.memberships || [];
   const classification = company?.classification || "client";
   const isClientOnly = classification === "client";
@@ -72,6 +72,11 @@ export default function AdminCompanyDetails() {
     onError: (error: any) => toast({ title: es ? "No se pudo completar" : "Request failed", description: error.message, variant: "destructive" }),
   });
   if (detail.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="py-12 text-center text-muted-foreground">{es ? "Cargando empresa…" : "Loading company…"}</div></DashboardLayout>;
+  if (detail.isError) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div role="alert" className="space-y-3">
+    <p>{es ? "No se pudo cargar la empresa. Puede que ya no exista o que el acceso no esté disponible." : "Could not load the company. It may no longer exist or access may be unavailable."}</p>
+    <Button variant="outline" onClick={() => detail.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
+    <Button variant="outline" onClick={() => setLocation("/admin/dashboard/usuarios")}>{es ? "Volver a organizaciones" : "Back to organizations"}</Button>
+  </div></DashboardLayout>;
   if (!company) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="py-12 text-center">{es ? "Empresa no encontrada" : "Company not found"}</div></DashboardLayout>;
 
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-6">
@@ -80,7 +85,7 @@ export default function AdminCompanyDetails() {
       <CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle className="flex items-center gap-2"><Building2 />{company.name || company.companyName || (es ? "Empresa sin nombre" : "Unnamed company")}</CardTitle><CardDescription className="mt-1">{company.email || company.contactEmail || "—"} · {es ? "Resumen de organización" : "Organization summary"}</CardDescription></div><Badge variant={company.isActive === false ? "secondary" : "default"}>{company.isActive === false ? (es ? "Suspendida" : "Suspended") : (es ? "Activa" : "Active")}</Badge></div></CardHeader>
       <CardContent className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap gap-2 text-sm"><Badge variant="outline">{classification === "both" ? (es ? "Cliente y socio" : "Client & partner") : classification === "partner" ? (es ? "Socio" : "Partner") : (es ? "Cliente" : "Client")}</Badge><span className="text-muted-foreground">{memberships.length} {es ? "miembro(s)" : "member(s)"}</span><span className="text-muted-foreground">{es ? "Propietario: " : "Owner: "}{owner ? (owner.user || owner).fullName || (owner.user || owner).email || "—" : (es ? "No asignado" : "Unassigned")}</span></div>
-        <div className="flex flex-wrap gap-2"><Button variant={company.isActive === false ? "default" : "destructive"} onClick={() => setLifecycleOpen(true)} disabled={lifecycle.isPending}>{company.isActive === false ? (es ? "Reactivar empresa" : "Reactivate company") : (es ? "Suspender empresa" : "Suspend company")}</Button><SuperAdminDelete kind="companies" id={company.id || id} onDeleted={() => setLocation("/admin/dashboard/usuarios")} /></div>
+        <div className="flex flex-wrap gap-2"><Button variant={company.isActive === false ? "default" : "destructive"} onClick={() => setLifecycleOpen(true)} disabled={lifecycle.isPending}>{company.isActive === false ? (es ? "Reactivar empresa" : "Reactivate company") : (es ? "Suspender empresa" : "Suspend company")}</Button><SuperAdminDelete kind="companies" id={company.id || id} onDeleted={() => setLocation("/admin/dashboard/usuarios", { replace: true })} /></div>
       </CardContent>
     </Card>
     <Card><CardHeader><CardTitle>{es ? "Perfil y clasificación" : "Profile & classification"}</CardTitle><CardDescription>{es ? "La clasificación define las operaciones y roles disponibles; no cambia el acceso de plataforma." : "Classification defines operations and available roles; it does not change platform access."}</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name || company.name || ""} onChange={event => setName(event.target.value)} /><select aria-label={es ? "Clasificación" : "Classification"} className="rounded-md border px-2" value={classification} onChange={event => save.mutate({ classification: event.target.value })}><option value="client">{es ? "Cliente" : "Client"}</option><option value="partner">{es ? "Socio" : "Partner"}</option><option value="both">{es ? "Cliente y socio" : "Both"}</option></select><Button disabled={!name.trim() || save.isPending} onClick={() => save.mutate({ name: name.trim() })}>{es ? "Guardar perfil" : "Save profile"}</Button></CardContent></Card>

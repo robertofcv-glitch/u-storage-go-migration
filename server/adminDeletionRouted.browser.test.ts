@@ -1,0 +1,220 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+
+test("canonical cleanup routes: explicit dependency deletion, fresh counts, recovery, denied sessions, and back navigation", { timeout: 240_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "deletion-routed-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ cacheDir: path.join(dir, "vite-cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  app.get(/^\/admin\/dashboard\/.*/, async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/adminDeletionBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const context = await browser.newContext();
+  let removed = new Set<string>(), denied = false, impersonated = false, previewFailure = false;
+  let conflict = false, unavailable = false, recovery = false, ambiguous = false, slowPreview = false;
+  const writes: string[] = [], reads: string[] = [], errors: string[] = [];
+  const user = { id: "u", fullName: "Synthetic User", email: "user@example.test", userType: "client", isActive: true, roles: [], memberships: [], createdAt: "2026-01-01" };
+  const company = { id: "c", name: "Synthetic Company", classification: "client", isActive: true, memberships: [], createdAt: "2026-01-01" };
+  const quote = { id: "q", quoteNumber: "CLEAN-001", userId: "u", user, commercialStage: "submitted_new",
+    fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", createdAt: "2026-01-01",
+    inventoryItems: [], invitations: [], bids: [], quoteServices: [], quoteAddOns: [] };
+  await context.route("**/*", async route => {
+    const p = new URL(route.request().url()).pathname, method = route.request().method();
+    const send = (json: unknown, status = 200) => route.fulfill({ status, json });
+    if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "cleanup-session" });
+    if (!p.startsWith("/api/")) return route.continue();
+    reads.push(p);
+    if (p === "/api/impersonate/current") return send({ user: { id: "sa", fullName: "Synthetic Operator", roles: [],
+      platformRoles: [denied ? "operations" : "super_admin"], activePlatformRole: denied ? "operations" : "super_admin", effectivePermissions: ["*"] }, isImpersonated: impersonated });
+    if (p === "/api/admin/deletion-capabilities") return send({ canDelete: !denied && !unavailable, reason: unavailable ? "deletion_schema_not_ready" : denied ? "superadmin_required" : "ready" });
+    if (p.startsWith("/api/admin/deletions/")) {
+      const [, , , , kind, id] = p.split("/");
+      if (method === "DELETE") {
+        writes.push(`${kind}/${id}`);
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (conflict) return send({ code: "REFRESH_PREVIEW" }, 409);
+        if (ambiguous) return send({ code: "PROVIDER_DELETE_REQUIRES_REVIEW" }, 503);
+        removed.add(id);
+        return send({ deleted: true, kind, id });
+      }
+      if (slowPreview) await new Promise(resolve => setTimeout(resolve, 500));
+      if (previewFailure) return send({ code: "DELETION_UNAVAILABLE" }, 503);
+      if (removed.has(id)) return send({ code: "NOT_FOUND" }, 404);
+      const blocked = kind !== "quotes" && !removed.has("q");
+      return send({ kind, id, label: kind === "quotes" ? "CLEAN-001" : kind === "users" ? user.fullName : company.name,
+        canDelete: !blocked, blockers: blocked ? [{ code: "LINKED_QUOTES", count: 1 }] : [],
+        linkedQuotes: blocked ? [{ id: "q", reference: "CLEAN-001", href: "/admin/dashboard/quotes/q" }] : [],
+        linkedCompanies: [], affected: [{ table: kind, count: 1, action: "delete" }], retainedAudit: true,
+        removesSignInAccount: kind === "users", recovery, confirmationText: `DELETE ${id}`, previewToken: "synthetic-only" });
+    }
+    if (p === "/api/admin/quotes") return send({ quotes: removed.has("q") ? [] : [quote] });
+    if (p === "/api/admin/quotes/q") return removed.has("q") ? send({}, 404) : send({ quote });
+    if (p === "/api/admin/organization/users" || p === "/api/admin/users") return send({ users: removed.has("u") ? [] : [user] });
+    if (p === "/api/admin/organization/companies" || p === "/api/admin/companies") return send({ companies: removed.has("c") ? [] : [company] });
+    if (p === "/api/admin/users/u") return removed.has("u") ? send({}, 404) : send({ user });
+    if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({ company, memberships: [] });
+    if (p.endsWith("/commercial")) return send({ stage: "submitted_new", transitions: [], audit: [], safeguards: {} });
+    if (p.endsWith("/roles")) return send({ roles: [], platformRoles: [], effectivePermissions: [] });
+    if (p.endsWith("/ratings")) return send(p.includes("/users/") ? { givenRatings: [], receivedRatings: [] } : []);
+    if (["/api/inventory-categories", "/api/truck-types", "/api/quote-workflow-statuses", "/api/partner-statuses", "/api/services", "/api/addons"].includes(p)) return send([]);
+    return send({ teamMembers: [], drafts: [], quotes: [], history: [], activityLog: [], entries: [], documents: [],
+      memberships: [], addresses: [], logs: [], roles: [], layout: [], statuses: [], requests: [], notifications: [] });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", e => errors.push(e.message));
+  const base = `http://127.0.0.1:${address.port}`;
+  const go = (p: string, lang = "en") => page.goto(`${base}${p}${p.includes("?") ? "&" : "?"}lang=${lang}`);
+  const action = () => page.getByRole("button", { name: /^(Permanently delete (quote|user|company)|Eliminar (cotización|usuario|empresa) permanentemente)$/ });
+  const dialog = () => page.getByRole("dialog");
+  const confirm = () => dialog().getByRole("button", { name: /^(Delete permanently|Eliminar definitivamente)$/ });
+  async function fill(id: string) {
+    await dialog().locator("input").fill(`DELETE ${id}`);
+    await dialog().locator("textarea").fill("Synthetic authorized cleanup");
+  }
+  try {
+    // Both actual quote entry points, both languages, desktop and phone.
+    for (const lang of ["en", "es"]) {
+      await page.setViewportSize({ width: lang === "en" ? 1280 : 390, height: 844 });
+      for (const entry of ["/admin/dashboard/quotes", "/admin/dashboard/quotes/q"]) {
+        removed = new Set();
+        await go(entry, lang);
+        await action().click();
+        await fill("q");
+        if (lang === "es" && entry.endsWith("/q")) {
+          await page.waitForFunction(() => {
+            const el = document.querySelector('[role="dialog"]');
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.x >= 0 && rect.right <= innerWidth;
+          });
+          const box = await dialog().boundingBox();
+          assert.ok(box && box.x >= 0 && box.x + box.width <= 391, "Spanish dialog fits mobile width");
+          await mkdir("generated-artifacts", { recursive: true });
+          await page.screenshot({ path: "generated-artifacts/admin-deletion-mobile.jpg" });
+        }
+        const before = writes.length;
+        await confirm().evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+        await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
+        await page.getByText(lang === "en" ? "No quotes registered" : "No hay cotizaciones registradas", { exact: true }).waitFor();
+        assert.equal(writes.length, before + 1, "double clicks send exactly one request");
+        assert.equal(await page.getByTestId("quote-row-q").count(), 0);
+      }
+    }
+    // Starting on each canonical organization list, follow the blocked preview,
+    // delete just its quote, return and obtain a NEW preview, then delete parent.
+    for (const kind of ["users", "companies"]) {
+      removed = new Set();
+      const id = kind === "users" ? "u" : "c";
+      await go(`/admin/dashboard/usuarios${kind === "users" ? "?tab=users" : ""}`);
+      await action().click();
+      assert.equal(await confirm().isDisabled(), true);
+      await dialog().getByRole("link", { name: "CLEAN-001" }).click();
+      await action().click();
+      await fill("q");
+      await confirm().click();
+      await page.waitForURL(url => url.pathname === `/admin/dashboard/${kind}/${id}`);
+      await dialog().locator("input:enabled").waitFor();
+      assert.equal(removed.has(id), false, "quote deletion never cascades");
+      await fill(id);
+      await confirm().click();
+      await page.waitForURL(url => url.pathname === "/admin/dashboard/usuarios");
+      assert.equal(removed.has(id), true);
+      assert.equal(removed.has(kind === "companies" ? "u" : "c"), false, "other account is retained");
+      await page.getByText("No results found.", { exact: true }).waitFor();
+      assert.ok(reads.includes(`/api/admin/organization/${kind}`));
+    }
+    removed = new Set();
+    await go("/admin/dashboard/quotes");
+    await page.getByTestId("button-view-quote-q").click();
+    await action().click();
+    conflict = true;
+    await fill("q");
+    await confirm().click();
+    await dialog().getByRole("alert").waitFor();
+    assert.equal(await confirm().isDisabled(), true);
+    assert.equal(removed.has("q"), false);
+    conflict = false;
+    previewFailure = true;
+    await dialog().getByRole("button", { name: "Refresh preview" }).click();
+    await dialog().getByText("Could not load the deletion preview.", { exact: true }).waitFor();
+    assert.equal(await confirm().isDisabled(), true, "failed refresh cannot reuse cached preview");
+    previewFailure = false;
+    await dialog().getByRole("button", { name: "Refresh preview" }).first().click();
+    await fill("q");
+    await confirm().click();
+    await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
+    await page.goBack();
+    assert.equal(await page.getByRole("heading", { name: "CLEAN-001", exact: true }).count(), 0, "back cannot show deleted cached details");
+    removed = new Set();
+    await go("/admin/dashboard/quotes");
+    await page.getByTestId("button-view-quote-q").click();
+    await action().click();
+    await fill("q");
+    const pendingDelete = page.waitForRequest(req => req.method() === "DELETE");
+    await confirm().click();
+    await pendingDelete;
+    await page.goBack();
+    await page.getByText("No quotes registered", { exact: true }).waitFor();
+    assert.ok(new URL(page.url()).pathname === "/admin/dashboard/quotes", "late success must refresh without redirecting an unmounted detail");
+    // An interrupted identity operation stays visible and never looks successful.
+    removed = new Set(["q"]);
+    recovery = true; ambiguous = true;
+    await go("/admin/dashboard/users/u");
+    await action().click();
+    await dialog().getByText(/Recovery warning/).waitFor();
+    await fill("u");
+    await confirm().click();
+    await dialog().getByRole("alert").waitFor();
+    assert.equal(removed.has("u"), false);
+    assert.equal(await dialog().isVisible(), true);
+    recovery = false; ambiguous = false; removed = new Set();
+    // Same-session role/impersonation changes must close old confirmations and
+    // ignore an in-flight preview, even when identity itself stays signed in.
+    await go("/admin/dashboard/quotes/q");
+    slowPreview = true;
+    await action().click();
+    const beforeIdentityChange = writes.length;
+    impersonated = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-identity")));
+    await dialog().waitFor({ state: "hidden" });
+    await page.waitForTimeout(650);
+    assert.equal(await action().count(), 0);
+    assert.equal(writes.length, beforeIdentityChange);
+    impersonated = false; slowPreview = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-identity")));
+    await action().click();
+    await dialog().locator("input").waitFor();
+    assert.equal(await dialog().locator("input").inputValue(), "");
+    assert.equal(await dialog().locator("textarea").inputValue(), "");
+    await page.keyboard.press("Escape");
+    for (const mode of ["ordinary", "impersonated", "schema"]) {
+      denied = mode === "ordinary"; impersonated = mode === "impersonated"; unavailable = mode === "schema";
+      await go("/admin/dashboard/quotes/q");
+      await page.getByRole("heading", { name: "CLEAN-001", exact: true }).waitFor();
+      if (mode === "schema") await page.getByText("Deletion is not available yet.", { exact: true }).waitFor();
+      assert.equal(await action().count(), 0);
+    }
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Fixture errors:", errors, "Page:", await page.locator("body").innerText());
+    throw error;
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

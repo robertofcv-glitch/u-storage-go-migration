@@ -48,6 +48,8 @@ import { CommercialGuardControls } from "@/components/quote/CommercialGuardContr
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
 import { quoteDeadlineOverdue, quotePendingAction, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
+import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 
 interface CrmOutboxEntry {
@@ -305,6 +307,10 @@ export default function AdminQuoteDetails() {
   const [_, setLocation] = useLocation();
   const [match, params] = useRoute("/admin/dashboard/quotes/:quoteId");
   const quoteId = params?.quoteId;
+  const cleanupReturn = deletionReturnPath(new URLSearchParams(window.location.search).get("cleanupReturn"));
+  const returnAfterCleanup = () => setLocation(cleanupReturn
+    ? `${cleanupReturn}?deletionPreview=${encodeURIComponent(cleanupReturn.split("/").at(-1)!)}`
+    : "/admin/dashboard/quotes", { replace: true });
   const locale = i18n.language === 'es' ? es : enUS;
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const { toast } = useToast();
@@ -426,7 +432,7 @@ export default function AdminQuoteDetails() {
   const moverProfiles = (activePartnersData?.partners || [])
     .map((p) => ({ id: p.id, companyName: p.companyName || p.user?.fullName || 'Unknown' }));
 
-  const quote = (quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
+  const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
   const documents = documentsData?.documents || [];
 
   // Countdown timer for bidding deadline
@@ -804,6 +810,11 @@ export default function AdminQuoteDetails() {
   }
 
   const discardedDraft = (quoteLoadError as (Error & { code?: string }) | null)?.code === "ASSISTED_DRAFT_DISCARDED";
+  if (quoteLoadError && !discardedDraft) return <DashboardLayout links={sidebarLinks} userType="admin"><div role="alert" className="space-y-3">
+    <p>{lang === "es" ? "No se pudo cargar la cotización. Puede que ya no exista o que el acceso no esté disponible." : "Could not load the quote. It may no longer exist or access may be unavailable."}</p>
+    <Button variant="outline" onClick={() => refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button>
+    <Button variant="outline" onClick={returnAfterCleanup}>{lang === "es" ? "Volver" : "Go back"}</Button>
+  </div></DashboardLayout>;
   if (!quote || discardedDraft) {
     return (
       <DashboardLayout links={sidebarLinks} userType="admin">
@@ -835,6 +846,10 @@ export default function AdminQuoteDetails() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="flex flex-col gap-4 lg:gap-6">
+        <div className="flex flex-wrap gap-2">
+          {cleanupReturn && <Button variant="outline" onClick={returnAfterCleanup}>{lang === "es" ? "Volver al registro y actualizar vista previa" : "Return to record and refresh preview"}</Button>}
+          <SuperAdminDelete kind="quotes" id={quote.id} onDeleted={returnAfterCleanup} />
+        </div>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <Button variant="ghost" size="icon" onClick={() => setLocation('/admin/dashboard/quotes')} data-testid="button-back-to-quotes">

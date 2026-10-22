@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Building2, Eye, Search, Shield, Users, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,8 +25,10 @@ export function AdminCompaniesUsers() {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const [location, setLocation] = useLocation();
+  const search = useSearch();
+  const currentView = `${location}?${search}`;
   const { toast } = useToast();
-  const initialUserView = location.includes("tab=users") || location.includes("profile=admin") || location.includes("profile=mover");
+  const initialUserView = currentView.includes("tab=users") || currentView.includes("profile=admin") || currentView.includes("profile=mover");
   const [tab, setTab] = useState<"companies" | "users">(initialUserView ? "users" : "companies");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -68,21 +70,22 @@ export function AdminCompaniesUsers() {
   const rows = tab === "companies" ? companyList : userList;
   const paged = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
   const setFilter = (key: keyof typeof filters, value: string) => { setPage(1); setFilters(current => ({ ...current, [key]: value })); };
   const reset = () => { setQuery(""); setPage(1); setFilters({ status: "all", profile: "all", platformRole: "all", classification: "all", membershipRole: "all", invitation: "all" }); };
   const label = (value: string) => value.replaceAll("_", " ");
   const classificationLabel = (value: string) => value === "both" ? (es ? "Ambas" : "Both") : value === "partner" ? (es ? "Socio" : "Partner") : (es ? "Cliente" : "Client");
   useEffect(() => {
-    if (location.includes("profile=admin")) {
+    if (currentView.includes("profile=admin")) {
       setTab("users");
       setFilters(current => ({ ...current, profile: "admin" }));
-    } else if (location.includes("profile=mover")) {
+    } else if (currentView.includes("profile=mover")) {
       setTab("users");
       setFilters(current => ({ ...current, profile: "mover" }));
-    } else if (location.includes("tab=users")) {
+    } else if (currentView.includes("tab=users")) {
       setTab("users");
     }
-  }, [location]);
+  }, [currentView]);
   useEffect(() => {
     if (!active.isSuccess) return;
     if (tab === "companies" && !canManageCompanies && canManageUsers) setTab("users");
@@ -115,11 +118,11 @@ export function AdminCompaniesUsers() {
         (!canManageCompanies && !canManageUsers) ? <p className="py-10 text-center text-muted-foreground">{es ? "Tu rol activo no tiene acceso a Empresas ni Usuarios." : "Your active role does not have access to Companies or Users."}</p> :
         currentQuery.isError ? <div className="py-10 text-center text-destructive"><p>{es ? "No se pudieron cargar los datos de esta vista." : "Could not load data for this view."}</p><Button variant="outline" className="mt-3" onClick={() => currentQuery.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> :
         !paged.length ? <p className="py-10 text-center text-muted-foreground">{es ? "No se encontraron resultados." : "No results found."}</p> : paged.map(item => tab === "companies" ?
-          <div key={(item as OrganizationCompany).id} className="flex min-w-[520px] flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+          <div key={(item as OrganizationCompany).id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
             <div><p className="font-medium">{companyName(item as OrganizationCompany)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationCompany).memberCount != null ? `${(item as OrganizationCompany).memberCount} ${es ? "miembros" : "members"}` : (item as OrganizationCompany).id}</p></div>
-             <div className="flex items-center gap-2"><Badge>{classificationLabel((item as OrganizationCompany).classification || "client")}</Badge><Badge variant="outline">{(item as OrganizationCompany).isActive === false ? (es ? "Inactiva" : "Inactive") : (es ? "Activa" : "Active")}</Badge><Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/companies/${(item as OrganizationCompany).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><SuperAdminDelete kind="companies" id={(item as OrganizationCompany).id} compact /></div>
+             <div className="flex flex-wrap items-center gap-2"><Badge>{classificationLabel((item as OrganizationCompany).classification || "client")}</Badge><Badge variant="outline">{(item as OrganizationCompany).isActive === false ? (es ? "Inactiva" : "Inactive") : (es ? "Activa" : "Active")}</Badge><Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/companies/${(item as OrganizationCompany).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><SuperAdminDelete kind="companies" id={(item as OrganizationCompany).id} compact /></div>
           </div> :
-          <div key={(item as OrganizationUser).id} className="flex min-w-[520px] flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+          <div key={(item as OrganizationUser).id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
             <div><p className="font-medium">{display(item as OrganizationUser)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationUser).email} · {(item as OrganizationUser).memberships?.length || 0} {es ? "relaciones" : "relationships"}</p></div>
              <div className="flex flex-wrap items-center gap-2">{(item as OrganizationUser).platformRoles?.slice(0, 2).map(r => <Badge key={r} variant="secondary">{label(r)}</Badge>)}{(item as OrganizationUser).memberships?.slice(0, 2).map(m => <Badge variant="outline" key={m.membership?.id || m.company?.id}>{companyName(m.company || {})} · {m.membership?.role || "member"}</Badge>)}<Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/users/${(item as OrganizationUser).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver usuario" : "View user"}</Button><SuperAdminDelete kind="users" id={(item as OrganizationUser).id} compact /></div>
           </div>)}

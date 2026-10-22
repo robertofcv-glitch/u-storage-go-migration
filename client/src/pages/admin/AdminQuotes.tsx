@@ -21,6 +21,7 @@ import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "@sha
 import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { useAuth } from "@/hooks/useAuth";
 import { AssistedDraftCards, type AssistedDraftCard } from "@/components/quote/AssistedDraftCards";
+import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 
 interface Quote extends StorageMoveQuoteLike {
   commercialStage?: string | null;
@@ -542,6 +543,7 @@ export default function AdminQuotes() {
                             <Eye className="h-4 w-4 mr-1" />
                             {i18n.language === 'es' ? 'Ver Detalles' : 'View Details'}
                           </Button>
+                          <SuperAdminDelete kind="quotes" id={quote.id} />
                         </div>
                       </div>
                     </div>

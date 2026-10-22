@@ -155,7 +155,7 @@ export default function AdminUserDetails() {
     isActive: true,
   });
 
-  const { data: userData, isLoading } = useQuery<{ user: UserDetails }>({
+  const { data: userData, isLoading, isError: userError, refetch: refetchUser } = useQuery<{ user: UserDetails }>({
     queryKey: [`/api/admin/users/${userId}`],
     enabled: !!userId,
   });
@@ -206,7 +206,7 @@ export default function AdminUserDetails() {
     enabled: !!userId,
   });
 
-  const user = userData?.user;
+  const user = userError ? undefined : userData?.user;
   const roles = rolesData?.roles || [];
   const assignedPlatformRoles = rolesData?.platformRoles || [];
   const activeRoleNames = roles.filter((role) => role.isActive).map((role) => role.role);
@@ -411,6 +411,11 @@ export default function AdminUserDetails() {
     );
   }
 
+  if (userError) return <DashboardLayout links={sidebarLinks} userType="admin"><div role="alert" className="space-y-3">
+    <p>{lang === "es" ? "No se pudo cargar el usuario. Puede que ya no exista o que el acceso no esté disponible." : "Could not load the user. It may no longer exist or access may be unavailable."}</p>
+    <Button variant="outline" onClick={() => refetchUser()}>{lang === "es" ? "Reintentar" : "Retry"}</Button>
+    <Button variant="outline" onClick={() => setLocation("/admin/dashboard/usuarios?tab=users")}>{lang === "es" ? "Volver a usuarios" : "Back to users"}</Button>
+  </div></DashboardLayout>;
   if (!user) {
     return (
       <DashboardLayout links={sidebarLinks} userType="admin">
@@ -466,7 +471,7 @@ export default function AdminUserDetails() {
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
                {user.isActive === false ? (lang === 'es' ? 'Reactivar usuario' : 'Reactivate user') : (lang === 'es' ? 'Suspender usuario' : 'Suspend user')}
              </Button>
-              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => setLocation('/admin/dashboard/usuarios')} />
+              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => setLocation('/admin/dashboard/usuarios?tab=users', { replace: true })} />
            </CardContent>
          </Card>
 

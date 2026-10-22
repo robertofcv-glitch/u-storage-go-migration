@@ -14,6 +14,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   const app = express(), server = createServer(app);
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({ cacheDir: path.join(directory, "vite-cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   app.get("/__deletion-fixture", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/adminDeletionBrowser.tsx")}"></script></body></html>`)));
@@ -26,8 +27,10 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   let authorized = true, failCapability = false, conflict = false;
   const deletes: any[] = [], errors: string[] = [];
   const context = await browser.newContext();
+  await context.route("**/__fixture/provider-session", route => route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "deletion-fixture" } }));
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
+    if (pathname === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "admin-fixture", roles: [], activePlatformRole: "super_admin" }, isImpersonated: false } });
     if (pathname === "/api/admin/deletion-capabilities")
       return route.fulfill({ status: failCapability ? 503 : 200, json: {
         canDelete: authorized, reason: authorized ? "ready" : "superadmin_required",
@@ -59,7 +62,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       await page.locator('[data-delete-kind="users"] button').click();
       let dialog = page.getByRole("dialog");
       await dialog.getByRole("link", { name: "TEST-LINKED-002" }).waitFor();
-      assert.equal(await dialog.getByRole("link", { name: "TEST-LINKED-002" }).getAttribute("href"), "/admin/dashboard/quotes/linked");
+      assert.equal(await dialog.getByRole("link", { name: "TEST-LINKED-002" }).getAttribute("href"), "/admin/dashboard/quotes/linked?cleanupReturn=%2Fadmin%2Fdashboard%2Fusers%2Fsynthetic-users");
       assert.equal(await confirmButton.isDisabled(), true);
       assert.equal(deletes.length, lang === "en" ? 0 : 1);
       await page.keyboard.press("Escape");
@@ -89,13 +92,13 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
     const ordinaryResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));
     await page.reload();
     await ordinaryResponse;
-    assert.equal(await page.getByRole("button").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Permanently delete|Eliminar .* permanentemente/ }).count(), 0);
     authorized = true;
     failCapability = true;
     const deniedResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));
     await page.reload();
     await deniedResponse;
-    assert.equal(await page.getByRole("button").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Permanently delete|Eliminar .* permanentemente/ }).count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

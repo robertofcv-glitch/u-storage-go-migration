@@ -35,3 +35,13 @@ input variant still reset border width, making fields almost invisible.
 **How to apply:** Assert computed field borders, focus, and button contrast
 in anonymous live UI without submitting credentials or sending email.
 Keep account fixtures explicitly synthetic when no authorized session exists.
+
+Routed admin browser fixtures need the same surrounding app providers as the
+real route, and response payloads must match each actual endpoint's shape.
+
+**Why:** Missing layout context and object-shaped catalog fixtures can crash a
+real page before its controls render, misleadingly appearing as missing actions.
+
+**How to apply:** Reuse the app's provider boundaries in isolated entries, keep
+synthetic network responses contract-shaped, and capture page errors before
+interpreting a locator timeout as a product regression.

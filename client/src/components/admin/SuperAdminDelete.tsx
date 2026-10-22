@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
@@ -8,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { invalidateOrganizationQueries } from "@/lib/organization";
+import { useCurrentIdentity, type CurrentIdentity } from "@/hooks/useAuth";
+import { refreshAfterDeletion } from "@/lib/adminDeletion";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
 
 type SuperAdminDeleteProps = {
@@ -20,27 +21,45 @@ type SuperAdminDeleteProps = {
 
 type Capabilities = { canDelete: boolean; reason: string };
 
-const capabilityKey = ["admin-deletion-capabilities"];
-const previewKey = (kind: DeletionKind, id: string) => ["admin-deletion-preview", kind, id];
+const previewKey = (kind: DeletionKind, id: string, scope: string) => ["admin-deletion-preview", kind, id, scope];
+const identityScope = (sessionId: string | null, data?: CurrentIdentity) => JSON.stringify([
+  sessionId, data?.user?.id, data?.isImpersonated, data?.operatorAccess,
+  data?.user?.activePlatformRole, data?.user?.platformRoles, data?.user?.effectivePermissions,
+]);
 
 async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error("request-failed");
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.code === "string" ? body.code : "request-failed");
+  }
   return response.json() as Promise<T>;
 }
 
-export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: SuperAdminDeleteProps) {
+export function SuperAdminDelete(props: SuperAdminDeleteProps) {
+  const identity = useCurrentIdentity();
+  const qc = useQueryClient();
+  const scope = identityScope(identity.sessionId, identity.data);
+  if (!identity.isSuccess || !identity.data?.user || identity.data.isImpersonated) return null;
+  return <ScopedDelete key={`${scope}:${props.kind}:${props.id}`} {...props} scope={scope}
+    scopeIsCurrent={() => scope === identityScope(identity.sessionId, qc.getQueryData<CurrentIdentity>(identity.queryKey))} />;
+}
+
+function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurrent }: SuperAdminDeleteProps & { scope: string; scopeIsCurrent: () => boolean }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => !compact && new URLSearchParams(window.location.search).get("deletionPreview") === id);
   const [confirmation, setConfirmation] = useState("");
   const [reason, setReason] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const submitting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const capabilities = useQuery<Capabilities>({
-    queryKey: capabilityKey,
-    queryFn: async () => {
-      const response = await fetch("/api/admin/deletion-capabilities", { credentials: "include" });
+    queryKey: ["admin-deletion-capabilities", scope],
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/admin/deletion-capabilities", { credentials: "include", signal });
       const data = await readJson<Capabilities>(response);
       if (typeof data.canDelete !== "boolean" || typeof data.reason !== "string") throw new Error("invalid-capabilities");
       return data;
@@ -48,12 +67,19 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
     retry: false,
   });
   const preview = useQuery<DeletionPreview>({
-    queryKey: previewKey(kind, id),
-    queryFn: async () => {
-      const response = await fetch(`/api/admin/deletions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { credentials: "include" });
-      return readJson<DeletionPreview>(response);
+    queryKey: previewKey(kind, id, scope),
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/admin/deletions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { credentials: "include", signal });
+      const data = await readJson<DeletionPreview>(response);
+      if (data.kind !== kind || data.id !== id || !Array.isArray(data.blockers) ||
+        !Array.isArray(data.linkedQuotes) || !Array.isArray(data.linkedCompanies) ||
+        !Array.isArray(data.affected) || typeof data.confirmationText !== "string" ||
+        typeof data.canDelete !== "boolean" || typeof data.previewToken !== "string" ||
+        typeof data.retainedAudit !== "boolean") throw new Error("invalid-preview");
+      return data;
     },
     enabled: open && capabilities.data?.canDelete === true,
+    staleTime: 0,
     retry: false,
   });
   const deletion = useMutation({
@@ -72,23 +98,29 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
       return result;
     },
     retry: false,
-    onSuccess: () => {
-      toast.success(es ? "El registro se eliminó" : "Record deleted");
-      setOpen(false);
-      setConfirmation("");
-      setReason("");
-      queryClient.removeQueries({ queryKey: previewKey(kind, id) });
-      queryClient.invalidateQueries({ queryKey: ["admin-quotes"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes"] });
-      invalidateOrganizationQueries(queryClient);
-      onDeleted?.();
+    onSuccess: async () => {
+      if (!scopeIsCurrent()) return;
+      if (mounted.current) {
+        toast.success(es ? "El registro se eliminó" : "Record deleted");
+        setOpen(false);
+        setConfirmation("");
+        setReason("");
+        onDeleted?.();
+      }
+      queryClient.removeQueries({ queryKey: previewKey(kind, id, scope) });
+      await refreshAfterDeletion(queryClient, kind, id);
     },
     onError: () => {
+      if (!mounted.current) return;
       setNeedsRefresh(true);
       toast.error(es ? "No se pudo eliminar. Actualiza la vista previa antes de intentarlo de nuevo." : "Deletion failed. Refresh the preview before trying again.");
     },
+    onSettled: () => { submitting.current = false; },
   });
 
+  if (capabilities.isError || capabilities.data?.reason === "unavailable") {
+    return <Button variant="outline" size="sm" onClick={() => capabilities.refetch()}>{es ? "Eliminación no disponible · Reintentar" : "Deletion unavailable · Retry"}</Button>;
+  }
   if (capabilities.data?.canDelete !== true) {
     if (capabilities.data?.reason && /schema|table|not.?ready/i.test(capabilities.data.reason)) {
       return <span className="text-xs text-muted-foreground">{es ? "La función de eliminación no está disponible todavía." : "Deletion is not available yet."}</span>;
@@ -124,13 +156,13 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
   const name = kind === "quotes" ? (es ? "cotización" : "quote") : kind === "users" ? (es ? "usuario" : "user") : (es ? "empresa" : "company");
   const refreshPreview = async () => {
     const result = await preview.refetch();
-    if (result.isSuccess) {
+    if (result.isSuccess && mounted.current) {
       setNeedsRefresh(false);
       setConfirmation("");
       deletion.reset();
     }
   };
-  const canConfirm = !!preview.data?.canDelete && !!preview.data.previewToken && !needsRefresh &&
+  const canConfirm = !preview.isError && capabilities.isSuccess && !capabilities.isFetching && !!preview.data?.canDelete && !!preview.data.previewToken && !needsRefresh &&
     confirmation === preview.data.confirmationText && reason.trim().length >= 3 &&
     reason.length <= 240 && !deletion.isPending && !preview.isFetching;
 
@@ -140,18 +172,18 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
       size={compact ? "icon" : "sm"}
       variant="outline"
       className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-      aria-label={es ? `Eliminar ${name}` : `Delete ${name}`}
+      aria-label={es ? `Eliminar ${name} permanentemente` : `Permanently delete ${name}`}
       title={es ? "Eliminación permanente — solo superadministración" : "Permanent deletion — superadmin only"}
-      onClick={() => { setOpen(true); }}
+      onClick={() => { setConfirmation(""); setNeedsRefresh(false); setOpen(true); void preview.refetch(); }}
     >
       <Trash2 className="h-4 w-4" />
       {!compact && <span className="ml-2">{es ? "Eliminar permanentemente" : "Delete permanently"}</span>}
     </Button>
 
     <Dialog open={open} onOpenChange={value => { if (!deletion.isPending) closeDialog(value); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-destructive">
+          <DialogTitle className="flex items-center gap-2 pr-10 text-destructive">
             <AlertTriangle className="h-5 w-5" />
             {es ? `Eliminar ${name} permanentemente` : `Permanently delete ${name}`}
           </DialogTitle>
@@ -182,6 +214,9 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
                 ? "Advertencia: se detectó una eliminación interrumpida anteriormente. Esta operación reanudará ese proceso pendiente."
                 : "Recovery warning: a previous deletion was interrupted. This operation will resume that pending deletion."}
             </div>}
+            {needsRefresh && <p role="alert" className="text-sm text-destructive">{es
+              ? "No se confirmó la eliminación. El resultado puede requerir revisión, incluso de la cuenta de acceso. Actualiza la vista previa antes de volver a confirmar."
+              : "Deletion was not confirmed. The outcome may require review, including the sign-in account. Refresh the preview before confirming again."}</p>}
             <div className="rounded-md border bg-muted/30 p-3">
               <p className="font-medium">{preview.data.label || id}</p>
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>
@@ -200,7 +235,7 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
               <h3 className="text-sm font-semibold">{es ? "Cotizaciones vinculadas — revísalas primero" : "Linked quotes — review these first"}</h3>
               <ul className="space-y-1 text-sm">
                 {preview.data.linkedQuotes.map(quote => <li key={quote.id}>
-                  <a className="inline-flex items-center gap-1 text-primary underline underline-offset-2" href={quote.href}>
+                  <a className="inline-flex items-center gap-1 text-primary underline underline-offset-2" href={`/admin/dashboard/quotes/${encodeURIComponent(quote.id)}?cleanupReturn=${encodeURIComponent(`/admin/dashboard/${kind}/${id}`)}`}>
                     {quote.reference || quote.id}<ExternalLink className="h-3 w-3" />
                   </a>
                 </li>)}
@@ -264,7 +299,7 @@ export function SuperAdminDelete({ kind, id, onDeleted, compact = false }: Super
             type="button"
             variant="destructive"
             disabled={!canConfirm}
-            onClick={() => deletion.mutate()}
+            onClick={() => { if (canConfirm && !submitting.current) { submitting.current = true; deletion.mutate(); } }}
           >
             <Trash2 className="mr-2 h-4 w-4" />{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : (es ? "Eliminar definitivamente" : "Delete permanently")}
           </Button>

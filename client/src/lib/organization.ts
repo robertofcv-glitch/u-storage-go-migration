@@ -68,7 +68,8 @@ export async function organizationRequest<T>(url: string, options?: RequestInit)
 /** Invalidate every organization projection, including legacy-compatible detail keys. */
 export function invalidateOrganizationQueries(queryClient: ReturnType<typeof useQueryClient>) {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: organizationQueryKeys.all }),
+    queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === "string" && query.queryKey[0].startsWith(organizationQueryKeys.all[0]) }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/companies"] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/companies/users"] }),
     queryClient.invalidateQueries({ predicate: query => {

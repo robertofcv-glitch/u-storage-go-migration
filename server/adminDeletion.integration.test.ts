@@ -110,6 +110,11 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       assert.equal((await remove(p, "sa", { reason: "" })).status, 400);
       assert.equal((await remove(p, "sa", { force: true })).status, 400);
       assert.equal((await remove(p, "sa", { previewToken: p.previewToken + "x" })).body.code, "REFRESH_PREVIEW");
+      const realNow = Date.now;
+      try {
+        Date.now = () => realNow() + 16 * 60_000;
+        assert.equal((await remove(p)).body.code, "REFRESH_PREVIEW", "expired signed previews cannot delete");
+      } finally { Date.now = realNow; }
       assert.equal((await request("/admin/deletions/users/target", "sa", "DELETE", {
         previewToken: p.previewToken, confirmation: p.confirmationText, reason: "Synthetic test cleanup",
       })).body.code, "REFRESH_PREVIEW");
