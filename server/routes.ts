@@ -131,6 +131,7 @@ import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCol
 import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
+import { existingStorageMeasurementsReady } from "./services/existingStorageMetadata";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -4018,6 +4019,11 @@ export async function registerRoutes(
       const parsed = assistedQuoteDraftSchema.safeParse(req.body || {});
       if (!parsed.success) return res.status(400).json({ message: "Invalid assisted quote data", issues: parsed.error.issues });
       const body = parsed.data;
+      if ((body.storageExistingAreaM2 != null || body.storageExistingHeightM != null)
+        && !await existingStorageMeasurementsReady()) {
+        throw new AssistedDraftError("STORAGE_MEASUREMENTS_UNAVAILABLE", 503,
+          "Existing-bodega measurements cannot be saved until their separately approved schema rollout. Nothing changed.");
+      }
       const savedQuote = await withActiveAssistedDraft(req.params.id, async existing => {
       const allowed = [
         "fromAddress", "toAddress", "moveAvailabilityStart", "moveAvailabilityEnd",

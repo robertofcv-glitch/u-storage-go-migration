@@ -1764,6 +1764,13 @@ export function QuoteWizard({
                       </div>
                     )}
 
+                    {assistedExistingActive && initialDraftData?.storageExistingMeasurementsAvailable === false && (
+                      <p role="status" className="text-sm text-amber-800">
+                        {isSpanish
+                          ? "El guardado de medidas de bodega aún no está habilitado. Las medidas ingresadas no se guardarán; el sistema rechazará el intento de guardarlas."
+                          : "Saving existing-bodega measurements is not enabled yet. Entered measurements will not be saved; the system will reject attempts to save them."}
+                      </p>
+                    )}
                     {assistedExistingActive && <ExistingStorageAssessment isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
                       options={storageAvailability?.options || []} loading={storageRecLoading}
                       onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}

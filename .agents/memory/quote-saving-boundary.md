@@ -18,6 +18,17 @@ Treat next-publish preparation, production execution and real-provider verificat
 as separate evidence. Inspect live schema rather than assuming a publish applied
 all previously prepared migrations.
 
+Keep separately approved existing-bodega measurements outside base quote ORM
+selection/default insertion as well as required saving readiness; check their
+capability explicitly, and reject unavailable measurement persistence atomically.
+
+**Why:** An optional rollout's two absent columns can otherwise make every saved
+quote unreadable and block unrelated capture even when no measurements are used.
+
+**How to apply:** Preserve the optional migration as schema authority; do not
+allow broad schema reconciliation to delete already-installed optional metadata.
+An unavailable capability is not a saved null value or approval to migrate.
+
 Keep basic quote visibility independent from unapproved commercial/finance
 schema activation. If evidence dependencies are incomplete, show saved quotes
 with an explicit unavailable-evidence marker and require review; do not infer

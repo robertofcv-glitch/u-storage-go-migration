@@ -1,9 +1,21 @@
 # Assisted existing-unit assessment
 
-Apply `migrations/0023_assisted_existing_storage.sql` through an explicitly
-approved schema rollout **before** releasing this code. It has not been applied
-to production by this task. The two nullable columns keep legacy drafts readable.
+Persisted measurements require `migrations/0023_assisted_existing_storage.sql`
+through a separately approved schema rollout. The quote-loading compatibility
+repair does not apply or authorize that rollout. Base quote reads and capture
+readiness do not require these columns. Measurement detail/resume reads expose
+`storageExistingMeasurementsAvailable: false` and omit the measurements when
+either column is absent; they do not fabricate saved nulls or zeroes.
+Entered measurements are rejected with `STORAGE_MEASUREMENTS_UNAVAILABLE`
+(503) before saving other fields. Internal null resets remain safe without the
+metadata schema. With both columns installed, values are read and written
+explicitly in the quote transaction, preserving the migration's constraints.
 New fields do not reuse suggested or selected rental-unit measurements.
+
+The optional columns intentionally are not part of the base ORM quote table.
+Do not use a broad schema push/diff to delete existing optional columns: retain
+the reviewed migration as their schema authority. No database/schema changes
+are required for the loading repair. See `docs/quote-loading-release-handoff.md`.
 
 Sales operators choose a floor area from the selected branch's scraped listing
 or enter square meters themselves, and enter/edit estimated height in meters.

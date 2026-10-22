@@ -486,9 +486,6 @@ export const quotes = pgTable("quotes", {
   // Step 4 decision contract. These fields deliberately remain separate from
   // storageAccepted, which is retained for legacy quote integrations.
   storageContractStatus: text("storage_contract_status"), // existing | needs_unit | not_applicable
-  // Customer's existing unit, never recommendation or newly selected rental metadata.
-  storageExistingAreaM2: decimal("storage_existing_area_m2"),
-  storageExistingHeightM: decimal("storage_existing_height_m"),
   storageRentalIntent: text("storage_rental_intent"), // reserve | no_reservation | null
   storageAvailabilityStatus: text("storage_availability_status"), // available | unavailable | rate_limited | format_error | wrong_branch | no_availability
   storageSelectedUnitCode: text("storage_selected_unit_code"),
@@ -2212,7 +2209,15 @@ export type InsertPartnerCompanyMembership = z.infer<typeof insertPartnerCompany
 export type PartnerCompanyMembership = typeof partnerCompanyMemberships.$inferSelect;
 
 export type InsertQuote = z.infer<typeof insertQuoteSchema>;
-export type Quote = typeof quotes.$inferSelect;
+// Separately migrated metadata must not participate in base SELECT/RETURNING
+// or INSERT defaults before its approved rollout.
+export type ExistingStorageMetadata = {
+  // Customer's existing unit, never suggested or newly selected rental metadata.
+  storageExistingAreaM2?: string | null;
+  storageExistingHeightM?: string | null;
+  storageExistingMeasurementsAvailable?: boolean;
+};
+export type Quote = typeof quotes.$inferSelect & ExistingStorageMetadata;
 
 export type InsertInventoryItem = z.infer<typeof insertInventoryItemSchema>;
 export type InventoryItem = typeof inventoryItems.$inferSelect;

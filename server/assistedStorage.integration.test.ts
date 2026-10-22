@@ -9,6 +9,7 @@ import { db, pool } from "./db";
 import { freshLaunchState, quotes, ustorageBranches } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { storage } from "./storage";
 
 test("assisted storage measurements: real authenticated routes, persistence, validation and finalization", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -97,7 +98,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     }));
     await expectOk(await request(secondEndpoint, "PATCH", { storageExistingAreaM2: 1, storageExistingHeightM: 1 }));
     await expectOk(await request(`${secondEndpoint}/finalize`, "POST"));
-    const [stored] = await db.select().from(quotes).where(eq(quotes.id, second.quote.id));
+    const stored = (await storage.getQuote(second.quote.id))!;
     assert.equal(stored.isPartial, false);
     assert.equal(Number(stored.storageExistingAreaM2), 1, "small estimate does not block moving quote");
     assert.equal(Number(stored.storageExistingHeightM), 1);
@@ -112,6 +113,39 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     const out = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
     assert.equal(out.quote.storageExistingAreaM2, null);
     await expectOk(await request(`${thirdEndpoint}/finalize`, "POST"));
+    // Missing optional metadata must not break authorized lists, detail,
+    // draft creation/resume, or basic saves. Positive input fails atomically.
+    await db.execute(sql`ALTER TABLE quotes DROP COLUMN storage_existing_area_m2,
+      DROP COLUMN storage_existing_height_m`);
+    const beforeReads = await db.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS records FROM quotes q`);
+    const list = await expectOk(await request("/api/admin/quotes"));
+    assert.ok(list.quotes.some((quote: any) => quote.id === id));
+    const detail = await expectOk(await request(`/api/admin/quotes/${id}`));
+    assert.equal(detail.quote.storageExistingMeasurementsAvailable, false);
+    assert.equal(detail.quote.storageExistingAreaM2, undefined);
+    assert.deepEqual((await db.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS records FROM quotes q`)).rows, beforeReads.rows);
+    const fourth = await expectOk(await request(prefix, "POST", {
+      customerName: "Fourth synthetic customer", customerPhone: "5551234570", confirmNewLead: true,
+    }));
+    const fourthEndpoint = `${prefix}/${fourth.quote.id}`;
+    const resumedWithoutMetadata = await expectOk(await request(`${fourthEndpoint}/resume`, "POST"));
+    assert.equal(resumedWithoutMetadata.quote.storageExistingMeasurementsAvailable, false);
+    await expectOk(await request(fourthEndpoint, "PATCH", { homeSize: "medium", storageExistingAreaM2: null }));
+    const beforeWrite = await storage.getQuote(fourth.quote.id);
+    const unavailable = await request(fourthEndpoint, "PATCH", { homeSize: "large", storageExistingAreaM2: 9 });
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).code, "STORAGE_MEASUREMENTS_UNAVAILABLE");
+    assert.deepEqual(await storage.getQuote(fourth.quote.id), beforeWrite);
+    await assert.rejects(storage.updateQuote(fourth.quote.id, {
+      homeSize: "large", storageExistingHeightM: "3",
+    }), (error: any) => error.code === "STORAGE_MEASUREMENTS_UNAVAILABLE");
+    assert.deepEqual(await storage.getQuote(fourth.quote.id), beforeWrite, "Storage-level writes roll back atomically too");
+    // Installing only one column is not a complete metadata rollout.
+    await db.execute(sql`ALTER TABLE quotes ADD COLUMN storage_existing_area_m2 numeric`);
+    assert.equal((await storage.getQuote(fourth.quote.id))?.storageExistingMeasurementsAvailable, false);
+    assert.equal((await request(fourthEndpoint, "PATCH", { storageExistingAreaM2: 9 })).status, 503);
+    await db.execute(sql`ALTER TABLE quotes DROP COLUMN from_address`);
+    assert.equal((await request("/api/admin/quotes")).status, 503, "Required-column drift is still a failure");
   } finally {
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));

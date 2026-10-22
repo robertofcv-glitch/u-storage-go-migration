@@ -24,6 +24,13 @@ test("approved quote repair preserves legacy data and enables only quote request
   // database whose isolated marker was verified before importing this test.
   pool.options.options = "-c default_transaction_read_only=on";
   const admin = getAccountDatabase();
+  // Reproduce the reported deployment mismatch: the only unavailable quote
+  // columns are separately rolled-out existing-bodega measurements.
+  await admin.execute(sql`ALTER TABLE quotes ADD COLUMN storage_existing_area_m2 numeric,
+    ADD COLUMN storage_existing_height_m numeric`);
+  await admin.execute(sql`ALTER TABLE quotes DROP COLUMN storage_existing_area_m2,
+    DROP COLUMN storage_existing_height_m`);
+  assert.deepEqual(await inspectQuotePersistenceSchema(), []);
   const statement = await readFile("quote-saving-repair.sql", "utf8");
   assert.equal(createHash("sha256").update(statement).digest("hex"), QUOTE_SAVING_REPAIR_DIGEST);
   const legacyId = randomUUID();

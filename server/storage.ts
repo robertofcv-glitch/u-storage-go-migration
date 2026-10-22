@@ -102,6 +102,7 @@ import {
   type InsertAiModel,
 } from "@shared/schema";
 import { db } from "./db";
+import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
   users,
   quotes,
@@ -180,7 +181,7 @@ type QuoteStep4DecisionInput = Pick<Quote,
   | "storageReservationStatus"
   | "storageAvailabilityCheckedAt"
 >;
-type QuoteCreateInput = InsertQuote & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
+type QuoteCreateInput = InsertQuote & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
   Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">>;
 type QuoteUpdateInput = Partial<Quote> & QuoteEndpointSelection;
 
@@ -1067,12 +1068,12 @@ export class DatabaseStorage implements IStorage {
   // Quote operations
   async getQuote(id: string): Promise<Quote | undefined> {
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id));
-    return quote || undefined;
+    return quote ? readExistingStorageMetadata(quote) : undefined;
   }
 
   async getQuoteBySessionId(quoteSessionId: string): Promise<Quote | undefined> {
     const [quote] = await db.select().from(quotes).where(eq(quotes.quoteSessionId, quoteSessionId));
-    return quote || undefined;
+    return quote ? readExistingStorageMetadata(quote) : undefined;
   }
 
   async getQuotesByUser(userId: string): Promise<Quote[]> {
@@ -1089,7 +1090,8 @@ export class DatabaseStorage implements IStorage {
 
   async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean } = {}): Promise<Quote> {
     assertNoDerivedEligibilityFields(quote);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableQuote } = quote;
+    const { base, metadata } = splitExistingStorageMetadata(quote);
+    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableQuote } = base;
     // Generate a sequential quote number
     const quoteNumber = await this.generateQuoteNumber();
     let companyId = persistableQuote.companyId;
@@ -1109,7 +1111,8 @@ export class DatabaseStorage implements IStorage {
         workflowMode: persistableQuote.workflowMode || "dispatch",
         quoteNumber,
       }).returning();
-      return newQuote;
+      await writeExistingStorageMetadata(newQuote.id, metadata, tx);
+      return readExistingStorageMetadata(newQuote, tx);
     });
   }
 
@@ -1132,7 +1135,8 @@ export class DatabaseStorage implements IStorage {
 
   async updateQuote(id: string, data: QuoteUpdateInput): Promise<Quote> {
     assertNoDerivedEligibilityFields(data);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableData } = data;
+    const { base, metadata } = splitExistingStorageMetadata(data);
+    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableData } = base;
     return db.transaction(async (tx) => {
       const [existing] = await tx
         .select()
@@ -1160,7 +1164,8 @@ export class DatabaseStorage implements IStorage {
         .set({ ...persistableData, ...eligibility, updatedAt: new Date() })
         .where(eq(quotes.id, id))
         .returning();
-      return quote;
+      await writeExistingStorageMetadata(id, metadata, tx);
+      return readExistingStorageMetadata(quote, tx);
     });
   }
 
@@ -1842,7 +1847,7 @@ export class DatabaseStorage implements IStorage {
     
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     return {
-      ...result.quote,
+      ...await readExistingStorageMetadata(result.quote),
       ...await commercialQuoteReadProjection(result.quote),
       user: result.user,
       creator,

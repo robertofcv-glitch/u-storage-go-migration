@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { assistedDraftClosures, quotes } from "@shared/schema";
 import { db, inDatabaseTransaction } from "../db";
+import type { Quote } from "@shared/schema";
 
 export class AssistedDraftError extends Error {
   constructor(public code: string, public status: number, message: string) { super(message); }
@@ -57,13 +58,14 @@ export async function assertDraftOpen(id: string) {
   if (closure) throw new AssistedDraftError("ASSISTED_DRAFT_DISCARDED", 410, "This draft was discarded. Its history is retained. Return to Quotes.");
 }
 
-export async function withActiveAssistedDraft<T>(id: string, work: (quote: typeof quotes.$inferSelect) => Promise<T>, options: { allowSubmitted?: boolean } = {}) {
+export async function withActiveAssistedDraft<T>(id: string, work: (quote: Quote) => Promise<T>, options: { allowSubmitted?: boolean } = {}) {
   return inDatabaseTransaction(async () => {
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id)).for("update");
     if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
     await assertDraftOpen(id);
     if (!quote.isPartial && !options.allowSubmitted) throw new AssistedDraftError("DRAFT_ALREADY_SUBMITTED", 409, "Quote is already finalized. Return to Quotes.");
-    return work(quote);
+    const { readExistingStorageMetadata } = await import("./existingStorageMetadata");
+    return work(await readExistingStorageMetadata(quote));
   });
 }
 
