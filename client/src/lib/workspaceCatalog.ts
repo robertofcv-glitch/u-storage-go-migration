@@ -32,7 +32,7 @@ export const WORKSPACE_CATALOG: readonly WorkspaceDefinition[] = [
   { key: "client-move", audience: "client", label: { en: "My Move", es: "Mi mudanza" }, routes: ["/dashboard", "/dashboard/moves", "/dashboard/quotes", "/dashboard/saved"] },
   { key: "client-organization", audience: "client", label: { en: "Organization", es: "Organización" }, routes: ["/dashboard/company"] },
   { key: "partner-jobs", audience: "mover", label: { en: "Jobs", es: "Trabajos" }, routes: ["/mover/dashboard", "/mover/dashboard/jobs", "/mover/dashboard/quotes"] },
-  { key: "partner-resources", audience: "mover", label: { en: "Resources", es: "Recursos" }, routes: ["/mover/dashboard/documents", "/mover/dashboard/fleet", "/mover/dashboard/drivers"] },
+  { key: "partner-resources", audience: "mover", label: { en: "Resources", es: "Recursos" }, routes: ["/mover/dashboard/documents", "/mover/dashboard/fleet", "/mover/dashboard/drivers", "/mover/dashboard/calendar"] },
   { key: "partner-organization", audience: "mover", label: { en: "Organization", es: "Organización" }, routes: ["/mover/dashboard/profile", "/mover/dashboard/company"] },
 ] as const;
 

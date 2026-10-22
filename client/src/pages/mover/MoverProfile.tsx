@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { usePartnerDetails } from "@/hooks/usePartnerDetails";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,14 +42,8 @@ export default function MoverProfile() {
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const { active, can } = usePartnerCompany();
 
-  const { data: profileData, isLoading } = useQuery({
-     queryKey: ['partner-company'],
-    queryFn: async () => {
-       const data = await dispatchRequest<{ company: any }>("/api/partner/company");
-       return data.company;
-    },
-     enabled: true,
-  });
+  const { data: details, isLoading } = usePartnerDetails();
+  const profileData = details?.company;
 
   const [editForm, setEditForm] = useState({
     companyName: "",

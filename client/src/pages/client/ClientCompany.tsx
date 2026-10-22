@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { useTranslation } from "react-i18next";
 import { getClientSidebarLinks } from "@/lib/clientSidebar";
 import { useToast } from "@/hooks/use-toast";
+import { useClientCompanies } from "@/hooks/useClientCompanies";
+import { SectionLoading } from "@/components/DashboardSection";
 
 async function request(url: string, init?: RequestInit) {
   const res = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
@@ -25,8 +27,8 @@ export default function ClientCompany() {
   const [inviteLink, setInviteLink] = useState("");
   const [role, setRole] = useState("member");
   const sidebarLinks = getClientSidebarLinks(t);
-  const companiesQuery = useQuery<any>({ queryKey: ["/api/client/companies"], queryFn: () => request("/api/client/companies") });
-  const members = useQuery<any>({ queryKey: ["/api/client/companies/memberships"], queryFn: () => request("/api/client/companies/memberships"), enabled: !!companiesQuery.data?.activeCompanyId });
+  const companiesQuery = useClientCompanies();
+  const members = useQuery<any>({ queryKey: ["/api/client/companies/memberships", companiesQuery.data?.activeCompanyId], queryFn: ({ signal }) => request("/api/client/companies/memberships", { signal }), enabled: !!companiesQuery.data?.activeCompanyId });
   const companies = companiesQuery.data?.companies || [];
   const active = companies.find((item: any) => item.company.id === companiesQuery.data?.activeCompanyId) || companies[0];
   const access = active?.company;
@@ -34,9 +36,20 @@ export default function ClientCompany() {
   const list = members.data?.memberships || [];
   const canManage = membership?.role === "owner" || membership?.role === "admin";
   const switchCompany = useMutation({
-    mutationFn: (companyId: string) => request("/api/client/companies/active", { method: "PUT", body: JSON.stringify({ companyId }) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["/api/client/companies"] }); qc.invalidateQueries({ queryKey: ["/api/client/companies/memberships"] }); },
-    onError: (e: any) => toast({ title: es ? "No se pudo cambiar la empresa" : "Could not switch company", description: e.message, variant: "destructive" }),
+    mutationFn: async (companyId: string) => {
+      await qc.cancelQueries({ queryKey: ["/api/client/companies/memberships"] });
+      qc.removeQueries({ queryKey: ["/api/client/companies/memberships"] });
+      return request("/api/client/companies/active", { method: "PUT", body: JSON.stringify({ companyId }) });
+    },
+    onSuccess: async () => {
+      setEmail(""); setInviteLink("");
+      await qc.invalidateQueries({ queryKey: ["/api/client/companies"] });
+    },
+    onError: async (e: any) => {
+      setEmail(""); setInviteLink("");
+      await qc.invalidateQueries({ queryKey: ["/api/client/companies"] });
+      toast({ title: es ? "No se pudo cambiar la empresa" : "Could not switch company", description: e.message, variant: "destructive" });
+    },
   });
   const invite = useMutation({
     mutationFn: () => request("/api/client/companies/memberships", { method: "POST", body: JSON.stringify({ email, role }) }),
@@ -55,6 +68,9 @@ export default function ClientCompany() {
     onError: (e: any) => toast({ title: es ? "No se pudo actualizar" : "Update failed", description: e.message, variant: "destructive" }),
   });
   const isPersonal = list.length <= 1;
+
+  if (switchCompany.isPending || companiesQuery.isLoading) return <SectionLoading />;
+  if (companiesQuery.isError || members.isError) return <div role="alert" className="p-8 text-center"><p>{es ? "No pudimos cargar el equipo." : "Could not load team."}</p><Button onClick={() => { void companiesQuery.refetch(); void members.refetch(); }}>{es ? "Reintentar" : "Try again"}</Button></div>;
 
   return <DashboardLayout links={sidebarLinks} userType="client"><div className="mx-auto w-full max-w-5xl space-y-6">
     <div className="flex items-end justify-between gap-3"><div><h1 className="text-2xl font-bold">{isPersonal ? (es ? "Acceso de equipo" : "Team access") : (es ? "Empresa y equipo" : "Company & team")}</h1><p className="text-muted-foreground">{isPersonal ? (es ? "Invita a alguien cuando necesites colaborar." : "Invite someone whenever you need to collaborate.") : (es ? "Gestiona el acceso de tu equipo." : "Manage your team's access.")}</p></div>{companies.length > 1 && <select className="h-10 rounded-md border bg-white px-3" value={access?.id} onChange={e => switchCompany.mutate(e.target.value)}>{companies.map((item: any) => <option value={item.company.id} key={item.company.id}>{item.company.name || item.company.companyName}</option>)}</select>}</div>

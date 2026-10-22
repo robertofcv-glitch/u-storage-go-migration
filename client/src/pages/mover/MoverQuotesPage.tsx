@@ -2,7 +2,8 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { LayoutDashboard, FileText, Car, Building2, Truck, Users, Loader2, FileCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MoverQuotes } from "@/components/mover/MoverQuotes";
-import { useQuery } from "@tanstack/react-query";
+import { usePartnerDetails } from "@/hooks/usePartnerDetails";
+import { Button } from "@/components/ui/button";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 
 export default function MoverQuotesPage() {
@@ -10,16 +11,8 @@ export default function MoverQuotesPage() {
   const { active } = usePartnerCompany();
   const isSpanish = i18n.language === 'es';
 
-  const { data: profileData, isLoading } = useQuery({
-    queryKey: ['partner-company', active?.company.id],
-    queryFn: async () => {
-      const response = await fetch('/api/partner/company');
-      if (!response.ok) return null;
-      const data = await response.json();
-      return data.company;
-    },
-    enabled: !!active?.company.id,
-  });
+  const { data: details, isLoading, error, refetch } = usePartnerDetails();
+  const profileData = details?.company;
 
   const sidebarLinks = [
     { href: "/mover/dashboard", label: t('dashboard.mover.nav.overview'), icon: LayoutDashboard },
@@ -39,7 +32,7 @@ export default function MoverQuotesPage() {
           <p className="text-muted-foreground">{isSpanish ? "Las nuevas asignaciones llegan por despacho directo. Las ofertas históricas permanecen aquí." : "New work arrives through direct dispatch. Legacy bids remain here for reference."}</p>
         </div>
 
-        {isLoading ? (
+        {error ? <div role="alert"><p>{isSpanish ? "No pudimos cargar la empresa." : "Could not load company."}</p><Button onClick={() => void refetch()}>{isSpanish ? "Reintentar" : "Try again"}</Button></div> : isLoading ? (
           <div className="flex items-center justify-center h-64">
             <Loader2 className="h-8 w-8 animate-spin text-[var(--usg-orange)]" />
           </div>

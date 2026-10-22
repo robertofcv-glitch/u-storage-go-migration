@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { LayoutDashboard, FileText, Car, Building2, Truck, Users, Upload, CheckCircle2, AlertCircle, Clock, XCircle, File, Eye, Trash2, Loader2, FileCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
+import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 
@@ -41,6 +42,7 @@ interface PartnerDocument {
 export default function MoverDocuments() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
+  const { active } = usePartnerCompany();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [uploadingTypeId, setUploadingTypeId] = useState<string | null>(null);
@@ -69,9 +71,10 @@ export default function MoverDocuments() {
   });
 
   const { data: myDocuments = [], isLoading: docsLoading } = useQuery<PartnerDocument[]>({
-    queryKey: ['mover-documents'],
-    queryFn: async () => {
-      const response = await fetch('/api/mover/documents');
+    queryKey: ['mover-documents', active?.company.id],
+    enabled: !!active,
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/mover/documents', { signal });
       if (!response.ok) throw new Error('Failed to fetch documents');
       return response.json();
     },

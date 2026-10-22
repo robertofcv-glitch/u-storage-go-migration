@@ -33,3 +33,4 @@
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
+- [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.

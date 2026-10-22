@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerDetails } from "@/hooks/usePartnerDetails";
 
 export default function MoverCompany() {
   const { t, i18n } = useTranslation();
@@ -23,8 +24,8 @@ export default function MoverCompany() {
   const [inviteLink, setInviteLink] = useState("");
   const canEditCompany = can("company:manage");
   const canManageMembers = can("members:manage");
-  const roster = useQuery({ queryKey: ["partner-company-members"], queryFn: () => dispatchRequest<{ members: Array<{ membership: { id: string; role: string; status: string; invitedEmail?: string }; user?: { email?: string; fullName?: string } }> }>("/api/partner/company/members") });
-  const company = useQuery({ queryKey: ["partner-company"], queryFn: () => dispatchRequest<{ company: any; membership: any; permissions: string[] | Record<string, boolean> }>("/api/partner/company") });
+  const roster = useQuery({ queryKey: ["partner-company-members", active?.company.id], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<{ members: Array<{ membership: { id: string; role: string; status: string; invitedEmail?: string }; user?: { email?: string; fullName?: string } }> }>("/api/partner/company/members", { signal }) });
+  const company = usePartnerDetails();
   const profileMutation = useMutation({ mutationFn: (data: { description: string }) => dispatchRequest("/api/partner/company", { method: "PATCH", body: JSON.stringify(data) }), onSuccess: () => qc.invalidateQueries({ queryKey: ["partner-company"] }) });
   const inviteMutation = useMutation({
     mutationFn: () => dispatchRequest<{ inviteToken?: string }>("/api/partner/company/invitations", { method: "POST", body: JSON.stringify({ email, role }) }),

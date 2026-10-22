@@ -46,9 +46,9 @@ export function PartnerFleetManager() {
     morning: "Morning", afternoon: "Afternoon", remove: "Deactivate", activate: "Activate", delete: "Delete", loading: "Loading…",
     failed: "Could not load fleet.", retry: "Retry", vehicle: "Vehicle", available: "Available", unavailable: "Unavailable",
   }, [es]);
-  const vehicles = useQuery({ queryKey: ["partner-fleet"], queryFn: () => dispatchRequest<Vehicle[]>("/api/partner/dispatch/fleet") });
+  const vehicles = useQuery({ queryKey: ["partner-fleet", active?.company.id], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<Vehicle[]>("/api/partner/dispatch/fleet", { signal }) });
   const truckTypes = useQuery({ queryKey: ["partner-truck-types"], queryFn: () => dispatchRequest<TruckType[]>("/api/partner/dispatch/truck-types") });
-  const windows = useQuery({ queryKey: ["partner-availability"], queryFn: async () => {
+  const windows = useQuery({ queryKey: ["partner-availability", active?.company.id], enabled: !!active, queryFn: async () => {
     const rows = await dispatchRequest<Array<{ window: Window; vehicle: Vehicle }>>("/api/partner/dispatch/availability");
     return rows.map((row) => ({ ...row.window, vehicle: row.vehicle }));
   }});

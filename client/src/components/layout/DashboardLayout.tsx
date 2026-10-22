@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import { Menu, ChevronLeft, LogOut, User, Settings, ChevronDown, ChevronRight, Globe, Shield, Truck, UserCircle, ArrowLeft, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -93,20 +93,29 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const [location, setLocation] = useLocation();
   const { t, i18n } = useTranslation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [selectedAdminWorkspace, setSelectedAdminWorkspace] = useState<WorkspaceKey>();
   const queryClient = useQueryClient();
   const { signOut } = useClerk();
   const companyContext = usePartnerCompany();
   const identity = useCurrentIdentity();
+  useEffect(() => { setMobileOpen(false); }, [location]);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const closeOnDesktop = () => { if (media.matches) setMobileOpen(false); };
+    media.addEventListener("change", closeOnDesktop);
+    return () => media.removeEventListener("change", closeOnDesktop);
+  }, []);
 
   const { data: whatsappUnread } = useQuery<{ count: number }>({
     queryKey: ['/api/admin/whatsapp/unread-count'],
-    queryFn: async () => {
-      const res = await fetch('/api/admin/whatsapp/unread-count');
-      if (!res.ok) return { count: 0 };
+    queryFn: async ({ signal }) => {
+      const res = await fetch('/api/admin/whatsapp/unread-count', { signal, credentials: "include" });
+      if (!res.ok) throw new Error("Could not load unread count.");
       return res.json();
     },
-    enabled: userType === 'admin',
+    enabled: userType === 'admin' && canSeeAdminLink({ permission: "module:whatsapp" },
+      (identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user)?.effectivePermissions || []),
     refetchInterval: 30000,
   });
   const { data: workspaceLayoutData } = useQuery<{ layout: AdminWorkspaceLayoutItem[] }>({
@@ -245,9 +254,12 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const selectAdminWorkspace = (workspaceKey: WorkspaceKey) => {
     const workspace = workspaceGroups.find((group) => group.key === workspaceKey);
     if (!workspace) return;
-    setSelectedAdminWorkspace(workspaceKey);
     const destination = workspace.links[0]?.href;
-    if (destination) runGuardedNavigation(() => setLocation(destination));
+    if (destination) runGuardedNavigation(() => {
+      setSelectedAdminWorkspace(workspaceKey);
+      setLocation(destination);
+      setMobileOpen(false);
+    });
   };
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(new Set());
   const toggleWorkspace = (key: string) => {
@@ -258,7 +270,9 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     });
   };
 
-  const SidebarContent = ({ expanded = isSidebarOpen, mobile = false }: { expanded?: boolean; mobile?: boolean }) => (
+  // Render helper, not a component type created inside each render. Reconciliation
+  // retains the same nav/link DOM through unread, identity and language updates.
+  const renderSidebarContent = ({ expanded = isSidebarOpen, mobile = false }: { expanded?: boolean; mobile?: boolean } = {}) => (
     <div className="flex h-full flex-col gap-4">
       {/* Removed duplicate logo from here since it is now in the top bar */}
       <div className={cn("flex h-14 items-center border-b border-sidebar-border bg-primary px-4 lg:h-[60px]", expanded ? "justify-between" : "justify-center")}>
@@ -299,7 +313,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
         ) : (
           <div className="px-2 text-lg font-bold uppercase tracking-wide text-white">{getRoleLabel(userType)}</div>
         ))}
-        {!mobile && <Button variant="ghost" size="icon" className="hidden lg:flex ml-auto text-white hover:bg-white/10 hover:text-white" onClick={() => setIsSidebarOpen(!isSidebarOpen)}>
+        {!mobile && <Button aria-label={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"} aria-expanded={isSidebarOpen} variant="ghost" size="icon" className="hidden lg:flex ml-auto text-white hover:bg-white/10 hover:text-white" onClick={() => setIsSidebarOpen(!isSidebarOpen)}>
           {isSidebarOpen ? <ChevronLeft className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
         </Button>}
       </div>
@@ -354,9 +368,12 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
                   key={link.href}
                 href={link.href}
                 onClick={(event) => {
+                   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  runGuardedNavigation(() => setLocation(link.href));
+                   runGuardedNavigation(() => { setLocation(link.href); setMobileOpen(false); });
                 }}
+                  aria-label={link.label}
+                  title={!expanded ? link.label : undefined}
                  aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "relative flex min-h-12 items-center gap-3 rounded-xl px-3 py-2 text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-accent",
@@ -396,34 +413,35 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   return (
     <div className="min-h-[100dvh] w-full bg-background">
       <aside className={cn("fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar lg:block transition-[width] duration-300 overflow-y-auto", isSidebarOpen ? "w-64" : "w-16")}>
-         <SidebarContent />
+          {renderSidebarContent()}
       </aside>
       <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-hidden transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
-        <header className="flex h-16 items-center gap-4 border-b border-white/10 bg-primary px-4 lg:px-7 sticky top-0 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)]">
-          <div className="flex items-center gap-4 mr-4">
+        <header className="flex h-16 shrink-0 items-center gap-2 sm:gap-4 border-b border-white/10 bg-primary px-3 lg:px-7 sticky top-0 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)]">
+          <div className="flex shrink-0 items-center gap-4 lg:mr-4">
              <Link href="/" className="flex items-center gap-3 transition-opacity hover:opacity-80">
               <img 
                 src="/brand/v1/logos/official-reverse.svg"
                 alt="U-Storage Go" 
-               className="h-8 w-auto object-contain"
+                className="h-7 max-w-28 sm:h-8 sm:max-w-none w-auto object-contain"
                 data-testid="img-dashboard-logo"
               />
             </Link>
           </div>
           
-          <Sheet>
+          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="shrink-0 lg:hidden text-white hover:bg-white/10 hover:text-white">
                 <Menu className="h-5 w-5" />
                 <span className="sr-only">Toggle navigation menu</span>
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="flex flex-col bg-background p-0 w-64">
-               <SidebarContent expanded mobile />
+            <SheetContent side="left" className="flex flex-col overflow-y-auto bg-background p-0 w-64">
+               <SheetTitle className="sr-only">{i18n.language.startsWith("es") ? "Navegación del panel" : "Dashboard navigation"}</SheetTitle>
+               {renderSidebarContent({ expanded: true, mobile: true })}
             </SheetContent>
           </Sheet>
           
-           <div className="w-full flex-1 flex items-center">
+           <div className="min-w-0 flex-1 flex items-center">
              {userType === "mover" && companyContext?.active && <div className="hidden rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/90 md:block"><span className="text-white/50">{i18n.language === "es" ? "Empresa" : "Company"} · </span>{companyContext.active.company.companyName}</div>}
             {/* Page Title or Breadcrumbs could go here if needed */}
           </div>

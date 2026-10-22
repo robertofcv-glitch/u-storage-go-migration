@@ -20,7 +20,8 @@ try {
       const page = await context.newPage();
       page.on("pageerror", error => console.error("Fixture browser error:", error.message));
       const source = await (await context.request.get(`${origin}/src/hooks/useAuth.tsx`)).text();
-      const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map(match => match[1]);
+      const appSource = await (await context.request.get(`${origin}/src/App.tsx`)).text();
+      const imports = [...`${source}\n${appSource}`.matchAll(/from\s+"([^"]+)"/g)].map(match => match[1]);
       const reactUrl = imports.find(url => /\/react\.js/.test(url));
       const queryUrl = imports.find(url => /tanstack_react-query/.test(url));
       const clerkUrl = imports.find(url => /clerk_react/.test(url));

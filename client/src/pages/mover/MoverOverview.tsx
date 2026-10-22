@@ -7,6 +7,7 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { RatingSummaryCard, PublicReviewCard } from "@/components/ratings/RatingComponents";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { usePartnerDetails } from "@/hooks/usePartnerDetails";
 
 export default function MoverOverview() {
   const { t, i18n } = useTranslation();
@@ -14,16 +15,8 @@ export default function MoverOverview() {
   const isSpanish = i18n.language === 'es';
   const { active } = usePartnerCompany();
 
-  const { data: profileData, isLoading } = useQuery({
-    queryKey: ['partner-company', active?.company.id],
-    queryFn: async () => {
-      const response = await fetch('/api/partner/company');
-      if (!response.ok) return null;
-      const data = await response.json();
-      return data.company;
-    },
-    enabled: !!active?.company.id,
-  });
+  const { data: details, isLoading, error, refetch } = usePartnerDetails();
+  const profileData = details?.company;
 
   const { data: ratingsData } = useQuery({
     queryKey: ['mover-ratings', profileData?.id],
@@ -45,6 +38,8 @@ export default function MoverOverview() {
     { href: "/mover/dashboard/fleet", label: t('dashboard.mover.nav.fleet'), icon: Car },
     { href: "/mover/dashboard/drivers", label: t('dashboard.mover.nav.drivers'), icon: Users },
   ];
+
+  if (error) return <DashboardLayout links={sidebarLinks} userType="mover"><div role="alert" className="p-8 text-center"><p>{isSpanish ? "No pudimos cargar la empresa." : "Could not load company."}</p><Button onClick={() => void refetch()}>{isSpanish ? "Reintentar" : "Try again"}</Button></div></DashboardLayout>;
 
   if (isLoading) {
     return (

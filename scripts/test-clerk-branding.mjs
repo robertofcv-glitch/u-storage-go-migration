@@ -48,7 +48,8 @@ try {
   const source = await (await context.request.get(`${origin}/src/pages/ManagedSignIn.tsx`)).text();
   const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map(m => m[1]);
   const hookSource = await (await context.request.get(`${origin}/src/hooks/useAuth.tsx`)).text();
-  const reactUrl = [...hookSource.matchAll(/from\s+"([^"]+)"/g)].map(m => m[1]).find(url => /\/react\.js/.test(url));
+  const appSource = await (await context.request.get(`${origin}/src/App.tsx`)).text();
+  const reactUrl = [...`${hookSource}\n${appSource}`.matchAll(/from\s+"([^"]+)"/g)].map(m => m[1]).find(url => /\/react\.js/.test(url));
   const clerkUrl = imports.find(url => /clerk_react/.test(url));
   assert.ok(reactUrl && clerkUrl);
   await context.close();
@@ -132,7 +133,7 @@ try {
           assert.ok(await page.evaluate(() => scrollY > 0), "long account settings scroll");
         }
         if (kind === "signin" || kind === "signup") {
-          assert.equal(await page.evaluate(() => window.widgetProps.forceRedirectUrl), "/dashboard");
+          assert.equal(await page.evaluate(() => window.widgetProps.forceRedirectUrl), "/auth/continue");
         }
         if (["verification", "unavailable", "error"].includes(kind)) {
           assert.doesNotMatch(await page.locator("main").innerText(), /Clerk/);
@@ -146,17 +147,19 @@ try {
         }
         await page.screenshot({ path: `${output}/fixture-${kind}-${lang}-${viewport.width}.jpg`, fullPage: true });
       }
-      // Existing safe-return behavior must survive presentation changes.
-      for (const [requested, expected] of [
-        ["/quote?draft=fixture#signup", "/quote?draft=fixture#signup"],
-        ["/mudanza/reserva", "/mudanza/reserva"],
-        ["//untrusted.invalid", "/dashboard"],
-        ["/\\untrusted.invalid", "/dashboard"],
+      // The application continuation validates returns against actual grants;
+      // anonymous Clerk widgets never choose a privileged destination.
+      for (const requested of [
+        "/quote?draft=fixture#signup",
+        "/mudanza/reserva",
+        "//untrusted.invalid",
+        "/\\untrusted.invalid",
       ]) {
         await page.evaluate(path => sessionStorage.setItem("launch_return_to", path), requested);
         await page.goto(`${origin}/__clerk-brand-test?kind=signup`);
         await page.getByTestId("fixture-widget").waitFor();
-        assert.equal(await page.evaluate(() => window.widgetProps.forceRedirectUrl), expected);
+        assert.equal(await page.evaluate(() => window.widgetProps.forceRedirectUrl), "/auth/continue");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), requested);
       }
       assert.deepEqual(errors, [], "fixture must not throw");
       await ctx.close();

@@ -26,8 +26,8 @@ export default function MoverDrivers() {
   const [crewId, setCrewId] = useState("");
   const [startsAt, setStartsAt] = useState("08:00");
   const [endsAt, setEndsAt] = useState("17:00");
-  const crews = useQuery({ queryKey: ["partner-crews"], queryFn: () => dispatchRequest<Crew[]>("/api/partner/dispatch/crews") });
-  const availability = useQuery({ queryKey: ["partner-crew-availability"], queryFn: () => dispatchRequest<CrewWindow[]>("/api/partner/dispatch/crew-availability") });
+  const crews = useQuery({ queryKey: ["partner-crews", active?.company.id], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<Crew[]>("/api/partner/dispatch/crews", { signal }) });
+  const availability = useQuery({ queryKey: ["partner-crew-availability", active?.company.id], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<CrewWindow[]>("/api/partner/dispatch/crew-availability", { signal }) });
   const refresh = () => { qc.invalidateQueries({ queryKey: ["partner-crews"] }); qc.invalidateQueries({ queryKey: ["partner-crew-availability"] }); };
   const create = useMutation({ mutationFn: () => dispatchRequest("/api/partner/dispatch/crews", { method: "POST", body: JSON.stringify({ name, role: role || null }) }), onSuccess: () => { setName(""); setRole(""); refresh(); } });
   const toggle = useMutation({ mutationFn: (crew: Crew) => dispatchRequest(`/api/partner/dispatch/crews/${crew.id}`, { method: "PATCH", body: JSON.stringify({ isActive: !crew.isActive }) }), onSuccess: refresh });

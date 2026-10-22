@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth as useClerkAuth, useClerk } from "@clerk/react";
 
@@ -28,12 +27,10 @@ export interface CurrentIdentity {
 export const currentIdentityQueryKey = (sessionId: string | null) =>
   ["/api/impersonate/current", sessionId ?? "signed-out"] as const;
 
-let lastObservedSessionId: string | null | undefined;
-
-async function fetchCurrentIdentity(): Promise<CurrentIdentity> {
+async function fetchCurrentIdentity({ signal }: { signal: AbortSignal }): Promise<CurrentIdentity> {
   let response: Response;
   try {
-    response = await fetch("/api/impersonate/current", { credentials: "include" });
+    response = await fetch("/api/impersonate/current", { credentials: "include", signal });
   } catch {
     const error = new Error("The account connection is temporarily unavailable.") as Error & { status: number; code: string };
     error.status = 503;
@@ -72,7 +69,6 @@ async function fetchCurrentIdentity(): Promise<CurrentIdentity> {
 }
 
 export function useCurrentIdentity() {
-  const queryClient = useQueryClient();
   const { isLoaded, isSignedIn, sessionId } = useClerkAuth();
   const activeSessionId = isSignedIn ? (sessionId ?? null) : null;
   const queryKey = currentIdentityQueryKey(activeSessionId);
@@ -87,19 +83,6 @@ export function useCurrentIdentity() {
     staleTime: 30000,
     enabled: isLoaded && !!isSignedIn,
   });
-
-  useEffect(() => {
-    if (!isLoaded) return;
-    const nextSessionId = sessionId ?? null;
-    if (lastObservedSessionId === undefined) {
-      lastObservedSessionId = nextSessionId;
-      return;
-    }
-    if (lastObservedSessionId === nextSessionId) return;
-    lastObservedSessionId = nextSessionId;
-    queryClient.clear();
-    if (isSignedIn) void identityQuery.refetch();
-  }, [isLoaded, isSignedIn, sessionId, queryClient, identityQuery.refetch]);
 
   return {
     ...identityQuery,

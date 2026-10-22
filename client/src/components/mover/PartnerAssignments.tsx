@@ -22,7 +22,7 @@ export function PartnerAssignments() {
   const canRespond = can("dispatch:manage");
   const [declineId, setDeclineId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const assignments = useQuery({ queryKey: ["partner-assignments"], queryFn: async () => {
+  const assignments = useQuery({ queryKey: ["partner-assignments", active?.company.id], enabled: !!active, queryFn: async () => {
     const base = await dispatchRequest<Array<{ id: string }>>("/api/partner/dispatch/assignments");
     return Promise.all(base.map((a) => dispatchRequest<Assignment>(`/api/partner/dispatch/assignments/${a.id}`)));
   }});

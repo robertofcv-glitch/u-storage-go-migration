@@ -19,6 +19,7 @@
     "check:move-dates": "node scripts/check-move-date-ui.mjs",
     "test:storage-area": "node scripts/test-storage-area-ui.mjs",
     "test": "node scripts/run-isolated-tests.mjs",
+    "test:navigation": "node --import tsx --test server/dashboardNavigation.browser.test.ts server/dashboardCache.test.ts",
     "check:brand": "node scripts/check-brand-foundation.mjs",
     "test:clerk-branding": "node scripts/test-clerk-branding.mjs",
     "check:brand-source": "node scripts/validate-brand-package.mjs",

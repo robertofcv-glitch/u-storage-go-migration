@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { ClerkShell } from "@/components/ClerkShell";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
@@ -7,19 +7,23 @@ import { AuthenticateWithRedirectCallback } from "@clerk/react";
 import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
-import { queryClient } from "./lib/queryClient";
+import { createQueryClient } from "./lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { useAuth as useClerkAuth } from "@clerk/react";
+import { DashboardSection, SectionLoading } from "@/components/DashboardSection";
+import { getClientSidebarLinks } from "@/lib/clientSidebar";
+import { getPartnerSidebarLinks } from "@/lib/partnerSidebar";
+import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { ClientRoute, ClientCompanyRoute, MoverRoute, AdminRoute } from "@/components/ProtectedRoute";
+import { ProtectedRoute, MoverRoute, AdminRoute } from "@/components/ProtectedRoute";
 import { usePageTracking } from "@/hooks/usePageTracking";
 import { useTranslation } from "react-i18next";
 import { AnalyticsScripts } from "@/components/AnalyticsScripts";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import NotFound from "@/pages/not-found";
 import Home from "@/pages/Home";
-import MoverCompany from "@/pages/mover/MoverCompany";
 import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 
 const Quote = lazy(() => import("@/pages/Quote"));
@@ -44,6 +48,7 @@ const ClientNewQuote = lazy(() => import("@/pages/client/ClientNewQuote"));
 
 const MoverOverview = lazy(() => import("@/pages/mover/MoverOverview"));
 const MoverProfile = lazy(() => import("@/pages/mover/MoverProfile"));
+const MoverCompany = lazy(() => import("@/pages/mover/MoverCompany"));
 const MoverDocuments = lazy(() => import("@/pages/mover/MoverDocuments"));
 const MoverJobs = lazy(() => import("@/pages/mover/MoverJobs"));
 const MoverQuotesPage = lazy(() => import("@/pages/mover/MoverQuotesPage"));
@@ -99,13 +104,38 @@ function RouteFallback() {
 
 function Router() {
   const [location] = useLocation();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
+
+  if (location === "/dashboard" || location.startsWith("/dashboard/")) {
+    return <ClientDashboardAccess>
+      <DashboardLayout links={getClientSidebarLinks(t)} userType="client">
+        <DashboardSection><Switch>
+          <Route path="/dashboard" component={ClientOverview} />
+          <Route path="/dashboard/quotes" component={ClientQuotes} />
+          <Route path="/dashboard/quotes/:quoteId" component={ClientQuoteDetails} />
+          <Route path="/dashboard/moves" component={ClientMoves} />
+          <Route path="/dashboard/saved" component={ClientSaved} />
+          <Route path="/dashboard/company" component={ClientCompany} />
+          <Route path="/dashboard/new-quote" component={ClientNewQuote} />
+          <Route component={NotFound} />
+        </Switch></DashboardSection>
+      </DashboardLayout>
+    </ClientDashboardAccess>;
+  }
+
+  if (location === "/mover/dashboard" || location.startsWith("/mover/dashboard/")) {
+    return <MoverRoute>
+      <DashboardLayout links={getPartnerSidebarLinks(t, i18n.language)} userType="mover">
+        <PartnerDashboardContent />
+      </DashboardLayout>
+    </MoverRoute>;
+  }
 
   if (location === "/admin/dashboard" || location.startsWith("/admin/dashboard/")) {
     return (
       <AdminRoute>
         <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
-          <Suspense fallback={<RouteFallback />}>
+          <DashboardSection>
             <Switch>
               <Route path="/admin/dashboard" component={AdminOverview} />
               <Route path="/admin/dashboard/analytics" component={AdminAnalytics} />
@@ -144,7 +174,7 @@ function Router() {
               <Route path="/admin/dashboard/settings" component={AdminSettings} />
               <Route component={NotFound} />
             </Switch>
-          </Suspense>
+          </DashboardSection>
         </DashboardLayout>
       </AdminRoute>
     );
@@ -185,66 +215,34 @@ function Router() {
       <Route path="/pitch/slide4" component={PitchSlide4} />
       <Route path="/presentation" component={Presentation} />
       
-      {/* Protected client routes */}
-      <Route path="/dashboard">{() => <ClientRoute><ClientOverview /></ClientRoute>}</Route>
-      <Route path="/dashboard/quotes">{() => <ClientRoute><ClientQuotes /></ClientRoute>}</Route>
-      <Route path="/dashboard/quotes/:quoteId">{() => <ClientRoute><ClientQuoteDetails /></ClientRoute>}</Route>
-      <Route path="/dashboard/moves">{() => <ClientRoute><ClientMoves /></ClientRoute>}</Route>
-      <Route path="/dashboard/saved">{() => <ClientRoute><ClientSaved /></ClientRoute>}</Route>
-      <Route path="/dashboard/company">{() => <ClientCompanyRoute><ClientCompany /></ClientCompanyRoute>}</Route>
-      <Route path="/dashboard/new-quote">{() => <ClientRoute><ClientNewQuote /></ClientRoute>}</Route>
-      
-      {/* Protected mover routes */}
-      <Route path="/mover/dashboard">{() => <MoverRoute><MoverOverview /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/profile">{() => <MoverRoute><MoverProfile /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/company">{() => <MoverRoute><MoverCompany /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/documents">{() => <MoverRoute><MoverDocuments /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/jobs">{() => <MoverRoute><MoverJobs /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/quotes">{() => <MoverRoute><MoverQuotesPage /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/fleet">{() => <MoverRoute><MoverFleet /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/drivers">{() => <MoverRoute><MoverDrivers /></MoverRoute>}</Route>
-      <Route path="/mover/dashboard/calendar">{() => <MoverRoute><MoverCalendar /></MoverRoute>}</Route>
-      
-      {/* Protected admin routes */}
-      <Route path="/admin/dashboard">{() => <AdminRoute><AdminOverview /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/analytics">{() => <AdminRoute><AdminAnalytics /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/quotes/assisted">{() => <AdminRoute><AdminAssistedQuote /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/quotes/assisted/:draftId">{() => <AdminRoute><AdminAssistedQuote /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/quotes">{() => <AdminRoute><AdminQuotes /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/quotes/:quoteId">{() => <AdminRoute><AdminQuoteDetails /></AdminRoute>}</Route>
-       <Route path="/admin/dashboard/services/:serviceId">{() => <AdminRoute><AdminServiceDetails /></AdminRoute>}</Route>
-       <Route path="/admin/dashboard/services">{() => <AdminRoute><AdminServices /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/workflow-statuses">{() => <AdminRoute><AdminWorkflowStatuses /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/usuarios">{() => <AdminRoute><AdminUsuarios /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/companies/:companyId">{() => <AdminRoute><AdminCompanyDetails /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/roles/new">{() => <AdminRoute><AdminPlatformRoles /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/roles/:roleId">{() => <AdminRoute><AdminPlatformRoles /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/roles">{() => <AdminRoute><AdminPlatformRoles /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/users">{() => <Redirect to="/admin/dashboard/usuarios?tab=users" />}</Route>
-      <Route path="/admin/dashboard/users/:userId">{() => <AdminRoute><AdminUserDetails /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/movers">{() => <Redirect to="/admin/dashboard/usuarios?profile=mover" />}</Route>
-      <Route path="/admin/dashboard/movers/:moverId">{() => <AdminRoute><AdminMoverDetails /></AdminRoute>}</Route>
-      {/* Legacy administrator list URL; the canonical Organization list owns all user views. */}
-      <Route path="/admin/dashboard/admins">{() => <Redirect to="/admin/dashboard/usuarios?profile=admin" />}</Route>
-      <Route path="/admin/dashboard/admins/:adminId">{() => <AdminRoute><AdminAdminDetails /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/activity">{() => <AdminRoute><AdminActivity /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/ratings">{() => <AdminRoute><AdminRatings /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/communications">{() => <AdminRoute><AdminCommunications /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/database">{() => <AdminRoute><AdminDatabase /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/ai-agent">{() => <AdminRoute><AdminAIAgent /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/pricing">{() => <AdminRoute><AdminPricing /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/ustorage">{() => <AdminRoute><AdminUstorage /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/inventory">{() => <AdminRoute><AdminInventory /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/seo-marketing">{() => <AdminRoute><AdminSeoMarketing /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/blog">{() => <AdminRoute><AdminBlog /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/payments">{() => <AdminRoute><AdminPayments /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/whatsapp-inbox">{() => <AdminRoute><AdminWhatsAppInbox /></AdminRoute>}</Route>
-      <Route path="/admin/dashboard/settings">{() => <AdminRoute><AdminSettings /></AdminRoute>}</Route>
-      
       <Route component={NotFound} />
     </Switch>
     </Suspense>
   );
+}
+
+// Keep the component type stable even for the membership-only company route.
+function ClientDashboardAccess({ children }: { children: ReactNode }) {
+  const [location] = useLocation();
+  return <ProtectedRoute allowedRoles={["client", "admin"]} allowClientCompanyMembership={location === "/dashboard/company"}>{children}</ProtectedRoute>;
+}
+
+function PartnerDashboardContent() {
+  const company = usePartnerCompany();
+  const { i18n } = useTranslation();
+  if (company.switching) return <SectionLoading />;
+  return <>{company.switchError && <p role="alert" className="mb-4 rounded-md border border-destructive p-4">{i18n.language.startsWith("es") ? "No se pudo cambiar la empresa. Comprueba la empresa activa e inténtalo de nuevo." : "Could not change company. Check the active company and try again."}</p>}<DashboardSection key={company.active?.company.id ?? "no-company"}><Switch>
+    <Route path="/mover/dashboard" component={MoverOverview} />
+    <Route path="/mover/dashboard/profile" component={MoverProfile} />
+    <Route path="/mover/dashboard/company" component={MoverCompany} />
+    <Route path="/mover/dashboard/documents" component={MoverDocuments} />
+    <Route path="/mover/dashboard/jobs" component={MoverJobs} />
+    <Route path="/mover/dashboard/quotes" component={MoverQuotesPage} />
+    <Route path="/mover/dashboard/fleet" component={MoverFleet} />
+    <Route path="/mover/dashboard/drivers" component={MoverDrivers} />
+    <Route path="/mover/dashboard/calendar" component={MoverCalendar} />
+    <Route component={NotFound} />
+  </Switch></DashboardSection></>;
 }
 
 function ActivePageTracker() {
@@ -259,11 +257,35 @@ function PageTracker() {
 
 function IdentityGate({ children }: { children: ReactNode }) {
   const [location] = useLocation();
-  const { clerkSignedIn, identityError } = useAuth();
+  const { clerkSignedIn, identityError, sessionData } = useAuth();
+  const client = useQueryClient();
+  const access = sessionData?.isImpersonated ? sessionData.operatorAccess : sessionData?.user;
+  const scope = JSON.stringify([sessionData?.user?.id, sessionData?.isImpersonated, access?.activePlatformRole,
+    [...(access?.effectivePermissions || [])].sort(), [...(access?.platformRoles || [])].sort(),
+    (sessionData?.user?.roles || []).map(role => `${role.role}:${role.isActive !== false}`).sort()]);
+  const [readyScope, setReadyScope] = useState(scope);
+  useLayoutEffect(() => {
+    if (scope === readyScope) return;
+    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "/api/impersonate/current" };
+    void client.cancelQueries(filter);
+    client.removeQueries(filter);
+    setReadyScope(scope);
+  }, [scope, readyScope, client]);
   const isAccountManagement = location === "/account" || location.startsWith("/account/");
   if (clerkSignedIn && identityError && !isAccountManagement) return <IdentityAccessStatus />;
+  if (scope !== readyScope) return <RouteFallback />;
   return <>{children}</>;
 }
+
+function SessionQueries({ children }: { children: ReactNode }) {
+  const { isSignedIn, sessionId } = useClerkAuth();
+  const scope = isSignedIn ? sessionId : null;
+  const client = useMemo(() => createQueryClient(), [scope]);
+  useEffect(() => () => { void client.cancelQueries(); client.clear(); }, [client]);
+  return <QueryClientProvider client={client}><SessionTree key={scope ?? "signed-out"}>{children}</SessionTree></QueryClientProvider>;
+}
+
+function SessionTree({ children }: { children: ReactNode }) { return <>{children}</>; }
 
 function ConditionalAnalytics() {
   const [location] = useLocation();
@@ -276,7 +298,7 @@ function ConditionalAnalytics() {
 function App() {
   return (
     <ClerkShell>
-      <QueryClientProvider client={queryClient}>
+      <SessionQueries>
         <TooltipProvider>
           <Toaster />
           <ConditionalAnalytics />
@@ -286,7 +308,7 @@ function App() {
             <MobileBottomNav />
           </IdentityGate>
         </TooltipProvider>
-      </QueryClientProvider>
+      </SessionQueries>
     </ClerkShell>
   );
 }

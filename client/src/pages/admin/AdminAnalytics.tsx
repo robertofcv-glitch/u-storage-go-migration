@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FileText, TrendingUp, Truck, Users, Star, MousePointer, Bot, RefreshCw } from "lucide-react";
@@ -51,7 +52,7 @@ export default function AdminAnalytics() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
 
-  const { data: analyticsData, isLoading } = useQuery<AnalyticsData>({
+  const { data: analyticsData, isLoading, error, refetch } = useQuery<AnalyticsData>({
     queryKey: ['/api/admin/analytics'],
   });
 
@@ -98,6 +99,8 @@ export default function AdminAnalytics() {
     totalRatings: 0,
     averagePlatformRating: 0,
   };
+
+  if (error) return <DashboardLayout links={sidebarLinks} userType="admin"><div role="alert" className="p-8 text-center"><p>{lang === "es" ? "No pudimos cargar las analíticas." : "Could not load analytics."}</p><Button onClick={() => void refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div></DashboardLayout>;
 
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">

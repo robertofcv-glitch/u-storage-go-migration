@@ -2,6 +2,10 @@
 
 **Prepared for isolated rehearsal; not authorized or declared ready for publication.**
 
+Navigation stability evidence and remaining real-session limitations:
+[`dashboard-navigation-readiness.md`](dashboard-navigation-readiness.md). This
+local pass does not change any publication, data or outbound-service approvals.
+
 The fresh-launch policy supersedes account-preserving migration and historical
 row-count parity as destination requirements. Historical source discrepancies are
 preserved, not repaired or copied into the launch.

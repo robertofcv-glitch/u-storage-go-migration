@@ -63,7 +63,7 @@ export default function ClientOverview() {
   const [_, setLocation] = useLocation();
   const { user: authUser } = useAuth();
 
-  const { data: dashboardData, isLoading } = useQuery<DashboardData>({
+  const { data: dashboardData, isLoading, error, refetch } = useQuery<DashboardData>({
     queryKey: ['client-dashboard'],
     queryFn: async () => {
       const response = await fetch('/api/client/dashboard');
@@ -79,6 +79,8 @@ export default function ClientOverview() {
     { href: "/dashboard/quotes", label: t('dashboard.client.nav.quotes'), icon: Package },
     { href: "/dashboard/saved", label: t('dashboard.client.nav.saved'), icon: MapPin },
   ];
+
+  if (error) return <DashboardLayout links={sidebarLinks} userType="client"><div role="alert" className="p-8 text-center"><p>{i18n.language.startsWith("es") ? "No pudimos cargar el resumen." : "Could not load overview."}</p><Button onClick={() => void refetch()}>{i18n.language.startsWith("es") ? "Reintentar" : "Try again"}</Button></div></DashboardLayout>;
 
   if (isLoading) {
     return (

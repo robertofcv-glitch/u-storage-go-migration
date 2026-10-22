@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useClientCompanies } from "@/hooks/useClientCompanies";
 import { useLocation, Redirect } from "wouter";
 import { Loader2 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
@@ -31,19 +31,13 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/sign-in"
   const company = usePartnerCompany();
   const identity = useCurrentIdentity();
   const { data, isLoading, error, isLoaded, isSignedIn, sessionId } = identity;
-  const clientCompanies = useQuery<{ activeCompanyId: string | null }>({
-    queryKey: ["/api/client/companies", sessionId ?? "signed-out"],
-    queryFn: async () => {
-      const response = await fetch("/api/client/companies", { credentials: "include" });
-      if (!response.ok) return { activeCompanyId: null };
-      return response.json();
-    },
-    enabled: allowClientCompanyMembership && !!data?.user,
-    retry: false,
-    staleTime: 30000,
-  });
+  const hasDirectRole = allowedRoles.some(role => [
+    ...(data?.user?.roles?.filter(r => r.isActive !== false).map(r => r.role) || []),
+    ...(data?.user?.platformRoles || []),
+  ].includes(role));
+  const clientCompanies = useClientCompanies(allowClientCompanyMembership && !hasDirectRole);
 
-  if (!isLoaded || (isSignedIn && isLoading) || (allowCompanyMembership && company.loading) || (allowClientCompanyMembership && clientCompanies.isLoading)) {
+  if (!isLoaded || (isSignedIn && isLoading) || (allowCompanyMembership && company.loading) || (allowClientCompanyMembership && !hasDirectRole && clientCompanies.isLoading)) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -53,6 +47,13 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/sign-in"
 
   if (!isSignedIn || error || !data?.user) {
     return isSignedIn ? <IdentityAccessStatus /> : <Redirect to={redirectTo} />;
+  }
+
+  if (allowCompanyMembership && company.error) {
+    return <div role="alert" className="p-8">Could not verify company access. <button onClick={() => company.refetch()}>Try again</button></div>;
+  }
+  if (allowClientCompanyMembership && !hasDirectRole && clientCompanies.isError) {
+    return <div role="alert" className="p-8">Could not verify company access. <button onClick={() => void clientCompanies.refetch()}>Try again</button></div>;
   }
 
   const isAdminPage = location.startsWith("/admin/dashboard");
