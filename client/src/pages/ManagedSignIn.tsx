@@ -1,9 +1,11 @@
 import { SignIn, SignUp } from "@clerk/react";
+import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { clerkAuthAppearance } from "@/components/clerkAppearance";
 import { PostSignInRedirect } from "@/components/PostSignInRedirect";
+import { AUTH_BACK_STORAGE_KEY, getAuthBackHref } from "@/lib/authBackNavigation";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -20,6 +22,18 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { clerkSignedIn, identityError, isLoading } = useAuth();
   const forceRedirectUrl = "/auth/continue";
+  let storedBackPath: string | null = null;
+  try {
+    storedBackPath = window.sessionStorage.getItem(AUTH_BACK_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable; the safe same-origin referrer remains a fallback.
+  }
+  const backHref = getAuthBackHref({
+    origin: window.location.origin,
+    referrer: document.referrer,
+    storedPath: storedBackPath,
+    basePath,
+  });
   const copy = isSpanish
     ? {
         secureAccess: "Acceso seguro a tu cuenta",
@@ -35,6 +49,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         language: "English",
         languageLabel: "Cambiar idioma a inglés",
         staffAccess: "¿Eres parte del personal? Solicita acceso al espacio de trabajo",
+        back: "Volver",
       }
     : {
         secureAccess: "Secure account access",
@@ -50,9 +65,31 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         language: "Español",
         languageLabel: "Switch language to Spanish",
         staffAccess: "Are you staff? Request workspace access",
+        back: "Back",
       };
 
-  if (isLoading) return <div role="status" className="flex min-h-screen items-center justify-center">{isSpanish ? "Comprobando tu sesión…" : "Checking your session…"}</div>;
+  if (isLoading) return (
+    <main className="usg-auth-page">
+      <a
+        href={backHref}
+        className="usg-auth-back usg-auth-back-loading"
+        aria-label={copy.back}
+      >
+        <ArrowLeft aria-hidden="true" size={17} />
+        <span>{copy.back}</span>
+      </a>
+      <div role="status" className="flex min-h-[70dvh] items-center justify-center text-sm text-[var(--usg-muted)]">
+        {isSpanish ? "Comprobando tu sesión…" : "Checking your session…"}
+      </div>
+      <style>{`
+        .usg-auth-page { min-height: 100dvh; padding: 28px clamp(22px, 6.3vw, 92px) 20px; color: var(--usg-ink); background: var(--usg-paper); font-family: Montserrat, system-ui, sans-serif; }
+        .usg-auth-back { display: inline-flex; align-items: center; gap: 9px; color: var(--usg-purple); font-size: 13px; font-weight: 700; text-decoration: none; }
+        .usg-auth-back:focus-visible { outline: 3px solid var(--usg-purple); outline-offset: 4px; border-radius: 4px; }
+        .usg-auth-back:hover { text-decoration: underline; text-underline-offset: 4px; }
+        @media (max-width: 800px) { .usg-auth-page { padding: 18px; } }
+      `}</style>
+    </main>
+  );
   if (clerkSignedIn && identityError) return <IdentityAccessStatus />;
   if (clerkSignedIn) return <PostSignInRedirect />;
 
@@ -97,6 +134,10 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         </div>
 
         <div className="usg-auth-form">
+          <a href={backHref} className="usg-auth-back" aria-label={copy.back}>
+            <ArrowLeft aria-hidden="true" size={17} />
+            <span>{copy.back}</span>
+          </a>
           <div className="usg-auth-form-heading">
             <span>{signup
               ? copy.createAccount
@@ -178,6 +219,22 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         .usg-auth-language:focus-visible, .usg-auth-brand:focus-visible {
           outline: 3px solid var(--usg-purple);
           outline-offset: 4px;
+        }
+        .usg-auth-back {
+          display: inline-flex;
+          align-items: center;
+          gap: 9px;
+          margin: 0 8px 16px;
+          color: var(--auth-purple);
+          font-size: 12px;
+          font-weight: 700;
+          text-decoration: none;
+        }
+        .usg-auth-back:hover { text-decoration: underline; text-underline-offset: 4px; }
+        .usg-auth-back:focus-visible {
+          outline: 3px solid var(--usg-purple);
+          outline-offset: 4px;
+          border-radius: 4px;
         }
         .usg-auth-language:hover { background: var(--auth-lavender); }
         .usg-auth-topline {
