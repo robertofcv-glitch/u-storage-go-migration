@@ -209,6 +209,11 @@ export function QuoteWizard({
     constrainingFactor?: 'weight' | 'volume';
   } | null>(null);
   const isSpanish = i18n.language === "es";
+  // Display only: keep the original area on the selected option and all requests.
+  const storageAreaFormatter = useMemo(() => new Intl.NumberFormat(
+    isSpanish ? "es-MX" : "en-US",
+    { maximumFractionDigits: 2 },
+  ), [isSpanish]);
 
   // U-Storage branch recommendation (services step)
   const [storageRec, setStorageRec] = useState<{
@@ -1692,7 +1697,7 @@ export function QuoteWizard({
                               const price = option.priceMxn != null ? Number(option.priceMxn) : null;
                               const fitWarning = option.fit === 'too_small';
                               const isLarger = option.fit === 'larger';
-                              return <button type="button" key={option.code || index} aria-pressed={selected} aria-label={`${isSpanish ? 'Seleccionar bodega de' : 'Select'} ${option.usableSizeM2} m²`} onClick={async () => {
+                              return <button type="button" key={option.code || index} aria-pressed={selected} aria-label={`${isSpanish ? 'Seleccionar bodega de' : 'Select'} ${storageAreaFormatter.format(option.usableSizeM2)} m²`} onClick={async () => {
                                 setSelectedStorageOption(option);
                                  setStorageHandoffError(null);
                                 setStorageDecision('accepted');
@@ -1705,7 +1710,7 @@ export function QuoteWizard({
                                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-4">
                                     <div>
                                       <p className="text-[18px] font-extrabold leading-tight text-[#4E2069]">{isSpanish ? 'Tamaño' : 'Size'}</p>
-                                      <p className="mt-2 text-[17px] font-extrabold tracking-tight text-[#24212a]">{option.usableSizeM2} m²</p>
+                                      <p className="mt-2 text-[17px] font-extrabold tracking-tight text-[#24212a]">{storageAreaFormatter.format(option.usableSizeM2)} m²</p>
                                       <p className="mt-1 text-xs font-bold text-[#24212a]">{option.dimensions || '—'}</p>
                                     </div>
                                     <div className="space-y-2 text-sm text-[#24212a]">
@@ -2166,7 +2171,7 @@ export function QuoteWizard({
                             <span className="font-semibold">{storageContractStatus === 'existing'
                               ? (isSpanish ? 'Ya tengo contrato en esta sucursal' : 'I already have a contract at this branch')
                               : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit')}</span>
-                            {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{selectedStorageOption.usableSizeM2} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${Number(selectedStorageOption.priceMxn).toLocaleString()} MXN/mes` : ''}</span>}
+                            {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${Number(selectedStorageOption.priceMxn).toLocaleString()} MXN/mes` : ''}</span>}
                           </div>
                         )}
                         <div className="col-span-2 rounded-lg border border-[#FF6C00]/25 bg-[#FF6C00]/5 p-3">
