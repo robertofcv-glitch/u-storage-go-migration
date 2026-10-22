@@ -9,5 +9,14 @@ vite.config.ts.*
 .migration-private/
 attached_assets/
 brand/
+# Preserve required runtime artwork without tracking authoring asset trees.
+!client/public/brand/
+client/public/brand/*
+!client/public/brand/qr-truck-cartoon.webp
+!client/public/brand/v1/
+client/public/brand/v1/*
+!client/public/brand/v1/logos/
+client/public/brand/v1/logos/*
+!client/public/brand/v1/logos/official-reverse.svg
 exports/
 screenshots/
