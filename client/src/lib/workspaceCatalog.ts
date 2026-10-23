@@ -1,5 +1,6 @@
 import {
   ADMIN_WORKSPACE_DEFINITIONS,
+  reconcileAdminWorkspaceLayout,
   type AdminWorkspaceLayoutItem,
 } from "@shared/adminWorkspaces";
 
@@ -100,9 +101,12 @@ export function groupLinksByWorkspace<T extends WorkspaceLink>(
   adminLayout?: readonly AdminWorkspaceLayoutItem[],
 ): WorkspaceGroup<T>[] {
   const definitions = WORKSPACE_CATALOG.filter((workspace) => workspace.audience === audience);
+  const reconciledLayout = audience === "admin" && adminLayout
+    ? reconcileAdminWorkspaceLayout(adminLayout)
+    : undefined;
   return definitions.flatMap((workspace) => {
-    const routes = audience === "admin" && adminLayout
-      ? adminLayout.filter((item) => item.workspaceKey === workspace.key).sort((a, b) => a.position - b.position).map((item) => item.href)
+    const routes = reconciledLayout
+      ? reconciledLayout.filter((item) => item.workspaceKey === workspace.key).sort((a, b) => a.position - b.position).map((item) => item.href)
       : workspace.routes;
     const workspaceLinks = routes.flatMap((route) => links.filter((link) => link.href === route));
     return workspaceLinks.length

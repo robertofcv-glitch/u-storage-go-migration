@@ -14,3 +14,11 @@ Treat authorized account-role maintenance as part of the existing-platform authe
 **Why:** Role administration needs transactional writes while the migration safeguards intentionally keep unrelated operations read-only. Disabling those safeguards globally would widen the repair beyond the user's request.
 
 **How to apply:** Keep account-management writes narrowly scoped behind the existing authorization checks, preserve atomic role/permission/audit changes, and leave migration mode and outbound activation unchanged.
+
+The superadmin must have full access to this and future created sections.
+
+**Why:** The user explicitly requested full superadmin access, including future sections.
+
+**How to apply:** Preserve wildcard-based superadmin authorization when adding
+sections; do not replace it with a fixed snapshot of today's module grants.
+Keep restricted-role policies and commercial-launch safeguards separate.

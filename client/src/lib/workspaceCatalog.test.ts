@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { adminSidebarLinks, getAdminSidebarLinks } from "./adminSidebar";
+import { canSeeAdminLink } from "@shared/adminPageAccess";
 import {
   getAdminPermissionWorkspaces,
   getSwitchableDashboardRoles,
@@ -21,6 +23,44 @@ test("groups permitted admin links and hides empty workspaces", () => {
     { href: "/admin/dashboard/payments", label: "Payments" },
   ];
   assert.deepEqual(groupLinksByWorkspace(links, "admin", "en").map((group) => group.label), ["Overview", "Finance"]);
+});
+
+test("places the catalog alongside Payments in Finance with its own Settings permission", () => {
+  const route = "/admin/dashboard/ancillary-services";
+  const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "es-MX");
+  assert.deepEqual(groups.find(group => group.key === "admin-finance")?.links.map(link => link.href),
+    ["/admin/dashboard/payments", route]);
+  assert.equal(getAdminSidebarLinks("es").find(link => link.href === route)?.label, "Servicios adicionales");
+  assert.equal(getAdminSidebarLinks("en").find(link => link.href === route)?.label, "Add-on services");
+  assert.equal(resolveWorkspaceKey(groups, route, "admin-system"), "admin-finance");
+  assert.equal(isNavigationLinkActive(route, route, adminSidebarLinks), true);
+  assert.equal(isNavigationLinkActive("/admin/dashboard/settings", route, adminSidebarLinks), false);
+  const paymentsOnly = adminSidebarLinks.filter(link => canSeeAdminLink(link, ["module:payments"]));
+  assert.deepEqual(groupLinksByWorkspace(paymentsOnly, "admin", "en")[0].links.map(link => link.href),
+    ["/admin/dashboard/payments"]);
+  const settingsOnly = adminSidebarLinks.filter(link => canSeeAdminLink(link, ["module:settings"]));
+  assert.deepEqual(groupLinksByWorkspace(settingsOnly, "admin", "en").find(group => group.key === "admin-finance")?.links.map(link => link.href), [route]);
+});
+
+test("reconciles the new Finance page into old layouts without overwriting custom placement or order", () => {
+  const route = "/admin/dashboard/ancillary-services";
+  const saved = [
+    { href: "/admin/dashboard/settings", workspaceKey: "admin-system" as const, position: 0 },
+    { href: "/admin/dashboard/database", workspaceKey: "admin-system" as const, position: 1 },
+    { href: "/admin/dashboard/payments", workspaceKey: "admin-operations" as const, position: 0 },
+  ];
+  const original = structuredClone(saved);
+  const reconciled = reconcileAdminWorkspaceLayout(saved);
+  assert.deepEqual(saved, original);
+  assert.equal(reconciled.find(item => item.href === route)?.workspaceKey, "admin-finance");
+  assert.equal(reconciled.find(item => item.href === "/admin/dashboard/payments")?.workspaceKey, "admin-operations");
+  assert.deepEqual(reconciled.filter(item => item.workspaceKey === "admin-system").map(item => item.href),
+    ["/admin/dashboard/settings", "/admin/dashboard/database"]);
+  assert.deepEqual(reconcileAdminWorkspaceLayout(reconciled), reconciled);
+  const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "en", saved);
+  assert.equal(resolveWorkspaceKey(groups, route, "admin-system"), "admin-finance");
+  const customized = reconciled.map(item => item.href === route ? { ...item, workspaceKey: "admin-system" as const, position: 2 } : item);
+  assert.equal(resolveWorkspaceKey(groupLinksByWorkspace(adminSidebarLinks, "admin", "en", customized), route), "admin-system");
 });
 
 test("uses translated workspace labels", () => {

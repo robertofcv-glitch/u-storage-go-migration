@@ -7,7 +7,7 @@
 - [Media runtime compatibility](media-runtime-compatibility.md) — keep PDF loading lazy, preserve XML security pins, and use explicit full-range JPEG video-frame output.
 - [Model upgrade validation](model-upgrade-validation.md) — validate real saved request parameters before changing the working model; an accessible model can reject legacy parameters.
 - [Clara recovery policy](clara-recovery-policy.md) — empty additions can be valid; metered recovery needs evidence, and recovered replies must be applied as whole transactions.
-- [Restricted admin compatibility](restricted-admin-compatibility.md) — missing definitions are not legacy grants; preserve custom policies and review repair diffs before applying.
+- [Restricted admin compatibility](restricted-admin-compatibility.md) — preserve superadmin wildcard for future sections; missing definitions are not legacy grants; preserve custom policies.
 - [Private log boundary](private-log-boundary.md) — deny arbitrary console payloads; extend safe structured events rather than re-enabling free-text diagnostics.
 - [Workflow contract verification](workflow-contract-testing.md) — distinguish saved-context reads from derived writes; use documented behavior, not legacy labels, for assertions.
 - [Task approval boundary](task-approval-boundary.md) — chat plan approval is not background-task acceptance; do not claim launch controls appeared without evidence.

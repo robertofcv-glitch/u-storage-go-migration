@@ -17,7 +17,8 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
   for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
     await pool.query(await readFile(`migrations/${f}`, "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
-  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, viewer: "ancillary-viewer@u-storage.com.mx", customer: "ancillary-customer@example.test" };
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, viewer: "ancillary-viewer@u-storage.com.mx", customer: "ancillary-customer@example.test",
+    payments: "ancillary-payments@u-storage.com.mx", catalog: "ancillary-catalog@u-storage.com.mx" };
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
   mock.method(clerkClient.users, "getUser", async (id: string) => ({
     id, primaryEmailAddressId: "primary", passwordEnabled: true,
@@ -47,6 +48,18 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await db.insert(userRoles).values([{ userId: viewer.id, role: "ventas" }, { userId: viewer.id, role: role.slug }]);
     await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, "viewer"));
     assert.equal((await request("/api/admin/addons", "GET", undefined, "viewer")).status, 403);
+    for (const [actor, moduleKey] of [["payments", "module:payments"], ["catalog", "module:settings"]]) {
+      const user = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
+      const [definition] = await db.insert(platformRoles).values({ slug: `ancillary-${actor}`, name: actor }).returning();
+      await db.insert(platformRoleModules).values({ roleId: definition.id, moduleKey });
+      await db.insert(userRoles).values([{ userId: user.id, role: "ventas" }, { userId: user.id, role: definition.slug }]);
+      await ok(await request("/api/admin/active-platform-role", "POST", { role: definition.slug }, actor));
+    }
+    assert.equal((await request("/api/admin/addons", "GET", undefined, "catalog")).status, 200);
+    for (const [url, method] of [["/api/admin/addons", "GET"], ["/api/admin/addons", "POST"],
+      ["/api/admin/addons/synthetic", "PATCH"], ["/api/admin/addons/synthetic", "DELETE"]]) {
+      assert.equal((await request(url, method, method === "GET" ? undefined : {}, "payments")).status, 403);
+    }
     assert.equal((await request("/api/admin/addons", "POST", {}, "")).status, 401);
     // Exercise real endpoints while the optional sidecar is entirely absent.
     await pool.query("DROP TABLE ancillary_service_config");

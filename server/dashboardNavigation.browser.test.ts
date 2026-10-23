@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { chromium, type Page } from "playwright";
 import { build } from "vite";
-import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "../shared/adminWorkspaces";
+import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout } from "../shared/adminWorkspaces";
+import { fallbackAncillaryServices } from "../shared/ancillaryServices";
+import { checkAncillaryFinancePage } from "./testSupport/ancillaryFinanceAssertions";
 import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { canSeeAdminLink } from "../shared/adminPageAccess";
 import { checkDashboardScroll } from "./dashboardScrollAssertions";
@@ -82,6 +84,9 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
       const counts: Record<string, number> = {};
       let activeCompany = "a";
       let identityPermissions = role === "restricted" ? ["module:quotes"] : ["*"];
+      let workspaceLayout = DEFAULT_ADMIN_WORKSPACE_LAYOUT;
+      const catalogItems = fallbackAncillaryServices();
+      const catalogWrites: any[] = [];
       let identityStatus = 200;
       let failedApi = "";
       let slowApi = "";
@@ -126,7 +131,16 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (p === "/api/client/dashboard") data = { user, quotes: [], stats: { pendingQuotes: 0, activeQuotes: 0, completedQuotes: 0, totalQuotes: 0 } };
         else if (p === "/api/client/quotes" || p === "/api/admin/quotes") data = { quotes: [] };
         else if (p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
-        else if (p === "/api/admin/workspace-layout") data = { layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT };
+        else if (p === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout(workspaceLayout) };
+        else if (p === "/api/admin/addons" && route.request().method() === "GET") data = { addOns: catalogItems, ready: true };
+        else if (p.startsWith("/api/admin/addons/") && route.request().method() === "PATCH") {
+          const body = route.request().postDataJSON();
+          catalogWrites.push(body);
+          const index = catalogItems.findIndex(item => p.endsWith(`/${item.id}`));
+          assert.ok(index >= 0);
+          catalogItems[index] = { ...catalogItems[index], ...body, version: catalogItems[index].version + 1 };
+          data = { addOn: catalogItems[index] };
+        }
         else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
         else if (p === "/api/admin/active-platform-role") {
           identityPermissions = route.request().postDataJSON().role === "full" ? ["*"] : ["module:quotes"];
@@ -320,6 +334,12 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           slowApi = "";
         }
         if (role === "admin") {
+          await checkAncillaryFinancePage(page, origin, catalogItems, catalogWrites, counts, (permissions, layout) => {
+            identityPermissions = permissions;
+            workspaceLayout = layout;
+          });
+          identityPermissions = ["*"];
+          workspaceLayout = DEFAULT_ADMIN_WORKSPACE_LAYOUT;
           await page.goto(origin + base + "/roles/new");
           await page.locator("#role-name").fill("Unsaved synthetic role");
           await page.locator("main").evaluate(el => { el.style.minHeight = "3000px"; });

@@ -5961,7 +5961,7 @@ export async function registerRoutes(
   app.delete("/api/admin/addons/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      res.status(405).json({ message: "Deactivate add-ons in Settings to preserve saved selections and offer history" });
+      res.status(405).json({ message: "Deactivate add-ons in Finance > Add-on services to preserve saved selections and offer history" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

@@ -4,8 +4,8 @@ description: Sample prices, legacy identity and offer commitments when changing 
 ---
 
 Insurance, boxes, packing and unpacking are requests, not authorization to
-charge seeded example prices. A real fixed amount needs explicit Settings
-configuration; request-only amounts need explicit sales-review confirmation.
+charge seeded example prices. A real fixed amount needs explicit authorized
+catalog configuration; request-only amounts need explicit sales-review confirmation.
 
 **Why:** The owner stated the seeded catalog prices are not approved commercial
 rates and required preservation of today's capture behavior and reviewed totals.

@@ -1,5 +1,14 @@
 # Add-on services: configuration and safe rollout
 
+## Catalog management
+
+Open **Finance → Add-on services / Finanzas → Servicios adicionales** at
+`/admin/dashboard/ancillary-services`. System Settings no longer hosts the editor.
+This is a placement change only: the catalog still requires `module:settings`,
+not `module:payments`. Superadmin's wildcard includes this section automatically.
+Saved workspace arrangements retain their existing placement and ordering; new
+sections are reconciled into their default workspace.
+
 ## Commercial boundary
 
 Insurance, boxes, packing and unpacking retain their original request meanings.
@@ -61,7 +70,7 @@ table is entirely absent. Existing linked rows can be retained, explicitly
 reconfirmed when inactive, or removed atomically during authorized review;
 their sample prices are never promoted. Canonical fallback requests are saved
 as flags/scope until the migration creates their catalog IDs. Basic quote selection
-does not add a required quote column. Settings shows readiness explicitly and
+does not add a required quote column. Finance → Add-on services shows readiness explicitly and
 refuses configuration writes; custom selections cannot silently fall back.
 Operational database errors propagate rather than being treated as an empty
 catalog.
@@ -74,7 +83,7 @@ future preview/release; do not weaken manifest or read-only guards to start it.
 
 After separate approval and migration, verify:
 
-- Settings and review catalogs report `ready:true`; public catalog contains
+- Finance → Add-on services and review catalogs report `ready:true`; public catalog contains
   active customer-visible items only.
 - Four requests are still request-only, and migrated sample `price` values
   have not been promoted.

@@ -11,7 +11,7 @@ export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
     "workflow-statuses": "settings", analytics: "analytics", quotes: "quotes",
     services: "quotes", ratings: "ratings", activity: "activity", "ai-agent": "ai_agent",
     inventory: "inventory", pricing: "pricing", ustorage: "ustorage",
-    payments: "payments", database: "database", blog: "marketing", settings: "settings",
+    payments: "payments", "ancillary-services": "settings", database: "database", blog: "marketing", settings: "settings",
   }).map(([page, module]): [string, string[]] => [`/admin/dashboard/${page}`, [`module:${module}`]]),
 ];
 
