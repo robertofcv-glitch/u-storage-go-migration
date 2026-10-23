@@ -19,9 +19,11 @@ export async function commercialReadSchemaReady(): Promise<boolean> {
     AND table_name IN (${sql.join(names.map(name => sql`${name}`), sql`, `)})`);
   const present = new Set(result.rows.map(row => `${row.table_name}.${row.column_name}`));
   const missing = tables.flatMap(table => Object.values(getTableColumns(table))
-    .filter(column => !present.has(`${getTableName(table)}.${column.name}`)));
+    .map(column => `${getTableName(table)}.${column.name}`)
+    .filter(identifier => !present.has(identifier)));
   if (missing.length) logEvent("quote.read_schema", {
-    result: "not-ready", missingCount: missing.length,
+    result: "not-ready", stage: "quote-evidence",
+    missingCount: missing.length, missingIdentifiers: missing,
   }, "warn");
   return !missing.length;
 }

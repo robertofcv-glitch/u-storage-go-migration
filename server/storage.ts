@@ -102,6 +102,7 @@ import {
   type InsertAiModel,
 } from "@shared/schema";
 import { db } from "./db";
+import { quoteReadStage } from "./quoteReadDiagnostics";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
   users,
@@ -1757,37 +1758,37 @@ export class DatabaseStorage implements IStorage {
     
     // Commercial filters must not silently select a legacy operational label.
     // Drafts and unreconciled records remain separately reachable.
-    const results = await baseQuery;
+    const results = await quoteReadStage("quote-base", () => baseQuery);
     const { discardedDraftIds } = await import("./services/assistedDraftClosure");
-    const discarded = await discardedDraftIds();
+    const discarded = await quoteReadStage("quote-closures", discardedDraftIds);
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
     const evidenceSchemaReady = results.some(r => !r.quote.commercialStage && !r.quote.isPartial)
-      ? await commercialReadSchemaReady() : true;
+      ? await quoteReadStage("quote-evidence", commercialReadSchemaReady) : true;
     
     const quotesWithDetails: QuoteWithDetails[] = [];
     
     for (const r of results) {
       if (discarded.has(r.quote.id)) continue;
-      const projection = await commercialQuoteReadProjection(r.quote, evidenceSchemaReady);
+      const projection = await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(r.quote, evidenceSchemaReady));
       const { commercialState } = projection;
       if (status && status !== "all" && commercialState !== status) continue;
       const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
-        this.getInventoryByQuote(r.quote.id),
-        this.getQuoteServiceAssignments(r.quote.id),
-        this.getQuoteAddOns(r.quote.id),
-        this.getQuoteInvitations(r.quote.id),
-        this.getQuoteBids(r.quote.id),
-        r.quote.createdByAdminId ? this.getUser(r.quote.createdByAdminId) : Promise.resolve(undefined),
-        r.quote.followUpOwnerId ? this.getUser(r.quote.followUpOwnerId) : Promise.resolve(undefined),
+        quoteReadStage("quote-inventory", () => this.getInventoryByQuote(r.quote.id)),
+        quoteReadStage("quote-services", () => this.getQuoteServiceAssignments(r.quote.id)),
+        quoteReadStage("quote-addons", () => this.getQuoteAddOns(r.quote.id)),
+        quoteReadStage("quote-invitations", () => this.getQuoteInvitations(r.quote.id)),
+        quoteReadStage("quote-bids", () => this.getQuoteBids(r.quote.id)),
+        r.quote.createdByAdminId ? quoteReadStage("quote-people", () => this.getUser(r.quote.createdByAdminId!)) : Promise.resolve(undefined),
+        r.quote.followUpOwnerId ? quoteReadStage("quote-people", () => this.getUser(r.quote.followUpOwnerId!)) : Promise.resolve(undefined),
       ]);
       
       let assignedMover: MoverProfile | null = null;
       if (r.quote.assignedMoverProfileId) {
-        const [mover] = await db
+        const [mover] = await quoteReadStage("quote-mover", () => db
           .select()
           .from(moverProfiles)
-          .where(eq(moverProfiles.id, r.quote.assignedMoverProfileId));
+          .where(eq(moverProfiles.id, r.quote.assignedMoverProfileId!)));
         assignedMover = mover || null;
       }
       
@@ -1810,45 +1811,45 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getQuoteWithDetails(id: string): Promise<QuoteWithDetails | undefined> {
-    const [result] = await db
+    const [result] = await quoteReadStage("quote-base", () => db
       .select({
         quote: quotes,
         user: users,
       })
       .from(quotes)
       .leftJoin(users, eq(quotes.userId, users.id))
-      .where(eq(quotes.id, id));
+      .where(eq(quotes.id, id)));
     
     if (!result) return undefined;
     
     const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
-      this.getInventoryByQuote(id),
-      this.getQuoteServiceAssignments(id),
-      this.getQuoteAddOns(id),
-      this.getQuoteInvitations(id),
-      this.getQuoteBids(id),
-      result.quote.createdByAdminId ? this.getUser(result.quote.createdByAdminId) : Promise.resolve(undefined),
-      result.quote.followUpOwnerId ? this.getUser(result.quote.followUpOwnerId) : Promise.resolve(undefined),
+      quoteReadStage("quote-inventory", () => this.getInventoryByQuote(id)),
+      quoteReadStage("quote-services", () => this.getQuoteServiceAssignments(id)),
+      quoteReadStage("quote-addons", () => this.getQuoteAddOns(id)),
+      quoteReadStage("quote-invitations", () => this.getQuoteInvitations(id)),
+      quoteReadStage("quote-bids", () => this.getQuoteBids(id)),
+      result.quote.createdByAdminId ? quoteReadStage("quote-people", () => this.getUser(result.quote.createdByAdminId!)) : Promise.resolve(undefined),
+      result.quote.followUpOwnerId ? quoteReadStage("quote-people", () => this.getUser(result.quote.followUpOwnerId!)) : Promise.resolve(undefined),
     ]);
     const servicePeople = await Promise.all(serviceAssignments.map(async (assignment) => ({
       ...assignment,
-      creator: assignment.createdByAdminId ? await this.getUser(assignment.createdByAdminId) : undefined,
-      followUpOwner: assignment.followUpOwnerId ? await this.getUser(assignment.followUpOwnerId) : undefined,
+      creator: assignment.createdByAdminId ? await quoteReadStage("quote-people", () => this.getUser(assignment.createdByAdminId!)) : undefined,
+      followUpOwner: assignment.followUpOwnerId ? await quoteReadStage("quote-people", () => this.getUser(assignment.followUpOwnerId!)) : undefined,
     })));
     
     let assignedMover: MoverProfile | null = null;
     if (result.quote.assignedMoverProfileId) {
-      const [mover] = await db
+      const [mover] = await quoteReadStage("quote-mover", () => db
         .select()
         .from(moverProfiles)
-        .where(eq(moverProfiles.id, result.quote.assignedMoverProfileId));
+        .where(eq(moverProfiles.id, result.quote.assignedMoverProfileId!)));
       assignedMover = mover || null;
     }
     
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     return {
-      ...await readExistingStorageMetadata(result.quote),
-      ...await commercialQuoteReadProjection(result.quote),
+      ...await quoteReadStage("quote-storage-metadata", () => readExistingStorageMetadata(result.quote)),
+      ...await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(result.quote)),
       user: result.user,
       creator,
       followUpOwner,

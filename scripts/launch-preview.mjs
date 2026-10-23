@@ -48,13 +48,13 @@ try {
   await admin.end();
   const verification = new pg.Client({connectionString:url});
   await verification.connect();
+  const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
+  if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
   // Additive submit-first schema, on this explicitly loopback rehearsal target
   // only. Source and production migrations remain approval-gated.
   await verification.query(await readFile("migrations/0017_guest_quote_submissions.sql", "utf8"));
   await verification.query(await readFile("migrations/0018_staff_signup_policy.sql", "utf8"));
   await verification.query(await readFile("migrations/0019_quote_access_rate_limits.sql", "utf8"));
-  const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
-  if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
   // This additive outbox belongs only to the verified loopback rehearsal.
   // Never run it against the restored source or implicitly enable delivery.
   await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));

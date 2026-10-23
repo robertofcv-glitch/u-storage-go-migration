@@ -60,10 +60,34 @@ test("admin quotes remain visible on pre-commercial production schema without ch
     assert.ok(logs.some(line => line.includes('"event":"quote.read_schema"') && line.includes('"result":"not-ready"')));
     assert.ok(!logs.join("\n").includes("synthetic@example.test"));
     assert.equal(process.env.MIGRATION_MODE, "true");
+    // Historical local PostgreSQL logs name commercial_stage, but do not prove
+    // the cause of the later preview incident. Exercise strict required drift
+    // without pretending it is an optional commercial-evidence gap.
+    for (const [table, column, stage] of [
+      ["quotes", "commercial_stage", "quote-base"],
+      ["users", "timezone_source", "quote-base"],
+      ["assisted_draft_closures", "discarded_by", "quote-closures"],
+      ["quote_services", "follow_up_owner_id", "quote-services"],
+    ]) {
+      await admin.execute(sql.raw(`ALTER TABLE ${table} RENAME COLUMN ${column} TO fixture_retained_column`));
+      logs.length = 0;
+      await assert.rejects(storage.getAdminQuotesList());
+      const event = logs.map(line => JSON.parse(line)).find(event =>
+        event.event === "quote.read_failed" && event.stage === stage);
+      assert.ok(event, `Expected authored diagnostic for ${stage}`);
+      assert.ok(event.missingIdentifiers.includes(`${table}.${column}`));
+      assert.equal(event.code, "42703");
+      assert.ok(!logs.join("\n").includes("synthetic@example.test"));
+      await admin.execute(sql.raw(`ALTER TABLE ${table} RENAME COLUMN fixture_retained_column TO ${column}`));
+      assert.equal((await storage.getAdminQuotesList()).length, 3, "Retry retains saved quotes");
+    }
     // Unexpected query failures are not disguised as missing commercial
     // evidence. Only the explicit schema capability check permits the marker.
     await admin.execute(sql`ALTER TABLE inventory_items DROP COLUMN notes`);
     await assert.rejects(storage.getAdminQuotesList());
+    await assert.rejects(storage.getQuoteWithDetails("synthetic-submitted"));
+    assert.ok(logs.map(line => JSON.parse(line)).some(event =>
+      event.stage === "quote-inventory" && event.missingIdentifiers.includes("inventory_items.notes")));
   } finally {
     restore();
     await closeAccountDatabase();

@@ -99,6 +99,7 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { logEvent } from "./privateLogging";
+import { quoteReadStage } from "./quoteReadDiagnostics";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
@@ -4380,14 +4381,18 @@ export async function registerRoutes(
   app.get("/api/admin/quotes/:id", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      await assertDraftOpen(id);
+      await quoteReadStage("quote-closures", () => assertDraftOpen(id));
       const quote = await storage.getQuoteWithDetails(id);
       if (!quote) {
         return res.status(404).json({ message: "Quote not found" });
       }
       res.json({ quote });
     } catch (error: any) {
-      res.status(error instanceof AssistedDraftError ? error.status : 500).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
+      if (error instanceof AssistedDraftError) {
+        return res.status(error.status).json({ code: error.code, message: error.message });
+      }
+      logEvent("quote.read_failed", { error }, "error");
+      res.status(503).json({ code: "QUOTE_DETAIL_UNAVAILABLE", message: "Quote could not be loaded. Please retry." });
     }
   });
 

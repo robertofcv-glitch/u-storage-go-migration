@@ -27,3 +27,18 @@ production to be able to troubleshoot well” after recurring access failures.
 reasons, failed authentication stages, safe nested database/provider error
 classifications, and support references that correlate the UI with server logs.
 Improve structured coverage rather than lifting the private-data boundary.
+
+Schema incident diagnosis should compare live read-only schema metadata with
+authored query dependencies, not copy identifiers out of database error text.
+Treat a successful current runtime check separately from an older incident;
+do not invent historical root causes from a PostgreSQL error code or an
+unrelated older missing column.
+
+**Why:** An earlier quote-loading incident had only `42703` classifications,
+while the available rehearsal runtime later read the retained records
+successfully. Optional rollout gaps and stale runtime hypotheses could not
+establish which query actually failed.
+
+**How to apply:** Correlate authored stages with request IDs, allowlist emitted
+schema identifiers, retain the original error when metadata inspection fails,
+and state explicitly when a real signed-in reproduction is unavailable.

@@ -26,6 +26,7 @@ import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 interface Quote extends StorageMoveQuoteLike {
   commercialStage?: string | null;
   commercialState?: CommercialState;
+  commercialEvidenceUnavailable?: boolean;
   isPartial?: boolean | null;
   followUpOwnerId?: string | null;
   paymentDeadline?: string | null;
@@ -370,6 +371,13 @@ export default function AdminQuotes() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {!isError && quotes.some(quote => quote.commercialEvidenceUnavailable) && (
+              <div role="status" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                {lang === "es"
+                  ? "Tus cotizaciones guardadas están disponibles. Algunas requieren revisión porque la verificación del estado comercial y de pagos aún no está disponible. No se han modificado sus datos ni confirmado pagos."
+                  : "Your saved quotes are available. Some require review because commercial and payment status verification is not yet available. Their data has not been changed and no payments have been confirmed."}
+              </div>
+            )}
             {isError ? <div role="alert" className="space-y-3"><p>{lang === 'es' ? 'No se pudieron cargar las cotizaciones.' : 'Could not load quotes.'}</p><Button variant="outline" onClick={() => refetch()}>{lang === 'es' ? 'Reintentar' : 'Retry'}</Button></div> : isLoading ? (
               <div className="flex items-center justify-center h-64 text-slate-400">
                 {i18n.language === 'es' ? 'Cargando...' : 'Loading...'}
