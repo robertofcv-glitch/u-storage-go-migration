@@ -22,6 +22,7 @@ export const assistedQuoteDraftSchema = z.object({
   needsPacking: z.boolean().optional(),
   needsUnpacking: z.boolean().optional(),
   needsBox: z.boolean().optional(),
+  addOnIds: z.array(z.string().min(1).max(100)).max(100).optional(),
   clientNotes: z.string().max(5000).optional().nullable(),
   adminNotes: z.string().max(5000).optional().nullable(),
   contactName: z.string().trim().max(200).optional().nullable(),

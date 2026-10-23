@@ -13,6 +13,8 @@ import { inboxEnvironment } from "./supportInboxRepository";
 import { DefinitiveRejection, fingerprint } from "./durableDelivery";
 import { quoteOfferPaymentWindows } from "@shared/schema";
 import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
+import { ancillaryReviewContext } from "./ancillaryServices";
+import { ancillaryBreakdown } from "@shared/ancillaryServices";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -25,11 +27,12 @@ export async function lockFinalQuote(tx: any, id: string) {
   if (!q) throw new FinalOfferError("Quote not found", 404);
   return q;
 }
-async function context(tx: any, q: any) {
+async function context(tx: any, q: any, frozen?: any) {
+  const ancillary = frozen ? { selected: frozen.ancillaryReview || [], ready: true, fingerprint: "" } : await ancillaryReviewContext(tx, q);
   const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)).orderBy(inventoryItems.id);
   const sv = await tx.select({ id: services.id, name: services.name, nameEs: services.nameEs })
     .from(quoteServices).innerJoin(services, eq(services.id, quoteServices.serviceId)).where(eq(quoteServices.quoteId, q.id)).orderBy(services.id);
-  const ao = await tx.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
+  const ao = frozen?.addOns ?? await tx.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
     .from(quoteAddOns).innerJoin(addOns, eq(addOns.id, quoteAddOns.addOnId)).where(eq(quoteAddOns.quoteId, q.id)).orderBy(addOns.id);
   const details = q.finalReview?.details || { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
   const pick = (...keys: string[]) => Object.fromEntries(keys.map(k => [k, q[k]]));
@@ -38,7 +41,8 @@ async function context(tx: any, q: any) {
     route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"), originAccess: details.originAccess, destinationAccess: details.destinationAccess },
     timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours },
     contact: pick("contactName", "contactEmail", "contactPhone"),
-    scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao },
+    scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao,
+      ...(ancillary.selected.length ? { ancillary: ancillary.selected } : {}) },
   };
   const pricing = hash({ inventory: groups.inventory, route: groups.route, timing: groups.timing, scope: groups.scope });
   const fingerprints: Record<string, string> = { ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, hash(v)])),
@@ -53,8 +57,9 @@ async function context(tx: any, q: any) {
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
   if (!q.finalReview?.contactOutcome?.trim()) missing.push("documented customer contact outcome");
+  if (ancillary.selected.some((s: any) => s.unavailable && !s.reconfirmed)) missing.push("scope: unavailable add-on requires explicit review decision");
   const calculated = q.finalReview?.calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
-  return { quote: q, inventory, services: sv, addOns: ao, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
+  return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
 function editable(q: any, expected: number) {
@@ -118,6 +123,15 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
     const c = await context(tx, q);
+    let breakdown;
+    if (c.ancillary.selected.length) {
+      if (c.ancillary.selected.some((s: any) => s.pricingMode === "fixed") && b.currency !== q.estimatedCurrency)
+        fail("Fixed add-ons must use the quote currency");
+      if (b.baseSubtotal === undefined) fail("Explicit base subtotal and reviewed add-on breakdown are required");
+      breakdown = ancillaryBreakdown(c.ancillary.selected, b.currency, b.baseSubtotal!, b.addOnAmounts || {});
+      if (breakdown.subtotal !== (await import("@shared/quoteFinance")).decimalMoney((await import("@shared/quoteLifecycle")).moneyMinor(b.subtotal)!))
+        fail("Proposed subtotal must equal base subtotal plus add-ons exactly once. Review taxes, fees and final total explicitly.");
+    } else if (b.addOnAmounts && Object.keys(b.addOnAmounts).length) fail("No selected add-ons match the supplied amounts");
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
     await supersedeFinalOffers(tx, q);
@@ -144,6 +158,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "storageOption", "serviceMode", "storageBranchName", "storageBranchAddress", "storageBranchSnapshot",
       "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (q as any)[k]]));
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
+      ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
@@ -178,7 +193,9 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
     fail("Payment window is expired, closed, missing or pending cancellation");
   if (!o?.snapshot || !s || s.supersededAt || q.priceProposalVersion !== o.version || o.deadline! <= new Date() ||
       !["under_review", "sent", "confirmed"].includes(q.commercialStage)) fail("Offer is stale, superseded, closed or expired");
-  const c = await context(tx, q);
+  // Once sent, catalog edits cannot change the financial/scope commitment.
+  // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
+  const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
   if (canonical(c.fingerprints) !== canonical(o.snapshot.fingerprints)) fail("Quote details changed; prepare a new reviewed revision");
   return { offer: o, state: s };
 }

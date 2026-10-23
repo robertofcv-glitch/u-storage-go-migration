@@ -546,37 +546,28 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                   </div>
 
                   {/* Services requested */}
-                  {(selectedInvitation.quote?.needsPacking || selectedInvitation.quote?.needsUnpacking || 
-                    selectedInvitation.quote?.needsInsurance || selectedInvitation.quote?.needsBox) && (
+                  {(() => {
+                    const selected = selectedInvitation.quote?.finalReview?.ancillarySelections || [];
+                    const flags = new Set(selected.map((item: any) => item.legacyFlag).filter(Boolean));
+                    const labels = [
+                      ...selected.map((item: any) => i18n.language === "es" ? item.nameEs || item.name : item.name),
+                      selectedInvitation.quote?.needsPacking && !flags.has("needsPacking") && (i18n.language === "es" ? "Empaque" : "Packing"),
+                      selectedInvitation.quote?.needsUnpacking && !flags.has("needsUnpacking") && (i18n.language === "es" ? "Desempaque" : "Unpacking"),
+                      selectedInvitation.quote?.needsInsurance && !flags.has("needsInsurance") && (i18n.language === "es" ? "Seguro" : "Insurance"),
+                      selectedInvitation.quote?.needsBox && !flags.has("needsBox") && (i18n.language === "es" ? "Cajas" : "Boxes"),
+                    ].filter(Boolean);
+                    return labels.length ? (
                     <div className="flex items-start gap-3">
                       <Truck className="h-5 w-5 text-slate-400 mt-0.5" />
                       <div>
                         <p className="font-medium">{i18n.language === 'es' ? 'Servicios Solicitados' : 'Services Requested'}</p>
                         <div className="flex flex-wrap gap-1 mt-1">
-                          {selectedInvitation.quote?.needsPacking && (
-                            <Badge variant="secondary" className="text-xs">
-                              {i18n.language === 'es' ? 'Empaque' : 'Packing'}
-                            </Badge>
-                          )}
-                          {selectedInvitation.quote?.needsUnpacking && (
-                            <Badge variant="secondary" className="text-xs">
-                              {i18n.language === 'es' ? 'Desempaque' : 'Unpacking'}
-                            </Badge>
-                          )}
-                          {selectedInvitation.quote?.needsInsurance && (
-                            <Badge variant="secondary" className="text-xs">
-                              {i18n.language === 'es' ? 'Seguro' : 'Insurance'}
-                            </Badge>
-                          )}
-                          {selectedInvitation.quote?.needsBox && (
-                            <Badge variant="secondary" className="text-xs">
-                              {i18n.language === 'es' ? 'Cajas' : 'Boxes'}
-                            </Badge>
-                          )}
+                          {labels.map((label, index) => <Badge key={`${label}-${index}`} variant="secondary" className="text-xs">{label}</Badge>)}
                         </div>
                       </div>
                     </div>
-                  )}
+                    ) : null;
+                  })()}
                 </div>
 
                 <Separator />

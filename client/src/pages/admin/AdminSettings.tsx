@@ -21,6 +21,7 @@ import { getTimezoneOffset, getTimezoneName } from "@shared/timezone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { AiConnectionPanel } from "@/components/admin/AiConnectionPanel";
+import { AdminAncillaryServices } from "@/components/admin/AncillaryServices";
 
 interface AiAgentConfig {
   id: string;
@@ -269,6 +270,10 @@ export default function AdminSettings() {
             <TabsTrigger value="ai" data-testid="tab-ai">
               <Bot className="h-4 w-4 mr-2" />
               {lang === 'es' ? 'IA / LLM' : 'AI / LLM'}
+            </TabsTrigger>
+            <TabsTrigger value="addons" data-testid="tab-addons">
+              <Plus className="h-4 w-4 mr-2" />
+              {lang === 'es' ? 'Adicionales' : 'Add-ons'}
             </TabsTrigger>
           </TabsList>
 
@@ -726,6 +731,10 @@ export default function AdminSettings() {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="addons" className="mt-4 space-y-4">
+            <AdminAncillaryServices isSpanish={lang === 'es'} />
           </TabsContent>
         </Tabs>
       </div>

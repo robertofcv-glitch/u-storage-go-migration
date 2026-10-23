@@ -21,6 +21,7 @@ type FinalOffer = {
 type ReviewPayload = {
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
+  ancillary?: { selected?: Array<{ id: string; identity: string; name: string; nameEs: string; pricingMode: "review" | "fixed"; currency: "MXN" | "USD"; fixedAmount: string | null; active?: boolean; unavailable?: boolean; reconfirmed?: boolean }>; fingerprint?: string };
 };
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
@@ -34,6 +35,7 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
 ];
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
 const money = (amount?: string, currency = "MXN") => amount ? `${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}` : "—";
+const validDecimal = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
 const localDateTimeToIso = (value: string, timezone: string) => {
   const [datePart, timePart] = value.split("T");
   if (!datePart || !timePart) return "";
@@ -92,6 +94,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [terms, setTerms] = useState("");
   const [exclusions, setExclusions] = useState("");
   const [subtotal, setSubtotal] = useState("");
+  const [baseSubtotal, setBaseSubtotal] = useState("");
+  const [addOnAmounts, setAddOnAmounts] = useState<Record<string, string>>({});
   const [taxes, setTaxes] = useState("");
   const [fees, setFees] = useState("");
   const [paymentInstructions, setPaymentInstructions] = useState("");
@@ -142,6 +146,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, amount, currency, terms, exclusions,
       subtotal, taxes, fees, paymentInstructions, ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
+      ...(ancillaryItems.length ? { baseSubtotal, addOnAmounts: Object.fromEntries(requestOnlyAddOns.map(item => [item.id, addOnAmounts[item.id]])) } : {}),
       ...(!hostedUrl.trim() ? { paymentAuthorization } : {}),
       ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
       deadline: localDateTimeToIso(deadline, serviceTimezone), policyVersion,
@@ -184,6 +189,17 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
 
   const data = review.data;
   const offers = data?.offers || [];
+  const ancillaryItems = data?.ancillary?.selected || [];
+  const requestOnlyAddOns = ancillaryItems.filter(item => item.pricingMode === "review");
+  const fixedAddOnTotal = ancillaryItems.filter(item => item.pricingMode === "fixed").reduce((sum, item) => sum + (Number(item.fixedAmount) || 0), 0);
+  const requestAddOnTotal = requestOnlyAddOns.reduce((sum, item) => sum + (Number(addOnAmounts[item.id]) || 0), 0);
+  const requestAmountsComplete = requestOnlyAddOns.every(item => addOnAmounts[item.id] !== undefined && validDecimal(addOnAmounts[item.id]) && Number(addOnAmounts[item.id]) >= 0);
+  const proposedSubtotal = (Number(baseSubtotal) || 0) + fixedAddOnTotal + requestAddOnTotal;
+  const hasAncillaryItems = ancillaryItems.length > 0;
+  const fixedPricesComplete = ancillaryItems.filter(item => item.pricingMode === "fixed").every(item => item.fixedAmount != null && validDecimal(item.fixedAmount) && Number(item.fixedAmount) > 0);
+  const ancillaryPricingComplete = !hasAncillaryItems || (validDecimal(baseSubtotal) && requestAmountsComplete && fixedPricesComplete);
+  const ancillaryCurrenciesMatch = ancillaryItems.every(item => item.pricingMode !== "fixed" || item.currency === currency);
+  const ancillaryUnavailableNeedsReconfirmation = ancillaryItems.some(item => (item.unavailable || item.active === false) && !item.reconfirmed);
   const currentOffer = [...offers].sort((left, right) => right.version - left.version).find(offer => !offer.supersededAt) || [...offers].sort((left, right) => right.version - left.version)[0];
   const unresolved = offers.some(offer => ["review", "sending"].includes((offer.deliveryState || "").toLowerCase()));
   const linkDeactivated = !!currentOffer?.deactivationEvidence;
@@ -203,7 +219,10 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
     deadline && agreedServiceStart && serviceTimezoneValid && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
-    (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10);
+    (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
+    ancillaryCurrenciesMatch &&
+    !ancillaryUnavailableNeedsReconfirmation &&
+    (!hasAncillaryItems || (validDecimal(baseSubtotal) && Number(baseSubtotal) >= 0 && requestAmountsComplete));
   const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
   const previewPdf = (offer: FinalOffer, client = false) => {
     const url = client
@@ -262,6 +281,27 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula después de validar inventario y alcance.", "Recalculate after inventory and scope are validated.")}</p></div>
         <Button variant="outline" disabled={!canPrepare || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
       </div>
+      {!!ancillaryItems.length && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
+        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Servicios adicionales revisados", "Reviewed add-on services")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "La oferta conserva las etiquetas revisadas. Los cargos fijos se derivan del catálogo; los servicios a solicitud requieren importe expresamente confirmado.", "The offer retains reviewed labels. Fixed charges are derived from the catalog; request-only services require an expressly confirmed amount.")}</p></div>
+        <div className="divide-y divide-[#eee8ef]">
+          {ancillaryItems.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
+            <div><p className="font-medium text-[#24152e]">{lang === "es" ? item.nameEs || item.name : item.name}{(item.unavailable || item.active === false) && <Badge variant="outline" className="ml-2 text-[10px]">{tx(lang, "No disponible", "Unavailable")}</Badge>}</p><p className="text-xs text-[#6d6075]">{item.pricingMode === "fixed" ? tx(lang, "Cargo fijo propuesto · cantidad 1 · sujeto a revisión", "Proposed fixed charge · quantity 1 · subject to review") : tx(lang, "A solicitud · nunca se interpreta como gratuito", "By request · never interpreted as free")}</p></div>
+            {item.pricingMode === "fixed"
+              ? <span className="font-semibold">{item.fixedAmount == null ? tx(lang, "Precio no confirmado", "Price unconfirmed") : money(item.fixedAmount, item.currency)}</span>
+              : <div className="w-44"><Label htmlFor={`addon-amount-${item.id}`} className="text-xs">{tx(lang, "Importe acordado", "Agreed amount")} · {currency}</Label><Input id={`addon-amount-${item.id}`} inputMode="decimal" value={addOnAmounts[item.id] ?? ""} onChange={event => setAddOnAmounts(current => ({ ...current, [item.id]: event.target.value }))} placeholder={tx(lang, "Incluye 0 si aplica", "Enter 0 if applicable")} /></div>}
+          </div>)}
+        </div>
+        {hasAncillaryItems && <div className="max-w-xs"><Label htmlFor="addon-base-subtotal">{tx(lang, "Subtotal base, sin adicionales", "Base subtotal, excluding add-ons")} · {currency}</Label><Input id="addon-base-subtotal" inputMode="decimal" value={baseSubtotal} onChange={event => setBaseSubtotal(event.target.value)} placeholder="0.00" /></div>}
+        {baseSubtotal !== "" && !validDecimal(baseSubtotal) && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Usa un importe no negativo con máximo dos decimales.", "Enter a non-negative amount with at most two decimals.")}</p>}
+        {requestOnlyAddOns.some(item => addOnAmounts[item.id] !== undefined && addOnAmounts[item.id] !== "" && !validDecimal(addOnAmounts[item.id])) && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Revisa los importes de servicios a solicitud; usa máximo dos decimales.", "Check request-only amounts; use at most two decimals.")}</p>}
+        {!ancillaryCurrenciesMatch && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "La moneda de la oferta debe coincidir con la moneda de cada adicional seleccionado antes de calcular el subtotal.", "Offer currency must match each selected add-on currency before calculating the subtotal.")}</p>}
+        {ancillaryUnavailableNeedsReconfirmation && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "Hay un servicio no disponible que aún no se ha reconfirmado explícitamente en la revisión del intake.", "A selected service is unavailable and has not been explicitly reconfirmed in intake review.")}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#f7f1f8] p-3 text-sm">
+          <p className="text-[#514657]">{tx(lang, "Base + adicionales fijos + importes acordados", "Base + fixed add-ons + agreed amounts")} = <strong>{ancillaryPricingComplete ? money(String(proposedSubtotal), currency) : tx(lang, "Importes pendientes", "Amounts required")}</strong></p>
+          <Button type="button" variant="outline" disabled={!ancillaryCurrenciesMatch || !ancillaryPricingComplete} onClick={() => setSubtotal(proposedSubtotal.toFixed(2))}>{tx(lang, "Aplicar al subtotal", "Apply to subtotal")}</Button>
+        </div>
+        <p className="text-xs text-[#6d6075]">{tx(lang, "El subtotal existente no cambia hasta que pulses Aplicar al subtotal. Revisa después el total exacto.", "The existing subtotal does not change until you select Apply to subtotal. Then review the exact total.")}</p>
+      </section>}
       <section className="space-y-3 rounded-xl border border-[#ff6c00]/30 bg-[#fff8f1] p-4">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea. La aceptación del cliente se documenta por separado; no se registra desde esta revisión administrativa.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot. Customer acknowledgment is recorded separately through acceptance, not by this admin review.")}</p></div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -300,6 +340,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {currentOffer.snapshot && <div className="grid gap-2 border-t border-[#eee8ef] pt-3 text-sm sm:grid-cols-2">
           <p><b>{tx(lang, "Términos", "Terms")}:</b> {currentOffer.snapshot.terms || "—"}</p><p><b>{tx(lang, "Exclusiones", "Exclusions")}:</b> {currentOffer.snapshot.exclusions || "—"}</p>
           <p><b>{tx(lang, "Política", "Policy")}:</b> {currentOffer.snapshot.policyVersion || "—"}</p><p><b>{tx(lang, "Pago", "Payment")}:</b> {tx(lang, "Pago completo", "Full payment")}</p>
+        </div>}
+        {currentOffer.snapshot?.ancillaryBreakdown && <div className="space-y-2 border-t border-[#eee8ef] pt-3">
+          <h4 className="text-sm font-semibold">{tx(lang, "Adicionales congelados", "Frozen add-ons")}</h4>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Base", "Base")}: {money(currentOffer.snapshot.ancillaryBreakdown.baseSubtotal, currentOffer.currency)} · {tx(lang, "Adicionales", "Add-ons")}: {money(currentOffer.snapshot.ancillaryBreakdown.addOnTotal, currentOffer.currency)}</p>
+          {(currentOffer.snapshot.ancillaryBreakdown.lines || []).map((line: any) => <div key={line.id} className="flex justify-between gap-3 text-sm"><span>{lang === "es" ? line.nameEs || line.name : line.name} × {line.quantity || 1}</span><span>{money(line.amount, line.currency)}</span></div>)}
         </div>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>

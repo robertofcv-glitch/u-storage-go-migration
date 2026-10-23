@@ -169,7 +169,7 @@ export default function MudanzaReserva() {
       if (draftId) {
         const link = await fetch(`/api/quotes/${draftId}/submit`, {
           method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": i18n.language.startsWith("es") ? "es" : "en" }, credentials: "include",
-          body: JSON.stringify({ isPartial: false, partner: "u-storage", quoteSessionId }),
+          body: JSON.stringify({ isPartial: false, partner: "u-storage", quoteSessionId, addOnIds: data.addOnIds || [] }),
         });
         if (!link.ok) {
           const error = await link.json().catch(() => ({}));

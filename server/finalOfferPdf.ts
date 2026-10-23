@@ -55,6 +55,12 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
       line(item.itemName, `${item.quantity} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
     line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
     line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
+    if (s.ancillaryBreakdown) {
+      line(es ? "Subtotal base" : "Base subtotal", `${s.ancillaryBreakdown.baseSubtotal} ${offer.currency}`);
+      for (const item of s.ancillaryBreakdown.lines)
+        line(`${es ? item.nameEs || item.name : item.name} × 1`, `${item.amount} ${item.currency}`);
+      line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${s.ancillaryBreakdown.addOnTotal} ${offer.currency}`);
+    }
     line(es ? "Requisitos incluidos" : "Included requirements", [
       s.quote.needsInsurance && (es ? "Seguro" : "Insurance"), s.quote.needsPacking && (es ? "Empaque" : "Packing"),
       s.quote.needsUnpacking && (es ? "Desempaque" : "Unpacking"), s.quote.needsBox && (es ? "Cajas" : "Boxes"),

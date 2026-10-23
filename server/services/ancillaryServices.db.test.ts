@@ -1,0 +1,147 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { eq, sql } from "drizzle-orm";
+import { db, pool } from "../db";
+import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions } from "@shared/schema";
+import { ancillaryCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext } from "./ancillaryServices";
+import { fallbackAncillaryServices } from "@shared/ancillaryServices";
+import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
+import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
+import { storage } from "../storage";
+
+before(async () => {
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
+});
+after(() => pool.end());
+let actor: string;
+const configBody = (s: any, patch: any = {}) => {
+  const { id, version, ...config } = s;
+  return { ...config, expectedVersion: version, ...patch };
+};
+test("additive rollout, atomic capture, permissions boundary, money and frozen historical offers", { timeout: 120000 }, async t => {
+  const [a] = await db.insert(users).values({ email: `ancillary-${crypto.randomUUID()}@example.test`, userType: "admin" }).returning();
+  actor = a.id;
+  await db.insert(userRoles).values({ userId: actor, role: "admin" });
+  await db.insert(adminPermissions).values({ userId: actor, isSuperAdmin: true, canManageQuotes: true, canManageSettings: true });
+  const get = async (id: string) => (await ancillaryCatalog()).addOns.find(s => s.id === id)!;
+  const update = async (id: string, patch: any) => saveAncillaryConfiguration(id, configBody(await get(id), patch), actor);
+  let fixed: any, staff: any;
+  await t.test("missing optional capability does not block legacy quote reads/capture", async () => {
+    assert.equal((await ancillaryCatalog()).ready, false);
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { needsPacking: true }));
+    assert.equal(patch.needsPacking, true);
+    assert.equal(patch.finalReview.ancillarySelections[0].pricingMode, "review");
+    await assert.rejects(saveAncillaryConfiguration(null, configBody(fallbackAncillaryServices()[0]), actor), /rollout|legacy identities/);
+  });
+  await t.test("reviewed migration retries preserve old sample prices and configured prices", async () => {
+    const [sample] = await db.insert(addOns).values({ name: "Not a translated identity", description: "Seed sample", price: "50.00" }).returning();
+    const migration = await readFile("migrations/0025_ancillary_service_config.sql", "utf8");
+    await pool.query(migration);
+    await pool.query(migration);
+    const legacy = await get(sample.id);
+    assert.equal(legacy.pricingMode, "review");
+    assert.equal(legacy.fixedAmount, null);
+    assert.equal(legacy.customerVisible, false);
+    assert.equal((await db.query.addOns.findFirst({ where: eq(addOns.id, sample.id) }))!.price, "50.00");
+    fixed = await update("ancillary-boxes", { pricingMode: "fixed", fixedAmount: "125.10" });
+    await pool.query(migration);
+    assert.equal((await get(fixed.id)).fixedAmount, "125.10");
+    staff = await saveAncillaryConfiguration(null, {
+      identity: "staff-special", name: "Staff scope", nameEs: "Alcance interno", description: "Staff only",
+      descriptionEs: "Solo personal", active: true, customerVisible: false, sortOrder: 8,
+      pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null,
+    }, actor);
+  });
+  await t.test("versioned catalog edits serialize and reject stale writers", async () => {
+    const body = configBody(await get(fixed.id), { sortOrder: 2 });
+    const writes = await Promise.allSettled([saveAncillaryConfiguration(fixed.id, body, actor), saveAncillaryConfiguration(fixed.id, body, actor)]);
+    assert.equal(writes.filter(x => x.status === "fulfilled").length, 1);
+    await assert.rejects(update(fixed.id, { fixedAmount: "1.234" }));
+  });
+  let q: any;
+  await t.test("atomic draft scope deduplicates flags and catalog and rejects staff-only/intake tampering", async () => {
+    q = await storage.createQuote({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium", isPartial: true,
+      needsBox: true, addOnIds: [fixed.id, fixed.id, "ancillary-insurance"] }, { deferEligibility: true });
+    assert.equal(q.finalReview.ancillarySelections.length, 2);
+    assert.equal(q.needsBox, true);
+    assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, q.id))).length, 2);
+    await assert.rejects(storage.updateQuote(q.id, { addOnIds: [staff.id], needsInsurance: false }), /authorized sales review/);
+    assert.equal((await storage.getQuote(q.id))!.needsInsurance, true, "failed selections roll back flag changes");
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [staff.id] }, q, true));
+    assert.equal(patch.finalReview.ancillarySelections[0].id, staff.id);
+    await assert.rejects(storage.updateQuote(q.id, { addOnIds: ["nonexistent"] }), /unavailable/);
+    await update(fixed.id, { currency: "USD" });
+    await assert.rejects(storage.updateQuote(q.id, { addOnIds: [fixed.id] }), /different currency/);
+    await update(fixed.id, { currency: "MXN" });
+  });
+  await t.test("inactive retained requests require explicit authorized reconfirmation or removal", async () => {
+    await update(fixed.id, { active: false });
+    await assert.rejects(storage.updateQuote(q.id, { addOnIds: [fixed.id] }), /Inactive/);
+    await assert.rejects(db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [fixed.id] }, q, true)), /Inactive/);
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [fixed.id] }, q, true, [fixed.id]));
+    assert.equal(patch.finalReview.ancillarySelections[0].unavailable, true);
+    const [other] = await db.insert(quotes).values({ fromAddress: "Other origin", toAddress: "Other destination", homeSize: "medium", serviceMode: "general_point_to_point" }).returning();
+    await assert.rejects(db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [fixed.id] }, other, true, [fixed.id])), /Inactive/);
+    await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance"] });
+    assert.equal((await storage.getQuote(q.id))!.needsBox, false);
+    await update(fixed.id, { active: true });
+  });
+  await t.test("explicit alias mapping deduplicates legacy flags/catalog without name guessing or rewriting quotes", async () => {
+    const [alias] = await db.insert(addOns).values({ name: "Arbitrary reviewed alias", description: "Old request", price: "50" }).returning();
+    const { expectedVersion: _version, ...mappingConfig } = configBody(await get("ancillary-insurance"));
+    await db.update(ancillaryServiceConfig).set({ configuration: { ...mappingConfig, legacyAliases: [alias.id] } as any })
+      .where(eq(ancillaryServiceConfig.id, "ancillary-insurance"));
+    await db.insert(quoteAddOns).values({ quoteId: q.id, addOnId: alias.id });
+    const scope = await db.transaction(tx => ancillaryReviewContext(tx, q));
+    assert.equal(scope.selected.filter(s => s.identity === "insurance").length, 1);
+    assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, q.id))).length, 2, "read never rewrites historical links");
+    await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance", fixed.id] });
+  });
+  await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
+    [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", isPartial: false,
+      moveDate: new Date(Date.now() + 10 * 86400000), contactName: "Synthetic customer", contactEmail: "synthetic@example.test", contactPhone: "5550000000" })
+      .where(eq(quotes.id, q.id)).returning();
+    await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Chair", quantity: 1 });
+    const details = { originAccess: "Floor 1, elevator yes, parking reserved, entry unrestricted",
+      destinationAccess: "Floor 0, elevator none, parking loading zone, entry unrestricted", agreedHours: "09:00-13:00",
+      specialRequirements: "Reviewed insurance and boxes" };
+    const validate = async (keys: any) => {
+      q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+      await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed by telephone", validate: keys }, actor);
+      q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    };
+    await validate(["inventory", "route", "timing", "contact", "scope"]);
+    await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: actor });
+    const firstBase = (await storage.getQuote(q.id))!.estimatedCost;
+    await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: actor });
+    assert.equal((await storage.getQuote(q.id))!.estimatedCost, firstBase);
+    await validate(["pricing"]);
+    const offerInput = {
+      expectedReviewVersion: q.quoteReviewVersion, amount: "1125.30", currency: "MXN", subtotal: "1125.30",
+      baseSubtotal: "1000.00", addOnAmounts: { "ancillary-insurance": "0.20" }, taxes: "0", fees: "0",
+      exclusions: "No storage rental", terms: "Explicit reviewed scope and full payment terms",
+      policyVersion: "approved-commercial-v1", paymentInstructions: "Use existing approved bank instructions",
+      paymentAuthorization: "Finance approved the bank instructions for this synthetic offer",
+      agreedServiceStart: new Date(q.moveDate).toISOString(), serviceTimezone: "America/Mexico_City",
+      deadline: new Date(Date.now() + 24 * 3600000),
+    };
+    await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, addOnAmounts: {} }, actor), /Explicit price/);
+    await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, subtotal: "1000", amount: "1000" }, actor), /exactly once/);
+    await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, currency: "USD" }, actor), /currency/);
+    const offer = await prepareFinalOffer(q.id, offerInput, actor);
+    assert.equal(offer.snapshot!.ancillaryBreakdown.addOnTotal, "125.30");
+    assert.equal(offer.snapshot!.ancillaryBreakdown.lines.length, 2);
+    const original = JSON.stringify(offer.snapshot);
+    await sendFinalOffer(q.id, offer.id, actor, "en", (async () => ({ state: "accepted", id: "synthetic-provider-id" })) as any);
+    await update(fixed.id, { active: false, fixedAmount: "999.99", name: "Changed after send" });
+    q = (await storage.getQuote(q.id))!;
+    await db.transaction(tx => assertFinalOfferCurrent(tx, q, offer.id));
+    const saved = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) });
+    assert.equal(JSON.stringify(saved!.snapshot), original, "sent historical commitment remains immutable");
+    const freshContext = await db.transaction(tx => finalReviewContext(tx, q));
+    assert.equal(freshContext.checklist.scope, false, "new review detects changed catalog");
+    await assert.rejects(storage.updateQuote(q.id, { addOnIds: [] }), /authorized versioned/);
+  });
+});

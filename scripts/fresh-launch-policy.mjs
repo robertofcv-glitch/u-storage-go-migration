@@ -1,6 +1,6 @@
 // Deliberately exhaustive. Never infer a new table's classification from its name.
 export const keepTables = [
-  "add_ons", "ai_agent_config", "ai_models", "ai_pricing_prompts", "cities",
+  "add_ons", "ancillary_service_config", "ai_agent_config", "ai_models", "ai_pricing_prompts", "cities",
   "city_truck_pricing", "countries", "document_types", "email_event_types",
   "email_senders", "email_templates", "email_triggers", "inventory_catalog_items",
   "inventory_categories", "inventory_category_keywords", "inventory_room_keywords",

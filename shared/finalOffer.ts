@@ -20,6 +20,8 @@ export const finalOfferInput = z.object({
   expectedReviewVersion: z.number().int().nonnegative(),
   amount: money, currency: z.string().regex(/^[A-Z]{3}$/),
   subtotal: money, taxes: money, fees: money,
+  baseSubtotal: money.optional(),
+  addOnAmounts: z.record(money).optional(),
   terms: text, exclusions: text, policyVersion: text,
   paymentInstructions: text,
   paymentAuthorization: z.string().trim().min(10).max(4000).optional(),

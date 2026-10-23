@@ -18,6 +18,11 @@ export function toPartnerSafeQuote(quote: any) {
     needsPacking: quote.needsPacking,
     needsUnpacking: quote.needsUnpacking,
     needsBox: quote.needsBox,
+    // Requirements are saved scope, never current catalog labels or staff pricing.
+    finalReview: { ancillarySelections: (quote.finalReview?.ancillarySelections || []).map((s: any) => ({
+      id: s.id, identity: s.identity, name: s.name, nameEs: s.nameEs,
+      description: s.description, descriptionEs: s.descriptionEs, legacyFlag: s.legacyFlag,
+    })) },
     workflowStatus: quote.workflowStatus,
     priceProposalAmount: quote.priceProposalAmount,
     priceProposalCurrency: quote.priceProposalCurrency,

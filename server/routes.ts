@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
+import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
@@ -1161,6 +1162,7 @@ export async function registerRoutes(
     needsPacking: quote.needsPacking,
     needsUnpacking: quote.needsUnpacking,
     needsBox: quote.needsBox,
+    finalReview: { ancillarySelections: quote.finalReview?.ancillarySelections || [] },
     serviceMode: quote.serviceMode,
     storageMoveType: quote.storageMoveType,
     storageBranchName: quote.storageBranchName,
@@ -1457,6 +1459,9 @@ export async function registerRoutes(
       const newQuote = await storage.createQuote({
         userId,
         isPartial: true,
+        addOnIds: req.body.addOnIds,
+        needsInsurance: req.body.needsInsurance === true, needsBox: req.body.needsBox === true,
+        needsPacking: req.body.needsPacking === true, needsUnpacking: req.body.needsUnpacking === true,
         fromAddress,
         toAddress,
         moveDate: parsedDate,
@@ -2345,6 +2350,7 @@ export async function registerRoutes(
       const company = await storage.ensureClientCompany(getActiveUserId(req)!);
       const quote = await storage.createQuote({
         ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: company.id,
+        addOnIds: req.body.addOnIds,
       });
 
       // Mirror partner leads (e.g. u-storage) to their CRM via the outbox (never blocks/fails lead creation)
@@ -2488,6 +2494,7 @@ export async function registerRoutes(
         if (needsPacking !== undefined) updateData.needsPacking = needsPacking;
         if (needsUnpacking !== undefined) updateData.needsUnpacking = needsUnpacking;
         if (needsBox !== undefined) updateData.needsBox = needsBox;
+        if (req.body.addOnIds !== undefined) updateData.addOnIds = req.body.addOnIds;
         if (clientNotes !== undefined) updateData.clientNotes = clientNotes;
 
         if (storageSizeLabel !== undefined) {
@@ -2791,6 +2798,9 @@ export async function registerRoutes(
         
         const newQuote = await storage.createQuote({
           userId,
+          addOnIds: req.body.addOnIds,
+          needsInsurance: needsInsurance === true, needsBox: needsBox === true,
+          needsPacking: needsPacking === true, needsUnpacking: needsUnpacking === true,
           fromAddress,
           toAddress,
           ...dateUpdateFields,
@@ -2861,6 +2871,7 @@ export async function registerRoutes(
       }
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
+      if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
       logEvent("quote.persistence_failed", { error, quoteStage: "draft-save", status: 500 }, "error");
       res.status(500).json({ message: req.get("accept-language")?.startsWith("en")
         ? "We couldn't save your quote. Please try again."
@@ -3417,7 +3428,7 @@ export async function registerRoutes(
       const OWNER_EDIT_FIELDS = new Set([
         'fromAddress', 'toAddress', 'fromBranchId', 'toBranchId', 'moveDate',
         'moveAvailabilityStart', 'moveAvailabilityEnd', 'preferredMoveDates', 'blockedMoveDates',
-        'homeSize', 'storageOption', 'needsInsurance', 'needsPacking', 'needsUnpacking', 'needsBox',
+        'homeSize', 'storageOption', 'needsInsurance', 'needsPacking', 'needsUnpacking', 'needsBox', 'addOnIds',
         'clientNotes', 'contactName', 'contactEmail', 'contactPhone',
         'fromFloor', 'toFloor', 'fromHasElevator', 'toHasElevator',
       ]);
@@ -4028,7 +4039,7 @@ export async function registerRoutes(
       const allowed = [
         "fromAddress", "toAddress", "moveAvailabilityStart", "moveAvailabilityEnd",
         "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption",
-        "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes",
+        "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "addOnIds", "clientNotes",
         "adminNotes", "estimatedCurrency", "partner", "utmSource", "utmMedium",
         "utmCampaign", "utmTerm", "utmContent", "landingPage", "referrerUrl",
         "storageSizeLabel", "storageAccepted", "storageContractStatus",
@@ -5085,6 +5096,7 @@ export async function registerRoutes(
     inventoryItems: z.array(reviewItemSchema).max(2000).optional(),
     serviceIds: z.array(z.string().min(1)).max(100).optional(),
     addOnIds: z.array(z.string().min(1)).max(100).optional(),
+    reconfirmUnavailableIds: z.array(z.string().min(1)).max(100).optional(),
   }).strict();
   const supportedIntakeMime = new Set([
     "image/jpeg", "image/png", "image/webp", "application/pdf",
@@ -5124,6 +5136,14 @@ export async function registerRoutes(
       if (!workspace) return res.status(404).json({ message: "Quote not found" });
       res.json(workspace);
     } catch (error: any) { res.status(500).json({ message: error.message }); }
+  });
+
+  app.get("/api/admin/quotes/:quoteId/addon-catalog", ...reviewAdmin, async (req, res) => {
+    try {
+      if (!await storage.getQuote(req.params.quoteId)) return res.status(404).json({ message: "Quote not found" });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await ancillaryCatalog());
+    } catch (error: any) { res.status(503).json({ message: error.message }); }
   });
 
   app.patch("/api/admin/quotes/:quoteId/review-workspace", ...reviewAdmin, async (req, res) => {
@@ -5212,22 +5232,15 @@ export async function registerRoutes(
             if (addedIds.length) await tx.insert(quoteServices).values(addedIds.map(serviceId => ({ quoteId: quote.id, serviceId, createdByAdminId: actorId })));
           }
         }
-        if (body.addOnIds !== undefined) {
-          const current = await tx.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, quote.id));
-          const currentIds = current.map(x => x.addOnId);
-          const { requested: ids, removedIds, addedIds } = associationDiff(currentIds, body.addOnIds);
-          const validAdded = addedIds.length
-            ? await tx.select({ id: addOns.id }).from(addOns).where(and(inArray(addOns.id, addedIds), eq(addOns.active, true)))
-            : [];
-          if (validAdded.length !== addedIds.length) throw Object.assign(new Error("One or more add-ons are unavailable"), { status: 400 });
-          if (removedIds.length || addedIds.length) {
-            before.addOns = currentIds;
-            after.addOns = ids;
-            changes.push("addOns");
-            pricingImpact = true;
-            if (removedIds.length) await tx.delete(quoteAddOns).where(and(eq(quoteAddOns.quoteId, quote.id), inArray(quoteAddOns.addOnId, removedIds)));
-            if (addedIds.length) await tx.insert(quoteAddOns).values(addedIds.map(addOnId => ({ quoteId: quote.id, addOnId })));
-          }
+        const ancillary = await resolveAncillarySelection(tx, { ...intake, ...(body.addOnIds !== undefined ? { addOnIds: body.addOnIds } : {}) }, quote, true, body.reconfirmUnavailableIds);
+        const previousAncillary = Object.keys(ancillary).length ? await ancillaryReviewContext(tx, quote) : null;
+        if (previousAncillary && (JSON.stringify((ancillary as any).finalReview?.ancillarySelections) !== JSON.stringify(quote.finalReview?.ancillarySelections)
+          || JSON.stringify(previousAncillary.selected.map(s => s.id).sort()) !== JSON.stringify((ancillary as any).finalReview.ancillarySelections.map((s: any) => s.id).sort()))) {
+          before.addOns = previousAncillary.selected;
+          after.addOns = (ancillary as any).finalReview.ancillarySelections;
+          Object.assign(patch, ancillary);
+          changes.push("addOns");
+          pricingImpact = true;
         }
         if (!changes.length) return { quote, changes, pricingImpact };
         if (pricingImpact) Object.assign(patch, { estimatedCost: null, estimatedCostHigh: null, suggestedPrice: null, requiredVehicleWeightKg: null, requiredVehicleVolumeM3: null, requiredCrewCount: null });
@@ -5237,6 +5250,7 @@ export async function registerRoutes(
           .where(and(eq(quotes.id, quote.id), eq(quotes.quoteReviewVersion, body.expectedReviewVersion)))
           .returning();
         if (!updated) throw Object.assign(new Error("Quote changed while saving"), { status: 409 });
+        if (changes.includes("addOns")) await persistAncillaryLinks(tx, updated);
         await tx.insert(quoteActivityLog).values({
           quoteId: quote.id, actionType: "quote.review_workspace_updated", actorType: "admin", actorId: actorId || null,
           actorName: actor?.fullName || actor?.email || null,
@@ -5935,8 +5949,9 @@ export async function registerRoutes(
   // Get active add-ons
   app.get("/api/addons", async (req: Request, res: Response) => {
     try {
-      const addOns = await storage.getActiveAddOns();
-      res.json({ addOns });
+      const catalog = await ancillaryCatalog();
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ ...catalog, addOns: catalog.addOns.filter(a => a.active && a.customerVisible) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -5945,8 +5960,8 @@ export async function registerRoutes(
   // Get all add-ons (admin)
   app.get("/api/admin/addons", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const addOns = await storage.getAllAddOns();
-      res.json({ addOns });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await ancillaryCatalog());
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -5955,10 +5970,10 @@ export async function registerRoutes(
   // Create add-on (admin)
   app.post("/api/admin/addons", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const addOn = await storage.createAddOn(req.body);
+      const addOn = await saveAncillaryConfiguration(null, req.body, getCallerUserId(req)!);
       res.json({ addOn });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(error.status || 400).json({ message: error.message });
     }
   });
 
@@ -5966,10 +5981,10 @@ export async function registerRoutes(
   app.patch("/api/admin/addons/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const addOn = await storage.updateAddOn(id, req.body);
+      const addOn = await saveAncillaryConfiguration(id, req.body, getCallerUserId(req)!);
       res.json({ addOn });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(error.status || 400).json({ message: error.message });
     }
   });
 
@@ -5977,8 +5992,7 @@ export async function registerRoutes(
   app.delete("/api/admin/addons/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      await storage.deleteAddOn(id);
-      res.json({ message: "Add-on deleted" });
+      res.status(405).json({ message: "Deactivate add-ons in Settings to preserve saved selections and offer history" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

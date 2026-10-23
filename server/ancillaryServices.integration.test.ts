@@ -1,0 +1,153 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { clerkClient } from "@clerk/express";
+import { eq } from "drizzle-orm";
+import { db, pool } from "./db";
+import { addOns, quoteAddOns, activityLogs, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches } from "@shared/schema";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+
+test("real catalog routes: Settings permissions, public/partner/assisted scope, review locks and configuration audit", { timeout: 120000 }, async () => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_ancillary";
+  process.env.SESSION_SECRET = "synthetic_ancillary_session";
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+    await pool.query(await readFile(`migrations/${f}`, "utf8"));
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, viewer: "ancillary-viewer@u-storage.com.mx", customer: "ancillary-customer@example.test" };
+  mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
+  mock.method(clerkClient.users, "getUser", async (id: string) => ({
+    id, primaryEmailAddressId: "primary", passwordEnabled: true,
+    emailAddresses: [{ id: "primary", emailAddress: emails[id], verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const actor = req.header("x-fixture-actor");
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: actor || null, sessionId: actor || null }),
+      { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const request = (url: string, method = "GET", body?: unknown, actor = "root") =>
+    fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json", ...(actor ? { "x-fixture-actor": actor } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const ok = async (r: Response) => { assert.ok(r.ok, await r.clone().text()); return r.json(); };
+  try {
+    const root = (await ok(await request("/api/impersonate/current"))).user;
+    const viewer = (await ok(await request("/api/impersonate/current", "GET", undefined, "viewer"))).user;
+    const [role] = await db.insert(platformRoles).values({ slug: "ancillary-viewer", name: "Quote viewer" }).returning();
+    await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:quotes" });
+    await db.insert(userRoles).values([{ userId: viewer.id, role: "ventas" }, { userId: viewer.id, role: role.slug }]);
+    await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, "viewer"));
+    assert.equal((await request("/api/admin/addons", "GET", undefined, "viewer")).status, 403);
+    assert.equal((await request("/api/admin/addons", "POST", {}, "")).status, 401);
+    // Exercise real endpoints while the optional sidecar is entirely absent.
+    await pool.query("DROP TABLE ancillary_service_config");
+    {
+      const [branch] = await db.select().from(ustorageBranches);
+      const [legacy] = await db.insert(addOns).values({
+        name: "Existing catalog scope", nameEs: "Alcance existente", description: "Unapproved sample price", price: "999.99", active: true,
+      }).returning();
+      const draft = await ok(await request("/api/quotes/partial", "POST", {
+        fromAddress: "Synthetic compatibility origin", toAddress: branch.address, toBranchId: branch.id,
+        homeSize: "medium", quoteSessionId: `qs_${crypto.randomUUID()}`, addOnIds: ["ancillary-insurance"],
+      }));
+      const id = draft.quote.id;
+      await db.insert(quoteAddOns).values({ quoteId: id, addOnId: legacy.id });
+      const before = await ok(await request(`/api/admin/quotes/${id}/final-review`));
+      assert.equal(before.ancillary.ready, false);
+      const old = before.ancillary.selected.find((s: any) => s.id === legacy.id);
+      assert.equal(old.name, "Existing catalog scope");
+      assert.equal(old.pricingMode, "review");
+      assert.equal(old.fixedAmount, null);
+      assert.equal(old.customerVisible, false);
+      assert.ok(!(await ok(await request("/api/addons", "GET", undefined, ""))).addOns.some((s: any) => s.id === legacy.id));
+      let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, id) }))!;
+      // The old link is not in finalReview. Removing it must still register as a scope edit.
+      const removed = await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: q.quoteReviewVersion, addOnIds: ["ancillary-insurance"],
+      }));
+      assert.ok(removed.quote.quoteReviewVersion > q.quoteReviewVersion);
+      assert.equal(removed.quote.needsInsurance, true);
+      assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
+      assert.ok(!(await ok(await request(`/api/admin/quotes/${id}/final-review`))).ancillary.selected.some((s: any) => s.id === legacy.id));
+      const retained = await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: removed.quote.quoteReviewVersion, addOnIds: ["ancillary-insurance", legacy.id],
+      }));
+      assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id)))[0].addOnId, legacy.id);
+      await db.update(addOns).set({ active: false }).where(eq(addOns.id, legacy.id));
+      assert.equal((await ok(await request(`/api/admin/quotes/${id}/final-review`))).ancillary.selected.find((s: any) => s.id === legacy.id).unavailable, true);
+      await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: retained.quote.quoteReviewVersion, addOnIds: ["ancillary-insurance"],
+      }));
+      assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
+      assert.equal((await db.select().from(addOns).where(eq(addOns.id, legacy.id)))[0].price, "999.99");
+    }
+    await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
+    const body = { identity: "staff-access", name: "Reviewed access help", nameEs: "Apoyo de acceso revisado",
+      description: "Staff reviewed scope", descriptionEs: "Alcance revisado por personal", active: true,
+      customerVisible: false, sortOrder: 0, pricingMode: "fixed", fixedAmount: "300.10", currency: "MXN", legacyFlag: null };
+    assert.equal((await request("/api/admin/addons", "POST", body, "viewer")).status, 403);
+    const staff = (await ok(await request("/api/admin/addons", "POST", body))).addOn;
+    assert.ok(!(await ok(await request("/api/addons", "GET", undefined, ""))).addOns.some((s: any) => s.id === staff.id));
+    const configured = (await ok(await request("/api/admin/addons"))).addOns.find((s: any) => s.id === staff.id);
+    const { id, version, ...config } = configured;
+    const visible = await request(`/api/admin/addons/${id}`, "PATCH", { ...config, customerVisible: true, expectedVersion: version });
+    await ok(visible);
+    assert.equal((await request(`/api/admin/addons/${id}`, "PATCH", { ...config, expectedVersion: version })).status, 409);
+    assert.ok((await ok(await request("/api/addons", "GET", undefined, ""))).addOns.some((s: any) => s.id === id));
+    await ok(await request(`/api/admin/addons/${id}`, "PATCH", { ...config, customerVisible: false, expectedVersion: version + 1 }));
+    assert.equal((await request(`/api/admin/addons/${id}`, "DELETE")).status, 405);
+    const audit = await db.select().from(activityLogs).where(eq(activityLogs.entityId, id));
+    assert.equal(audit.length, 3);
+    assert.ok(audit.every(a => a.userId === root.id));
+    const [branch] = await db.select().from(ustorageBranches);
+    const draftBody = { fromAddress: "Synthetic public origin", toAddress: branch.address, toBranchId: branch.id, homeSize: "medium",
+      contactName: "Synthetic public customer", contactPhone: "5550000000", needsPacking: true, addOnIds: ["ancillary-packing"],
+      quoteSessionId: `qs_${crypto.randomUUID()}` };
+    const created = await ok(await request("/api/quotes/partial", "POST", draftBody, ""));
+    const publicQuote = created.quote || created;
+    const publicId = publicQuote.id || created.quoteId;
+    assert.ok(publicId);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, publicId) }))!.needsPacking, true);
+    const forged = await request("/api/quotes/partial", "POST", { ...draftBody, id: publicId, addOnIds: [id] }, "");
+    assert.ok(!forged.ok, "public cannot forge staff-only extra");
+    const crossSession = await request("/api/quotes/partial", "POST", { ...draftBody, id: publicId, quoteSessionId: `qs_${crypto.randomUUID()}` }, "");
+    assert.equal(crossSession.status, 403);
+    const assisted = (await ok(await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Synthetic assisted", customerPhone: "5550000011", confirmNewLead: true,
+    }))).quote;
+    assert.ok(!(await request(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", { addOnIds: [id] })).ok,
+      "assisted intake is not the authorized staff-only review path");
+    await ok(await request(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", { addOnIds: ["ancillary-insurance"] }));
+    let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) }))!;
+    assert.equal(q.needsInsurance, true);
+    const review = await ok(await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", { expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id] }));
+    assert.equal(review.quote.finalReview.ancillarySelections[0].id, id);
+    assert.equal(review.quote.needsInsurance, false);
+    assert.equal((await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", { expectedReviewVersion: q.quoteReviewVersion, addOnIds: [] })).status, 409);
+    const refreshed = await ok(await request(`/api/admin/quotes/${q.id}`));
+    assert.equal((refreshed.quote || refreshed).finalReview.ancillarySelections[0].id, id);
+    const staffCatalog = await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`));
+    assert.ok(staffCatalog.addOns.some((s: any) => s.id === id));
+    const { version: latest, ...unused } = (await ok(await request("/api/admin/addons"))).addOns.find((s: any) => s.id === id);
+    const { id: _id, ...latestConfig } = unused;
+    await ok(await request(`/api/admin/addons/${id}`, "PATCH", { ...latestConfig, active: false, expectedVersion: latest }));
+    q = review.quote;
+    assert.equal((await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", { expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id] })).status, 409);
+    await ok(await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
+      expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id], reconfirmUnavailableIds: [id],
+    }));
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    mock.restoreAll();
+    await pool.end();
+  }
+});

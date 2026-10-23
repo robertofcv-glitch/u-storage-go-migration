@@ -1,0 +1,135 @@
+import { and, eq, sql } from "drizzle-orm";
+import { randomUUID, createHash } from "node:crypto";
+import { z } from "zod";
+import { db } from "../db";
+import { addOns, quoteAddOns, ancillaryServiceConfig, activityLogs } from "@shared/schema";
+import { ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds, type AncillaryService } from "@shared/ancillaryServices";
+import { canonical } from "@shared/finalOffer";
+
+const error = (message: string, status = 409) => Object.assign(new Error(message), { status, code: "ADD_ON_CONFIGURATION" });
+export async function ancillaryReady(tx: any = db) {
+  const r = await tx.execute(sql`select count(*)::int as n from information_schema.columns where table_schema='public'
+    and table_name='ancillary_service_config' and column_name in ('id','identity','configuration','version','updated_by','updated_at')`);
+  if (Number(r.rows[0]?.n) !== 6) return false;
+  const mapped = await tx.execute(sql`select count(*)::int as n from ancillary_service_config
+    where id in ('ancillary-insurance','ancillary-boxes','ancillary-packing','ancillary-unpacking')`);
+  return Number(mapped.rows[0]?.n) === 4;
+}
+// A shared lock serializes selections/preparation against catalog edits.
+export async function lockAncillaryCatalog(tx: any, write = false) {
+  await tx.execute(write
+    ? sql`select pg_advisory_xact_lock(hashtextextended('ancillary-catalog',0))`
+    : sql`select pg_advisory_xact_lock_shared(hashtextextended('ancillary-catalog',0))`);
+}
+export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: AncillaryService[]; ready: boolean }> {
+  const ready = await ancillaryReady(tx);
+  const [rows, originals] = await Promise.all([
+    ready ? tx.select().from(ancillaryServiceConfig) : Promise.resolve([]), tx.select().from(addOns),
+  ]);
+  const configured = new Map<string, AncillaryService>(ready ? rows.map((r: any) => {
+    const configuration = ancillaryConfigInput.parse(r.configuration);
+    if (configuration.identity !== r.identity) throw error("Catalog identity configuration is inconsistent", 503);
+    return [r.id, { ...configuration, id: r.id, identity: r.identity, version: r.version }];
+  }) : fallbackAncillaryServices().map(s => [s.id, s] as [string, AncillaryService]));
+  const aliases = new Set([...configured.values()].flatMap(s => s.legacyAliases || []));
+  for (const a of originals) if (!configured.has(a.id) && !aliases.has(a.id)) configured.set(a.id, {
+    id: a.id, identity: `legacy-${a.id}`, name: a.name, nameEs: a.nameEs || a.name,
+    description: a.description, descriptionEs: a.descriptionEs || "", active: a.active === true,
+    customerVisible: false, sortOrder: 10000, pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null, version: 0,
+  });
+  return { ready, addOns: [...configured.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)) };
+}
+export async function saveAncillaryConfiguration(id: string | null, input: unknown, actorId: string) {
+  const raw = z.object({ expectedVersion: z.number().int().nonnegative().optional() }).passthrough().parse(input);
+  const { expectedVersion, ...rest } = raw;
+  const config = ancillaryConfigInput.parse(rest);
+  return db.transaction(async tx => {
+    await lockAncillaryCatalog(tx, true);
+    if (!await ancillaryReady(tx)) throw error("Add-on configuration requires the separately approved schema rollout", 503);
+    const catalog = await ancillaryCatalog(tx);
+    const old = id ? catalog.addOns.find(a => a.id === id) : null;
+    if (id && !old) throw error("Add-on not found", 404);
+    if (old && expectedVersion !== old.version) throw error("Catalog changed; reload before saving");
+    if (old && old.identity !== config.identity) throw error("Stable identity cannot be changed");
+    if (old && old.legacyFlag !== config.legacyFlag) throw error("Legacy mappings require a separately reviewed migration");
+    if (canonical(old?.legacyAliases || []) !== canonical(config.legacyAliases || []))
+      throw error("Legacy alias changes require a separately reviewed migration");
+    if (!old && config.legacyFlag) throw error("New extras cannot replace legacy identities");
+    if (catalog.addOns.some(a => a.id !== id && a.identity === config.identity)) throw error("Identity already exists");
+    const key = id || randomUUID();
+    const version = (old?.version || 0) + 1;
+    if (!old) await tx.insert(addOns).values({ id: key, name: config.name, nameEs: config.nameEs,
+      description: config.description, descriptionEs: config.descriptionEs, active: config.active });
+    else await tx.update(addOns).set({ name: config.name, nameEs: config.nameEs, description: config.description,
+      descriptionEs: config.descriptionEs, active: config.active }).where(eq(addOns.id, key));
+    await tx.insert(ancillaryServiceConfig).values({ id: key, identity: config.identity, configuration: config, version, updatedBy: actorId })
+      .onConflictDoUpdate({ target: ancillaryServiceConfig.id, set: { configuration: config, version, updatedBy: actorId, updatedAt: new Date() } });
+    await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: "settings.ancillary_updated",
+      entityType: "add_on", entityId: key, details: { before: old, after: { ...config, version } } });
+    return { ...config, id: key, version };
+  });
+}
+export const addOnIdsInput = z.array(z.string().min(1).max(100)).max(100);
+export async function resolveAncillarySelection(tx: any, input: any, existing?: any, review = false, reconfirm: string[] = []) {
+  const touches = input.addOnIds !== undefined || fallbackAncillaryServices().some(s => input[s.legacyFlag!] !== undefined);
+  if (!touches) return {};
+  await lockAncillaryCatalog(tx);
+  const catalog = await ancillaryCatalog(tx);
+  const linked = existing ? await tx.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, existing.id)) : [];
+  const priorIds = selectedAncillaryIds(existing || {}, catalog.addOns, linked.map((l: any) => l.addOnId));
+  const ids = input.addOnIds !== undefined ? [...new Set(addOnIdsInput.parse(input.addOnIds).map(id => catalog.addOns.find(a => a.legacyAliases?.includes(id))?.id || id))]
+    : [...new Set([...priorIds.filter(id => {
+      const s = catalog.addOns.find(a => a.id === id);
+      return !s?.legacyFlag || input[s.legacyFlag] !== false;
+    }), ...catalog.addOns.filter(s => s.legacyFlag && input[s.legacyFlag] === true).map(s => s.id)])];
+  const retainedSnapshots = existing?.finalReview?.ancillarySelections || [];
+  const selected = ids.map(id => {
+    const s = catalog.addOns.find(a => a.id === id);
+    const prior = priorIds.includes(id);
+    if (!s) throw error("A selected add-on is unavailable. Remove it or ask sales to review it.");
+    if (s.pricingMode === "fixed" && s.currency !== (input.estimatedCurrency || existing?.estimatedCurrency || "MXN"))
+      throw error(`Add-on ${s.identity} has a different currency from this quote`, 400);
+    if (!review && !s.customerVisible) throw error("This add-on is available only during authorized sales review", 400);
+    if (!s.active) {
+      if (!prior || !review || !reconfirm.includes(id)) throw error("Inactive add-on requires explicit removal or authorized reconfirmation");
+      const saved = retainedSnapshots.find((a: any) => a.id === id);
+      return { ...(saved || s), unavailable: true, reconfirmedVersion: s.version };
+    }
+    return s;
+  });
+  const flags = Object.fromEntries(fallbackAncillaryServices().map(s => [s.legacyFlag, selected.some(a => a.legacyFlag === s.legacyFlag)]));
+  return { ...flags, finalReview: { ...existing?.finalReview, ancillarySelections: selected } };
+}
+export async function persistAncillaryLinks(tx: any, quote: any) {
+  const selected = quote.finalReview?.ancillarySelections;
+  if (!selected) return;
+  await tx.delete(quoteAddOns).where(eq(quoteAddOns.quoteId, quote.id));
+  // Before rollout canonical requests may exist only as flags. Old catalog
+  // associations still need atomic retention/removal, without requiring new IDs.
+  const originals = selected.length ? await tx.select({ id: addOns.id }).from(addOns) : [];
+  const persisted = selected.filter((a: any) => originals.some((r: any) => r.id === a.id));
+  if (persisted.length) await tx.insert(quoteAddOns).values(persisted.map((a: any) => ({ quoteId: quote.id, addOnId: a.id })));
+}
+export async function ancillaryReviewContext(tx: any, quote: any) {
+  await lockAncillaryCatalog(tx);
+  const catalog = await ancillaryCatalog(tx);
+  const linked = await tx.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, quote.id));
+  const ids = selectedAncillaryIds(quote, catalog.addOns, linked.map((l: any) => l.addOnId));
+  const selected = ids.map(id => {
+    const current = catalog.addOns.find(a => a.id === id);
+    const saved = quote.finalReview?.ancillarySelections?.find((a: any) => a.id === id);
+    if (!current) throw error("Selected add-on configuration unavailable", 503);
+    return { ...current, unavailable: !current.active,
+      reconfirmed: !current.active && saved?.reconfirmedVersion === current.version };
+  });
+  const fingerprint = createHash("sha256").update(canonical(selected)).digest("hex");
+  return { selected, fingerprint, ready: catalog.ready };
+}
+
+export async function validateAncillarySubmission(tx: any, quote: any) {
+  const review = await ancillaryReviewContext(tx, quote);
+  if (review.selected.some(s => !s.active || !s.customerVisible))
+    throw error("A selected add-on is no longer available for intake. Return to services and remove it or request sales review.");
+  if (review.selected.some(s => s.pricingMode === "fixed" && s.currency !== quote.estimatedCurrency))
+    throw error("A fixed add-on has a different currency from this quote. Return to services and review the selection.");
+}

@@ -56,6 +56,7 @@ export default function Quote() {
             isPartial: false,
             partner: partner || undefined,
             quoteSessionId: quoteSessionId || undefined,
+            addOnIds: data.addOnIds || [],
           }),
         });
 

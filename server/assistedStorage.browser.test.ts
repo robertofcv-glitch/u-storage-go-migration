@@ -7,6 +7,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
+import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 
 test("routed assisted storage: bilingual ownership, scraped sizes, override, fit, resume and public/move-out regressions", { timeout: 240_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "assisted-storage-browser-"));
@@ -61,6 +62,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           return route.fulfill({ json: {} });
         }
         if (!pathname.startsWith("/api/")) return route.continue();
+        if (pathname === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
         if (pathname === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: {
           moveType, branch, distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },

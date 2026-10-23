@@ -37,3 +37,4 @@
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.
 - [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.
+- [Ancillary commercial boundary](ancillary-commercial-boundary.md) — sample prices are not approved charges; exact-ID compatibility and frozen sent offers preserve commercial meaning.

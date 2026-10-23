@@ -182,9 +182,9 @@ type QuoteStep4DecisionInput = Pick<Quote,
   | "storageReservationStatus"
   | "storageAvailabilityCheckedAt"
 >;
-type QuoteCreateInput = InsertQuote & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
+type QuoteCreateInput = InsertQuote & { addOnIds?: string[] } & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
   Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">>;
-type QuoteUpdateInput = Partial<Quote> & QuoteEndpointSelection;
+type QuoteUpdateInput = Partial<Quote> & { addOnIds?: string[] } & QuoteEndpointSelection;
 
 const tableSchemas: Record<string, any> = {
   users,
@@ -1092,7 +1092,7 @@ export class DatabaseStorage implements IStorage {
   async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean } = {}): Promise<Quote> {
     assertNoDerivedEligibilityFields(quote);
     const { base, metadata } = splitExistingStorageMetadata(quote);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableQuote } = base;
+    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, ...persistableQuote } = base;
     // Generate a sequential quote number
     const quoteNumber = await this.generateQuoteNumber();
     let companyId = persistableQuote.companyId;
@@ -1100,18 +1100,22 @@ export class DatabaseStorage implements IStorage {
       companyId = (await this.ensureClientCompany(persistableQuote.userId)).id;
     }
     return db.transaction(async (tx) => {
+      const { resolveAncillarySelection, persistAncillaryLinks } = await import("./services/ancillaryServices");
+      const ancillary = await resolveAncillarySelection(tx, quote);
       const eligibility = options.deferEligibility
         ? { serviceMode: "general_point_to_point" }
         : await resolveQuoteEligibility(quote, undefined, tx, true);
       if (!eligibility.serviceMode) throw new Error("Canonical service mode required");
       const [newQuote] = await tx.insert(quotes).values({
         ...persistableQuote,
+        ...ancillary,
         ...eligibility,
         serviceMode: eligibility.serviceMode,
         companyId,
         workflowMode: persistableQuote.workflowMode || "dispatch",
         quoteNumber,
       }).returning();
+      await persistAncillaryLinks(tx, newQuote);
       await writeExistingStorageMetadata(newQuote.id, metadata, tx);
       return readExistingStorageMetadata(newQuote, tx);
     });
@@ -1137,14 +1141,20 @@ export class DatabaseStorage implements IStorage {
   async updateQuote(id: string, data: QuoteUpdateInput): Promise<Quote> {
     assertNoDerivedEligibilityFields(data);
     const { base, metadata } = splitExistingStorageMetadata(data);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, ...persistableData } = base;
+    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, ...persistableData } = base;
     return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
       const [existing] = await tx
         .select()
         .from(quotes)
         .where(eq(quotes.id, id))
         .for("update");
       if (!existing) throw new Error("Quote not found");
+      const { resolveAncillarySelection, persistAncillaryLinks } = await import("./services/ancillaryServices");
+      const touchesAncillary = data.addOnIds !== undefined || ["needsInsurance", "needsPacking", "needsUnpacking", "needsBox"].some(k => (data as any)[k] !== undefined && (data as any)[k] !== (existing as any)[k]);
+      if (touchesAncillary && !existing.isPartial)
+        throw Object.assign(new Error("Submitted add-on scope must use authorized versioned sales review"), { status: 409 });
+      const ancillary = touchesAncillary ? await resolveAncillarySelection(tx, data, existing) : {};
       if (!existing.isPartial && data.isPartial === true) {
         throw new QuoteEligibilityError(
           "CONTEXT_LOCKED",
@@ -1162,9 +1172,15 @@ export class DatabaseStorage implements IStorage {
         : {};
       const [quote] = await tx
         .update(quotes)
-        .set({ ...persistableData, ...eligibility, updatedAt: new Date() })
+        .set({ ...persistableData, ...ancillary, ...eligibility,
+          ...(touchesAncillary ? { quoteReviewVersion: existing.quoteReviewVersion + 1 } : {}), updatedAt: new Date() })
         .where(eq(quotes.id, id))
         .returning();
+      if (touchesAncillary) await persistAncillaryLinks(tx, quote);
+      if (existing.isPartial && data.isPartial === false) {
+        const { validateAncillarySubmission } = await import("./services/ancillaryServices");
+        await validateAncillarySubmission(tx, quote);
+      }
       await writeExistingStorageMetadata(id, metadata, tx);
       return readExistingStorageMetadata(quote, tx);
     });
@@ -1345,7 +1361,17 @@ export class DatabaseStorage implements IStorage {
       .from(quoteAddOns)
       .innerJoin(addOns, eq(quoteAddOns.addOnId, addOns.id))
       .where(eq(quoteAddOns.quoteId, quoteId));
-    return result.map((r) => r.addOn);
+    if (!result.length) return [];
+    const { ancillaryCatalog } = await import("./services/ancillaryServices");
+    const catalog = await ancillaryCatalog();
+    if (!catalog.ready) return result.map(r => r.addOn);
+    const unique = new Map<string, AddOn>();
+    for (const { addOn } of result) {
+      const canonical = catalog.addOns.find(s => s.id === addOn.id || s.legacyAliases?.includes(addOn.id));
+      const selected = canonical ? { ...addOn, ...canonical, price: canonical.pricingMode === "fixed" ? canonical.fixedAmount : null } : addOn;
+      unique.set(selected.id, selected);
+    }
+    return [...unique.values()];
   }
 
   // AI Agent config

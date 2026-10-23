@@ -11,6 +11,7 @@ export * from "./quoteLifecycleSchema";
 export * from "./quoteFinanceSchema";
 export * from "./tokuSchema";
 export * from "./assistedDraftClosureSchema";
+export * from "./ancillaryServiceSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(
@@ -1969,6 +1970,8 @@ export const insertMoverProfileSchema = createInsertSchema(moverProfiles).omit({
 });
 
 export const insertQuoteSchema = createInsertSchema(quotes).omit({
+  finalReview: true,
+  quoteReviewVersion: true,
   commercialStage: true,
   commercialVersion: true,
   ownerAtSendId: true,

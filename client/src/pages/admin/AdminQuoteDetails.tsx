@@ -172,6 +172,7 @@ interface QuoteDetails {
   }>;
   quoteServices: Array<{ id?: string; service: { id: string; nameEn: string; nameEs: string }; creator?: { fullName?: string | null; email?: string | null } | null; followUpOwner?: { id?: string; fullName?: string | null; email?: string | null } | null }>;
   quoteAddOns: Array<{ addOn: { id: string; nameEn: string; nameEs: string } }>;
+  finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; description?: string; descriptionEs?: string; pricingMode?: "fixed" | "review"; currency?: string; fixedAmount?: string | null; legacyFlag?: string | null }> } | null;
   invitations: Array<{
     id: string;
     status: string;
@@ -415,6 +416,7 @@ export default function AdminQuoteDetails() {
     .map((p) => ({ id: p.id, companyName: p.companyName || p.user?.fullName || 'Unknown' }));
 
   const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
+  const customAncillarySelections = (quote?.finalReview?.ancillarySelections || []).filter(item => !item.legacyFlag);
   const documents = documentsData?.documents || [];
   const history = historyData?.history || [];
 
@@ -1192,7 +1194,15 @@ export default function AdminQuoteDetails() {
                     {quote.needsUnpacking && <Badge variant="secondary">{lang === 'es' ? 'Desempaque' : 'Unpacking'}</Badge>}
                     {quote.needsBox && <Badge variant="secondary">{lang === 'es' ? 'Cajas' : 'Boxes'}</Badge>}
                     {quote.storageOption && <Badge variant="secondary">{lang === 'es' ? 'Almacenaje' : 'Storage'}</Badge>}
-                    {!quote.needsInsurance && !quote.needsPacking && !quote.needsUnpacking && !quote.needsBox && !quote.storageOption && (
+                    {customAncillarySelections.map(item => (
+                      <div key={item.id} className="inline-flex flex-wrap items-center gap-2 rounded-md border border-[#d9c4bd] bg-[#fff8f2] px-2 py-1">
+                        <Badge variant="secondary">{lang === 'es' ? item.nameEs || item.name || item.identity : item.name || item.identity}</Badge>
+                        <span className="text-xs text-muted-foreground">{item.pricingMode === "fixed" && item.fixedAmount != null
+                          ? `${lang === 'es' ? 'Cargo fijo propuesto' : 'Proposed fixed charge'} · ${item.currency || quote.estimatedCurrency || 'MXN'} ${Number(item.fixedAmount).toLocaleString(lang === 'es' ? 'es-MX' : 'en-US', { minimumFractionDigits: 2 })} · ${lang === 'es' ? 'sujeto a revisión' : 'subject to review'}`
+                          : lang === 'es' ? 'Precio confirmado durante la revisión' : 'Price confirmed during review'}</span>
+                      </div>
+                    ))}
+                    {!quote.needsInsurance && !quote.needsPacking && !quote.needsUnpacking && !quote.needsBox && !quote.storageOption && customAncillarySelections.length === 0 && (
                       <span className="text-muted-foreground text-sm">{lang === 'es' ? 'Ninguno' : 'None'}</span>
                     )}
                   </div>

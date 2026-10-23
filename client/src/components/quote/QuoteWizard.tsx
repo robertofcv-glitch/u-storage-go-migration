@@ -27,6 +27,8 @@ import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
+import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
+import { LEGACY_ADD_ONS } from "@shared/ancillaryServices";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -48,6 +50,7 @@ export interface QuoteFormData {
   needsPacking: boolean;
   needsUnpacking: boolean;
   needsBox: boolean;
+  addOnIds?: string[];
   clientNotes?: string;
   contactName?: string;
   contactEmail?: string;
@@ -301,6 +304,9 @@ export function QuoteWizard({
     nearestDistanceKm?: number;
     retryable?: boolean;
   } | null>(null);
+  const [ancillaryState, setAncillaryState] = useState({ loading: true, error: false, missing: false });
+  const [ancillaryLabels, setAncillaryLabels] = useState<Record<string, { name: string; nameEs: string }>>(() =>
+    Object.fromEntries([...LEGACY_ADD_ONS, ...(initialDraftData?.finalReview?.ancillarySelections || [])].map(item => [item.id, { name: item.name, nameEs: item.nameEs }])));
 
   useEffect(() => {
     if (!initialFromBranchId && !initialToBranchId) return;
@@ -484,6 +490,7 @@ export function QuoteWizard({
     needsPacking: z.boolean().default(false),
     needsUnpacking: z.boolean().default(false),
     needsBox: z.boolean().default(false),
+    addOnIds: z.array(z.string()).default([]),
     clientNotes: z.string().optional(),
     contactName: z.string().optional(),
     contactEmail: z.string().email(t('quote.form.validation.email')).optional().or(z.literal('')),
@@ -524,6 +531,7 @@ export function QuoteWizard({
       needsPacking: false,
       needsUnpacking: false,
       needsBox: false,
+      addOnIds: [],
       clientNotes: "",
       contactName: initialContactName,
       contactEmail: initialContactEmail,
@@ -571,6 +579,11 @@ export function QuoteWizard({
       needsPacking: Boolean(initialDraftData.needsPacking),
       needsUnpacking: Boolean(initialDraftData.needsUnpacking),
       needsBox: Boolean(initialDraftData.needsBox),
+      addOnIds: Array.from(new Set([
+        ...(Array.isArray(initialDraftData.addOnIds) ? initialDraftData.addOnIds : []),
+        ...((initialDraftData.finalReview?.ancillarySelections || []).map((item: any) => item.id).filter(Boolean)),
+        ...LEGACY_ADD_ONS.filter(item => initialDraftData[item.legacyFlag]).map(item => item.id),
+      ])),
       clientNotes: initialDraftData.clientNotes || "",
       contactName: initialDraftData.contactName || initialContactName,
       contactEmail: initialDraftData.contactEmail || initialContactEmail,
@@ -688,6 +701,7 @@ export function QuoteWizard({
           needsPacking: values.needsPacking || false,
           needsUnpacking: values.needsUnpacking || false,
           needsBox: values.needsBox || false,
+          addOnIds: values.addOnIds || [],
           clientNotes: values.clientNotes || undefined,
           estimatedCost: estimatedCost ? estimatedCost.low : undefined,
           estimatedCostHigh: estimatedCost ? estimatedCost.high : undefined,
@@ -978,6 +992,12 @@ export function QuoteWizard({
     }
     
     if (currentStepType === 'services') {
+      if (ancillaryState.loading || ancillaryState.error || ancillaryState.missing) {
+        setShowStepWarning(isSpanish
+          ? "Verifica el catálogo de servicios y retira cualquier servicio no disponible antes de continuar."
+          : "Verify the service catalog and remove unavailable services before continuing.");
+        return;
+      }
       const isValid = await form.trigger(['storage']);
       if (!isValid) return;
       if (assistedMode && (selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
@@ -1081,6 +1101,13 @@ export function QuoteWizard({
 
   const handleFormSubmit = async (values: z.infer<typeof formSchema>) => {
     if (isSubmitting) return;
+    if (ancillaryState.loading || ancillaryState.error || ancillaryState.missing) {
+      setShowStepWarning(isSpanish
+        ? "No se puede enviar hasta cargar el catálogo y resolver servicios no disponibles."
+        : "Submission is blocked until the catalog loads and unavailable selections are resolved.");
+      setStep(stepOrder.indexOf("services") + 1);
+      return;
+    }
     if (assistedMode && selectedBranches.to && (!storageContractStatus
       || (storageContractStatus === "existing" && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))))) {
       setShowStepWarning(isSpanish ? "Confirma la bodega del cliente y captura área y altura estimada positivas." : "Confirm the customer's unit and enter positive area and estimated height.");
@@ -2094,96 +2121,34 @@ export function QuoteWizard({
 
                     <div className="space-y-4">
                       <h3 className="text-lg font-bold" style={{ color: primaryColor }}>{t('quote.form.addons.title')}</h3>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <FormField
-                          control={form.control}
-                          name="needsInsurance"
-                          render={({ field }) => (
-                            <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4 hover:bg-slate-50">
-                              <FormControl>
-                                <Checkbox
-                                  checked={field.value}
-                                  onCheckedChange={field.onChange}
-                                />
-                              </FormControl>
-                              <div className="space-y-1 leading-none">
-                                <FormLabel>
-                                  {t('quote.form.addons.insurance')}
-                                </FormLabel>
-                                <p className="text-sm text-slate-500">
-                                  {t('quote.form.addons.insuranceDesc')}
-                                </p>
-                              </div>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name="needsBox"
-                          render={({ field }) => (
-                            <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4 hover:bg-slate-50">
-                              <FormControl>
-                                <Checkbox
-                                  checked={field.value}
-                                  onCheckedChange={field.onChange}
-                                />
-                              </FormControl>
-                              <div className="space-y-1 leading-none">
-                                <FormLabel>
-                                  {t('quote.form.addons.box')}
-                                </FormLabel>
-                                <p className="text-sm text-slate-500">
-                                  {t('quote.form.addons.boxDesc')}
-                                </p>
-                              </div>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name="needsPacking"
-                          render={({ field }) => (
-                            <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4 hover:bg-slate-50">
-                              <FormControl>
-                                <Checkbox
-                                  checked={field.value}
-                                  onCheckedChange={field.onChange}
-                                />
-                              </FormControl>
-                              <div className="space-y-1 leading-none">
-                                <FormLabel>
-                                  {t('quote.form.addons.packing')}
-                                </FormLabel>
-                                <p className="text-sm text-slate-500">
-                                  {t('quote.form.addons.packingDesc')}
-                                </p>
-                              </div>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name="needsUnpacking"
-                          render={({ field }) => (
-                            <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4 hover:bg-slate-50">
-                              <FormControl>
-                                <Checkbox
-                                  checked={field.value}
-                                  onCheckedChange={field.onChange}
-                                />
-                              </FormControl>
-                              <div className="space-y-1 leading-none">
-                                <FormLabel>
-                                  {t('quote.form.addons.unpacking')}
-                                </FormLabel>
-                                <p className="text-sm text-slate-500">
-                                  {t('quote.form.addons.unpackingDesc')}
-                                </p>
-                              </div>
-                            </FormItem>
-                          )}
-                        />
-                      </div>
+                      <AncillaryServicePicker
+                        retainedLabels={ancillaryLabels}
+                        ids={form.watch("addOnIds") || []}
+                        isSpanish={isSpanish}
+                        legacyFlags={[
+                          ...(form.getValues("needsInsurance") ? ["needsInsurance"] : []),
+                          ...(form.getValues("needsBox") ? ["needsBox"] : []),
+                          ...(form.getValues("needsPacking") ? ["needsPacking"] : []),
+                          ...(form.getValues("needsUnpacking") ? ["needsUnpacking"] : []),
+                        ]}
+                        onAvailabilityChange={setAncillaryState}
+                        onCatalogLoaded={(catalog) => {
+                          setAncillaryLabels(previous => ({ ...previous, ...Object.fromEntries(catalog.map(item => [item.id, { name: item.name, nameEs: item.nameEs }])) }));
+                          const chosen = catalog.filter(item => (form.getValues("addOnIds") || []).includes(item.id));
+                          form.setValue("needsInsurance", chosen.some(item => item.legacyFlag === "needsInsurance"));
+                          form.setValue("needsBox", chosen.some(item => item.legacyFlag === "needsBox"));
+                          form.setValue("needsPacking", chosen.some(item => item.legacyFlag === "needsPacking"));
+                          form.setValue("needsUnpacking", chosen.some(item => item.legacyFlag === "needsUnpacking"));
+                        }}
+                        onChange={(ids: string[], catalog: AncillaryService[]) => {
+                          form.setValue("addOnIds", ids, { shouldDirty: true });
+                          const chosen = catalog.filter(item => ids.includes(item.id));
+                          form.setValue("needsInsurance", chosen.some(item => item.legacyFlag === "needsInsurance"), { shouldDirty: true });
+                          form.setValue("needsBox", chosen.some(item => item.legacyFlag === "needsBox"), { shouldDirty: true });
+                          form.setValue("needsPacking", chosen.some(item => item.legacyFlag === "needsPacking"), { shouldDirty: true });
+                          form.setValue("needsUnpacking", chosen.some(item => item.legacyFlag === "needsUnpacking"), { shouldDirty: true });
+                        }}
+                      />
 
                       {/* Additional Notes Section */}
                       <div className="mt-6 pt-6 border-t">
@@ -2314,30 +2279,13 @@ export function QuoteWizard({
                         <div className="col-span-2">
                           <span className="text-slate-500 block">{t('quote.form.addons.title')}</span>
                           <div className="flex flex-wrap gap-2 mt-1">
-                            {form.getValues('needsInsurance') && (
-                              <span className="px-2 py-1 bg-success/10 text-success rounded-md text-sm font-medium">
-                                {t('quote.form.addons.insurance')}
-                              </span>
-                            )}
-                            {form.getValues('needsBox') && (
-                              <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded-md text-sm font-medium">
-                                {t('quote.form.addons.box')}
-                              </span>
-                            )}
-                            {form.getValues('needsPacking') && (
-                              <span className="px-2 py-1 bg-purple-100 text-purple-700 rounded-md text-sm font-medium">
-                                {t('quote.form.addons.packing')}
-                              </span>
-                            )}
-                            {form.getValues('needsUnpacking') && (
-                              <span className="px-2 py-1 bg-orange-100 text-orange-700 rounded-md text-sm font-medium">
-                                {t('quote.form.addons.unpacking')}
-                              </span>
-                            )}
-                            {!form.getValues('needsInsurance') && 
-                             !form.getValues('needsBox') && 
-                             !form.getValues('needsPacking') && 
-                             !form.getValues('needsUnpacking') && (
+                            {(form.getValues('addOnIds') || []).map((id) => {
+                              const saved = initialDraftData?.finalReview?.ancillarySelections?.find((item: any) => item.id === id);
+                              return <span key={id} className="px-2 py-1 bg-[#f0e9f2] text-[#4e2069] rounded-md text-sm font-medium">
+                                {saved ? (isSpanish ? saved.nameEs || saved.name : saved.name) : ancillaryLabels[id] ? (isSpanish ? ancillaryLabels[id].nameEs || ancillaryLabels[id].name : ancillaryLabels[id].name) : id}
+                              </span>;
+                            })}
+                            {!(form.getValues('addOnIds') || []).length && (
                               <span className="text-slate-400 italic">{t('common.noneSelected')}</span>
                             )}
                           </div>
@@ -2375,6 +2323,7 @@ export function QuoteWizard({
                       )}
                       {estimatedCost ? (
                         <>
+                          <p className="text-xs text-slate-600">{isSpanish ? "La estimación base no incluye servicios adicionales." : "The base estimate excludes add-on services."}</p>
                           <div className="text-4xl font-black" style={{ color: primaryColor }} data-testid="text-estimated-cost">
                             ${estimatedCost.low.toLocaleString()} - ${estimatedCost.high.toLocaleString()} {estimatedCost.currency}
                           </div>

@@ -12,6 +12,7 @@ import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quote
 import { prepareQuoteIdentity } from "./quoteAccessIdentity";
 import { logEvent } from "./privateLogging";
 import { enqueuePreQuoteReceipts, preQuoteEmailAvailability, wakePreQuoteNotificationWorker } from "./services/preQuoteNotifications";
+import { validateAncillarySubmission } from "./services/ancillaryServices";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -85,6 +86,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       // A retry receives a receipt, never the private quote or inventory.
       if (!quote.isPartial) return submission || quote.userId === userId
         ? { reference: quote.quoteNumber || quote.id } : null;
+      await validateAncillarySubmission(tx, quote);
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
       if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
       await resolveQuoteEligibility({}, quote, tx, true);
@@ -112,6 +114,10 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
     res.once("finish", wakePreQuoteNotificationWorker);
     res.set("Cache-Control", "no-store").json(receipt);
   } catch (error) {
+    if ((error as any)?.code === "ADD_ON_CONFIGURATION") {
+      res.status((error as any).status || 409).json({ message: (error as Error).message, code: "ADD_ON_CONFIGURATION" });
+      return;
+    }
     const invalid = error instanceof QuoteEligibilityError || (error instanceof Error && error.message === "INVALID_SUBMISSION");
     if (!invalid) logEvent("quote.persistence_failed", { error, quoteStage: "submit", status: 503 }, "error");
     res.status(invalid ? 422 : 503).json({ message: invalid ? copyFor(req).invalid : copyFor(req).unavailable });

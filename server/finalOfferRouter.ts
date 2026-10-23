@@ -21,7 +21,7 @@ export function registerFinalOfferRouter() {
       if (!q) return res.status(404).json({ message: "Quote not found" });
       const c = await finalReviewContext(db, q);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
-        checklist: c.checklist, missing: c.missing, calculated: c.calculated, offers: await finalOfferRows(db, q.id) });
+        ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated, offers: await finalOfferRows(db, q.id) });
     } catch (e) { errors(res, e); }
   });
   r.patch("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
