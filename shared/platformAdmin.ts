@@ -32,6 +32,7 @@ export const ADMIN_MODULE_PERMISSIONS = {
   ROLE_MANAGEMENT: "module:role_management",
 } as const;
 export const PLATFORM_CAPABILITIES = {
+  // Legacy stored grant, preserved for compatibility; sales access now uses QUOTES.
   ASSISTED_QUOTES: "capability:quotes:assisted",
 } as const;
 
@@ -56,7 +57,6 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
     ADMIN_MODULE_PERMISSIONS.QUOTES, ADMIN_MODULE_PERMISSIONS.RATINGS,
     ADMIN_MODULE_PERMISSIONS.PRICING, ADMIN_MODULE_PERMISSIONS.MARKETING,
     ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS,
-    PLATFORM_CAPABILITIES.ASSISTED_QUOTES,
   ],
   accounting: [
     ADMIN_MODULE_PERMISSIONS.DASHBOARD, ADMIN_MODULE_PERMISSIONS.ANALYTICS,
@@ -70,7 +70,6 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
   ],
   ventas: [
     ADMIN_MODULE_PERMISSIONS.QUOTES,
-    PLATFORM_CAPABILITIES.ASSISTED_QUOTES,
   ],
 };
 

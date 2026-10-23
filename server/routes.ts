@@ -26,7 +26,7 @@ import {
   activateCallerPlatformRole,
   requirePlatformPermission,
 } from "./authMiddleware";
-import { PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_ADMIN_ALL_MODULES, validatePlatformRoleModules, PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_ADMIN_ALL_MODULES, validatePlatformRoleModules } from "@shared/platformAdmin";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, isNotNull, inArray } from "drizzle-orm";
 import { 
@@ -3846,10 +3846,9 @@ export async function registerRoutes(
     }
   });
 
-  // Assisted sales quoting. This capability is deliberately narrower than the
-  // quote module and never creates an account for walk-in/phone-only leads.
-  const requireAssistedQuotes = requirePlatformPermission(PLATFORM_CAPABILITIES.ASSISTED_QUOTES);
-  const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), requireAssistedQuotes] as any;
+  // All staff with access to the Sales workspace can use assisted sales.
+  // Never creates an account for walk-in/phone-only leads.
+  const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes")] as any;
   const assistedEvent = (quoteId: string, actionType: string, actorId?: string, metadata: Record<string, unknown> = {}) =>
     storage.createQuoteActivityLog({ quoteId, actionType, actorType: "admin", actorId, description: actionType, metadata });
   app.get(["/api/admin/assisted-quotes/customers", "/api/admin/quotes/assisted/customers"], ...assistedGuard, async (req: Request, res: Response) => {

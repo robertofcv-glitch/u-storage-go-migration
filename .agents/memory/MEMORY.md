@@ -22,7 +22,7 @@
 - [Platform contact number](platform-contact-policy.md) — use 800 966 0000 throughout the platform, especially QR and customer/partner experiences.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
-- [Commercial lifecycle intent](commercial-lifecycle-intent.md) — six sales stages, evidence-gated sending/payment, stage-focused views; TOKU is separate scope.
+- [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales workspace access includes assisted sales; six sales stages and evidence-gated sending/payment; TOKU is separate.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
 - [Reserved client identities](clerk-reserved-client-access.md) — unverified reserved Clerk addresses allow client OTP access without weakening shared staff signup requirements.

@@ -9,7 +9,7 @@ import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, use
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
-test("assisted access uses stored active-role policy and ordinary saves preserve only existing sales grants", { timeout: 120_000 }, async () => {
+test("assisted sales follows active-role quotes access without a separate capability grant", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_access_test_secret";
@@ -67,6 +67,22 @@ test("assisted access uses stored active-role policy and ordinary saves preserve
         }
       }
     };
+    const createAndResume = async () => {
+      for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
+        const created = await request(`${prefix}/drafts`, "POST", {
+          customerName: "Synthetic sales lead", customerPhone: "+525555555555", confirmNewLead: true,
+        }, "sales");
+        assert.equal(created.status, 201, await created.clone().text());
+        const { quote } = await created.json();
+        assert.equal(quote.quoteOrigin, "assisted");
+        assert.equal(quote.actingEmployeeId, identities.sales);
+        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "GET", undefined, "sales")).status, 200);
+        const updated = await request(`${prefix}/drafts/${quote.id}`, "PATCH", {
+          customerName: "Updated synthetic sales lead", customerPhone: "+525555555555",
+        }, "sales");
+        assert.equal(updated.status, 200, await updated.clone().text());
+      }
+    };
     assert.equal((await activate("ventas")).status, 200);
     assert.deepEqual((await identity()).effectivePermissions.sort(), [...full].sort());
     await reads(200);
@@ -83,15 +99,23 @@ test("assisted access uses stored active-role policy and ordinary saves preserve
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full }, "sales")).status, 403);
     assert.equal((await activate(viewer.slug)).status, 200);
     assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
-    await reads(403); // No union with the assigned ventas role.
+    await reads(200); // Custom Sales workspace roles have the same assisted access.
+    await createAndResume();
     assert.equal((await activate("ventas")).status, 200);
 
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: ["module:quotes"] })).status, 200);
-    await reads(403);
+    await reads(200);
     assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full })).status, 400, "stale editor cannot restore revoked capability");
-    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Still revoked" })).status, 200);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Sales without legacy grant" })).status, 200);
+    await reads(200);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: [] })).status, 200);
     await reads(403);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Denied synthetic lead", customerPhone: "+525555555555",
+    }, "sales")).status, 403);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: ["module:quotes"] })).status, 200);
+    await reads(200);
 
     await db.update(platformRoles).set({ isActive: false }).where(eq(platformRoles.id, sales.id));
     assert.equal((await identity()).activePlatformRole, null);
@@ -104,21 +128,24 @@ test("assisted access uses stored active-role policy and ordinary saves preserve
       assert.ok([401, 403].includes((await request("/api/admin/assisted-quotes/drafts", "GET", undefined, actor)).status));
     }
 
-    // Commercial is explicitly in scope too. Seeding this grant is fixture-only;
-    // production requires the separately reviewed, audited role-policy diff.
+    // Existing Commercial policy works without seeding a new capability grant.
     const [commercial] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "commercial"));
     assert.ok(commercial);
-    await db.insert(platformRoleModules).values({ roleId: commercial.id, moduleKey: cap }).onConflictDoNothing();
+    await db.delete(platformRoleModules).where(and(eq(platformRoleModules.roleId, commercial.id), eq(platformRoleModules.moduleKey, cap)));
     await db.insert(userRoles).values({ userId: identities.sales, role: "commercial" });
     assert.equal((await activate("commercial")).status, 200);
     await reads(200);
+    await createAndResume();
     const commercialModules = (await identity()).effectivePermissions;
     const savedCommercial = await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { name: "Commercial saved", modules: commercialModules });
     assert.equal(savedCommercial.status, 200, await savedCommercial.clone().text());
     await reads(200);
     assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules.filter((value: string) => value !== cap) })).status, 200);
-    await reads(403);
-    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules })).status, 400);
+    await reads(200);
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules.filter((value: string) => value !== "module:quotes") })).status, 200);
+    await reads(403); // No union with the user's other assigned Sales roles.
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules })).status, 200);
+    await reads(200);
     await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, commercial.id));
     await db.insert(platformRoleModules).values({ roleId: commercial.id, moduleKey: cap });
     await reads(403); // Capability alone is insufficient without quotes.

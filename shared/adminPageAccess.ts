@@ -2,7 +2,7 @@ import { hasPlatformPermission } from "./platformAdmin";
 
 // Most specific pages first. Unknown administration pages fail closed.
 export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
-  ["/admin/dashboard/quotes/assisted", ["module:quotes", "capability:quotes:assisted"]],
+  ["/admin/dashboard/quotes/assisted", ["module:quotes"]],
   ["/admin/dashboard/roles", ["*"]],
   ...Object.entries({
     "whatsapp-inbox": "whatsapp", communications: "communications",

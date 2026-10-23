@@ -10,9 +10,16 @@ Commercial employee's assisted-sales denial by switching their assignment.
 **Why:** The owner explicitly corrected the proposed account-role switch:
 “we need commercial to do ventas... and we will have pure ventas roles as well.”
 
-**How to apply:** Admit the assisted-sales capability for Commercial and Ventas
-only, still requiring the quotes module and an explicit stored grant. Review a
-shared-policy production diff and affected accounts before applying it.
+Anyone with access to the Ventas organization/workspace and dashboard must be
+able to see and create assisted sales, regardless of their assigned role name.
+
+**Why:** The owner clarified: “anyone with access to the ventas organization and
+dashboard should be able to see and make assisted sales.” This supersedes the
+earlier requirement for a separate stored assisted-sales capability.
+
+**How to apply:** Use the active role's Sales/quotes module permission for both
+assisted-sales UI and server operations. Do not require a separate capability
+grant, change Miguel's assignment, union inactive roles, or weaken staff checks.
 
 The owner wants New → In review → Sent to customer → Confirmed, with Cancelled and Lost as distinct closure outcomes.
 

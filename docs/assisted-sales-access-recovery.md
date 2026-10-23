@@ -1,6 +1,24 @@
 # Assisted-sales access recovery
 
-## Scope and evidence
+## Current owner-approved policy
+
+Assisted sales is included with Sales/Ventas workspace access (`module:quotes`).
+All authorized staff with this active-role permission can see the button, create
+and edit drafts, resume them, and use the assisted-sales workflow. A separate
+`capability:quotes:assisted` grant is no longer required. Legacy stored capability
+rows remain compatible, but cannot authorize assisted sales without quotes access.
+
+Publish the updated application code to activate this rule on the published site.
+No saved-role data repair, role reassignment, or database migration is needed.
+Anonymous visitors, clients without staff access, and active roles without
+`module:quotes` remain denied. All existing workflow, payment, outbound and
+draft-closure safeguards still apply.
+
+The following investigation and manual grant procedure are historical. They were
+prepared for the former capability-gated policy and are **not required** for the
+current rule. Do not apply the old grant solely to restore the button.
+
+## Historical scope and evidence
 
 The owner confirmed the affected production sign-in account and clarified that
 **Commercial must retain all its existing permissions and gain assisted sales**.

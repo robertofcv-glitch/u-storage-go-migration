@@ -528,8 +528,11 @@ test("empty page permissions deny access including direct company and service UR
   for (const page of ["", "/users", "/companies/id", "/services/id", "/unknown", "/quotes/assisted"]) {
     assert.equal(canAccessAdminPage(`/admin/dashboard${page}`, []), false);
   }
-  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes"]), true);
   assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes", "capability:quotes:assisted"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted/saved", ["module:quotes"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["capability:quotes:assisted"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:payments"]), false);
   assert.equal(canAccessAdminPage("/admin/dashboard/usuarios", ["module:companies"]), true);
 });
 
