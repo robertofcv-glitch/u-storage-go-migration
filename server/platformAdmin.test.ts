@@ -73,6 +73,28 @@ test("role management changes produce attributable audit records", () => {
   });
 });
 
+test("assisted capability is preservation-only for stored Ventas and Commercial roles", () => {
+  const modules = ["module:quotes", "capability:quotes:assisted"];
+  for (const slug of ["ventas", "commercial"]) {
+    assert.deepEqual(validatePlatformRoleModules(modules, {
+      existingRole: { slug, modules },
+    }), { valid: true, modules });
+    assert.equal(validatePlatformRoleModules(modules, {
+      existingRole: { slug, modules: ["module:quotes"] },
+    }).valid, false);
+  }
+  for (const slug of ["operations", "accounting", "customer_service", "custom", "legacy_admin"]) {
+    assert.equal(validatePlatformRoleModules(modules, { existingRole: { slug, modules } }).valid, false);
+  }
+  assert.equal(validatePlatformRoleModules(modules).valid, false);
+  assert.equal(validatePlatformRoleModules(modules, {
+    existingRole: { slug: "ventas", modules: ["module:quotes"] },
+  }).valid, false);
+  assert.deepEqual(validatePlatformRoleModules(["module:quotes"], {
+    existingRole: { slug: "ventas", modules },
+  }), { valid: true, modules: ["module:quotes"] });
+});
+
 async function startPermissionServer(userId: string, activePlatformRole?: string) {
   const app = express();
   app.use((req, _res, next) => {

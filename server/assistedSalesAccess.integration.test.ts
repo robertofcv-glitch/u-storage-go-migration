@@ -1,0 +1,134 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { clerkClient } from "@clerk/express";
+import { and, eq } from "drizzle-orm";
+import { db, pool } from "./db";
+import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, userRoles } from "@shared/schema";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+
+test("assisted access uses stored active-role policy and ordinary saves preserve only existing sales grants", { timeout: 120_000 }, async () => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_access_test_secret";
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, sales: "access-sales@u-storagelogistics.com", client: "access-client@example.test" };
+  mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
+  mock.method(clerkClient.users, "getUser", async (subject: string) => ({
+    id: subject, primaryEmailAddressId: "primary",
+    emailAddresses: [{ id: "primary", emailAddress: emails[subject], verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: subject || null, sessionId: subject || null }), { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const cookies: Record<string, string> = {};
+  const request = async (path: string, method = "GET", body?: unknown, actor = "root") => {
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method, headers: { "Content-Type": "application/json", Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
+    if (cookie) cookies[actor] = cookie.split(";")[0];
+    return response;
+  };
+  const cap = "capability:quotes:assisted";
+  const full = ["module:quotes", cap];
+  try {
+    const identities: Record<string, string> = {};
+    for (const actor of Object.keys(emails)) {
+      const response = await request("/api/impersonate/current", "GET", undefined, actor);
+      assert.equal(response.status, 200);
+      identities[actor] = (await response.json()).user.id;
+    }
+    const [sales] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "ventas"));
+    assert.ok(sales);
+    await db.insert(platformRoleModules).values(full.map(moduleKey => ({ roleId: sales.id, moduleKey }))).onConflictDoNothing();
+    const [viewer] = await db.insert(platformRoles).values({ slug: "access_viewer", name: "Quote only" }).returning();
+    await db.insert(platformRoleModules).values({ roleId: viewer.id, moduleKey: "module:quotes" });
+    await db.insert(userRoles).values([
+      { userId: identities.sales, role: "ventas" }, { userId: identities.sales, role: viewer.slug },
+    ]);
+    const identity = async () => (await (await request("/api/impersonate/current", "GET", undefined, "sales")).json()).user;
+    const activate = (role: string) => request("/api/admin/active-platform-role", "POST", { role }, "sales");
+    const reads = async (status: number) => {
+      for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
+        for (const suffix of ["/drafts", "/team-members", "/metrics"]) {
+          assert.equal((await request(prefix + suffix, "GET", undefined, "sales")).status, status, prefix + suffix);
+        }
+      }
+    };
+    assert.equal((await activate("ventas")).status, 200);
+    assert.deepEqual((await identity()).effectivePermissions.sort(), [...full].sort());
+    await reads(200);
+    const save = await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Ventas edited", modules: full });
+    assert.equal(save.status, 200, await save.clone().text());
+    assert.deepEqual((await save.json()).modules.sort(), [...full].sort());
+    await reads(200);
+    const audits = await db.select().from(activityLogs).where(and(eq(activityLogs.entityId, sales.id), eq(activityLogs.action, "platform_role.updated")));
+    assert.equal(audits.length, 1);
+
+    // Editable request slug cannot impersonate the trusted role definition.
+    assert.equal((await request(`/api/admin/platform-roles/${viewer.id}`, "PATCH", { slug: "ventas", modules: full })).status, 400);
+    assert.equal((await request("/api/admin/platform-roles", "POST", { slug: "crafted_sales", name: "Crafted", modules: full })).status, 400);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full }, "sales")).status, 403);
+    assert.equal((await activate(viewer.slug)).status, 200);
+    assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
+    await reads(403); // No union with the assigned ventas role.
+    assert.equal((await activate("ventas")).status, 200);
+
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: ["module:quotes"] })).status, 200);
+    await reads(403);
+    assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full })).status, 400, "stale editor cannot restore revoked capability");
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Still revoked" })).status, 200);
+    await reads(403);
+
+    await db.update(platformRoles).set({ isActive: false }).where(eq(platformRoles.id, sales.id));
+    assert.equal((await identity()).activePlatformRole, null);
+    assert.equal((await activate("ventas")).status, 403);
+    await reads(403);
+    await db.delete(platformRoles).where(eq(platformRoles.id, sales.id));
+    assert.equal((await identity()).activePlatformRole, null);
+    await reads(403);
+    for (const actor of ["client", ""]) {
+      assert.ok([401, 403].includes((await request("/api/admin/assisted-quotes/drafts", "GET", undefined, actor)).status));
+    }
+
+    // Commercial is explicitly in scope too. Seeding this grant is fixture-only;
+    // production requires the separately reviewed, audited role-policy diff.
+    const [commercial] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "commercial"));
+    assert.ok(commercial);
+    await db.insert(platformRoleModules).values({ roleId: commercial.id, moduleKey: cap }).onConflictDoNothing();
+    await db.insert(userRoles).values({ userId: identities.sales, role: "commercial" });
+    assert.equal((await activate("commercial")).status, 200);
+    await reads(200);
+    const commercialModules = (await identity()).effectivePermissions;
+    const savedCommercial = await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { name: "Commercial saved", modules: commercialModules });
+    assert.equal(savedCommercial.status, 200, await savedCommercial.clone().text());
+    await reads(200);
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules.filter((value: string) => value !== cap) })).status, 200);
+    await reads(403);
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: commercialModules })).status, 400);
+    await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, commercial.id));
+    await db.insert(platformRoleModules).values({ roleId: commercial.id, moduleKey: cap });
+    await reads(403); // Capability alone is insufficient without quotes.
+    await db.insert(platformRoleModules).values({ roleId: viewer.id, moduleKey: cap });
+    assert.equal((await activate(viewer.slug)).status, 200);
+    assert.deepEqual((await identity()).effectivePermissions, [], "an unrelated role with a crafted capability fails closed");
+    await reads(403);
+  } finally {
+    mock.restoreAll();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end();
+  }
+});

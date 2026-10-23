@@ -22,6 +22,7 @@ import { quoteWorkspaceStage, matchesQuoteOwner, quotePendingAction, quoteDeadli
 import { useAuth } from "@/hooks/useAuth";
 import { AssistedDraftCards, type AssistedDraftCard } from "@/components/quote/AssistedDraftCards";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
+import { canAccessAdminPage } from "@shared/adminPageAccess";
 
 interface Quote extends StorageMoveQuoteLike {
   commercialStage?: string | null;
@@ -102,7 +103,9 @@ export default function AdminQuotes() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
-  const { user } = useAuth();
+  const { user, sessionData } = useAuth();
+  const assistedAccess = canAccessAdminPage("/admin/dashboard/quotes/assisted",
+    (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || []);
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const { data: ownerData } = useQuery<{ teamMembers: Array<{ id: string; fullName: string | null }> }>({ queryKey: ['/api/admin/quotes/eligible-owners'] });
   const { getCommercialStatusLabel: getStatusLabel, getStatusColor, getCommercialStatusOptions: getStatusOptions } = useWorkflowStatuses();
@@ -112,6 +115,7 @@ export default function AdminQuotes() {
   });
   const { data: assistedData, isLoading: assistedLoading } = useQuery<{ drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean }; summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null } }>({
     queryKey: ['/api/admin/assisted-quotes/drafts'],
+    enabled: assistedAccess,
     queryFn: async () => {
       const response = await fetch('/api/admin/assisted-quotes/drafts', { credentials: 'include' });
       if (!response.ok) throw new Error('Failed to load assisted sales');
@@ -122,6 +126,7 @@ export default function AdminQuotes() {
   });
   const { data: salesMetrics } = useQuery<{ submittedCount?: number; firstFollowUpCount?: number; submittedToFirstFollowUp?: { averageMs?: number | null } }>({
     queryKey: ['/api/admin/assisted-quotes/metrics'],
+    enabled: assistedAccess,
   });
 
   const { data: categories = [], isLoading: categoriesLoading, isError: categoriesError } = useQuery<InventoryCategory[]>({
@@ -220,9 +225,9 @@ export default function AdminQuotes() {
             <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('dashboard.admin.nav.quotes')}</h1>
             <p className="text-muted-foreground">{t('dashboard.admin.allQuotes')}</p>
           </div>
-           <Button onClick={() => setLocation("/admin/dashboard/quotes/assisted")} className="bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
+           {assistedAccess && <Button onClick={() => setLocation("/admin/dashboard/quotes/assisted")} className="bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
              <UserRoundPlus className="mr-2 h-4 w-4" />{i18n.language === "es" ? "Nueva venta asistida" : "New assisted sale"}
-           </Button>
+           </Button>}
         </div>
 
         <Tabs defaultValue="quotes" className="w-full">
@@ -239,7 +244,7 @@ export default function AdminQuotes() {
           </TabsList>
           
           <TabsContent value="quotes" className="mt-4 space-y-4">
-            <Card className="border-[#ff6c00]/30 bg-[#fff8f2]">
+            {assistedAccess && <Card className="border-[#ff6c00]/30 bg-[#fff8f2]">
                <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base"><UserRoundPlus className="h-5 w-5 text-[#ff6c00]" />{i18n.language === "es" ? "Ventas asistidas" : "Assisted sales"}<Badge variant="outline">{assistedData?.drafts?.length || 0}</Badge></CardTitle>
               </CardHeader>
@@ -260,7 +265,7 @@ export default function AdminQuotes() {
                 )}
                 {assistedLoading ? <div className="workspace-skeleton h-16" /> : <AssistedDraftCards drafts={assistedData?.drafts || []} discard={assistedData?.discard} spanish={lang === "es"} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} />}
               </CardContent>
-            </Card>
+            </Card>}
             <div className="grid gap-4 md:grid-cols-4">
             <Card className="bg-blue-50 border-blue-200 cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStatusFilter('submitted_new'); } }} onClick={() => setStatusFilter('submitted_new')}>
             <CardContent className="pt-6">

@@ -283,11 +283,12 @@ export default function AdminPlatformRoles() {
     },
     onSuccess: async (savedRole) => {
       await qc.invalidateQueries({ queryKey: ["/api/admin/platform-roles"] });
+      await qc.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
       setDraft({
         name: savedRole.name,
         slug: savedRole.slug,
         description: savedRole.description || "",
-        modules: [...displayed.modules],
+        modules: [...savedRole.modules],
       });
       const savedRolePath = `${rolesBasePath}/${encodeURIComponent(savedRole.id)}`;
       consumeHistorySentinel(() => {

@@ -1,8 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { db } from "./db";
-import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { inventoryItems as draftInventory } from "@shared/schema";
@@ -123,6 +121,7 @@ import {
   isPresetInventoryResponse,
 } from "./aiContracts";
 import { updateExistingAdminPermissions, syncAccountProfiles } from "./adminAccess";
+import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, activityLogs, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
 
 // Use the imported middleware - getUserId alias for backward compatibility
 import { requireCompletedStaffSignup } from "./staffSignup";
@@ -133,6 +132,7 @@ import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
 import { existingStorageMeasurementsReady } from "./services/existingStorageMetadata";
+import { db, getAccountDatabase } from "./db";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -9797,24 +9797,33 @@ Return the response as JSON with this exact format:
         slug: role.slug,
         modules,
       }));
-      res.status(201).json(role);
+      res.status(201).json({ ...role, modules });
     } catch (error: any) {
       res.status(error?.code === "23505" ? 409 : 500).json({ message: error?.code === "23505" ? "A role with this slug already exists" : error.message });
     }
   });
 
   app.patch("/api/admin/platform-roles/:roleId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    const [existing] = await db.select().from(platformRoles).where(eq(platformRoles.id, req.params.roleId));
-    if (!existing) return res.status(404).json({ message: "Role not found" });
-    const modulesSupplied = req.body?.modules !== undefined;
-    const validation = modulesSupplied
-      ? validatePlatformRoleModules(req.body.modules, { superAdmin: existing.slug === "super_admin" })
-      : null;
-    if (validation && !validation.valid) return res.status(400).json({ message: validation.message });
-    const modules = validation?.valid ? validation.modules : null;
-    const nextName = req.body.name === undefined ? existing.name : String(req.body.name).trim();
-    if (!nextName) return res.status(400).json({ message: "A valid role name is required" });
-    const role = await db.transaction(async (tx) => {
+    // Like account assignment, authorized role maintenance uses the existing
+    // account writer without releasing general migration/read-only safeguards.
+    const result = await getAccountDatabase().transaction(async (tx) => {
+      // Serialize ordinary edits before reading the capability baseline. A stale
+      // editor must not reintroduce a capability removed by an earlier save.
+      const [existing] = await tx.select().from(platformRoles)
+        .where(eq(platformRoles.id, req.params.roleId)).for("update");
+      if (!existing) return { status: 404, body: { message: "Role not found" } };
+      const storedModules = (await tx.select().from(platformRoleModules)
+        .where(eq(platformRoleModules.roleId, existing.id))).map(row => row.moduleKey);
+      const validation = req.body?.modules !== undefined
+        ? validatePlatformRoleModules(req.body.modules, {
+          superAdmin: existing.slug === "super_admin",
+          existingRole: { slug: existing.slug, modules: storedModules },
+        })
+        : null;
+      if (validation && !validation.valid) return { status: 400, body: { message: validation.message } };
+      const modules = validation?.valid ? validation.modules : null;
+      const nextName = req.body.name === undefined ? existing.name : String(req.body.name).trim();
+      if (!nextName) return { status: 400, body: { message: "A valid role name is required" } };
       const [updated] = await tx.update(platformRoles).set({
         name: nextName,
         description: req.body.description === undefined ? existing.description : String(req.body.description).trim() || null,
@@ -9825,16 +9834,16 @@ Return the response as JSON with this exact format:
         await tx.delete(platformRoleModules).where(eq(platformRoleModules.roleId, existing.id));
         if (modules.length) await tx.insert(platformRoleModules).values(modules.map((moduleKey: string) => ({ roleId: existing.id, moduleKey })));
       }
-      return updated;
+      await tx.insert(activityLogs).values(platformRoleAuditRecord({
+        operation: "updated",
+        actorId: getCallerUserId(req),
+        roleId: existing.id,
+        slug: existing.slug,
+        modules: modules ?? undefined,
+      }));
+      return { status: 200, body: { ...updated, modules: modules ?? storedModules } };
     });
-    await storage.logActivity(platformRoleAuditRecord({
-      operation: "updated",
-      actorId: getCallerUserId(req),
-      roleId: existing.id,
-      slug: existing.slug,
-      modules: modules ?? undefined,
-    }));
-    res.json(role);
+    res.status(result.status).json(result.body);
   });
 
   app.delete("/api/admin/platform-roles/:roleId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {

@@ -3,6 +3,17 @@ name: Commercial lifecycle intent
 description: Owner-requested sales process and policy boundaries for quote workflow planning.
 ---
 
+Commercial must include assisted sales as well as its existing commercial
+permissions. Keep a separate Ventas role for sales-only staff; do not solve a
+Commercial employee's assisted-sales denial by switching their assignment.
+
+**Why:** The owner explicitly corrected the proposed account-role switch:
+“we need commercial to do ventas... and we will have pure ventas roles as well.”
+
+**How to apply:** Admit the assisted-sales capability for Commercial and Ventas
+only, still requiring the quotes module and an explicit stored grant. Review a
+shared-policy production diff and affected accounts before applying it.
+
 The owner wants New → In review → Sent to customer → Confirmed, with Cancelled and Lost as distinct closure outcomes.
 
 **Why:** The existing quote review and approval process has not been revisited in a while and the owner considers its logic outdated.

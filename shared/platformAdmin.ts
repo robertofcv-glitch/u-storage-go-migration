@@ -35,6 +35,10 @@ export const PLATFORM_CAPABILITIES = {
   ASSISTED_QUOTES: "capability:quotes:assisted",
 } as const;
 
+export function isAssistedQuotesRole(slug: string | null): boolean {
+  return slug === PLATFORM_ADMIN_ROLES.VENTAS || slug === PLATFORM_ADMIN_ROLES.COMMERCIAL;
+}
+
 const ALL_MODULES = Object.values(ADMIN_MODULE_PERMISSIONS);
 
 export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
@@ -52,6 +56,7 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
     ADMIN_MODULE_PERMISSIONS.QUOTES, ADMIN_MODULE_PERMISSIONS.RATINGS,
     ADMIN_MODULE_PERMISSIONS.PRICING, ADMIN_MODULE_PERMISSIONS.MARKETING,
     ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS,
+    PLATFORM_CAPABILITIES.ASSISTED_QUOTES,
   ],
   accounting: [
     ADMIN_MODULE_PERMISSIONS.DASHBOARD, ADMIN_MODULE_PERMISSIONS.ANALYTICS,
@@ -96,7 +101,11 @@ export type PlatformRoleModuleValidation =
 
 export function validatePlatformRoleModules(
   value: unknown,
-  options: { superAdmin?: boolean } = {},
+  options: {
+    superAdmin?: boolean;
+    // Trusted stored state, never the request's editable slug or modules.
+    existingRole?: { slug: string; modules: readonly string[] };
+  } = {},
 ): PlatformRoleModuleValidation {
   if (!Array.isArray(value) || value.some((module) => typeof module !== "string")) {
     return { valid: false, message: "Modules must be an array of recognized module keys" };
@@ -113,7 +122,12 @@ export function validatePlatformRoleModules(
   if (modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT)) {
     return { valid: false, message: "Role management access is reserved for Super Admin" };
   }
-  if (modules.some((module) => !ALL_MODULES.includes(module as typeof ALL_MODULES[number]))) {
+  if (modules.some((module) =>
+    !ALL_MODULES.includes(module as typeof ALL_MODULES[number]) &&
+    !(module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES &&
+      options.existingRole && isAssistedQuotesRole(options.existingRole.slug) &&
+      options.existingRole.modules.includes(module))
+  )) {
     return { valid: false, message: "Invalid module selection" };
   }
   return { valid: true, modules };
