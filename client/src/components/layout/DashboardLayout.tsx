@@ -542,11 +542,11 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           </div>
         </header>
         <main className="dashboard-content flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-clip isolate">
-           <div className="flex justify-end text-sm">
+           {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
              </a>
-           </div>
+           </div>}
            <div className="workspace-page">{children}</div>
         </main>
         <ClaraFloatingChat />

@@ -20,3 +20,12 @@ and requested its removal.
 
 **How to apply:** Keep the support number in appropriate contact/support areas,
 including the footer and QR page, but do not add it to navigation links.
+
+The help phone line is for external clients and partners only; it must not appear
+anywhere in the admin dashboard.
+
+**Why:** The owner explicitly clarified that the “Ayuda” phone line does not
+belong on the admin dashboard.
+
+**How to apply:** Scope dashboard support contact to client and partner views,
+not staff/admin views, including when an administrator has multiple roles.
