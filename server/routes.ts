@@ -2287,6 +2287,7 @@ export async function registerRoutes(
         fromAddress: fromAddress.trim(),
         toAddress: toAddress.trim(),
         volumeM3: vol,
+        ...endpointSelection(req.body),
       });
       let availability = null;
       if (recommendation?.moveType === "into_storage") {
@@ -2308,6 +2309,7 @@ export async function registerRoutes(
         availability,
       });
     } catch (error: any) {
+      if (sendQuoteEligibilityError(res, error)) return;
       console.error("Error getting storage recommendation:", error);
       res.status(500).json({ message: "Failed to get storage recommendation" });
     }

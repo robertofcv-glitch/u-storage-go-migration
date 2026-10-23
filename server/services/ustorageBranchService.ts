@@ -23,7 +23,7 @@ import {
   loadOfficialBranchCatalog,
   OFFICIAL_BRANCH_CATALOG_VERSION,
 } from "../data/officialBranchCatalog";
-import { QuoteEligibilityError } from "./quoteEligibilityService";
+import { QuoteEligibilityError, resolveQuoteEligibility, type QuoteEndpointSelection } from "./quoteEligibilityService";
 
 const SUCURSALES_URL = "https://u-storage.com.mx/sucursales";
 
@@ -475,6 +475,8 @@ export async function getStorageSettings(): Promise<UstorageSettings> {
 
 /**
  * Classify a move and recommend a branch + size.
+ * - An explicit approved endpoint is verified by the canonical catalog/policy.
+ * - Address-only callers retain proximity-based suggestions:
  * - Destination near a branch → "into_storage" (user is moving things INTO storage)
  * - Origin near a branch → "out_of_storage"
  * - Destination match takes precedence when both are within radius.
@@ -483,7 +485,16 @@ export async function getStorageRecommendation(params: {
   fromAddress: string;
   toAddress: string;
   volumeM3?: number;
-}): Promise<StorageRecommendation | null> {
+} & QuoteEndpointSelection): Promise<StorageRecommendation | null> {
+  // A selected official endpoint is an identity, not an address-search hint.
+  // Reuse the canonical policy/catalog validation; never switch it to a nearby
+  // branch or depend on geocoding an already verified catalog address.
+  if (params.fromBranchId || params.toBranchId) {
+    const eligibility = await resolveQuoteEligibility(params);
+    const branch = await storage.getUstorageBranch(eligibility.storageBranchId!);
+    if (!branch) throw new QuoteEligibilityError("BRANCH_NOT_FOUND", "The selected storage branch does not exist");
+    return storageRecommendationFor(branch, eligibility.storageMoveType as "into_storage" | "out_of_storage", 0, params.volumeM3);
+  }
   const settings = await storage.getUstorageSettings();
   if (!settings.branchMovesEnabled || (!settings.intoStorageEnabled && !settings.outOfStorageEnabled)) return null;
 
@@ -518,9 +529,12 @@ export async function getStorageRecommendation(params: {
   }
   if (!match || !moveType) return null;
 
-  const tier = params.volumeM3 && params.volumeM3 > 0 ? suggestStorageTier(params.volumeM3) : null;
   const { branch, distanceKm } = match;
+  return storageRecommendationFor(branch, moveType, distanceKm, params.volumeM3);
+}
 
+function storageRecommendationFor(branch: UstorageBranch, moveType: "into_storage" | "out_of_storage", distanceKm: number, volumeM3?: number): StorageRecommendation {
+  const tier = volumeM3 && volumeM3 > 0 ? suggestStorageTier(volumeM3) : null;
   return {
     moveType,
     branch: {

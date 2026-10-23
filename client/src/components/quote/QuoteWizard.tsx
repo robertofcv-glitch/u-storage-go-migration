@@ -260,6 +260,7 @@ export function QuoteWizard({
   const [storageRecLoading, setStorageRecLoading] = useState(false);
   const [storageRecFetchedFor, setStorageRecFetchedFor] = useState<string | null>(null);
   const [storageAvailabilityRetry, setStorageAvailabilityRetry] = useState(0);
+  const [storageRecError, setStorageRecError] = useState<string | null>(null);
   const [storageDecision, setStorageDecision] = useState<'accepted' | 'declined' | null>(null);
   const [storageContractStatus, setStorageContractStatus] = useState<'existing' | 'needs_unit' | null>(null);
   const [existingArea, setExistingArea] = useState("");
@@ -364,31 +365,43 @@ export function QuoteWizard({
     const fromAddress = form.getValues('fromAddress');
     const toAddress = form.getValues('toAddress');
     if (!fromAddress || !toAddress) return;
-    const fetchKey = `${fromAddress.trim().toLowerCase()}|${toAddress.trim().toLowerCase()}${assistedMode ? `|${currentInventoryVolume}` : ""}`;
+    const fromBranchId = selectedBranches.from?.id || null;
+    const toBranchId = selectedBranches.to?.id || null;
+    const fetchKey = JSON.stringify([fromAddress.trim().toLowerCase(), toAddress.trim().toLowerCase(),
+      fromBranchId, toBranchId, assistedMode ? currentInventoryVolume : null]);
     if (storageRecFetchedFor === fetchKey) return;
     let cancelled = false;
+    const controller = new AbortController();
     setStorageRecLoading(true);
+    setStorageRecError(null);
+    if (assistedMode) setStorageRec(null);
     fetch('/api/quotes/storage-recommendation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
+      signal: controller.signal,
       body: JSON.stringify({
         fromAddress,
         toAddress,
+        fromBranchId,
+        toBranchId,
         volumeM3: assistedMode ? currentInventoryVolume : truckRecommendation?.totalVolumeM3,
       }),
     })
-      .then(res => {
-        if (!res.ok) throw new Error(`Storage recommendation request failed (${res.status})`);
-        return res.json();
+      .then(async res => {
+        const data = await res.json();
+        if (!res.ok) throw Object.assign(new Error("Branch verification failed"), { code: data?.code });
+        return data;
       })
       .then(async data => {
         if (cancelled) return;
-        // Only cache successful fetches so a transient failure can be retried.
-        setStorageRecFetchedFor(fetchKey);
          const recommendation = data?.recommendation || null;
          const availability = recommendation?.availability || data?.availability || null;
         const selectedBranch = selectedBranches.from || selectedBranches.to;
+        if (selectedBranch && (recommendation?.branch?.id !== selectedBranch.id ||
+            recommendation?.moveType !== (fromBranchId ? "out_of_storage" : "into_storage"))) {
+          throw new Error("Selected branch was not verified");
+        }
         const rec = !selectedBranch || recommendation?.branch?.id === selectedBranch.id
           ? recommendation
           : null;
@@ -424,7 +437,7 @@ export function QuoteWizard({
           toBranchId: selectedBranches.to?.id || null,
         };
         setEligibilitySelection(endpointSelection);
-        await savePartialQuote(rec ? {
+        const saved = await savePartialQuote(rec ? {
           ...endpointSelection,
           storageBranchDistanceKm: rec.distanceKm,
           storageSizeLabel: rec.suggestedTier ? (isSpanish ? rec.suggestedTier.labelEs : rec.suggestedTier.labelEn) : undefined,
@@ -452,18 +465,24 @@ export function QuoteWizard({
            storageSelectedUnitSnapshot: null,
            ...(assistedMode ? { storageExistingAreaM2: null, storageExistingHeightM: null } : {}),
         });
+        // A null/mismatched selected branch or a failed save is not a cached
+        // verification. Re-entering or retrying must recheck the same identity.
+        if (!cancelled && saved) setStorageRecFetchedFor(fetchKey);
       })
       .catch(err => {
         if (cancelled) return;
         if (assistedMode) setStorageRec(null);
-        console.error('Error fetching storage recommendation:', err);
+        setStorageRecError(eligibilityMessage(err?.code, isSpanish
+          ? "No pudimos verificar la sucursal. Intenta de nuevo o vuelve a Detalles para revisar la sucursal seleccionada."
+          : "We couldn't verify the branch. Retry or return to Details to check the selected branch."));
       })
       .finally(() => {
         if (!cancelled) setStorageRecLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, storageAvailabilityRetry, assistedMode ? currentInventoryVolume : null]);
+  }, [step, storageAvailabilityRetry, assistedMode ? currentInventoryVolume : null,
+    selectedBranches.from?.id, selectedBranches.to?.id]);
 
   // Define step order based on user state
   // Logged-in users: Details -> Inventory -> Services -> Review (4 steps)
@@ -1740,6 +1759,10 @@ export function QuoteWizard({
                     exit={{ opacity: 0, x: -20 }}
                     className="space-y-6"
                   >
+                    {storageRecError && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                      <p>{storageRecError}</p>
+                      <Button type="button" variant="outline" className="mt-2" onClick={() => { setStorageRecFetchedFor(null); setStorageAvailabilityRetry(value => value + 1); }}>{isSpanish ? "Reintentar" : "Retry"}</Button>
+                    </div>}
                     {storageRec?.moveType === 'out_of_storage' ? (
                       <div className="rounded-xl border-2 border-[#4E2069] bg-[#F7F1FA] p-5" data-testid="storage-move-out">
                         <h2 className="text-lg font-bold text-[#351d3d]">{assistedMode ? (isSpanish ? 'Traslado desde la bodega del cliente' : "Moving out of the customer's storage unit") : (isSpanish ? 'Traslado desde tu bodega' : 'Moving out of your storage unit')}</h2>
@@ -1786,8 +1809,9 @@ export function QuoteWizard({
                       </div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
-                        {assistedMode ? (isSpanish ? 'Verificando la sucursal para la mudanza del cliente…' : "Checking the branch for the customer's move…") : (isSpanish ? 'Verificando la relación de tu mudanza con una sucursal U-Storage…' : 'Checking how your move relates to a U-Storage branch…')}
-                        {assistedMode && !storageRecLoading && <Button type="button" variant="outline" onClick={() => { setStorageRecFetchedFor(null); setStorageAvailabilityRetry(value => value + 1); }}>{isSpanish ? "Reintentar" : "Retry"}</Button>}
+                        {storageRecLoading
+                          ? (assistedMode ? (isSpanish ? 'Verificando la sucursal para la mudanza del cliente…' : "Checking the branch for the customer's move…") : (isSpanish ? 'Verificando la relación de tu mudanza con una sucursal U-Storage…' : 'Checking how your move relates to a U-Storage branch…'))
+                          : (isSpanish ? 'No hay una sucursal verificada para este traslado. Revisa la selección en Detalles.' : 'No branch is verified for this move. Check the selection in Details.')}
                       </div>
                     )}
 

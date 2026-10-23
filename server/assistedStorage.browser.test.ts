@@ -40,6 +40,8 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       let moveType = "into_storage";
       let volume: number | null = 12;
       let available = true;
+      let recommendationState = "success";
+      const recommendations: any[] = [];
       let draft: Record<string, any> = {
         fromAddress: "Fixture origin address", toAddress: branch.address,
         moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
@@ -64,10 +66,16 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         if (!pathname.startsWith("/api/")) return route.continue();
         if (pathname === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
-        if (pathname === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: {
-          moveType, branch, distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },
+        if (pathname === "/api/quotes/storage-recommendation") {
+          recommendations.push(request.postDataJSON());
+          if (recommendationState === "http") return route.fulfill({ status: 503,
+            json: { code: "ELIGIBILITY_UNAVAILABLE", message: "Failed query SELECT private@example.test" } });
+          if (recommendationState === "null") return route.fulfill({ json: { recommendation: null } });
+          return route.fulfill({ json: { recommendation: {
+          moveType, branch: recommendationState === "wrong" ? { ...branch, id: "another-nearby-branch" } : branch,
+          distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },
           availability: { status: available ? "available" : "unavailable", options: available ? options : [] },
-        } } });
+        } } }); }
         if (pathname === "/api/quotes/calculate-estimate") return route.fulfill({ json: {
           distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
           trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
@@ -90,6 +98,27 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         await next.click();
         await page.locator("#storage-contract-existing").waitFor({ state: "attached" });
       };
+      for (const failure of ["null", "wrong", "http"]) {
+        recommendationState = failure;
+        await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+        await next.click(); await next.click();
+        const alert = page.getByRole("alert").filter({ hasText: failure === "http"
+          ? (language === "es" ? "No pudimos verificar la cobertura" : "We couldn't verify coverage")
+          : (language === "es" ? "No pudimos verificar la sucursal" : "We couldn't verify the branch") });
+        await alert.waitFor();
+        assert.equal(await page.locator("#storage-contract-existing").count(), 0);
+        assert.doesNotMatch(await page.locator("body").innerText(), /SELECT|private@example|Verificando la sucursal para|Checking the branch for/);
+        await next.click();
+        assert.equal(await page.getByTestId("button-submit-quote").count(), 0, "Unverified selection cannot advance to review");
+        assert.equal(recommendations.at(-1).toBranchId, branch.id);
+        assert.equal(recommendations.at(-1).fromBranchId, null);
+        const requestCount = recommendations.length;
+        recommendationState = "success";
+        await alert.getByRole("button", { name: language === "es" ? "Reintentar" : "Retry", exact: true }).click();
+        await page.locator("#storage-contract-existing").waitFor({ state: "attached" });
+        assert.ok(recommendations.length > requestCount, "Retry issues a fresh check instead of reusing failed cache");
+        assert.equal(await alert.count(), 0);
+      }
       await services();
       await page.getByText(language === "es" ? "¿El cliente ya cuenta con una bodega?" : "Does the customer already have a storage unit?", { exact: true }).waitFor();
       assert.equal(await page.locator('[role="radio"][aria-checked="true"]').count(), 0);
