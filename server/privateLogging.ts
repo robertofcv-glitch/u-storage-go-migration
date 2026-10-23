@@ -93,7 +93,8 @@ export function logEvent(event: Event, metadata: {
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
    if (metadata.stage && (["schema-readiness", "provider-session", "provider-user",
      "local-identity", "preferences", "staff-signup", "client-company",
-      "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation"].includes(metadata.stage)
+      "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation",
+      "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery"].includes(metadata.stage)
       || quoteReadStages.has(metadata.stage))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     record.missingIdentifiers = [...new Set(metadata.missingIdentifiers)]

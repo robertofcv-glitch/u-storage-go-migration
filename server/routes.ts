@@ -11,7 +11,7 @@ import { audioConfigured, getServiceReadiness } from "./services/serviceReadines
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
-import { quotePersistenceAccess } from "./quotePersistenceContext";
+import { quotePersistenceAccess, assistedPersistenceAccess } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -79,6 +79,7 @@ import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
+import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
 import { AssistedDraftError, assistedDiscardReady, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
@@ -3859,10 +3860,19 @@ export async function registerRoutes(
 
   // All staff with access to the Sales workspace can use assisted sales.
   // Never creates an account for walk-in/phone-only leads.
-  const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes")] as any;
+  const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), assistedPersistenceAccess] as any;
   const assistedEvent = (quoteId: string, actionType: string, actorId?: string, metadata: Record<string, unknown> = {}) =>
     storage.createQuoteActivityLog({ quoteId, actionType, actorType: "admin", actorId, description: actionType, metadata });
+  app.get(["/api/admin/assisted-quotes/starts/:startKey", "/api/admin/quotes/assisted/starts/:startKey"], ...assistedGuard, async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const key = z.string().uuid().safeParse(req.params.startKey);
+      if (!key.success) throw new AssistedStartError("ASSISTED_START_KEY_INVALID", 400);
+      res.json(await recoverAssistedQuoteStart(getCallerUserId(req)!, key.data));
+    } catch (error) { assistedStartFailure(res, error, "assisted-recovery"); }
+  });
   app.get(["/api/admin/assisted-quotes/customers", "/api/admin/quotes/assisted/customers"], ...assistedGuard, async (req: Request, res: Response) => {
+    try {
     const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const email = normalizeEmail(req.query.email || query);
     const phone = normalizePhone(req.query.phone || query);
@@ -3870,16 +3880,17 @@ export async function registerRoutes(
     const normalizedQuery = query.toLocaleLowerCase();
     const allUsers = await storage.getAllUsers();
     const matches = allUsers.filter((user) => {
-      if (user.userType !== "client") return false;
+      if (!eligibleAssistedCustomer(user)) return false;
       const emailMatch = !!email && normalizeEmail(user.email) === email;
       const phoneMatch = !!phone && normalizePhone(user.phone) === phone;
       const nameMatch = normalizedQuery.length >= 3 && (user.fullName || "").toLocaleLowerCase().includes(normalizedQuery);
       return emailMatch || phoneMatch || nameMatch;
-    }).map(({ password: _password, ...user }) => user);
+    }).map(assistedCustomerDto);
     const exactMatches = matches.filter((user) =>
       (email && normalizeEmail(user.email) === email) || (phone && normalizePhone(user.phone) === phone),
     );
     res.json({ customers: matches, exactMatches });
+    } catch (error) { assistedStartFailure(res, error, "assisted-search"); }
   });
 
   app.get(["/api/admin/assisted-quotes/team-members", "/api/admin/quotes/assisted/team-members"], ...assistedGuard, async (_req: Request, res: Response) => {
@@ -3958,58 +3969,12 @@ export async function registerRoutes(
 
   app.post(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
     try {
-      const actorId = getCallerUserId(req);
       const parsed = assistedQuoteDraftSchema.safeParse(req.body || {});
-      if (!parsed.success) return res.status(400).json({ message: "Invalid assisted quote data", issues: parsed.error.issues });
-      const body = parsed.data;
-      const suppliedName = body.customerName || body.contactName;
-      const suppliedEmail = body.customerEmail || body.contactEmail;
-      const suppliedPhone = body.customerPhone || body.contactPhone;
-      if (!suppliedName?.trim() || (!suppliedEmail && !suppliedPhone)) {
-        return res.status(400).json({ message: "Customer name and at least one contact method are required" });
-      }
-      const selectedCustomerId = typeof body.customerId === "string" ? body.customerId : undefined;
-      const existing = selectedCustomerId ? await storage.getUser(selectedCustomerId) : undefined;
-      if (selectedCustomerId && (!existing || existing.userType !== "client")) return res.status(400).json({ message: "Customer not found" });
-      const contactEmail = normalizeEmail(suppliedEmail ?? existing?.email);
-      const contactPhone = normalizePhone(suppliedPhone ?? existing?.phone);
-      const usersToCheck = (await storage.getAllUsers()).filter((user) => user.userType === "client");
-      const duplicateMatches = usersToCheck
-        .map((user) => duplicateMatch({ email: contactEmail, phone: contactPhone }, user))
-        .filter((match) => match.email || match.phone);
-      if (!existing && duplicateMatches.length > 0 && !body.confirmNewLead) {
-        return res.status(409).json({ message: "Exact customer match found; associate it or confirm a new lead", duplicateMatches });
-      }
-      const quote = await storage.createQuote({
-        userId: existing?.id,
-        leadCustomerId: existing?.id,
-        actingEmployeeId: actorId,
-        createdByAdminId: actorId,
-        followUpOwnerId: actorId,
-        quoteOrigin: "assisted",
-        contactName: suppliedName ?? existing?.fullName ?? null,
-        contactEmail,
-        contactPhone,
-        isPartial: true,
-        fromAddress: body.fromAddress || "Pending",
-        toAddress: body.toAddress || "Pending",
-        homeSize: body.homeSize || "Pending",
-        storageOption: body.storageOption || "none",
-        ...endpointSelection(body),
-      }, { deferEligibility: true });
-      await storage.createQuoteActivityLog({
-        quoteId: quote.id, actionType: "assisted_draft_created", actorType: "admin",
-        actorId, actorName: (req as any).dbUser?.fullName || undefined,
-        description: "Assisted quote draft created", metadata: { duplicateMatches },
-      });
-      await assistedEvent(quote.id, "assisted_started", actorId);
-      await assistedEvent(quote.id, existing ? "identity_associated" : "identity_selected", actorId, { matched: !!existing });
-      await assistedEvent(quote.id, "draft_saved", actorId);
-      res.status(201).json({ quote, duplicateMatches });
-    } catch (error: any) {
-      if (sendQuoteEligibilityError(res, error)) return;
-      res.status(400).json({ message: error.message });
-    }
+      if (!parsed.success) throw new AssistedStartError("ASSISTED_CONTACT_INVALID", 422);
+      endpointSelection(parsed.data);
+      const result = await startAssistedQuote(getCallerUserId(req)!, parsed.data);
+      res.set("Cache-Control", "no-store").status(result.recovered ? 200 : 201).json(result);
+    } catch (error) { assistedStartFailure(res, error); }
   });
 
   app.get(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedGuard, async (req: Request, res: Response) => {
@@ -4020,7 +3985,8 @@ export async function registerRoutes(
       if (!quote.isPartial) throw new AssistedDraftError("DRAFT_ALREADY_SUBMITTED", 409, "Quote is already finalized. Return to Quotes.");
       res.json({ quote });
     } catch (error) {
-      res.status(error instanceof AssistedDraftError ? error.status : 503).json({ code: error instanceof AssistedDraftError ? error.code : "DRAFT_UNAVAILABLE", message: error instanceof Error ? error.message : "Draft unavailable" });
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+      assistedStartFailure(res, error, "assisted-resume");
     }
   });
 
@@ -4110,7 +4076,8 @@ export async function registerRoutes(
       res.json({ quote: savedQuote });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
-      res.status(error instanceof AssistedDraftError ? error.status : 400).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+      assistedStartFailure(res, error, "assisted-save");
     }
   });
 
@@ -4125,7 +4092,8 @@ export async function registerRoutes(
       });
     res.json({ quote });
     } catch (error) {
-      res.status(error instanceof AssistedDraftError ? error.status : 503).json({ code: error instanceof AssistedDraftError ? error.code : "DRAFT_UNAVAILABLE", message: error instanceof Error ? error.message : "Draft unavailable" });
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+      assistedStartFailure(res, error, "assisted-resume");
     }
   });
 
@@ -4154,7 +4122,8 @@ export async function registerRoutes(
       res.json({ quote: finalized });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
-      res.status(error instanceof AssistedDraftError ? error.status : 400).json({ code: error instanceof AssistedDraftError ? error.code : undefined, message: error.message });
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+      assistedStartFailure(res, error, "assisted-finalize");
     }
   });
 

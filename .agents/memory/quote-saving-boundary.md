@@ -18,6 +18,17 @@ Treat next-publish preparation, production execution and real-provider verificat
 as separate evidence. Inspect live schema rather than assuming a publish applied
 all previously prepared migrations.
 
+Validate saving repairs against existing-platform mode with a read-only general
+connection, not just a writable fresh-launch preview.
+
+**Why:** Preview and production deliberately have different write policies.
+The existence of a database object does not prove that a request's connection
+is authorized to write it.
+
+**How to apply:** Verify allocation, insertion, rollback and request lifetime
+under production-like restrictions. Keep synthetic test evidence separate from
+real signed-in production verification.
+
 Keep separately approved existing-bodega measurements outside base quote ORM
 selection/default insertion as well as required saving readiness; check their
 capability explicitly, and reject unavailable measurement persistence atomically.

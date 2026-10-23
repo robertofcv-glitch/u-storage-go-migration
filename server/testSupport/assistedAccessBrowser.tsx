@@ -13,7 +13,7 @@ import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote"
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
 
-await i18n.changeLanguage("en");
+await i18n.changeLanguage(new URLSearchParams(window.location.search).get("lang") === "es" ? "es" : "en");
 const client = new QueryClient({ defaultOptions: { queries: {
   retry: false, queryFn: async ({ queryKey }) => {
     const response = await fetch(String(queryKey[0]));

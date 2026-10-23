@@ -1122,20 +1122,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   private async generateQuoteNumber(): Promise<string> {
-    // Ensure sequence exists (idempotent - creates if not exists)
-    await db.execute(sql`
-      DO $$
-      BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_sequences WHERE schemaname = 'public' AND sequencename = 'quote_number_seq') THEN
-          CREATE SEQUENCE quote_number_seq START WITH 1 INCREMENT BY 1;
-        END IF;
-      END $$;
-    `);
-    // Use PostgreSQL sequence for race-safe sequential numbers
+    // Schema provisioning owns this sequence. Never create/reset it in a request.
+    // nextval must use the same approved writer as the quote insertion.
     const result = await db.execute(sql`SELECT nextval('quote_number_seq') as seq_num`);
-    const seqNum = Number((result.rows[0] as any)?.seq_num || 1);
+    const seqNum = String(result.rows[0]?.seq_num ?? "");
+    if (!/^[1-9]\d*$/.test(seqNum)) throw new Error("Quote number allocation unavailable");
     // Format: RK-XXXXXX (6 digits, zero-padded)
-    return `RK-${seqNum.toString().padStart(6, '0')}`;
+    return `RK-${seqNum.padStart(6, '0')}`;
   }
 
   async updateQuote(id: string, data: QuoteUpdateInput): Promise<Quote> {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Loader2, Search, ShieldCheck, UserPlus } from "lucide-react";
@@ -8,22 +8,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { QuoteWizard, type QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useToast } from "@/hooks/use-toast";
+import { useAssistedCustomerStart, type AssistedCustomer as Customer } from "@/hooks/useAssistedCustomerStart";
+import { assistedQuoteRequest as jsonRequest } from "@/lib/assistedQuoteRequest";
 
-type Customer = { id: string; fullName?: string | null; name?: string | null; email?: string | null; phone?: string | null };
-type Draft = { id: string; customer?: Customer | null; customerName?: string; customerEmail?: string; customerPhone?: string; status?: string; assistedSessionId?: string };
+type Draft = { id: string; customer?: Customer | null; customerName?: string; customerEmail?: string; customerPhone?: string; contactName?: string; contactEmail?: string; contactPhone?: string; status?: string; assistedSessionId?: string };
 
 const clearQuoteSession = () => {
   for (const key of Object.keys(sessionStorage)) {
     if (key.startsWith("ruku_quote_session_id") || key.startsWith("ruku_partial_quote_") || key.startsWith("ruku_assisted_quote_session_id_") || key.startsWith("ruku_customer_") || key.startsWith("assisted_customer_")) sessionStorage.removeItem(key);
   }
 };
-
-async function jsonRequest(url: string, init?: RequestInit) {
-  const response = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.message || "Request failed"), { code: body.code, status: response.status });
-  return body;
-}
 
 export default function AdminAssistedQuote() {
   const { t, i18n } = useTranslation();
@@ -33,88 +27,39 @@ export default function AdminAssistedQuote() {
   const isSpanish = i18n.language.startsWith("es");
   const isResume = Boolean(params.draftId);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [search, setSearch] = useState("");
-  const [matches, setMatches] = useState<Customer[]>([]);
-  const [selected, setSelected] = useState<Customer | null>(null);
-  const [searched, setSearched] = useState(false);
-  const [continueAsNew, setContinueAsNew] = useState(false);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(isResume);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
+  const customer = useAssistedCustomerStart(isSpanish, value => {
+    setDraft(value); setStarted(true);
+  }, clearQuoteSession, quoteId => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quoteId)}`), !isResume);
+  const { name, phone, email, setName, setPhone, setEmail, setSelected } = customer;
 
   useEffect(() => {
+    let active = true;
     if (!params.draftId) {
       clearQuoteSession();
       return;
     }
-     setDraft(null); setUnavailable(false); setError("");
+     setStarted(true); setDraft(null); setUnavailable(false); setError("");
      jsonRequest(`/api/admin/assisted-quotes/drafts/${params.draftId}/resume`, { method: "POST" }).then((data) => {
+      if (!active) return;
       const value = data.quote || data.draft || data;
       setDraft(value);
-      setName(value.customerName || value.customer?.fullName || value.customer?.name || "");
-      setPhone(value.customerPhone || value.customer?.phone || "");
-      setEmail(value.customerEmail || value.customer?.email || "");
+      setName(value.customerName || value.contactName || value.customer?.fullName || value.customer?.name || "");
+      setPhone(value.customerPhone || value.contactPhone || value.customer?.phone || "");
+      setEmail(value.customerEmail || value.contactEmail || value.customer?.email || "");
       setSelected(value.customer || null);
     }).catch((caught) => {
+      if (!active) return;
       setUnavailable(true);
       setError(caught.code === "ASSISTED_DRAFT_DISCARDED"
         ? (isSpanish ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.")
         : (isSpanish ? "Este borrador no está disponible. Regresa a Cotizaciones para verificar su estado." : "This draft is unavailable. Return to Quotes to check its status."));
     });
+    return () => { active = false; };
   }, [params.draftId, isSpanish]);
-
-  const identityReady = name.trim().length >= 2 && (phone.trim().length > 0 || email.trim().length > 0);
-  const exactMatch = useMemo(() => matches.find((customer) =>
-    (email && customer.email?.toLowerCase() === email.trim().toLowerCase()) ||
-    (phone && customer.phone?.replace(/\D/g, "") === phone.replace(/\D/g, ""))
-  ), [matches, email, phone]);
-
-  const searchCustomers = async () => {
-    if (search.trim().length < 3) return;
-    setBusy(true); setError("");
-    try {
-      const data = await jsonRequest(`/api/admin/assisted-quotes/customers?q=${encodeURIComponent(search.trim())}`);
-      setMatches(data.customers || data.results || []);
-      setSearched(true);
-    } catch { setError(isSpanish ? "La búsqueda de clientes está protegida o no disponible." : "Customer search is protected or unavailable."); }
-    finally { setBusy(false); }
-  };
-
-  const begin = async () => {
-    if (!identityReady) return;
-    setBusy(true); setError("");
-    try {
-      if (!selected && !continueAsNew) {
-        const query = new URLSearchParams();
-        if (email.trim()) query.set("email", email.trim());
-        if (phone.trim()) query.set("phone", phone.trim());
-        const duplicateData = await jsonRequest(`/api/admin/assisted-quotes/customers?${query.toString()}`);
-        const exactCustomers = duplicateData.exactMatches || [];
-        if (exactCustomers.length > 0) {
-          setMatches(exactCustomers);
-          setSearched(true);
-          setBusy(false);
-          return;
-        }
-      }
-       const data = await jsonRequest("/api/admin/assisted-quotes/drafts", {
-        method: "POST",
-         body: JSON.stringify({ customerId: selected?.id, customerName: name.trim(), customerPhone: phone.trim() || undefined, customerEmail: email.trim() || undefined, confirmNewLead: continueAsNew }),
-      });
-      const value = data.quote || data.draft || data;
-      setDraft(value);
-      setStarted(true);
-      clearQuoteSession();
-    } catch (caught) {
-      const fallback = isSpanish ? "No pudimos crear el borrador. Intenta de nuevo." : "We couldn't create the draft. Try again.";
-      setError(caught instanceof Error && caught.message !== "Request failed" ? caught.message : fallback);
-    }
-    finally { setBusy(false); }
-  };
 
   const finish = async (data: QuoteFormData) => {
     if (!draft?.id) return;
@@ -176,19 +121,36 @@ export default function AdminAssistedQuote() {
       <Card className="workspace-card">
         <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-[#4e2069]" />{isSpanish ? "Identidad del cliente" : "Customer identity"}</CardTitle></CardHeader>
         <CardContent className="space-y-5">
+          {customer.checking && <p role="status" className="text-sm">{isSpanish ? "Verificando el inicio anterior…" : "Checking the previous start…"}</p>}
+          {customer.savedStart && <div role="status" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p>{isSpanish ? "Ya existe un inicio guardado" : "A previous start is already saved"}: <strong>{customer.savedStart.quoteNumber || customer.savedStart.quoteId}</strong> · {customer.savedStart.contactName}</p>
+            <p>{isSpanish ? "Ábrelo o confirma que lo reconoces antes de iniciar otra cotización." : "Open it, or acknowledge it before starting another quote."}</p>
+            <div className="flex flex-wrap gap-2">
+              {customer.savedStart.canResume && <Button size="sm" onClick={customer.openSaved}>{isSpanish ? "Abrir borrador guardado" : "Open saved draft"}</Button>}
+              <Button size="sm" variant="outline" onClick={customer.acknowledgeAndStartAnother}>{isSpanish ? "Reconocer borrador e iniciar otro" : "Acknowledge saved draft and start another"}</Button>
+            </div>
+          </div>}
+          {customer.notice && <p role="status" className="text-sm text-muted-foreground">{customer.notice}</p>}
           <div className="grid gap-4 md:grid-cols-3">
-            <label className="space-y-1 text-sm font-medium">{isSpanish ? "Nombre completo" : "Full name"} *<Input value={name} onChange={(e) => setName(e.target.value)} placeholder={isSpanish ? "Nombre y apellido" : "Name and surname"} /></label>
-            <label className="space-y-1 text-sm font-medium">{isSpanish ? "Teléfono" : "Phone"}<Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+52 55..." /></label>
-            <label className="space-y-1 text-sm font-medium">Email<Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cliente@correo.com" /></label>
+            <label className="space-y-1 text-sm font-medium">{isSpanish ? "Nombre completo" : "Full name"} *<Input value={name} disabled={customer.identityLocked} onChange={(e) => customer.edit("name", e.target.value)} placeholder={isSpanish ? "Nombre y apellido" : "Name and surname"} /></label>
+            <label className="space-y-1 text-sm font-medium">{isSpanish ? "Teléfono" : "Phone"}<Input value={phone} disabled={customer.identityLocked} onChange={(e) => customer.edit("phone", e.target.value)} placeholder="+52 55..." /></label>
+            <label className="space-y-1 text-sm font-medium">Email<Input type="email" value={email} disabled={customer.identityLocked} onChange={(e) => customer.edit("email", e.target.value)} placeholder="cliente@correo.com" /></label>
           </div>
+          <p className="text-sm text-muted-foreground">{isSpanish ? "Completa nombre y al menos un contacto válido. Puedes continuar como prospecto sin buscar ni registrar una cuenta." : "Enter a name and at least one valid contact. You can continue as a lead without searching or registering an account."}</p>
+          {customer.selected && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#ff6c00] bg-[#fff1e6] p-3 text-sm">
+            <span><Check className="mr-2 inline h-4 w-4" />{isSpanish ? "Cliente seleccionado" : "Selected client"}: <strong>{customer.selected.fullName || customer.selected.email || customer.selected.phone}</strong><span className="block text-muted-foreground">{isSpanish ? "Los cambios de contacto solo aplican a esta cotización." : "Contact changes apply only to this quote."}</span></span>
+            <Button size="sm" variant="outline" onClick={customer.clearSelection} disabled={customer.identityLocked}>{isSpanish ? "Cambiar cliente / nuevo prospecto" : "Change client / new lead"}</Button>
+          </div>}
           <div className="border-t pt-5">
             <p className="mb-2 text-sm font-semibold">{isSpanish ? "Buscar cliente existente (opcional)" : "Search existing customer (optional)"}</p>
-            <div className="flex gap-2"><Input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && searchCustomers()} placeholder={isSpanish ? "Teléfono, email o nombre" : "Phone, email or name"} /><Button variant="outline" onClick={searchCustomers} disabled={busy || search.trim().length < 3}><Search className="mr-2 h-4 w-4" />{isSpanish ? "Buscar" : "Search"}</Button></div>
-            {searched && <div className="mt-3 space-y-2">{matches.length === 0 ? <p className="text-sm text-muted-foreground">{isSpanish ? "Sin coincidencias exactas." : "No exact matches."}</p> : matches.map((customer) => <button type="button" key={customer.id} onClick={() => { setSelected(customer); setName(customer.fullName || customer.name || ""); setPhone(customer.phone || ""); setEmail(customer.email || ""); }} className={`flex w-full items-center justify-between rounded-lg border p-3 text-left ${selected?.id === customer.id ? "border-[#ff6c00] bg-[#fff1e6]" : "hover:bg-muted"}`}><span><strong>{customer.fullName || customer.name || "Customer"}</strong><span className="ml-3 text-sm text-muted-foreground">{customer.phone || customer.email}</span></span>{selected?.id === customer.id && <Check className="h-4 w-4 text-[#4e2069]" />}</button>)}</div>}
-            {exactMatch && !selected && !continueAsNew && <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{isSpanish ? "Encontramos una coincidencia exacta. Asocia este cliente o confirma que deseas registrar un prospecto separado." : "We found an exact match. Associate this customer or confirm that you want a separate lead."}<div className="mt-2 flex gap-2"><Button size="sm" onClick={() => { setSelected(exactMatch); setContinueAsNew(false); setName(exactMatch.fullName || exactMatch.name || name); setPhone(exactMatch.phone || phone); setEmail(exactMatch.email || email); }}>{isSpanish ? "Asociar cliente" : "Associate customer"}</Button><Button size="sm" variant="outline" onClick={() => setContinueAsNew(true)}>{isSpanish ? "Crear prospecto separado" : "Create separate lead"}</Button></div></div>}
+            <div className="flex gap-2"><Input aria-label={isSpanish ? "Buscar cliente existente" : "Search existing customer"} value={customer.search} disabled={customer.identityLocked} onChange={(e) => customer.changeSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void customer.searchCustomers(); } }} placeholder={isSpanish ? "Teléfono, email o nombre" : "Phone, email or name"} /><Button variant="outline" onClick={customer.searchCustomers} disabled={customer.searchBusy || customer.identityLocked || customer.search.trim().length < 3}>{customer.searchBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}{isSpanish ? "Buscar" : "Search"}</Button></div>
+            {customer.searchError && <p role="alert" className="mt-3 text-sm text-red-700">{customer.searchError}</p>}
+            {customer.searched && <div className="mt-3 space-y-2">{customer.matches.length === 0 ? <p role="status" className="text-sm text-muted-foreground">{isSpanish ? "No encontramos clientes. Puedes continuar como prospecto." : "No clients found. You can continue as a lead."}</p> : customer.matches.map((match) => <button type="button" key={match.id} disabled={customer.identityLocked} onClick={() => customer.select(match)} className="flex w-full items-center justify-between rounded-lg border p-3 text-left hover:bg-muted"><span><strong>{match.fullName || match.name || (isSpanish ? "Cliente" : "Client")}</strong><span className="ml-3 text-sm text-muted-foreground">{match.phone || match.email}</span></span></button>)}</div>}
+            {customer.needsChoice && <div role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{isSpanish ? "Encontramos una coincidencia exacta. Selecciona el cliente de arriba o confirma un prospecto separado." : "We found an exact match. Select the client above or confirm a separate lead."}<Button size="sm" variant="outline" className="mt-2" onClick={customer.confirmNewLead}>{isSpanish ? "Crear prospecto separado" : "Create separate lead"}</Button></div>}
+            {customer.continueAsNew && <p role="status" className="mt-2 text-sm">{isSpanish ? "Continuarás como prospecto separado, sin asociar una cuenta." : "Continuing as a separate lead, without linking an account."}</p>}
           </div>
-          {error && <p className="text-sm text-red-700">{error}</p>}
-          <Button onClick={begin} disabled={!identityReady || busy} className="bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]"><UserPlus className="mr-2 h-4 w-4" />{isSpanish ? "Empezar cotización" : "Start quote"}</Button>
+          {customer.error && <p role="alert" className="text-sm text-red-700">{customer.error}</p>}
+          <Button onClick={customer.uncertain ? customer.recover : customer.begin} disabled={(!customer.identityReady && !customer.uncertain) || customer.starting || customer.checking || !!customer.savedStart || customer.needsChoice} className="bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">{customer.starting || customer.checking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UserPlus className="mr-2 h-4 w-4" />}{customer.uncertain ? (isSpanish ? "Recuperar borrador" : "Recover draft") : (isSpanish ? "Empezar cotización" : "Start quote")}</Button>
         </CardContent>
       </Card>
     </div>

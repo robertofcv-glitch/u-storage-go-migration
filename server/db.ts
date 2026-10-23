@@ -69,11 +69,14 @@ targetPool.on("connect", client => {
 }
 attachQuoteAuditContext(pool);
 const readOnlyDb = drizzle({ client: pool, schema });
-const transactionContext = new AsyncLocalStorage<typeof readOnlyDb>();
+const transactionContext = new AsyncLocalStorage<{ database: typeof readOnlyDb; active: boolean }>();
 /** Reuse the current request's transaction in storage helpers, without granting
  * any additional write capability or selecting a different connection pool. */
 export function inDatabaseTransaction<T>(work: () => Promise<T>): Promise<T> {
-  return db.transaction(tx => transactionContext.run(tx as unknown as typeof readOnlyDb, work));
+  return db.transaction(tx => {
+    const scope = { database: tx as unknown as typeof readOnlyDb, active: true };
+    return transactionContext.run(scope, work).finally(() => { scope.active = false; });
+  });
 }
 let quotePool: Pool | undefined;
 let quoteDb: typeof readOnlyDb | undefined;
@@ -93,7 +96,8 @@ function getQuoteDatabase(): typeof readOnlyDb {
 // can select the dedicated writer. General application writes stay read-only.
 export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
   get(target, property) {
-    const selected = transactionContext.getStore() || (hasQuoteWriteScope() ? getQuoteDatabase() : target);
+    const transaction = transactionContext.getStore();
+    const selected = transaction?.active ? transaction.database : (hasQuoteWriteScope() ? getQuoteDatabase() : target);
     const value = Reflect.get(selected, property);
     return typeof value === "function" ? value.bind(selected) : value;
   },

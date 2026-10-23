@@ -4,6 +4,7 @@ const storageMeasurement = z.union([z.number(), z.string().trim().min(1)])
   .transform(Number).pipe(z.number().finite().positive()).nullable().optional();
 
 export const assistedQuoteDraftSchema = z.object({
+  startKey: z.string().uuid().optional(),
   customerId: z.string().trim().min(1).optional(),
   customerName: z.string().trim().max(200).optional(),
   customerEmail: z.string().trim().email().optional().nullable(),
