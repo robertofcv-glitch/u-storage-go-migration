@@ -168,6 +168,17 @@
   }
 }
 
+@layer utilities {
+  /* The document owns dashboard scrolling. Page toolbars stay below the
+     4rem global header; keyboard/anchor targets also clear it when revealed. */
+  .dashboard-content .sticky.top-0 {
+    top: 4rem;
+  }
+  .dashboard-content :where(a, button, input, select, textarea, [tabindex], [id]) {
+    scroll-margin-top: 5rem;
+  }
+}
+
 @layer components {
   .workspace-card {
     @apply rounded-2xl border bg-card shadow-sm transition-all duration-200;

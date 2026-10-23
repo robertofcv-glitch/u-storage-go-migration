@@ -10,6 +10,7 @@ import { build } from "vite";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "../shared/adminWorkspaces";
 import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { canSeeAdminLink } from "../shared/adminPageAccess";
+import { checkDashboardScroll } from "./dashboardScrollAssertions";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -207,6 +208,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         await page.goForward();
         await page.waitForURL(origin + destination);
         await checkStableControls(page, destination);
+        await checkDashboardScroll(page, role);
         // Exercise every section shown by the canonical navigation catalog.
         const visibleLinks: string[] = [];
         if (role === "admin" || role === "restricted") {
@@ -320,14 +322,23 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         if (role === "admin") {
           await page.goto(origin + base + "/roles/new");
           await page.locator("#role-name").fill("Unsaved synthetic role");
+          await page.locator("main").evaluate(el => { el.style.minHeight = "3000px"; });
+          await page.evaluate(() => window.scrollTo(0, 1000));
+          assert.ok(await page.evaluate(() => window.scrollY >= 999));
           await page.locator(`aside a[href="${base}/usuarios"]`).click();
           await page.getByRole("alertdialog").waitFor();
+          assert.equal(await page.getByRole("alertdialog").evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          }), true, "unsaved dialog layers above scrolled dashboard");
+          assert.equal(await page.locator("header").first().evaluate(el => el.contains(document.elementFromPoint(innerWidth - 20, 32))), false, "modal overlay covers header");
           await page.getByRole("button", { name: /Seguir editando|Keep editing/ }).click();
           assert.equal(new URL(page.url()).pathname, base + "/roles/new");
           assert.equal(await page.locator("#role-name").inputValue(), "Unsaved synthetic role");
           await page.locator(`aside a[href="${base}/usuarios"]`).click();
           await page.getByRole("button", { name: /Descartar y salir|Discard and leave/ }).click();
           await page.waitForURL(url => url.pathname === base + "/usuarios");
+          await page.locator("main").evaluate(el => { el.style.minHeight = ""; });
           for (const [legacy, query] of [["users", "tab=users"], ["movers", "profile=mover"], ["admins", "profile=admin"]]) {
             await page.goto(origin + base + "/" + legacy);
             await page.waitForURL(url => url.pathname === base + "/usuarios" && url.search.includes(query));
@@ -457,6 +468,10 @@ async function checkStableControls(page: Page, href: string) {
 
 async function checkMobile(page: Page) {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("main").evaluate(el => { el.style.minHeight = "3000px"; });
+  await page.evaluate(() => window.scrollTo(0, 1000));
+  assert.ok(await page.evaluate(() => window.scrollY >= 999));
+  assert.equal((await page.locator("header").first().boundingBox())!.y, 0);
   await page.getByRole("button", { name: "Toggle navigation menu" }).click();
   const drawer = page.getByRole("dialog");
   await drawer.waitFor();
@@ -466,6 +481,8 @@ async function checkMobile(page: Page) {
   await page.waitForURL(url => url.pathname === href);
   await drawer.waitFor({ state: "hidden" });
   await page.waitForTimeout(350);
+  assert.equal((await page.locator("header").first().boundingBox())!.y, 0, "mobile section navigation after scrolling retains sticky header");
+  await page.locator("main").evaluate(el => { el.style.minHeight = ""; });
   assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).pointerEvents), "none");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByRole("button", { name: "Toggle navigation menu" }).focus();

@@ -415,7 +415,9 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       <aside className={cn("fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar lg:block transition-[width] duration-300 overflow-y-auto", isSidebarOpen ? "w-64" : "w-16")}>
           {renderSidebarContent()}
       </aside>
-      <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-hidden transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
+      {/* clip contains wide pages without creating the non-scrolling overflow
+          ancestor that would detach the sticky header from document scrolling. */}
+      <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-clip transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
         <header className="flex h-16 shrink-0 items-center gap-2 sm:gap-4 border-b border-white/10 bg-primary px-3 lg:px-7 sticky top-0 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)]">
           <div className="flex shrink-0 items-center gap-4 lg:mr-4">
              <Link href="/" className="flex items-center gap-3 transition-opacity hover:opacity-80">
@@ -539,7 +541,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className="flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-hidden">
+        <main className="dashboard-content flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-clip isolate">
            <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}

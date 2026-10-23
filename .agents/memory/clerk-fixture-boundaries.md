@@ -36,6 +36,16 @@ input variant still reset border width, making fields almost invisible.
 in anonymous live UI without submitting credentials or sending email.
 Keep account fixtures explicitly synthetic when no authorized session exists.
 
+For production-compiled browser fixtures, a production React define alone does
+not override Vite's JSX development transform when the runner inherits
+`NODE_ENV=test`. Keep the transform mode and React runtime mode consistent.
+
+**Why:** Forcing only the runtime to production while inheriting the test
+environment produced `jsxDEV is not a function` before the shell could mount.
+
+**How to apply:** Run the standalone navigation command in its normal environment,
+or explicitly align Vite's JSX mode before integrating it into a test-mode runner.
+
 Routed admin browser fixtures need the same surrounding app providers as the
 real route, and response payloads must match each actual endpoint's shape.
 
