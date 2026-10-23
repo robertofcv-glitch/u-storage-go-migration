@@ -1,5 +1,48 @@
 # Administrator invitations and approval readiness
 
+## Owner-approved invitation-only sending
+
+Administrator invitations have a separate production-only delivery capability.
+It does **not** disable `MIGRATION_MODE`, enable general Gmail sending or intake,
+activate background workers, or replay existing mail/CRM/payment queues.
+
+Release prerequisites:
+
+- Publish the reviewed additive invitation, delivery-operation and support-email
+  evidence schemas. Development preparation is not a production migration;
+  there is no startup schema creation.
+- Production configuration must have `ADMIN_INVITATION_EMAIL_ENABLED=true`,
+  `ADMIN_INVITATION_GMAIL_CONNECTION_ID` bound to the approved Gmail connection,
+  and `APP_URL` set to the verified published HTTPS origin.
+- The attached Gmail binding must remain unique and its primary profile must
+  match the approved platform sender. Readiness and dispatch verify this binding.
+- Only a current, explicitly queued invitation with its matching token, version,
+  corporate recipient and expiry can use this capability. The application still
+  requires superadmin authorization to save and send invitations.
+
+The dedicated sender builds its own administrator-invitation template and
+recipient from that persisted record. It cannot send arbitrary business emails.
+New email evidence is stored in the shared support conversation tables, while
+mailbox read/send activation flags remain disabled. A successful provider result
+is **Gmail acceptance**, not proof of recipient inbox delivery.
+
+The invitation panel reports readiness separately from roles/history. An
+unavailable sender must not hide account roles or silently claim success.
+Missing schema or invalid binding disables sending, but saving drafts remains
+available. Unknown provider outcomes remain in review and cannot be automatically
+resent. No real recipient is contacted by the test suite.
+
+Verification:
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/platformInvitationOnly.integration.test.ts \
+  server/platformInvitations.integration.test.ts \
+  server/platformInvitationsExisting.integration.test.ts \
+  server/platformInvitationsLoad.integration.test.ts \
+  server/platformInvitations.browser.test.ts
+```
+
 ## Scope and release status
 
 Implemented in the existing Companies & users → Administrators view. This is

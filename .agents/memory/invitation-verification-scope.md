@@ -1,6 +1,6 @@
 ---
 name: Invitation verification scope
-description: Owner's boundary between superadmin feature checks and live invitation delivery testing.
+description: Superadmin verification and owner-approved invitation-only outbound activation boundaries.
 ---
 
 For administrator invitation access, verify that the superadmin is being read
@@ -13,3 +13,16 @@ live testing when they wanted superadmin recognition and feature availability ch
 **How to apply:** Check authorization and controls using isolated tests without
 sending real mail. Distinguish those results from an unverified live loading
 failure; do not claim a production repair or bypass missing prerequisites.
+
+The owner separately approved configuring and enabling administrator-invitation
+emails only, while keeping all other outbound services paused.
+
+**Why:** After the missing invitation storage was diagnosed, the owner requested
+working invitation delivery and explicitly selected “Enable administrator
+invitations only (recommended).”
+
+**How to apply:** Limit this approval to explicit administrator-invitation
+operations. Do not disable global migration safeguards, activate general email or
+workers, or replay old queues. Verify the approved sender binding and retain
+durable provider evidence. Do not send a real invitation without a selected
+recipient or describe provider acceptance as confirmed inbox delivery.

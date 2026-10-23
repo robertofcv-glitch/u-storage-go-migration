@@ -15,6 +15,7 @@ import { mailboxStatus } from "./services/supportMailboxControl";
 import { withPlatformInvitationPersistence } from "./services/platformInvitationPersistence";
 import type { GmailProvider } from "./services/supportGmailProvider";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
+import { invitationOnlyEnabled, invitationOnlyReadiness, sendInvitationOnlyEmail } from "./services/platformInvitationEmail";
 
 type Invitation = typeof platformInvitations.$inferSelect;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -79,8 +80,11 @@ export function invitationOrigin() {
   return url.origin;
 }
 export const invitationDelivery = {
-  ready: async () => (await mailboxStatus()).sendReady,
+  ready: async () => invitationOnlyEnabled()
+    ? (await invitationOnlyReadiness()).ready
+    : (await mailboxStatus()).sendReady,
   send: async (row: Invitation, token: string, provider?: GmailProvider) => {
+    if (invitationOnlyEnabled()) return sendInvitationOnlyEmail(row.id, row.version, token, provider);
     const link = `${invitationOrigin()}/admin-invitation#${row.id}.${token}`;
     return withPlatformInvitationPersistence(row.id, row.version, () => sendAutomatedSupportEmail(row.email, "U-Storage Go · Invitación de administrador / Administrator invitation",
       applyUStorageGoEmailBrand(`<div style="font-family:Montserrat,Arial,sans-serif;color:#4E2069;padding:24px">
@@ -233,8 +237,11 @@ export function registerPlatformInvitationRouter() {
       const database = getAccountDatabase();
       const roles = (await assignableRoles(database)).map((r: any) => ({ slug: r.slug, name: r.name }));
       stage = "invitation-history";
+      const delivery = invitationOnlyEnabled()
+        ? await invitationOnlyReadiness()
+        : { ready: false, reason: "INVITATION_EMAIL_NOT_CONFIGURED" };
       res.json({ invitations: (await database.select().from(platformInvitations).orderBy(desc(platformInvitations.createdAt)))
-        .map(row => ({ ...dto(row), roleName: roles.find((r: any) => r.slug === row.roleSlug)?.name || row.roleSlug })), roles });
+        .map(row => ({ ...dto(row), roleName: roles.find((r: any) => r.slug === row.roleSlug)?.name || row.roleSlug })), roles, delivery });
     }
     catch (error) { errorResponse(res, error, stage); }
   });

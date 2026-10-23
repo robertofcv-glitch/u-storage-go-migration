@@ -28,7 +28,11 @@ interface PlatformInvitation {
 }
 
 interface PlatformRole { slug: string; name: string }
-interface InvitationPayload { invitations: PlatformInvitation[]; roles: PlatformRole[] }
+interface InvitationPayload {
+  invitations: PlatformInvitation[];
+  roles: PlatformRole[];
+  delivery?: { ready: boolean; reason: string | null };
+}
 interface ApiError extends Error { code?: string }
 
 function describeApiError(error: unknown, fallback: string): { message: string; code?: string; supportReference?: string; status?: number } {
@@ -205,6 +209,18 @@ export function PlatformAdminInvitations() {
         </div>
       </CardHeader>
       <CardContent className="space-y-7">
+        {invitations.isSuccess && invitations.data.delivery && (
+          <div role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">
+            {invitations.data.delivery.ready
+              ? es ? "Remitente de Gmail verificado. Cada invitación se envía únicamente al pulsar Enviar; los demás correos siguen pausados."
+                : "Gmail sender verified. Invitations send only when you select Send; other email remains paused."
+              : invitations.data.delivery.reason === "INVITATION_SETUP_REQUIRED"
+                ? es ? "El envío requiere publicar las tablas de invitaciones y evidencia de correo. Puedes guardar borradores; todavía no se enviarán correos."
+                  : "Sending requires publishing the invitation and email-evidence tables. You can save drafts; no email will be sent yet."
+                : es ? "El envío de invitaciones está pausado: falta completar o verificar la configuración de Gmail. Puedes guardar borradores y volver a actualizar."
+                  : "Invitation sending is paused: Gmail configuration needs completion or verification. You can save drafts and refresh again."}
+          </div>
+        )}
         {identity.data?.isImpersonated ? <div role="alert" className="rounded-lg border p-4 text-sm">{loadGuidance}</div> : invitations.isLoading ? <div role="status" aria-label={es ? "Cargando invitaciones" : "Loading invitations"} className="space-y-3">
           <div className="h-16 animate-pulse rounded-lg bg-muted" /><div className="h-16 animate-pulse rounded-lg bg-muted" />
         </div> : invitations.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
@@ -231,8 +247,8 @@ export function PlatformAdminInvitations() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => openEdit(item)}>{es ? "Editar" : "Edit"}</Button>
-                      {canSend && <Button size="sm" onClick={() => lifecycleMutation.mutate({ item, action: "send" })} disabled={lifecycleMutation.isPending}>{es ? "Enviar invitación" : "Send invitation"}</Button>}
-                      {canResend && <Button size="sm" variant="outline" onClick={() => lifecycleMutation.mutate({ item, action: "resend" })} disabled={lifecycleMutation.isPending}>{es ? "Reemplazar enlace y reenviar" : "Replace link & resend"}</Button>}
+                      {canSend && <Button size="sm" onClick={() => lifecycleMutation.mutate({ item, action: "send" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Enviar invitación" : "Send invitation"}</Button>}
+                      {canResend && <Button size="sm" variant="outline" onClick={() => lifecycleMutation.mutate({ item, action: "resend" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Reemplazar enlace y reenviar" : "Replace link & resend"}</Button>}
                       {(item.status === "pending" || item.status === "draft") && <Button size="sm" variant="destructive" onClick={() => {
                         if (window.confirm(es ? `¿Revocar la invitación de ${item.email}?` : `Revoke the invitation for ${item.email}?`)) lifecycleMutation.mutate({ item, action: "revoke" });
                       }} disabled={lifecycleMutation.isPending}>{es ? "Revocar" : "Revoke"}</Button>}
