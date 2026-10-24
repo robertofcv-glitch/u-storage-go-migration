@@ -7,6 +7,11 @@ behavior, records, provider configuration, sends, charges, or refunds.
 Related contracts:
 - [Read-only compatibility report](quote-lifecycle-compatibility.md)
 - [Payment, migration and rollback contract](quote-lifecycle-payment-migration.md)
+- [Partner sourcing workflow and outcome compatibility](partner-sourcing-workflows.md)
+  — the later outcome extension adds Cerrada and restricts new Cancelada to
+  post-confirmation services. This document retains the approved financial rules;
+  its older outcome mapping must not override that forward contract. No historical
+  reclassification or financial-policy change is approved by the sourcing packet.
 
 ## 1. Authority and approval boundary
 

@@ -5,6 +5,13 @@ Repository reconciliation: 2026-10-24. Scope: ES/EN staff screens, commands,
 evidence, integration gaps and acceptance/release gates. No application, canvas,
 role grant, database migration, provider call or customer communication is changed.
 
+Forward compatibility: [Partner sourcing workflow](partner-sourcing-workflows.md)
+separates Commercial selection from partner acceptance, resources and sending.
+Its authority section incorporates the later **Complete Commercial Outcome Logic**
+contract (Confirmada → Cerrada and post-confirmation Cancelada); the six-stage
+source reconciliation below predates that queued extension and is not authority
+to omit it from new sourcing. Financial approvals remain unchanged.
+
 ## 1. Authority, terminology and source hierarchy
 
 The experience is **Nueva → En revisión → Enviada al cliente → Confirmada**,
