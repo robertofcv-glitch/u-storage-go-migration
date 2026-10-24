@@ -32,6 +32,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
    let stage: CommercialState = "submitted_new";
+  let commercialDelayMs = 0;
+  let commercialOverride: CommercialState | null = null;
   let deny = false;
   let conflict = false;
   let commands = 0;
@@ -65,13 +67,14 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
     const p = url.pathname;
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "admin-fixture", fullName: "Owner fixture", email: "admin@example.test", roles: [{ role: "super_admin" }], platformRoles: ["super_admin"], activePlatformRole: "super_admin", effectivePermissions: ["*"] } } });
     if (p.endsWith("/commercial")) {
+      if (commercialDelayMs) await new Promise(resolve => setTimeout(resolve, commercialDelayMs));
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
       if (route.request().method() === "POST") {
         commands++;
         if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed; reload before retrying" } });
         stage = "under_review";
       }
-      return route.fulfill({ json: { stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
+      return route.fulfill({ json: { stage: commercialOverride || stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
         safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
         transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
         audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null } });
@@ -108,8 +111,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
         services: [{ internalNote: "CATALOG-PRIVATE-FIXTURE" }], details: {}, terms: "Fixture terms" },
     } : null } });
     if (p.includes("/client/dispatch/")) return route.fulfill({ json: { quote: quote(), activeOffer: null, assignment: null } });
-    if (p.endsWith("/quotes/workspace-fixture")) {
+    if (/\/quotes\/workspace-fixture(?:-other)?$/.test(p)) {
       const row = quote();
+      if (p.endsWith("-other")) { row.id = "workspace-fixture-other"; row.quoteNumber = "QUOTE-OTHER"; }
       if (p.startsWith("/api/client/")) delete (row as any).adminNotes;
       return route.fulfill({ json: { quote: row } });
     }
@@ -137,7 +141,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   const checkGuidance = async (lang: "en" | "es", expected: string) => {
     const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
     const guidance = summary.locator("p").filter({ hasText: lang === "es" ? /^Siguiente acción:/ : /^Next action:/ });
-    await guidance.waitFor();
+    await summary.getByText(`${lang === "es" ? "Siguiente acción" : "Next action"}: ${expected}`, { exact: true }).waitFor();
     assert.equal((await guidance.textContent())?.trim(), `${lang === "es" ? "Siguiente acción" : "Next action"}: ${expected}`);
     assert.equal(await page.getByRole("button", { name: /^(Abrir acción|Open action)$/ }).count(), 0);
     assert.equal(await summary.locator("button, a, [role=button], [tabindex]").count(), 0, "summary remains non-interactive");
@@ -157,6 +161,26 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
           parseFloat(getComputedStyle(element.parentElement!).paddingBottom) - 1)) <= 1;
     }), "guidance wraps fully without clipping or empty control space");
   };
+  const checkLifecycle = async (lang: "en" | "es", expected: CommercialState | null) => {
+    if (expected) await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS[expected][lang], { exact: true }).waitFor();
+    const tracker = page.getByTestId("quote-lifecycle-tracker");
+    const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
+    assert.equal(await tracker.count(), 1, "exactly one tracker across all workspaces");
+    assert.equal(await summary.getByTestId("quote-lifecycle-tracker").count(), 1);
+    assert.equal(await page.getByRole("heading", { name: lang === "es" ? "Ciclo de la cotización" : "Quote lifecycle", exact: true }).count(), 1);
+    const linear = ["submitted_new", "under_review", "sent", "confirmed"];
+    const index = expected ? linear.indexOf(expected) : -1;
+    assert.equal(await tracker.locator('[data-state="complete"]').count(), Math.max(0, index));
+    assert.equal(await tracker.locator('[aria-current="step"]').count(), index >= 0 ? 1 : 0,
+      "draft, historical, terminal and unverified states never imply successful progress");
+    if (expected) assert.equal((await page.getByTestId("quote-lifecycle-status").textContent())?.trim(), COMMERCIAL_LABELS[expected][lang]);
+    assert.ok(await summary.evaluate(element => {
+      const tabs = document.querySelector('[role="tablist"]')!;
+      const panel = document.querySelector('[role="tabpanel"]')!;
+      return !!(element.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !!(tabs.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), "summary and lifecycle precede tabs, which precede selected workspace content");
+  };
   try {
      for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -172,6 +196,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
            await stageLabel.getByText(expectedLabel, { exact: true }).waitFor();
            assert.equal(await stageTab.locator("span").nth(0).textContent(), lang === "es" ? "Espacio de etapa" : "Stage workspace");
            const checkStageTab = async (selected: boolean) => {
+              await stageLabel.getByText(expectedLabel, { exact: true }).waitFor();
              assert.equal(await stageTab.getAttribute("aria-selected"), String(selected));
              assert.equal(await stageLabel.textContent(), expectedLabel);
              assert.ok(await stageLabel.isVisible());
@@ -190,6 +215,17 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
            await checkStageTab(true);
           assert.ok(await page.getByLabel(lang === "en" ? "Persistent quote summary" : "Resumen permanente de cotización").getByText(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS][lang], { exact: false }).count());
            await checkGuidance(lang, guidanceByStage[stage][lang]);
+            await checkLifecycle(lang, stage);
+            const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
+            assert.ok(await summary.evaluate(element => element.getBoundingClientRect().height <= (innerWidth >= 1024 ? 250 : 390)),
+              `${width}/${lang}/${stage}: compact normal summary height`);
+            await page.getByTestId("button-back-to-quotes").scrollIntoViewIfNeeded();
+            await tabs.scrollIntoViewIfNeeded();
+            assert.ok(await tabs.evaluate(element => {
+              const summary = document.querySelector('[data-testid="quote-lifecycle-tracker"]')!.closest("section")!;
+              const box = element.getBoundingClientRect();
+              return box.top >= summary.getBoundingClientRect().bottom - 1 && box.top >= 0;
+            }), "scrolling to tabs does not hide them under the summary");
           if (stage === "under_review" && lang === "en") {
             await mkdir("generated-artifacts", { recursive: true });
             await page.screenshot({ path: `generated-artifacts/quote-workspace-${width}.png` });
@@ -198,13 +234,20 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
            await checkStageTab(false);
           await page.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
           await page.getByText("Fixture origin access", { exact: true }).waitFor();
+           await checkLifecycle(lang, stage);
+           assert.equal(await page.getByTestId("card-canonical-lifecycle").getByTestId("quote-lifecycle-tracker").count(), 0);
+           assert.ok(await page.getByTestId("card-key-details").evaluate(element =>
+             !!(document.querySelector('[role="tablist"]')!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)),
+             "key details stay below navigation");
           await page.getByTestId("toggle-inventory-collapse").click();
           await page.getByTestId("inventory-item-item-fixture").waitFor();
           await tabs.getByRole("tab").nth(2).click();
            await checkStageTab(false);
           await page.getByText(/Fixture historical note/).waitFor();
+           await checkLifecycle(lang, stage);
            await tabs.getByRole("tab").nth(3).click();
            await page.locator("#quote-workspace-finance[role=tabpanel]").waitFor();
+            await checkLifecycle(lang, stage);
            // Every panel is reachable using keyboard navigation as well as clicks.
            await stageTab.focus();
            for (const index of [1, 2, 3]) {
@@ -231,6 +274,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
            assert.equal(await tabs.locator('[tabindex="0"]').count(), 1);
            const panelId = await stageTab.getAttribute("aria-controls");
            assert.equal(await page.locator(`[id="${panelId}"][role="tabpanel"]`).count(), 1);
+           assert.ok(await page.getByTestId("button-record-follow-up").evaluate(element => {
+             const box = element.getBoundingClientRect();
+             return box.left >= 0 && box.right <= innerWidth + 1;
+           }), "existing quote-header actions stay readable within the viewport");
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
         }
      for (const width of [1440, 390]) {
@@ -247,6 +294,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
          await page.getByRole("button", { name: COMMERCIAL_LABELS.under_review[lang], exact: true }).click();
          await stageLabel.getByText(COMMERCIAL_LABELS.under_review[lang], { exact: true }).waitFor();
          assert.equal(stage, "under_review");
+          await checkLifecycle(lang, "under_review");
          assert.equal(navigations, 0, "successful transition updates the label without a reload");
          page.off("framenavigated", onNavigate);
          await page.getByRole("tablist").getByRole("tab").nth(1).click();
@@ -331,6 +379,70 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
         await page.getByRole("tab").nth(1).click();
         await page.getByTestId("lead-creator").waitFor();
         assert.equal((await page.getByTestId("lead-creator").textContent())?.trim(), "Original creator", "owner changes do not change original attribution");
+      }
+    }
+    origin = {};
+    // Keep the summary authoritative even when operational labels disagree,
+    // during a delayed verification, and while navigating without a page reload.
+    for (const lang of ["en", "es"] as const) {
+      stage = "confirmed";
+      commercialOverride = "under_review";
+      await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+      await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.under_review[lang], { exact: true }).waitFor();
+      await checkLifecycle(lang, "under_review");
+      commercialOverride = null;
+      commercialDelayMs = 1200;
+      await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+      await page.getByTestId("quote-lifecycle-status").getByText(lang === "es" ? "Verificando etapa comercial" : "Verifying commercial stage", { exact: true }).waitFor();
+      await checkLifecycle(lang, null);
+      await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.confirmed[lang], { exact: true }).waitFor();
+      commercialDelayMs = 0;
+      await page.getByRole("tab").nth(2).click();
+      stage = "lost";
+      await page.evaluate(() => history.pushState({}, "", location.href.replace("workspace-fixture", "workspace-fixture-other")));
+      await page.getByRole("heading", { name: "QUOTE-OTHER", exact: true }).waitFor();
+      await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.lost[lang], { exact: true }).waitFor();
+      await checkLifecycle(lang, "lost");
+      stage = "confirmed";
+      // Revisit the cached quote with failed re-verification: no stale progress.
+      deny = true;
+      await page.evaluate(() => history.pushState({}, "", location.href.replace("workspace-fixture-other", "workspace-fixture")));
+      await page.getByTestId("quote-lifecycle-status").getByText(lang === "es" ? "No se pudo verificar la etapa comercial" : "Commercial stage could not be verified", { exact: true }).waitFor();
+      await checkLifecycle(lang, null);
+      deny = false;
+    }
+    stage = "submitted_new";
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const lang of ["en", "es"] as const) {
+        const customerName = "CustomerName".repeat(22);
+        const ownerName = "OwnerName".repeat(22);
+        origin = { contactName: customerName, followUpOwner: { id: "admin-fixture", fullName: ownerName } };
+        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+        await checkGuidance(lang, guidanceByStage.submitted_new[lang]);
+        const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
+        for (const text of [customerName, ownerName]) {
+          const value = summary.getByText(text, { exact: true });
+          assert.ok(await value.evaluate(element => {
+            const range = document.createRange(); range.selectNodeContents(element);
+            const box = element.getBoundingClientRect();
+            return getComputedStyle(element).textOverflow !== "ellipsis" && element.scrollWidth <= element.clientWidth + 1
+              && Array.from(range.getClientRects()).every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
+          }), "long identities wrap in full, not ellipses or hover-only text");
+        }
+        await page.getByRole("tablist").scrollIntoViewIfNeeded();
+        assert.ok(await page.getByRole("tablist").evaluate(element => {
+          const box = element.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight;
+        }), "long summaries do not obscure tabs on a short viewport");
+        origin = { contactName: null, user: null, contactEmail: null, followUpOwnerId: null, followUpOwner: null,
+          finalPrice: null, priceProposalAmount: null, suggestedPrice: null, estimatedCost: null, paymentDeadline: null };
+        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+        await checkGuidance(lang, lang === "es" ? "Asignar responsable" : "Assign an owner");
+        await summary.getByText(lang === "es" ? "Cliente sin nombre" : "Unnamed customer", { exact: true }).waitFor();
+        await summary.getByText(lang === "es" ? "Sin asignar" : "Unassigned", { exact: true }).waitFor();
+        await summary.getByText(lang === "es" ? "Sin fecha límite" : "No deadline set", { exact: true }).waitFor();
+        assert.equal(await summary.getByText("—", { exact: true }).count(), 1);
       }
     }
     origin = {};

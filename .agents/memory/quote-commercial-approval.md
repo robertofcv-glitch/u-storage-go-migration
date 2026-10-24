@@ -3,6 +3,17 @@ name: Quote commercial approval boundary
 description: Keep sales confirmation independent from dispatch and require explicit owner approval for financial and compatibility rules.
 ---
 
+Quote lifecycle is shared sales context, not All details content. Keep the
+compact summary and lifecycle before workspace tabs, with review, editing and
+finance controls remaining in their respective workspaces.
+
+**Why:** The owner explicitly requested this separation so changing tabs never
+changes the lifecycle context or moves full editing workspaces into the summary.
+
+**How to apply:** Reuse verified commercial evidence for summary presentation;
+do not duplicate command workspaces or infer successful progress from legacy
+operational labels.
+
 The owner-requested sales lifecycle is Nueva → En revisión → Enviada al cliente
 → Confirmada, with Cancelada and Perdida outcomes; wizard drafts remain separate.
 Confirmation depends on verified required payment, not mover assignment. Offer

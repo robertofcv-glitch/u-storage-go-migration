@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ancillaryBreakdown, canonicalAncillaryIds, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
+import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -55,7 +55,6 @@ type Props = {
 };
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
-const stages: QuoteStage[] = [QUOTE_STAGE.SUBMITTED_NEW, QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.CLOSED_WON];
 const t = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN") => value ? `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2 })} ${currency}` : "—";
 const snapshotAddOnQuantities = (source: any): Record<string, Record<string, number>> => Object.fromEntries(
@@ -292,22 +291,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   // server supplies evidence/permission-specific blocked reasons.
   const nextStages: QuoteStage[] = [];
   const locked = stage === QUOTE_STAGE.CLOSED_WON || terminalStages.includes(stage) || !!service.data?.id;
-  const currentIndex = stages.indexOf(stage);
   const outcomeEntry = terminalStages.includes(stage)
     ? [...statusHistory].reverse().find(entry => normalizeQuoteStage(entry.toStatus) === stage)
     : undefined;
-  const stageAction: Record<QuoteStage, string> = {
-    submitted_new: t(lang, "Revisar la solicitud enviada.", "Review the submitted request."),
-    draft: t(lang, "Completa contacto, ruta, disponibilidad, inventario y requisitos.", "Complete contact, route, availability, inventory, and requirements."),
-    under_review: t(lang, "Valida los datos y prepara una propuesta comercial lista para enviar.", "Validate the intake and prepare a customer-ready proposal."),
-    sent: t(lang, "La propuesta está lista para seguimiento y reenvío.", "The proposal is ready for follow-up and resend."),
-    awaiting_decision: t(lang, "Espera la decisión del cliente o registra una solicitud de cambio.", "Wait for the customer decision or capture a change request."),
-    accepted_pending_booking_payment: t(lang, "Completa la reserva y valida el pago para cerrar la venta.", "Complete booking and validate payment before closing the sale."),
-    closed_won: t(lang, "La venta está cerrada. La ejecución continúa en Servicios.", "The sale is closed. Operational execution continues in Services."),
-    closed_lost: t(lang, "Resultado registrado. El historial comercial permanece disponible.", "Outcome recorded. Commercial history remains available."),
-    cancelled: t(lang, "Cotización cancelada; no hay más acciones comerciales.", "Quote cancelled; no further commercial actions are available."),
-    expired: t(lang, "La oferta venció; no hay más acciones comerciales.", "The offer expired; no further actions are available."),
-  };
   const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(lang === "es" ? "es-MX" : "en-US", { day: "2-digit", month: "short", year: "numeric" }) : "—";
   const hasSnapshotOffer = !!(quote?.offers || quote?.offerHistory || []).some((offer: any) => !!offer?.snapshot);
   const editable = workspace.data?.editable === true && !locked && !hasSnapshotOffer && (stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW);
@@ -496,26 +482,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       </section>}
 
       {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
-        <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8] pb-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.18em] text-[#ff6c00]">{t(lang, "Tablero comercial", "Commercial cockpit")}</p>
-              <CardTitle className="flex items-center gap-2 text-[#24152e]"><DollarSign className="h-5 w-5 text-[#ff6c00]" />{t(lang, "Ciclo de la cotización", "Quote lifecycle")}</CardTitle>
-              <CardDescription className="mt-1 max-w-2xl">{stageAction[stage]}</CardDescription>
-            </div>
-            <Badge className={terminalStages.includes(stage) ? "bg-[#a52b3b] text-white" : "bg-[#4e2069] text-white"}>{lang === "es" ? labels.es : labels.en}</Badge>
-          </div>
-          <div className="pt-3">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#6d6075]"><span>{t(lang, "Progreso", "Progress")}</span><span>{currentIndex >= 0 ? `${currentIndex + 1}/${stages.length}` : "—"}</span></div>
-            <div className="flex items-center gap-1.5">
-              {stages.map((item, index) => <div key={item} className="flex min-w-0 flex-1 items-center gap-1.5">
-                <div title={lang === "es" ? QUOTE_STAGE_LABELS[item].es : QUOTE_STAGE_LABELS[item].en} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${index <= currentIndex ? "border-[#ff6c00] bg-[#ff6c00] text-white" : "border-[#d9d0df] bg-white text-[#6d6075]"}`}>{index < currentIndex ? <Check className="h-3.5 w-3.5" /> : index + 1}</div>
-                {index < stages.length - 1 && <div className={`h-1 min-w-[8px] flex-1 rounded-full ${index < currentIndex ? "bg-[#ff6c00]" : "bg-[#e5dfe8]"}`} />}
-              </div>)}
-            </div>
-            <div className="mt-2 hidden justify-between text-[10px] text-[#6d6075] md:flex">{stages.map(item => <span key={item} className="max-w-[100px] text-center">{lang === "es" ? QUOTE_STAGE_LABELS[item].es : QUOTE_STAGE_LABELS[item].en}</span>)}</div>
-          </div>
-        </CardHeader>
         <CardContent className="space-y-4 p-4 sm:p-5">
           {quote?.workflowMode === "dispatch" && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
             <h3 className="mb-2 font-semibold">{t(lang, "Accesos y horario acordados", "Agreed access and timing")}</h3>

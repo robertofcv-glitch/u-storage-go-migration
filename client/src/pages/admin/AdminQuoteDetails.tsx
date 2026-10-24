@@ -17,6 +17,7 @@ import {
   Warehouse
 } from "lucide-react";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
+import { QuoteLifecycleSummary } from "@/components/quote/QuoteLifecycleSummary";
 import { useTranslation } from "react-i18next";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -819,11 +820,14 @@ export default function AdminQuoteDetails() {
 
   const currentStatus = quoteStageForRecord(quote);
   const isWon = currentStatus === QUOTE_STAGE.CLOSED_WON;
-  const statusLabel = lang === "es" ? QUOTE_STAGE_LABELS[currentStatus].es : QUOTE_STAGE_LABELS[currentStatus].en;
-  const commercialStage = commercialStateQuery.data?.stage || quoteWorkspaceStage(quote);
-  const commercialStageLabel = lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en;
+  const commercialStateVerified = commercialStateQuery.isSuccess && !commercialStateQuery.isFetching && !commercialStateQuery.isError;
+  const commercialStage = commercialStateVerified ? commercialStateQuery.data.stage : quoteWorkspaceStage(quote);
+  const commercialStageLabel = commercialStateVerified
+    ? (lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en)
+    : commercialStateQuery.isError
+      ? (lang === "es" ? "No se pudo verificar la etapa comercial" : "Commercial stage could not be verified")
+      : (lang === "es" ? "Verificando etapa comercial" : "Verifying commercial stage");
   const pendingQuoteAction = quotePendingAction({ ...quote, commercialState: commercialStage }, lang);
-  const { color: statusTextColor, bgColor: statusBgColor } = getStatusColor(currentStatus);
   const homeLabel = homeSizeLabels[quote.homeSize]?.[lang] || quote.homeSize;
   
   return (
@@ -833,17 +837,16 @@ export default function AdminQuoteDetails() {
           {cleanupReturn && <Button variant="outline" onClick={returnAfterCleanup}>{lang === "es" ? "Volver al registro y actualizar vista previa" : "Return to record and refresh preview"}</Button>}
           <SuperAdminDelete kind="quotes" id={quote.id} onDeleted={returnAfterCleanup} />
         </div>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 max-w-full items-center gap-4">
             <Button variant="ghost" size="icon" onClick={() => setLocation('/admin/dashboard/quotes')} data-testid="button-back-to-quotes">
               <ArrowLeft className="h-5 w-5" />
             </Button>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="break-words text-lg font-bold tracking-tight text-foreground">
                   {quote.quoteNumber || quote.id.slice(0, 8)}
                 </h1>
-                <Badge style={{ backgroundColor: statusBgColor, color: statusTextColor }}>{commercialStageLabel}</Badge>
                  <Badge className="border-0 bg-[#351d3d] text-[#fff8f2]" data-testid="badge-service-type">
                    {lang === 'es' ? getStorageMoveContext(quote).labels.serviceEs : getStorageMoveContext(quote).labels.serviceEn}
                  </Badge>
@@ -869,7 +872,7 @@ export default function AdminQuoteDetails() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             {<Button variant="outline" size="sm" onClick={() => { setQuoteWorkspaceTab("stage"); setTimeout(() => document.querySelector('[data-testid="commercial-guard-controls"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} data-testid="button-record-follow-up">
               <Clock className="h-4 w-4 mr-2" />
               {lang === 'es' ? 'Registrar contacto' : 'Record contact'}
@@ -894,58 +897,26 @@ export default function AdminQuoteDetails() {
           </div>
         </div>
 
-        {quoteWorkspaceTab === "details" && <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
-          <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Cliente' : 'Customer'}</p>
-              <p className="mt-1 truncate font-semibold text-[#24152e]">{quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || '—'}</p>
-              <p className="truncate text-xs text-muted-foreground">{quote.contactEmail || quote.user?.email || '—'}</p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Ruta' : 'Route'}</p>
-              <p className="mt-1 truncate font-semibold text-[#24152e]">{quote.fromAddress || '—'}</p>
-              <p className="truncate text-xs text-muted-foreground">→ {quote.toAddress || '—'}</p>
-            </div>
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Fecha del servicio' : 'Service date'}</p>
-              <p className="mt-1 font-semibold text-[#24152e]">{quote.moveDate ? format(new Date(quote.moveDate), 'PP', { locale }) : (lang === 'es' ? 'Por definir' : 'To be defined')}</p>
-              <p className="text-xs text-muted-foreground">{homeLabel} · {quote.storageOption || (lang === 'es' ? 'Sin almacenaje' : 'No storage')}</p>
-            </div>
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Valor actual' : 'Current value'}</p>
-              <p className="mt-1 font-semibold text-[#4e2069]">{quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</p>
-              <p className="text-xs text-muted-foreground">
-                {quote.inventoryItems.length} {lang === 'es'
-                  ? quote.inventoryItems.length === 1
-                    ? 'artículo en el inventario'
-                    : 'artículos en el inventario'
-                  : quote.inventoryItems.length === 1
-                    ? 'item recorded'
-                    : 'items recorded'}
-              </p>
-            </div>
-          </CardContent>
-        </Card>}
+        <QuoteLifecycleSummary
+          lang={lang}
+          stage={commercialStage}
+          verification={commercialStateQuery.isError ? "error" : commercialStateVerified ? "verified" : "loading"}
+          reference={quote.quoteNumber || quote.id.slice(0, 8)}
+          customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === "es" ? "Cliente sin nombre" : "Unnamed customer")}
+          owner={quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || (lang === "es" ? "Sin asignar" : "Unassigned")}
+          amount={quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost
+            ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || "MXN"}`
+            : "—"}
+          deadline={quote.paymentDeadline ? format(new Date(quote.paymentDeadline), "PP p", { locale }) : (lang === "es" ? "Sin fecha límite" : "No deadline set")}
+          deadlineOverdue={commercialStateVerified && quoteDeadlineOverdue({ ...quote, commercialState: commercialStage })}
+          nextAction={commercialStateQuery.isError
+            ? (lang === "es" ? "Verificar la etapa actual antes de actuar" : "Verify the current stage before acting")
+            : !commercialStateVerified
+              ? (lang === "es" ? "Esperar la verificación de la etapa comercial" : "Wait for commercial stage verification")
+              : pendingQuoteAction}
+        />
 
-        <section aria-label={lang === 'es' ? 'Resumen permanente de cotización' : 'Persistent quote summary'} className="sticky top-0 z-20 -mx-1 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa]/95 px-3 py-3 shadow-sm backdrop-blur sm:mx-0 sm:px-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{lang === 'es' ? 'Referencia' : 'Reference'}</p>
-              <p className="truncate text-sm font-bold text-[#24152e]">{quote.quoteNumber || quote.id.slice(0, 8)} <span className="font-normal text-[#6d6075]">· {quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === 'es' ? 'Cliente sin nombre' : 'Unnamed customer')}</span></p>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-              <span><b>{lang === 'es' ? 'Etapa' : 'Stage'}:</b> {commercialStageLabel}</span>
-              <span><b>{lang === 'es' ? 'Responsable' : 'Owner'}:</b> {quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || (lang === 'es' ? 'Sin asignar' : 'Unassigned')}</span>
-              <span><b>{lang === 'es' ? 'Importe' : 'Amount'}:</b> {quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</span>
-              {quote.paymentDeadline && <span className={quoteDeadlineOverdue(quote) ? "font-semibold text-[#a52b3b]" : ""}><b>{lang === 'es' ? 'Fecha límite' : 'Deadline'}:</b> {format(new Date(quote.paymentDeadline), 'PP p', { locale })}{quoteDeadlineOverdue(quote) ? ` · ${lang === 'es' ? 'Vencida' : 'Overdue'}` : ''}</span>}
-            </div>
-          </div>
-          <p className="mt-2 break-words border-t border-[#4e2069]/10 pt-2 text-xs text-[#6d6075]">
-            <b>{lang === 'es' ? 'Siguiente acción' : 'Next action'}:</b> {pendingQuoteAction}
-          </p>
-        </section>
-
-        <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
+        <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid scroll-mt-[260px] grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
           {([
             ["stage", lang === 'es' ? "Espacio de etapa" : "Stage workspace"],
             ["details", lang === 'es' ? "Todos los detalles" : "All details"],
@@ -981,6 +952,35 @@ export default function AdminQuoteDetails() {
           activeTab={quoteWorkspaceTab}
           onNavigate={setQuoteWorkspaceTab}
         />
+
+        {quoteWorkspaceTab === "details" && <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
+          <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Cliente' : 'Customer'}</p>
+              <p className="mt-1 break-words font-semibold text-[#24152e]">{quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || '—'}</p>
+              <p className="break-words text-xs text-muted-foreground">{quote.contactEmail || quote.user?.email || '—'}</p>
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Ruta' : 'Route'}</p>
+              <p className="mt-1 break-words font-semibold text-[#24152e]">{quote.fromAddress || '—'}</p>
+              <p className="break-words text-xs text-muted-foreground">→ {quote.toAddress || '—'}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Fecha del servicio' : 'Service date'}</p>
+              <p className="mt-1 font-semibold text-[#24152e]">{quote.moveDate ? format(new Date(quote.moveDate), 'PP', { locale }) : (lang === 'es' ? 'Por definir' : 'To be defined')}</p>
+              <p className="text-xs text-muted-foreground">{homeLabel} · {quote.storageOption || (lang === 'es' ? 'Sin almacenaje' : 'No storage')}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Valor actual' : 'Current value'}</p>
+              <p className="mt-1 font-semibold text-[#4e2069]">{quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</p>
+              <p className="text-xs text-muted-foreground">
+                {quote.inventoryItems.length} {lang === 'es'
+                  ? quote.inventoryItems.length === 1 ? 'artículo en el inventario' : 'artículos en el inventario'
+                  : quote.inventoryItems.length === 1 ? 'item recorded' : 'items recorded'}
+              </p>
+            </div>
+          </CardContent>
+        </Card>}
 
         {quoteWorkspaceTab === "details" && <div id="quote-workspace-details" role="tabpanel" className="grid gap-4 lg:grid-cols-3">
           <Card className="lg:col-span-2">
