@@ -42,7 +42,7 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
         serviceMode: "general_move", quoteOrigin: "assisted", createdByAdminId: actor.id, workflowMode: "dispatch", isPartial: false },
       { fromAddress: "Other origin", toAddress: "Other destination", homeSize: "studio", serviceMode: "general_move", isPartial: true },
     ]).returning();
-    await quoteCommand({ quoteId: quote.id, actorId: actor.id, command: "transition", toStage: "under_review",
+    await quoteCommand({ quoteId: quote.id, actorId: actor.id, command: "claim_review",
       expectedVersion: quote.commercialVersion, key: "timeline-review-fixture", reason: "Reviewed inventory with customer" });
     const current = (await db.select().from(quotes).where(eq(quotes.id, quote.id)))[0];
     await quoteCommand({ quoteId: quote.id, actorId: actor.id, command: "assign", ownerId: actor.id,
@@ -68,7 +68,9 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
     assert.ok(stage.details.some((d: any) => d.en === "New → In review"));
     assert.ok(stage.details.some((d: any) => d.en.includes("Reviewed inventory with customer")));
     assert.ok(timeline.events.some((e: any) => e.actor.availability === "unavailable"));
-    assert.equal(timeline.events.filter((e: any) => e.title.en === "Assigned follow-up ownership").length, 1);
+    assert.equal(timeline.events.filter((e: any) => e.title.en === "Assigned follow-up ownership").length, 0,
+      "claim combines ownership with the stage event; assigning the same owner again is a no-op");
+    assert.ok(stage.details.some((d: any) => d.en.includes(actor.fullName)), "claim history retains the resulting owner");
     const output = JSON.stringify(timeline);
     for (const forbidden of ["FOREIGN_QUOTE_MARKER", "NEVER_RETURN_THIS", "Synthetic origin", '"metadata"', '"changes"', "password"])
       assert.ok(!output.includes(forbidden), forbidden);

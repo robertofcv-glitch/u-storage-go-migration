@@ -49,7 +49,7 @@ export function ExistingStorageAssessment({ isSpanish: es, area, height, volume,
         ? "Captura área y altura como números finitos mayores que cero. Puedes modificar los valores del listado."
         : "Enter area and height as finite numbers greater than zero. Listing values can be overwritten."}</p>
     </>}
-    {readOnly && <p>{formatter.format(Number(area))} m² · {formatter.format(Number(height))} m {es ? "de altura estimada" : "estimated height"}</p>}
+    {readOnly && <p>{positiveStorageMeasurement(area) ? `${formatter.format(Number(area))} m²` : (es ? "Área no registrada" : "Area not recorded")} · {positiveStorageMeasurement(height) ? `${formatter.format(Number(height))} m ${es ? "de altura estimada" : "estimated height"}` : (es ? "Altura estimada no registrada" : "Estimated height not recorded")}</p>}
     <p className="text-sm">{es
       ? "Supuesto: capacidad = área × altura estimada, sin descontar pasillos ni huecos. Verifica altura útil, forma, accesos, apilado y espacio ya ocupado con el cliente. No garantiza que los objetos quepan."
       : "Assumption: capacity = area × estimated height, with no allowance for aisles or gaps. Check usable height, shape, access, stacking and already occupied space with the customer. Physical fit is not guaranteed."}</p>

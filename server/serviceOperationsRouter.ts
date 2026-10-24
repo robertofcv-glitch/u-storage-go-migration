@@ -15,17 +15,26 @@ import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } f
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
+import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
+import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
 const errors = (res: any, error: any) => {
-  if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError || error instanceof FinalOfferError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message });
+  if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError || error instanceof FinalOfferError || error instanceof AssistedDraftError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message, ...(error instanceof QuoteLifecycleError ? error.details : {}) });
   console.error("Service operations API error", error);
   return res.status(500).json({ message: "Service operation failed" });
 };
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  r.get("/admin/quotes/:quoteId/intake-availability", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      await assertDraftOpen(req.params.quoteId);
+      res.json(await quoteIntakeAvailability(req.params.quoteId));
+    } catch (e) { errors(res, e); }
+  });
   r.post("/admin/quotes/:quoteId/additional-charges", ...admin, async (req, res) => {
     try { res.json(await additionalChargeCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
@@ -67,7 +76,9 @@ export function registerServiceOperationsRouter() {
         eq(quoteCancellationAuthorizations.quoteId, quote.id), eq(quoteCancellationAuthorizations.expectedVersion, quote.commercialVersion),
         eq(quoteCancellationAuthorizations.approvedBy, getActiveUserId(req)!),
       ) });
-      res.json({ ...classification, version: quote.commercialVersion, ownerId: quote.followUpOwnerId,
+      const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
+        columns: { id: true, fullName: true, email: true } }) : null;
+      res.json({ ...classification, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
         fullyPaid: evidence.fullyPaid,
         transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
@@ -84,7 +95,7 @@ export function registerServiceOperationsRouter() {
   });
   r.post("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
     try {
-      const body = z.object({ command: z.enum(["transition", "assign", "reopen", "cancel_paid", "followup"]),
+      const body = z.object({ command: z.enum(["transition", "assign", "claim_review", "reopen", "cancel_paid", "followup"]),
         expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150),
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
@@ -92,7 +103,8 @@ export function registerServiceOperationsRouter() {
         evidenceReference: z.string().trim().min(1).max(2000).optional(),
         reason: z.string().trim().min(1).max(2000),
       }).strict().parse(req.body);
-      res.json(await quoteCommand({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)! }));
+       res.json(await quoteCommand({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)! },
+         (req as any).platformAdminAccess?.activePlatformRole));
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/transition", ...admin, async (req, res) => {

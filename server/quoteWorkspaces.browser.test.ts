@@ -71,8 +71,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
       if (route.request().method() === "POST") {
         commands++;
-        if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed; reload before retrying" } });
+        if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed; reload before retrying", currentOwner: { id: "admin-fixture", fullName: "Owner fixture" }, commercialVersion: 1, commercialStage: stage } });
         stage = "under_review";
+        return route.fulfill({ json: { id: "workspace-fixture", commercialStage: stage, commercialVersion: 2,
+          followUpOwnerId: "admin-fixture", owner: { id: "admin-fixture", fullName: "Owner fixture" } } });
       }
       return route.fulfill({ json: { stage: commercialOverride || stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
         safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
@@ -287,11 +289,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
          const stageLabel = page.getByRole("tablist").getByRole("tab").nth(0).locator("span").nth(1);
          await stageLabel.getByText(COMMERCIAL_LABELS.submitted_new[lang], { exact: true }).waitFor();
-         await page.getByLabel(lang === "es" ? "Motivo de la acción (obligatorio)" : "Action reason (required)").fill("Fixture successful transition");
          let navigations = 0;
          const onNavigate = () => { navigations++; };
          page.on("framenavigated", onNavigate);
-         await page.getByRole("button", { name: COMMERCIAL_LABELS.under_review[lang], exact: true }).click();
+         await page.getByRole("button", { name: lang === "es" ? "Pasar a Revisión" : "Move to review", exact: true }).click();
+         const claimDialog = page.getByRole("dialog");
+         await claimDialog.getByRole("checkbox").check();
+         await claimDialog.getByRole("button", { name: lang === "es" ? "Confirmar y reclamar" : "Confirm and claim", exact: true }).click();
          await stageLabel.getByText(COMMERCIAL_LABELS.under_review[lang], { exact: true }).waitFor();
          assert.equal(stage, "under_review");
           await checkLifecycle(lang, "under_review");
@@ -442,7 +446,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         await summary.getByText(lang === "es" ? "Cliente sin nombre" : "Unnamed customer", { exact: true }).waitFor();
         await summary.getByText(lang === "es" ? "Sin asignar" : "Unassigned", { exact: true }).waitFor();
         await summary.getByText(lang === "es" ? "Sin fecha límite" : "No deadline set", { exact: true }).waitFor();
-        assert.equal(await summary.getByText("—", { exact: true }).count(), 1);
+        assert.equal(await summary.getByText(lang === "es" ? "Estimación: No registrada" : "Estimate: Not recorded", { exact: true }).count(), 1);
       }
     }
     origin = {};
@@ -453,9 +457,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     deny = false;
     conflict = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
-    await page.getByLabel("Action reason (required)").fill("Fixture conflict test");
-    await page.getByRole("button", { name: "In review", exact: true }).click();
-    await page.getByText("Quote changed; reload before retrying", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Move to review", exact: true }).click();
+    await page.getByRole("dialog").getByRole("checkbox").check();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm and claim", exact: true }).click();
+    await page.getByRole("dialog").getByText("Quote changed; reload before retrying", { exact: false }).waitFor();
     assert.equal(commands, 1, "stale commands never replay automatically");
     await page.goto(`${base}/dashboard/quotes/workspace-fixture?lang=en`);
     await page.getByRole("heading", { name: "QUOTE-FIXTURE" }).waitFor();

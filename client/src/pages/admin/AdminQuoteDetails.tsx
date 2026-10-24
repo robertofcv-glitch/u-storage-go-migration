@@ -903,8 +903,10 @@ export default function AdminQuoteDetails() {
           verification={commercialStateQuery.isError ? "error" : commercialStateVerified ? "verified" : "loading"}
           reference={quote.quoteNumber || quote.id.slice(0, 8)}
           customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === "es" ? "Cliente sin nombre" : "Unnamed customer")}
-          owner={quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || (lang === "es" ? "Sin asignar" : "Unassigned")}
-          amount={quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost
+          owner={quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || quote.followUpOwner?.email || quote.followUpOwnerUser?.email || (lang === "es" ? "Sin asignar" : "Unassigned")}
+          amount={commercialStage === "submitted_new"
+            ? `${lang === "es" ? "Estimación" : "Estimate"}: ${quote.estimatedCost ? `${Number(quote.estimatedCost).toLocaleString()}${quote.estimatedCostHigh ? ` – ${Number(quote.estimatedCostHigh).toLocaleString()}` : ""} ${quote.estimatedCurrency || "MXN"}` : (lang === "es" ? "No registrada" : "Not recorded")}`
+            : quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost
             ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || "MXN"}`
             : "—"}
           deadline={quote.paymentDeadline ? format(new Date(quote.paymentDeadline), "PP p", { locale }) : (lang === "es" ? "Sin fecha límite" : "No deadline set")}

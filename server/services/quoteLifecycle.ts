@@ -9,7 +9,7 @@ import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReaso
 import { commercialReadSchemaReady } from "./quoteReadSchema";
 
 export class QuoteLifecycleError extends Error {
-  constructor(message: string, public status = 409) { super(message); }
+  constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
 }
 
 /** Shared read-only projection; never mutate or reconcile historical records. */
@@ -100,22 +100,39 @@ export async function eligibleQuoteOwners() {
 
 export async function quoteCommand(input: {
   quoteId: string; actorId: string; expectedVersion: number; key: string;
-  command: "transition" | "assign" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
+  command: "transition" | "assign" | "claim_review" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
-}) {
+}, activeRole?: string | null) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
   return db.transaction(async tx => {
+    // Replay is not a permission grant to an inactive or demoted operator.
+    if (input.command === "claim_review") {
+      const actor = await tx.query.users.findFirst({ where: eq(users.id, input.actorId) });
+      const access = await getPlatformAdminAccess(input.actorId, activeRole);
+      const permissions = await tx.query.adminPermissions.findFirst({ where: eq(adminPermissions.userId, input.actorId) });
+      if (!actor?.isActive || !access.activePlatformRole || !(access.effectivePermissions.includes("*") ||
+        (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true)))
+        throw new QuoteLifecycleError("Active quote-management capability is required", 403);
+    }
+    const withOwner = async (result: any) => input.command === "claim_review" ? { ...result, owner: await tx.query.users.findFirst({
+      where: eq(users.id, result.followUpOwnerId), columns: { id: true, fullName: true, email: true },
+    }) } : result;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const previous = await tx.query.quoteBusinessActions.findFirst({ where: and(
       eq(quoteBusinessActions.quoteId, input.quoteId), eq(quoteBusinessActions.key, input.key),
     ) });
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw new QuoteLifecycleError("Idempotency key already used for a different action");
-      return previous.result;
+      return withOwner(previous.result);
     }
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new QuoteLifecycleError("Quote not found", 404);
-    if (quote.commercialVersion !== input.expectedVersion) throw new QuoteLifecycleError("Quote changed; reload before retrying");
+    const owner = quote.followUpOwnerId ? await tx.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
+      columns: { id: true, fullName: true, email: true } }) : null;
+    const conflict = () => new QuoteLifecycleError("Quote changed; reload before retrying", 409, {
+      currentOwner: owner, commercialVersion: quote.commercialVersion, commercialStage: quote.commercialStage,
+    });
+    if (quote.commercialVersion !== input.expectedVersion) throw conflict();
     await setAuditActor(tx, input.actorId, input.reason);
     let result: any;
     if (input.command === "followup") {
@@ -130,6 +147,26 @@ export async function quoteCommand(input: {
         metadata: { channel: input.channel, evidenceReference: input.evidenceReference.trim(), commercialStage: quote.commercialStage },
       });
       result = quote;
+    } else if (input.command === "claim_review") {
+      if (quote.isPartial || quote.commercialStage !== "submitted_new")
+        throw new QuoteLifecycleError("Only a verified submitted New quote can be claimed for review", 409, {
+          currentOwner: owner, commercialVersion: quote.commercialVersion, commercialStage: quote.commercialStage,
+        });
+      const evidence = await commercialEvidence(tx, quote);
+      if (evidence.service || evidence.currentSend || evidence.hasFundsOrUncertainty)
+        throw new QuoteLifecycleError("Existing commercial or operational obligations prevent an intake claim");
+      // One write preserves a complete before/after audit image.
+      [result] = await tx.update(quotes).set({
+        followUpOwnerId: input.actorId, commercialStage: "under_review", workflowStatus: "under_review", updatedAt: new Date(),
+      }).where(and(eq(quotes.id, quote.id), eq(quotes.commercialVersion, input.expectedVersion),
+        eq(quotes.commercialStage, "submitted_new"), eq(quotes.isPartial, false))).returning();
+      if (!result) throw conflict();
+      await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: "submitted_new", toStatus: "under_review",
+        actorType: "admin", actorId: input.actorId, note: input.reason });
+      await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: input.actorId, actorType: "admin",
+        actionType: "claim_to_review", description: "Request claimed for review", descriptionEs: "Solicitud tomada para revisión",
+        metadata: { previousOwnerId: quote.followUpOwnerId, followUpOwnerId: input.actorId, reason: input.reason,
+          fromStage: "submitted_new", toStage: "under_review" } });
     } else if (input.command === "assign") {
       if (input.ownerId && !(await eligibleQuoteOwners()).some(u => u.id === input.ownerId))
         throw new QuoteLifecycleError("Owner must be an active admin with quote access", 400);
@@ -161,12 +198,14 @@ export async function quoteCommand(input: {
       throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");
     } else {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
+      if (quote.commercialStage === "submitted_new" && input.toStage === "under_review")
+        throw new QuoteLifecycleError("Use claim-to-review to take responsibility and begin review atomically");
       if (["lost", "cancelled", "confirmed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured closure or payment verification workflow");
       result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
     }
     // Store only safe action results, never a customer/contact/payment-link snapshot.
     const response = { id: result.id, commercialStage: result.commercialStage, commercialVersion: result.commercialVersion, followUpOwnerId: result.followUpOwnerId };
     await tx.insert(quoteBusinessActions).values({ quoteId: quote.id, key: input.key, fingerprint, result: response });
-    return response;
+    return withOwner(response);
   });
 }

@@ -118,7 +118,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <p className="text-xs text-muted-foreground">{lang === "es"
           ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
           : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
-        {data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new" && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage)).map(t =>
+        {data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new" && !(data.stage === "submitted_new" && t.toStage === "under_review") && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage)).map(t =>
           <div key={t.toStage} className="flex flex-wrap items-center gap-2">
             <Button variant="outline" disabled={!!t.blockedReason || !reason.trim() || command.isPending}
               onClick={() => command.mutate({ command: "transition", toStage: t.toStage })}>{COMMERCIAL_LABELS[t.toStage][lang]}</Button>

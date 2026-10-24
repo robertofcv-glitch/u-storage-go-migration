@@ -15,6 +15,7 @@ import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
@@ -33,7 +34,7 @@ type Props = {
     estimatedCurrency?: string | null; moveDate?: string | null; moveAvailabilityStart?: string | null;
     moveAvailabilityEnd?: string | null; fromAddress?: string | null; toAddress?: string | null;
     homeSize?: string | null; storageOption?: string | null; clientNotes?: string | null;
-    inventoryItems?: Array<{ id?: string; itemName: string; quantity: number; category?: string | null; room?: string | null }>;
+     inventoryItems?: Array<{ id?: string; itemName: string; quantity: number; category?: string | null; room?: string | null; notes?: string | null }>;
     quoteServices?: Array<{ service?: { id?: string; nameEn?: string; nameEs?: string } }>;
     contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null; updatedAt?: string | null; quoteReviewVersion?: number;
     preferredMoveDates?: string[]; blockedMoveDates?: string[];
@@ -41,6 +42,13 @@ type Props = {
     quoteAddOns?: Array<{ addOn?: { id?: string; nameEn?: string; nameEs?: string } }>;
     finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; active?: boolean; legacyFlag?: string | null; reconfirmed?: boolean }> } | null;
     user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;
+     requiredVehicleVolumeM3?: number | string | null; requiredVehicleWeightKg?: number | null;
+     storageExistingAreaM2?: number | string | null; storageExistingHeightM?: number | string | null;
+     storageContractStatus?: string | null; storageRentalIntent?: string | null; serviceMode?: string | null;
+     storageBranchId?: string | null; storageBranchBrand?: string | null; storageBranchName?: string | null;
+     storageBranchAddress?: string | null; storageBranchGooglePlaceId?: string | null; storageBranchSnapshot?: unknown;
+     storageSizeLabel?: string | null; storageSelectedUnitSnapshot?: Record<string, unknown> | null;
+     storageReservationStatus?: string | null;
   };
   lang: "es" | "en";
   onSendPdf?: () => void;
@@ -441,20 +449,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{paymentDeadline.toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div>
             </div>}
-            {commercialStage === "submitted_new" && <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Contacto", "Contact")}</p><p className="mt-1 font-semibold text-[#24152e]">{quote?.contactName || quote?.user?.fullName || t(lang, "Sin nombre", "No name")}</p><p className="text-sm text-[#6d6075]">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p></div>
-              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Ruta solicitada", "Requested route")}</p><p className="mt-1 text-sm font-semibold text-[#24152e]">{quote?.fromAddress || "—"}</p><p className="text-sm text-[#6d6075]">{quote?.toAddress || "—"}</p></div>
-            </div>}
-            {commercialStage === "submitted_new" && <div className="rounded-xl border bg-white p-4 text-sm">
-              <h3 className="mb-2 font-semibold">{t(lang, "Completitud de la solicitud", "Intake completeness")}</h3>
-              <ul className="grid gap-2 sm:grid-cols-2">{[
-                [t(lang, "Nombre y contacto", "Name and contact"), !!(quote?.contactName || quote?.user?.fullName) && !!(quote?.contactEmail || quote?.user?.email) && !!(quote?.contactPhone || quote?.user?.phone)],
-                [t(lang, "Origen y destino", "Origin and destination"), !!quote?.fromAddress && !!quote?.toAddress],
-                [t(lang, "Fecha o disponibilidad", "Date or availability"), !!quote?.moveDate || !!(quote?.moveAvailabilityStart && quote?.moveAvailabilityEnd) || !!quote?.preferredMoveDates?.length],
-                [t(lang, "Inventario", "Inventory"), !!quote?.inventoryItems?.length],
-              ].map(([label, complete]) => <li key={String(label)} className={complete ? "text-muted-foreground" : "font-medium text-amber-800"}>{complete ? <CheckCircle2 aria-hidden="true" className="mr-2 inline h-4 w-4" /> : <AlertCircle aria-hidden="true" className="mr-2 inline h-4 w-4" />}{label} · {complete ? t(lang, "Registrado", "Recorded") : t(lang, "Falta revisar", "Needs review")}</li>)}</ul>
-              <p className="mt-2 text-xs text-muted-foreground">{t(lang, "La revisión final valida los accesos, horario, alcance y precio antes del envío.", "Final review validates access, timing, scope, and price before sending.")}</p>
-            </div>}
+            {commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
             {commercialStage === "under_review" && <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Validación de solicitud", "Request validation")}</p><p className="mt-1 text-sm">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p><p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p></div>
               <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Precio de referencia", "Reference estimate")}</p><p className="mt-1 text-xl font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>

@@ -28,7 +28,7 @@ test("commercial foundation guards all writers and atomically appends audit", as
   assert.equal(q.commercialStage, "submitted_new");
   const draft = await create(true);
   await assert.rejects(quoteCommand({ quoteId: draft.id, actorId: actor.id, expectedVersion: 0, key: "draft-review", command: "transition", toStage: "under_review", reason: "review" }), /Submit/);
-  const command = { quoteId: q.id, actorId: actor.id, expectedVersion: 0, key: "review-once", command: "transition" as const, toStage: "under_review" as const, reason: "review" };
+  const command = { quoteId: q.id, actorId: actor.id, expectedVersion: 0, key: "review-once", command: "claim_review" as const, reason: "review" };
   const [r1, r2] = await Promise.all([quoteCommand(command), quoteCommand(command)]);
   assert.deepEqual(r1, r2);
   assert.equal((await db.select().from(quoteBusinessActions).where(eq(quoteBusinessActions.quoteId, q.id))).length, 1);

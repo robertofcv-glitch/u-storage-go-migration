@@ -65,3 +65,14 @@ produced browser errors despite successful application interactions.
 
 **How to apply:** Give each fixture its own HTTP/websocket binding as well as a
 separate dependency cache. Do not suppress browser errors to hide port contention.
+
+Use API-shaped timestamps in layout fixtures, not already-formatted clock labels.
+
+**Why:** Short mock times masked the overflow risk from real ISO timestamps in
+candidate-availability windows, despite mobile browser checks passing.
+
+**How to apply:** Feed actual ISO boundaries into read-only availability fixtures
+and let the real component localize them. A requested move day is still a
+calendar choice when the quote API serializes it as a midnight-UTC timestamp;
+do not localize that value as an instant. Exercise a negative-offset browser
+timezone and compare the requested day with candidate-window calendar labels.
