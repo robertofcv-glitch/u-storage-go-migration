@@ -40,7 +40,13 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     ...COMMERCIAL_STAGES.map(stage => quote(stage, stage, { quoteOrigin: stage === "under_review" ? "assisted" : stage === "sent" ? "partner" : "public" })),
     quote("review", "needs_review", { commercialEvidenceUnavailable: true }),
     quote("legacy", "needs_review", { workflowStatus: "completed", userId: "admin-fixture", followUpOwnerId: "admin-fixture" }),
-    quote("team", "submitted_new", { followUpOwnerId: "admin-fixture", estimatedCurrency: "USD", priceProposalCurrency: "MXN" }),
+     quote("team", "submitted_new", {
+       followUpOwnerId: "admin-fixture", estimatedCurrency: "USD", priceProposalCurrency: "MXN",
+       contactName: "Synthetic team — María Fernanda Rodríguez de la Torre",
+       fromAddress: "Avenida Paseo de la Reforma 222, Colonia Juárez, Ciudad de México",
+       toAddress: "U-Storage Interlomas, Boulevard Magnocentro 45, Huixquilucan, Estado de México",
+       finalPrice: "98765432.10",
+     }),
     quote("public-draft", "draft", { isPartial: true }),
     ...(!discarded ? [quote("draft-0", "draft", { isPartial: true })] : []),
     ...(submittedDraft ? [quote("draft-6", "submitted_new", { isPartial: false })] : []),
@@ -59,6 +65,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       return route.fulfill({ status: 403, json: {} });
     }
     if (p.includes("workflow-statuses")) settingsReads.push(p);
+    if (p === "/api/admin/deletion-capabilities") return route.fulfill({ json: { canDelete: role === "superadmin", reason: role === "superadmin" ? "allowed" : "superadmin-only" } });
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: {
       id: "admin-fixture", email: "fixture@example.test", roles: [{ role: "admin" }], platformRoles: [role],
       activePlatformRole: role, effectivePermissions: permission,
@@ -100,7 +107,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByTestId("tab-received-quotes").waitFor();
   };
   try {
-    for (const width of [1440, 390, 320]) for (const lang of ["es", "en"] as const) {
+    for (const width of [1440, 1024, 390, 320]) for (const lang of ["es", "en"] as const) {
       const es = lang === "es";
       role = width === 1440 ? "commercial" : "ventas";
       permission = width === 320 ? ["*"] : ["module:quotes"];
@@ -119,6 +126,33 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.getByRole("heading", { name: COMMERCIAL_LABELS.needs_review[lang], exact: true }).waitFor();
       assert.equal(await page.locator("[draggable=true]").count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} board fits viewport`);
+      const overflow = await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes => nodes.flatMap(node => {
+        const card = node.getBoundingClientRect();
+        return [...node.querySelectorAll("button")].filter(button => {
+          const bounds = button.getBoundingClientRect();
+          return bounds.left < card.left - 1 || bounds.right > card.right + 1;
+        }).map(button => `${node.getAttribute("data-testid")}: ${button.textContent}`);
+      }));
+      assert.deepEqual(overflow, [], `${width}/${lang} card actions stay inside their own card`);
+      const customerBounds = await page.getByTestId("quote-row-team").getByText(/^Synthetic team/).boundingBox();
+      assert.ok(customerBounds && customerBounds.width >= 110, `${width}/${lang} customer details retain readable width`);
+      if (lang === "es" && [1440, 390].includes(width)) {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.getByRole("region", { name: "Etapas comerciales, desplazamiento horizontal" }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `generated-artifacts/quote-kanban-${width}.png` });
+      }
+      const scroller = page.getByRole("region", { name: es ? "Etapas comerciales, desplazamiento horizontal" : "Commercial stages, horizontal scrolling" });
+      await page.getByRole("button", { name: es ? "Etapas siguientes" : "Next stages", exact: true }).click();
+      await page.waitForFunction(() => {
+        const region = document.querySelector('[role="region"][tabindex="0"]');
+        return region instanceof HTMLElement && region.scrollLeft > 10;
+      });
+      await page.getByRole("button", { name: es ? "Etapas anteriores" : "Previous stages", exact: true }).click();
+      await page.waitForFunction(() => {
+        const region = document.querySelector('[role="region"][tabindex="0"]');
+        return region instanceof HTMLElement && region.scrollLeft < 3;
+      });
+      assert.equal(await scroller.getAttribute("tabindex"), "0", "Board remains keyboard scrollable");
       await page.getByTestId("input-search-quotes").fill("Synthetic team");
       assert.deepEqual(await ids(), ["team"]);
       await page.getByRole("button", { name: es ? "Lista" : "List", exact: true }).click();
@@ -159,7 +193,18 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         await page.screenshot({ path: "generated-artifacts/quote-sales-overview.png", fullPage: true });
       }
     }
-    permission = ["module:quotes"]; await visit(); await page.getByTestId("tab-assisted-sales").click();
+    role = "superadmin"; permission = ["*"];
+    await page.setViewportSize({ width: 1024, height: 900 }); await visit("es");
+    await page.getByRole("button", { name: "Kanban", exact: true }).click();
+    const deleteButton = page.getByTestId("quote-row-team").getByRole("button", { name: "Eliminar cotización permanentemente", exact: true });
+    await deleteButton.waitFor();
+    const deleteBounds = await deleteButton.boundingBox();
+    assert.ok(deleteBounds && deleteBounds.width <= 48, "Superadmin deletion is compact rather than a full-width destructive CTA");
+    await deleteButton.click();
+    await page.getByRole("dialog").waitFor();
+    assert.equal(mutations.length, 0, "Opening deletion preview never deletes or changes a quote");
+    await page.keyboard.press("Escape");
+    role = "commercial"; permission = ["module:quotes"]; await visit(); await page.getByTestId("tab-assisted-sales").click();
     await page.getByRole("button", { name: "View details", exact: true }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/public-draft", "non-assisted partial drafts use the existing read/detail route");
     await visit(); await page.getByTestId("tab-assisted-sales").click();
