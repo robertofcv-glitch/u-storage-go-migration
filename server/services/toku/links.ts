@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../../db";
-import { tokuLinks, tokuOperations, activityLogs, quotes, quoteOfferRevisions, quoteOfferPaymentWindows, quoteCancellations } from "@shared/schema";
+import { tokuLinks, tokuOperations, activityLogs, quotes, quoteOfferRevisions, quoteOfferPaymentWindows, quoteCancellations, quoteFinalOfferStates } from "@shared/schema";
 import { createTokuLink, decimal, minor, TOKU_METHODS } from "@shared/toku";
 import { canonical } from "@shared/finalOffer";
 import { bodyHash } from "./signature";
@@ -37,14 +37,14 @@ export async function assertLinkOffer(tx: any, link: any) {
   if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, link.quoteId) })) throw new TokuError("quote_cancelled");
   return offer;
 }
-export async function createLink(input: unknown, actorId: string) {
+export async function createLink(input: unknown, actorId: string, transaction?: any) {
   const b = createTokuLink.parse(input);
   if (new Date(b.expiresAt).getTime() <= Date.now()) throw new TokuError("expiration_required", 400);
   const config = tokuConfig();
   if (!config.deliveryChannels.includes(b.delivery)) throw new TokuError("delivery_not_enabled", 422);
   if (b.methods.some(m => !config.methods.includes(m))) throw new TokuError("method_not_enabled", 422);
   const payloadHash = hashPayload(b);
-  return db.transaction(async tx => {
+  const create = async (tx: any) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"toku-create:" + b.key},0))`);
     const old = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.key, b.key) });
     if (old) {
@@ -55,7 +55,7 @@ export async function createLink(input: unknown, actorId: string) {
     // One active debt per exact offer. Do not create a second debt on double clicks.
     if (b.offerRevisionId) {
       const existing = await tx.select().from(tokuLinks).where(eq(tokuLinks.offerRevisionId, b.offerRevisionId));
-      if (existing.some(l => !["expired","superseded"].includes(l.status) ||
+      if (existing.some((l: typeof tokuLinks.$inferSelect) => !["expired","superseded"].includes(l.status) ||
         !l.dryRun && l.expiresAt>new Date() && l.providerState!=="EXPIRED")) throw new TokuError("offer_link_exists");
     }
     const token = randomBytes(32).toString("base64url");
@@ -78,7 +78,8 @@ export async function createLink(input: unknown, actorId: string) {
     });
     await audit(tx, actorId, "link_created", link.id);
     return safeLink(link);
-  });
+  };
+  return transaction ? create(transaction) : db.transaction(create);
 }
 export async function linkAction(linkId: string, action: "copy" | "expire" | "resend", key: string, actorId: string) {
   return db.transaction(async tx => {
@@ -183,6 +184,14 @@ export async function publicLink(token: string) {
   if (link.quoteId) {
     try { await db.transaction(tx => assertLinkOffer(tx, link)); }
     catch { if (status !== "paid") status = "superseded"; }
+    const revision = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, link.offerRevisionId!) });
+    if (revision?.paymentRequest?.method === "toku_pending") {
+      const state = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, revision.id) });
+      if (!state?.acceptedAt || state.paymentBinding?.linkId !== link.id || state.deactivationEvidence)
+        if (status !== "paid") status = "not_sent";
+      if (state && !(await (await import("../finalOfferPayments")).paymentReadiness(db, revision, state)).ready)
+        if (status !== "paid") status = "unavailable";
+    }
   }
   const dryRun = link.dryRun || !!runtimeGate();
   const canPay = !dryRun && status === "open" && !!link.providerSessionId && !!link.providerUrl;

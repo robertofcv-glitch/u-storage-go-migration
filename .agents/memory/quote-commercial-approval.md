@@ -94,5 +94,18 @@ permit a stale PDF, guessed payment path or altered customer commitment.
 **How to apply:** Follow the staged preparation/binding contract in
 `docs/commercial-stage-experience.md`: retain immutable commercial terms and
 artifact history, bind once before any dispatch, and reconcile against the
-exact bound outgoing artifact. This is a downstream design decision, not a
-claim that binding is already implemented or authorized for production.
+exact bound outgoing artifact. Implementation evidence never substitutes for
+approved production schema installation or outbound activation.
+
+For composed final-offer delivery, use copy-only provider link creation and keep
+managed checkout unavailable until verifiable revision-specific send acceptance.
+Manual WhatsApp handoffs must not unlock payment or establish Sent.
+
+**Why:** Creating a provider link must not silently send a second independent
+customer message, and opening a browser composer is not provider send evidence.
+
+**How to apply:** Keep Finance approval and link readiness separate from delivery;
+recover exact locally accepted identities rather than recreating debts or sends.
+Apply account, operation and origin holds equally to already-disclosed public
+payment URLs and signed-in checkout; customers retain old message links after
+the dashboard closes access.

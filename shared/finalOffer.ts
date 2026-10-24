@@ -29,6 +29,7 @@ export const finalOfferInput = z.object({
   addOnAmounts: z.record(money).optional(),
   terms: text, exclusions: text, policyVersion: text,
   paymentInstructions: text,
+  paymentProvider: z.enum(["existing", "toku"]).default("existing"),
   paymentAuthorization: z.string().trim().min(10).max(4000).optional(),
   hostedUrl: z.string().url().max(2000).optional(),
   linkVerification: z.string().trim().min(10).max(4000).optional(),
@@ -47,7 +48,9 @@ export const finalOfferInput = z.object({
         !url.hostname.includes(".") || /(^|\.)localhost$|\.local$|\.test$|^[\d.]+$|:/.test(url.hostname) ||
         !v.linkVerification)
       ctx.addIssue({ code: "custom", message: "Hosted link requires public HTTPS and documented verification of recipient, amount, currency and expiry" });
-  } else if (!v.paymentAuthorization) ctx.addIssue({ code: "custom", message: "Document authorization of the existing payment method and its usable instructions" });
+  } else if (v.paymentProvider !== "toku" && !v.paymentAuthorization) ctx.addIssue({ code: "custom", message: "Document authorization of the existing payment method and its usable instructions" });
+  if (v.paymentProvider === "toku" && (v.currency !== "MXN" || v.hostedUrl))
+    ctx.addIssue({ code: "custom", message: "Managed Toku requires MXN and a link bound after preparation" });
 });
 
 /** Canonical ordering prevents reordered JSON keys from invalidating evidence. */

@@ -9,13 +9,19 @@ import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations } from "@shared/schema";
 import { reviewEstimateHistory } from "@shared/reviewPreparation";
+import { offerPayment, outgoingOffer, outgoingPdf, paymentReadiness } from "./services/finalOfferPayments";
+import { privateHeaders, tokuCsrf } from "./tokuRouter";
+import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter";
+import { mailboxStatus } from "./services/supportMailboxControl";
+import { finalOfferShare } from "@shared/finalOfferDelivery";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
-  message: e instanceof z.ZodError ? e.issues.map(x => x.message).join("; ") : e instanceof FinalOfferError ? e.message : "Final offer operation failed; review durable send state before retrying",
+  message: e instanceof z.ZodError ? e.issues.map(x => x.message).join("; ") : e instanceof FinalOfferError ? e.message : e instanceof TokuError ? `Payment operation unavailable: ${e.code}` : "Final offer operation failed; review durable send state before retrying",
 });
 export function registerFinalOfferRouter() {
   const r = Router();
+  r.use(["/admin/quotes/:quoteId/final-review", "/admin/quotes/:quoteId/final-offers"], privateHeaders, tokuCsrf);
   r.get("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
@@ -24,14 +30,43 @@ export function registerFinalOfferRouter() {
       res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated,
         preparationDraft: q.finalReview?.preparationDraft || {},
-        estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id) });
+        estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id),
+        delivery: await (async () => {
+          const m = await mailboxStatus();
+          return { email: { ready: m.sendReady && m.transactionalPolicy === "allow" &&
+            (!m.controlledRecipient || m.controlledRecipient === q.contactEmail),
+            reason: m.reason },
+            whatsapp: { ready: false, reason: "sender_and_template_approval_unverified" } };
+        })() });
     } catch (e) { errors(res, e); }
   });
   r.patch("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try { res.json(await saveFinalReview(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers", ...admin, async (req, res) => {
-    try { res.status(201).json(await prepareFinalOffer(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+    try {
+      const offer = await prepareFinalOffer(req.params.quoteId, req.body, getActiveUserId(req)!);
+      res.status(201).json((await finalOfferRows(db, req.params.quoteId)).find(o => o.id === offer.id));
+    } catch (e) { errors(res, e); }
+  });
+  for (const command of ["request", "bind", "recover"] as const) {
+    r.post(`/admin/quotes/:quoteId/final-offers/:offerId/payment/${command}`, ...admin, async (req, res) => {
+      try {
+        const b = z.object({ expectedVersion: z.number().int().positive() }).strict().parse(req.body);
+        res.json(await offerPayment(req.params.quoteId, req.params.offerId, getActiveUserId(req)!, b.expectedVersion, command));
+      } catch (e) { errors(res, e); }
+    });
+  }
+  r.get("/admin/quotes/:quoteId/final-offers/:offerId/share", ...admin, async (req, res) => {
+    try {
+      if (runtimeGate()) throw new FinalOfferError("Sharing live references is disabled in simulation/migration mode");
+      const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+      if (!q) throw new FinalOfferError("Quote not found", 404);
+      const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
+      if (!(await paymentReadiness(db, offer, state)).ready || state.deactivationEvidence)
+        throw new FinalOfferError("Payment request is not ready");
+      res.json(finalOfferShare(outgoingOffer(offer, state), canonicalOrigin(), req.query.language === "en" ? "en" : "es"));
+    } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/send", ...admin, async (req, res) => {
     try {
@@ -73,10 +108,12 @@ export function registerFinalOfferRouter() {
       if (!o) return res.json({ offer: null });
       // Do not expose internal customer validation, staff IDs or link-verification notes.
       const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, ...snapshot } = o.snapshot;
-      const { linkVerification, authorization, ...paymentRequest } = o.paymentRequest;
+      const { linkVerification, authorization, preparationHash, ...paymentRequest } = o.paymentRequest;
       const window = await paymentWindow(db, q.id, o.id);
       const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
-      const payable = q.commercialStage === "sent" && !!window && new Date() < window.expiresAt && !cancellation && !o.deactivationEvidence;
+      const rawState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+      const payable = q.commercialStage === "sent" && !!window && new Date() < window.expiresAt && !cancellation && !o.deactivationEvidence &&
+        !!rawState && (await paymentReadiness(db, o, rawState)).ready;
       res.json({ offer: { id: o.id, version: o.version, amount: o.amount, currency: o.currency, deadline: window?.expiresAt || o.deadline,
         acceptedAt: o.acceptedAt, snapshot, paymentRequest: { ...paymentRequest, ...(!payable ? { hostedUrl: undefined } : {}) },
         payable, expired: new Date(window?.expiresAt || o.deadline!) <= new Date(), timezone: window?.timezone || snapshot.serviceTimezone,
@@ -90,7 +127,9 @@ export function registerFinalOfferRouter() {
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
       if (customer && !state.acceptedAt) throw new FinalOfferError("Offer has not been sent");
       const language = req.query.language === "en" ? "en" : "es";
-      const buffer = Buffer.from(language === "en" ? state.pdfEn : state.pdfEs, "base64");
+      if ((offer.paymentRequest?.hostedUrl || state.paymentBinding) &&
+        !(await paymentReadiness(db, offer, state)).ready) throw new FinalOfferError("Live payment artifact is unavailable while payment is blocked");
+      const buffer = Buffer.from(outgoingPdf(state, language), "base64");
       res.set({ "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": `inline; filename="Final_v${offer.version}.pdf"` });
       res.send(buffer);
     } catch (e) { errors(res, e); }
@@ -107,9 +146,11 @@ export function registerFinalOfferRouter() {
         const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
         if (!window || new Date() < window.sentAt || new Date() >= window.expiresAt || cancellation)
           throw new FinalOfferError("Offer is expired or cancellation is pending; request an updated quote");
-        if (!state.acceptedAt || !offer.paymentRequest?.hostedUrl || state.deactivationEvidence || q.commercialStage !== "sent")
+        const outgoing = outgoingOffer(offer, state);
+        if (!state.acceptedAt || !outgoing.paymentRequest?.hostedUrl || state.deactivationEvidence || q.commercialStage !== "sent" ||
+          !(await paymentReadiness(tx, offer, state)).ready)
           throw new FinalOfferError("This payment request is no longer payable through this application");
-        res.set("Cache-Control", "no-store").redirect(303, offer.paymentRequest.hostedUrl);
+        res.set("Cache-Control", "no-store").redirect(303, outgoing.paymentRequest.hostedUrl);
       });
     } catch (e) { errors(res, e); }
   });

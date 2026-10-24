@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
 import { readFile } from "node:fs/promises";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
-  quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections } from "@shared/schema";
+  quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
+  platformRoles, platformRoleModules } from "@shared/schema";
+import { sharedMailboxKey } from "./supportInboxStore";
+import { inboxEnvironment } from "./supportInboxRepository";
+import { registerTokuRouter } from "../tokuRouter";
+import { offerPayment, outgoingOffer, outgoingPdf, verifyBindingTerms } from "./finalOfferPayments";
+import { approveOperation, publicLink, hashPayload } from "./toku/links";
+import { deliverOperation } from "./toku/worker";
+import { TokuError } from "./toku/adapter";
+import { fingerprint } from "./durableDelivery";
 import { saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows } from "./finalOffers";
 import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, recordCustomerDecision, markQuoteOfferDelivered, recordOfferRevision } from "./serviceOperations";
 import { commercialEvidence } from "./quoteLifecycle";
@@ -16,9 +25,14 @@ import express from "express";
 import { registerFinalOfferRouter } from "../finalOfferRouter";
 
 before(async () => {
+  // Only injected transports below can send: module-level migration isolation
+  // remains active. Dynamic runtime gates are exercised explicitly per test.
+  process.env.MIGRATION_MODE = "false";
   await pool.query(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8"));
   await pool.query(await readFile("migrations/0018_reviewed_final_offers.sql", "utf8"));
   await pool.query(await readFile("migrations/0020_quote_finance.sql", "utf8"));
+  await pool.query(await readFile("migrations/0021_toku_payments.sql", "utf8"));
+  await pool.query(await readFile("migrations/0028_final_offer_payment_binding.sql", "utf8"));
 });
 after(() => pool.end());
 const details = { originAccess: "Floor 1, elevator yes, parking reserved, entry unrestricted",
@@ -265,13 +279,256 @@ test("definitive rejection can retry only its original intent; uncertainty canno
   await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
   assert.equal(calls, 2);
 });
-test("concurrent preparations monotonically supersede earlier prepared revisions", async () => {
+test("concurrent identical preparations resume one revision; changed terms create a new revision", async () => {
   const f = await fixture(); const q = await ready(f);
-  const offers = await Promise.all([prepareFinalOffer(q.id, input(q), f.actor), prepareFinalOffer(q.id, input(q), f.actor)]);
-  assert.equal(new Set(offers.map(o => o.version)).size, 2);
+  const body = input(q);
+  const offers = await Promise.all([prepareFinalOffer(q.id, body, f.actor), prepareFinalOffer(q.id, body, f.actor)]);
+  assert.equal(new Set(offers.map(o => o.id)).size, 1);
+  const changed = await prepareFinalOffer(q.id, { ...body, terms: "New reviewed terms for this exact service" }, f.actor);
+  assert.equal(changed.version, offers[0].version + 1);
   const rows = await finalOfferRows(db, q.id);
   assert.equal(rows.filter(x => !x.supersededAt).length, 1);
 });
+
+async function managedEnvironment(run: () => Promise<void>, mode = "live") {
+  const env = { MIGRATION_MODE: mode === "migration" ? "true" : "false", TOKU_API_KEY: "synthetic-key",
+    TOKU_OUTBOUND_APPROVED: "true", TOKU_ACTIVATION_EVIDENCE: "synthetic-owner-approved",
+    TOKU_ACCOUNT_ID: "acc_synthetic", TOKU_ORGANIZATION_ID: "org_synthetic", TOKU_FLOW_NAME: "synthetic",
+    TOKU_ENABLED_METHODS: "card,transfer_mx", TOKU_CANONICAL_ORIGIN: "https://payments.example.test",
+    TOKU_REDIRECT_ORIGINS: "https://payments.example.test", TOKU_HOSTED_ORIGINS: "https://checkout.example.test" };
+  const previous = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try { await run(); } finally {
+    for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}
+async function managedFixture() {
+  const f = await fixture(); const q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentProvider: "toku", paymentAuthorization: undefined }), f.actor);
+  await offerPayment(q.id, o.id, f.actor, o.version, "request");
+  const link = (await db.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) }))!;
+  const op = (await db.query.tokuOperations.findFirst({ where: eq(tokuOperations.linkId, link.id) }))!;
+  return { ...f, q, o, link, op };
+}
+const syntheticProvider = (counter: { calls: number }) => ({ call: async (_path: string, _method: string, body: any) => {
+  counter.calls++;
+  return { id_checkout_session: "session_" + body.external_id, state: "OPEN", url: "https://checkout.example.test/pay",
+    unique_external_id: body.unique_external_id, billing_data: { id_account: "acc_synthetic",
+      id_customer: "customer_synthetic", ids_invoice: ["invoice_" + body.external_id] } };
+} });
+
+test("managed request/binding races preserve one debt, immutable terms and original PDFs; only exact bound outgoing artifact is sent", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  const original = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  let sent = 0;
+  await assert.rejects(sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async () => { sent++; return acceptedTransport(); }) as any), /Bind a ready/);
+  await Promise.all([1, 2, 3].map(() => offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "request")));
+  assert.equal((await db.select().from(tokuLinks).where(eq(tokuLinks.offerRevisionId, f.o.id))).length, 1);
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version + 1, "bind"), /Reload/);
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /Finance approval/);
+  await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approved exact operation");
+  const counter = { calls: 0 };
+  assert.equal((await deliverOperation(f.op.id, syntheticProvider(counter) as any)).state, "accepted");
+  assert.equal(counter.calls, 1);
+  assert.equal((await publicLink(f.link.token)).result.canPay, false, "pre-send debt is not publicly payable");
+  await Promise.all([1, 2].map(() => offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind")));
+  const bound = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  assert.ok(bound.paymentBinding);
+  assert.equal(bound.pdfEs, original.pdfEs);
+  assert.notEqual(outgoingPdf(bound, "es"), original.pdfEs);
+  assert.equal(bound.paymentBinding!.pdfEsHash, hashPayload(outgoingPdf(bound, "es")));
+  assert.deepEqual((await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, f.o.id) }))!.snapshot, f.o.snapshot);
+  await assert.rejects(db.update(quoteFinalOfferStates).set({ paymentBinding: { ...bound.paymentBinding, linkId: "replacement" } })
+    .where(eq(quoteFinalOfferStates.offerRevisionId, f.o.id)), rejectDb(/immutable/i));
+  await sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async (...args: any[]) => {
+    sent++;
+    assert.equal(args[3].data, outgoingPdf(bound, "es"));
+    assert.ok(args[2].includes(bound.paymentBinding!.paymentRequest.hostedUrl));
+    return acceptedTransport();
+  }) as any);
+  assert.equal(sent, 1);
+  assert.equal((await publicLink(f.link.token)).result.canPay, true);
+  const rows = await finalOfferRows(db, f.q.id);
+  assert.equal(rows[0].paymentReadiness.ready, true);
+  assert.equal(rows[0].paymentBinding, undefined, "PDF base64 and binding internals stay private");
+  const reloaded = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  assert.ok(reloaded.providerEvidence!.bindingHash);
+  assert.equal(outgoingOffer(f.o, reloaded).paymentRequest.linkId, f.link.id);
+  const app = express(); app.use("/api", registerTokuRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}/api/public/toku/${f.link.token}`;
+  try {
+    const live = await fetch(base + "/hosted", { redirect: "manual" });
+    assert.equal(live.status, 303);
+    for (const [key, blockedValue] of [
+      ["TOKU_ACCOUNT_ID", "acc_other"],
+      ["TOKU_CANONICAL_ORIGIN", "https://other.example.test"],
+      ["TOKU_HOSTED_ORIGINS", "https://other-checkout.example.test"],
+    ]) {
+      const prior = process.env[key]; process.env[key] = blockedValue;
+      try {
+        const held = await (await fetch(base)).json();
+        assert.equal(held.canPay, false, key);
+        assert.equal(held.hostedPath, undefined, key);
+        assert.equal(held.card, undefined, key);
+        const redirect = await fetch(base + "/hosted", { redirect: "manual" });
+        assert.equal(redirect.status, 423, key);
+        assert.equal(redirect.headers.get("location"), null, key);
+      } finally { process.env[key] = prior; }
+    }
+    await db.update(tokuOperations).set({ state: "review" }).where(eq(tokuOperations.id, f.op.id));
+    assert.equal((await (await fetch(base)).json()).canPay, false);
+    assert.equal((await fetch(base + "/hosted", { redirect: "manual" })).status, 423);
+    await db.update(tokuOperations).set({ state: "accepted" }).where(eq(tokuOperations.id, f.op.id));
+    assert.equal((await (await fetch(base)).json()).canPay, true);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  process.env.MIGRATION_MODE = "true";
+  const paused = (await finalOfferRows(db, f.q.id))[0];
+  assert.equal(paused.paymentReadiness.ready, false);
+  assert.equal(paused.paymentRequest.hostedUrl, undefined);
+  assert.equal((await publicLink(f.link.token)).result.canPay, false);
+}));
+
+test("binding validates all exact financial/customer terms and rejects a changed link without rewriting preparation", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  verifyBindingTerms(f.o, f.link);
+  for (const patch of [{ amount: "1.00" }, { currency: "USD" }, { customerEmail: "other@example.test" },
+    { customerPhone: "+525599999999" }, { customerName: "Other" }, { expiresAt: new Date(Date.now() + 10000) },
+    { offerRevisionId: "other" }, { delivery: "email" }])
+    assert.throws(() => verifyBindingTerms(f.o, { ...f.link, ...patch }), /exact revision/);
+  await db.update(quoteFinalOfferStates).set({ deliveryState: "review" }).where(eq(quoteFinalOfferStates.offerRevisionId, f.o.id));
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /Binding is closed/);
+}));
+
+test("migration creates durable simulation only, cannot bind, send or expose a usable payment URL", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  assert.equal(f.link.dryRun, true);
+  let calls = 0;
+  const api = { call: async () => { calls++; throw new Error("No outbound allowed"); } };
+  assert.equal((await deliverOperation(f.op.id, api as any)).state, "blocked");
+  await assert.rejects(approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approval request"), /outbound_blocked/);
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /simulation/);
+  await assert.rejects(sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async () => { calls++; return acceptedTransport(); }) as any), /Bind a ready/);
+  const rows = await finalOfferRows(db, f.q.id);
+  assert.equal(rows[0].paymentRequest.hostedUrl, undefined);
+  assert.equal(rows[0].paymentReadiness.state, "simulation_blocked");
+  assert.equal(calls, 0);
+}, "migration"));
+
+test("ambiguous/refused link creation never recreates a debt; local accepted evidence recovers without provider calls", async () => managedEnvironment(async () => {
+  for (const code of ["ambiguous", "provider_rejected"]) {
+    const f = await managedFixture();
+    await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approved operation");
+    let calls = 0;
+    const api = { call: async () => { calls++; throw new TokuError(code); } };
+    assert.equal((await deliverOperation(f.op.id, api as any)).state, code === "ambiguous" ? "review" : "failed");
+    await offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "request");
+    await deliverOperation(f.op.id, api as any);
+    assert.equal(calls, 1);
+    await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "recover"), /No locally/);
+  }
+  const f = await managedFixture();
+  await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approved operation");
+  const count = { calls: 0 };
+  await deliverOperation(f.op.id, syntheticProvider(count) as any);
+  await db.update(tokuOperations).set({ state: "review" }).where(eq(tokuOperations.id, f.op.id));
+  await offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "recover");
+  await offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind");
+  assert.equal(count.calls, 1);
+}));
+
+test("supersession before dispatch and elapsed offer expiry cannot resurrect an approved managed operation", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approved operation");
+  await prepareFinalOffer(f.q.id, input(f.q, { terms: "New reviewed terms", paymentProvider: "toku" }), f.actor);
+  let calls = 0;
+  await deliverOperation(f.op.id, { call: async () => { calls++; } } as any);
+  assert.equal(calls, 0);
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /stale|superseded/);
+  assert.equal((await publicLink(f.link.token)).result.canPay, false);
+  const f2 = await fixture(); const q = await ready(f2);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentProvider: "toku", deadline: new Date(Date.now() + 1200) }), f2.actor);
+  await offerPayment(q.id, o.id, f2.actor, o.version, "request");
+  const link = (await db.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) }))!;
+  const op = (await db.query.tokuOperations.findFirst({ where: eq(tokuOperations.linkId, link.id) }))!;
+  await approveOperation(op.id, f2.actor, op.payloadHash, "Synthetic approved operation");
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  await deliverOperation(op.id, { call: async () => { calls++; } } as any);
+  await assert.rejects(offerPayment(q.id, o.id, f2.actor, o.version, "bind"), /expired/);
+  assert.equal(calls, 0);
+}));
+
+test("accepted email with a lost final-offer commit reconciles only the bound PDF and exact durable intent without resend", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approved operation");
+  await deliverOperation(f.op.id, syntheticProvider({ calls: 0 }) as any);
+  await offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind");
+  const s = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  await pool.query(`INSERT INTO support_mailboxes
+    (id,address,sender_name,connection_id,environment,cutoff,approved_by,approval_digest)
+    VALUES($1,'fixture@example.test','Fixture','fixture','development',now(),'fixture','fixture')
+    ON CONFLICT(id) DO NOTHING`, [sharedMailboxKey]);
+  const { rows: [ticket] } = await pool.query(`INSERT INTO support_tickets(mailbox_id,subject,quote_id)
+    VALUES($1,'Fixture',$2) RETURNING id`, [sharedMailboxKey, f.q.id]);
+  const key = "fixture:" + fingerprint(s.sendKey);
+  const payloadHash = fingerprint("synthetic exact outgoing payload");
+  const { rows: [message] } = await pool.query(`INSERT INTO support_email_messages
+    (mailbox_id,generation,ticket_id,rfc_message_id,intent_key,payload_hash,origin,direction,
+      from_address,to_addresses,subject,body,attachments,state,dispatch_environment)
+    VALUES($1,1,$2,$3,$4,$5,'system','outbound','fixture@example.test',$6,'Fixture','Fixture',$7,'review',$8) RETURNING id`,
+    [sharedMailboxKey, ticket.id, `<fixture-${f.o.id}@example.test>`, key, payloadHash,
+      JSON.stringify([f.q.contactEmail]), JSON.stringify([{ mimeType: "application/pdf", data: s.pdfEs }]), inboxEnvironment()]);
+  await pool.query(`INSERT INTO delivery_operations(key,provider,payload_hash,state,provider_id)
+    VALUES($1,'gmail',$2,'accepted',$3)`, [key, fingerprint({ hash: payloadHash }),
+    JSON.stringify({ id: "synthetic-gmail-id", threadId: "synthetic-thread" })]);
+  await db.update(quoteFinalOfferStates).set({ deliveryState: "review", deliveryLanguage: "es" })
+    .where(eq(quoteFinalOfferStates.offerRevisionId, f.o.id));
+  await assert.rejects(reconcileFinalOffer(f.q.id, f.o.id, f.actor), /No durable provider acceptance/,
+    "the original unbound preparation PDF cannot satisfy reconciliation");
+  await pool.query("UPDATE support_email_messages SET attachments=$2 WHERE id=$1",
+    [message.id, JSON.stringify([{ mimeType: "application/pdf", data: outgoingPdf(s, "es") }])]);
+  assert.equal((await reconcileFinalOffer(f.q.id, f.o.id, f.actor)).state, "accepted");
+  const state = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  assert.equal(state.providerEvidence!.messageId, message.id);
+  assert.ok(state.providerEvidence!.bindingHash);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!.commercialStage, "sent");
+}));
+
+test("quote-only operators request managed payment without Payments authority; auth, CSRF and Finance approval remain enforced", async () => managedEnvironment(async () => {
+  const f = await fixture(); const q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentProvider: "toku" }), f.actor);
+  const [operator] = await db.insert(users).values({ email: `operator-${crypto.randomUUID()}@example.test`, userType: "admin" }).returning();
+  const slug = "commercial_" + crypto.randomUUID().replaceAll("-", "");
+  const [role] = await db.insert(platformRoles).values({ slug, name: "Synthetic Commercial" }).returning();
+  await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:quotes" });
+  await db.insert(userRoles).values([{ userId: operator.id, role: "admin" }, { userId: operator.id, role: slug }]);
+  await db.insert(adminPermissions).values({ userId: operator.id, canManageQuotes: true, isSuperAdmin: false });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter()); app.use("/api", registerTokuRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const post = (path: string, user = operator.id, csrf = true) => fetch(origin + path, { method: "POST",
+    headers: { "Content-Type": "application/json", "x-fixture-user": user, ...(csrf ? { Origin: origin } : {}) },
+    body: JSON.stringify({ expectedVersion: o.version }) });
+  const path = `/api/admin/quotes/${q.id}/final-offers/${o.id}/payment/request`;
+  try {
+    assert.equal((await post(path, "")).status, 401);
+    assert.equal((await post(path, f.customer)).status, 403);
+    assert.equal((await post(path, operator.id, false)).status, 403);
+    assert.equal((await post(path)).status, 200);
+    const link = (await db.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) }))!;
+    const op = (await db.query.tokuOperations.findFirst({ where: eq(tokuOperations.linkId, link.id) }))!;
+    assert.equal((await post(`/api/admin/toku/operations/${op.id}/approve`)).status, 403);
+    await assert.rejects(approveOperation(op.id, operator.id, op.payloadHash, "Synthetic attempt without Finance"), /authority|permission|approv/i);
+    const bound = await post(`/api/admin/quotes/${q.id}/final-offers/${o.id}/payment/bind`);
+    assert.equal(bound.status, 409);
+    assert.equal((await db.query.tokuOperations.findFirst({ where: eq(tokuOperations.id, op.id) }))!.state, "approval_required");
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+}));
 test("customer agreement creates only a payment-pending booking, and expired offers cannot be accepted", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
   await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);

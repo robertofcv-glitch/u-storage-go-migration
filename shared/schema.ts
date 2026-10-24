@@ -739,6 +739,7 @@ export const quoteFinalOfferStates = pgTable("quote_final_offer_states", {
   deliveryLanguage: text("delivery_language"),
   sendKey: text("send_key").notNull().unique(),
   providerEvidence: jsonb("provider_evidence").$type<Record<string, any>>(),
+  paymentBinding: jsonb("payment_binding").$type<Record<string, any>>(),
   pdfEs: text("pdf_es").notNull(),
   pdfEn: text("pdf_en").notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

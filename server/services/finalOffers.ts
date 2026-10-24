@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db } from "../db";
 import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
-  quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations } from "@shared/schema";
+  quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
 import { z } from "zod";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
@@ -18,6 +18,8 @@ import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange } from "@shared/reviewPreparation";
 import { readExistingStorageMetadata } from "./existingStorageMetadata";
 import { moneyMinor } from "@shared/quoteLifecycle";
+import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
+import { mailboxStatus } from "./supportMailboxControl";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -84,8 +86,11 @@ export async function finalOfferRows(tx: any, quoteId: string) {
   return Promise.all(rows.map(async (o: any) => {
     const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
     if (!s) return { ...o, deliveryState: "historical", acceptedAt: null };
-    const { pdfEs, pdfEn, ...control } = s;
-    return { ...o, ...control };
+    const { pdfEs, pdfEn, paymentBinding, ...control } = s;
+    const readiness = await paymentReadiness(tx, o, s);
+    const outgoing = outgoingOffer(o, s);
+    return { ...outgoing, ...control, paymentReadiness: readiness,
+      paymentRequest: { ...outgoing.paymentRequest, ...(!readiness.ready ? { hostedUrl: undefined } : {}) } };
   }));
 }
 export const reviewEvidenceInput = z.object({
@@ -129,7 +134,15 @@ export async function supersedeFinalOffers(tx: any, q: any) {
   const rows = await finalOfferRows(tx, q.id);
   for (const o of rows.filter(o => o.snapshot && !o.supersededAt)) {
     if (["sending", "review"].includes(o.deliveryState)) fail("Unresolved send requires provider reconciliation before revision");
-    if (o.paymentRequest?.hostedUrl && !o.deactivationEvidence) fail("Verify external link deactivation or record explicit manual reconciliation before revision");
+    const managed = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
+    if (managed && !managed.dryRun && managed.expiresAt > new Date() && managed.providerState !== "EXPIRED") {
+      const op = await tx.query.tokuOperations.findFirst({ where: and(eq(tokuOperations.linkId, managed.id), eq(tokuOperations.kind, "create")) });
+      if (managed.providerSessionId || !op || op.attempts > 0 || !["approval_required", "pending"].includes(op.state))
+        fail("Finance must expire/reconcile the managed payment operation before revision");
+      // The quote lock makes any later worker eligibility check reject this
+      // superseded revision. No provider claim has existed on this branch.
+    }
+    if (!managed && o.paymentRequest?.hostedUrl && !o.deactivationEvidence) fail("Verify external link deactivation or record explicit manual reconciliation before revision");
     await tx.update(quoteFinalOfferStates).set({ supersededAt: new Date(), updatedAt: new Date() })
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   }
@@ -139,6 +152,13 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
   return db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
+    const preparationHash = hash(b);
+    const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
+      eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
+    if (prior?.paymentRequest?.preparationHash === preparationHash) {
+      await assertFinalOfferCurrent(tx, q, prior.id);
+      return prior;
+    }
     const c = await context(tx, q);
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
@@ -202,7 +222,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion,
       fingerprintVersion: q.finalReview?.fingerprintVersion || 1, fingerprints: c.fingerprints }));
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
-      method: b.hostedUrl ? "hosted_link" : "authorized_existing", authorization: b.paymentAuthorization,
+      method: b.paymentProvider === "toku" ? "toku_pending" : b.hostedUrl ? "hosted_link" : "authorized_existing",
+      preparationHash, authorization: b.paymentAuthorization,
       instructions: b.paymentInstructions, hostedUrl: b.hostedUrl, linkVerification: b.linkVerification,
       enforcement: "application_only", expiry: b.deadline.toISOString() };
     await audit(tx, q, actorId, "quote.final_offer_prepared", { version, policyVersion: b.policyVersion });
@@ -241,6 +262,8 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
     <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
     <p>${es ? "Vence" : "Expires"}: ${escape(new Date(o.deadline).toISOString())}</p>
     <p>${escape(paymentPolicyText(language))}</p>
+    <p><strong>${es ? "Términos aprobados" : "Approved terms"}:</strong> ${escape(o.snapshot.terms).replace(/\n/g, "<br>")}</p>
+    <p><strong>${es ? "Exclusiones" : "Exclusions"}:</strong> ${escape(o.snapshot.exclusions).replace(/\n/g, "<br>")}</p>
     <p>${es ? "Pago verificado del 100% en la moneda cotizada para confirmar. Aceptar o subir comprobante no confirma." : "Verified payment of 100% in the quoted currency is required to confirm. Acceptance or receipt upload does not confirm."}</p>
     <p>${escape(o.paymentRequest.instructions).replace(/\n/g, "<br>")}</p>
     ${o.paymentRequest.hostedUrl ? `<p><a href="${escape(o.paymentRequest.hostedUrl)}">${es ? "Pagar mediante proveedor externo" : "Pay through external provider"}</a></p>` : ""}
@@ -257,10 +280,13 @@ async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string
   if (deadline <= now) fail("Disclosed deadline elapsed before provider acceptance; reconcile and reissue");
   await tx.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: o.id,
     sentAt: now, expiresAt: deadline, serviceStart: start, timezone: o.snapshot.serviceTimezone, policy: o.snapshot.paymentPolicy,
-    deactivationStatus: o.paymentRequest.hostedUrl ? "external_unverified" : "application_only" })
+    deactivationStatus: outgoingOffer(o, s).paymentRequest.hostedUrl ? "external_unverified" : "application_only" })
     .onConflictDoNothing({ target: quoteOfferPaymentWindows.offerRevisionId });
   await tx.update(quoteFinalOfferStates).set({ deliveryState: "accepted", acceptedAt: now,
-    providerEvidence: { messageId, recipient: o.snapshot.quote.contactEmail, offerRevisionId: o.id, sendKey: s.sendKey }, updatedAt: now })
+    providerEvidence: { messageId, recipient: o.snapshot.quote.contactEmail, offerRevisionId: o.id, sendKey: s.sendKey,
+      channel: "email", language: s.deliveryLanguage,
+      pdfHash: hash(outgoingPdf(s, s.deliveryLanguage === "en" ? "en" : "es")),
+      bindingHash: s.paymentBinding ? hash(s.paymentBinding) : null }, updatedAt: now })
     .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   await tx.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: o.id, decision: "offer_sent", deliveryKey: hash(s.sendKey), actorId, note: "Provider accepted; delivery/read not established" });
   await audit(tx, q, actorId, "quote.offer_sent", { offerRevisionId: o.id, providerAccepted: true, delivered: false,
@@ -276,17 +302,33 @@ export async function reconcileFinalOffer(quoteId: string, offerId: string, acto
     if (s.acceptedAt) return { state: "accepted" };
     const result = await inboxPool.query(`SELECT m.* FROM support_email_messages m
       JOIN support_tickets t ON t.id=m.ticket_id WHERE m.mailbox_id=$1 AND m.dispatch_environment=$2
-      AND m.intent_key LIKE $3 AND m.state='accepted' AND m.provider_id IS NOT NULL AND t.quote_id=$4`,
+      AND m.intent_key LIKE $3 AND m.state IN ('accepted','review','sending') AND t.quote_id=$4`,
       [sharedMailboxKey, inboxEnvironment(), `%:${fingerprint(s.sendKey)}`, q.id]);
-    const expectedPdf = s.deliveryLanguage === "en" ? s.pdfEn : s.pdfEs;
+    const expectedPdf = outgoingPdf(s, s.deliveryLanguage === "en" ? "en" : "es");
     const message = result.rows.find((m: any) => canonical(m.to_addresses) === canonical([o.snapshot!.quote.contactEmail]) &&
       m.attachments?.some((a: any) => a.mimeType === "application/pdf" && a.data === expectedPdf));
     if (!message) fail("No durable provider acceptance found for this exact revision and recipient. Remains unresolved; do not resend");
+    if (message.state !== "accepted" || !message.provider_id) {
+      // A Gmail send can be durable even if the shared inbox transaction rolled
+      // back. Match both the retained intent hash and provider response, never
+      // dispatch or infer success from the mere existence of an operation.
+      const result = await tx.execute(sql`SELECT provider_id FROM delivery_operations
+        WHERE key=${message.intent_key} AND provider='gmail' AND state='accepted'
+        AND payload_hash=${fingerprint({ hash: message.payload_hash })}`);
+      let provider: any;
+      try { provider = JSON.parse((result as any).rows[0]?.provider_id || "null"); } catch {}
+      if (!provider?.id || !provider?.threadId) fail("No durable provider acceptance found for this exact revision and recipient. Remains unresolved; do not resend");
+    }
     return recordAcceptance(tx, q, o, s, actorId, message.id, true);
   });
 }
 /** Hold the quote lock across provider dispatch: editing/reopening cannot overtake a send. */
 export async function sendFinalOffer(quoteId: string, offerId: string, actorId: string, language: "es" | "en", transport: Transport = sendAutomatedSupportEmail) {
+  if (transport === sendAutomatedSupportEmail) {
+    const mailbox = await mailboxStatus();
+    if (!mailbox.sendReady || mailbox.transactionalPolicy !== "allow")
+      fail("Email is not enabled; no provider dispatch was attempted");
+  }
   // Persist an unresolved claim before networking. Crash/timeout remains blocked,
   // not an invitation to generate a new operation identity.
   let prepared: any;
@@ -295,6 +337,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
+    if (!(await paymentReadiness(tx, o, s)).ready) fail("Bind a ready approved payment link before sending");
     if (s.deliveryLanguage && s.deliveryLanguage !== language) fail("Retry must keep the original dispatch language and payload");
     if (["sending", "review"].includes(s.deliveryState)) fail("Send outcome unresolved; reconcile with the provider before retrying");
     await audit(tx, q, actorId, "quote.final_offer_send_attempt", { offerRevisionId: offerId, recipientHash: hash(o.snapshot!.quote.contactEmail) });
@@ -306,15 +349,16 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     return await db.transaction(async tx => {
       const q = await lockFinalQuote(tx, quoteId);
       const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+      if (!(await paymentReadiness(tx, o, s)).ready) fail("Payment link is no longer ready");
       const evidence = await transport(o.snapshot!.quote.contactEmail, `${o.snapshot!.quote.quoteNumber || q.id} v${o.version} — ${o.amount} ${o.currency}`,
-        finalOfferMessage(o, language), { filename: `Final_v${o.version}.pdf`, mimeType: "application/pdf", data: language === "es" ? s.pdfEs : s.pdfEn },
+        finalOfferMessage(outgoingOffer(o, s), language), { filename: `Final_v${o.version}.pdf`, mimeType: "application/pdf", data: outgoingPdf(s, language) },
         s.sendKey, { policy: "transactional", templateKey: "quote_pdf", quoteId });
       if (evidence.state !== "accepted" || !evidence.id) fail("Provider acceptance is unconfirmed");
       return recordAcceptance(tx, q, o, s, actorId, evidence.id);
     });
   } catch (e: any) {
     // Only preflight/explicit 4xx rejection proves no provider acceptance.
-    const safe = e instanceof DefinitiveRejection || ["OUTBOUND_PAUSED", "CONTROLLED_TEST_ONLY", "TRANSACTIONAL_POLICY_PAUSED", "MAILBOX_REQUIRED", "HISTORICAL_SOURCE_DENIED"].includes(e.code);
+    const safe = e instanceof DefinitiveRejection || ["OUTBOUND_PAUSED", "CONTROLLED_TEST_ONLY", "TRANSACTIONAL_POLICY_PAUSED", "MAILBOX_REQUIRED", "HISTORICAL_SOURCE_DENIED", "PRELAUNCH_PAUSED", "SHARED_STORE_REQUIRED"].includes(e.code);
     await db.update(quoteFinalOfferStates).set({ deliveryState: safe ? "failed" : "review", updatedAt: new Date() })
       .where(and(eq(quoteFinalOfferStates.offerRevisionId, offerId), isNull(quoteFinalOfferStates.acceptedAt)));
     throw e;

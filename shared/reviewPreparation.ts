@@ -7,6 +7,7 @@ export const preparationDraftSchema = z.object({
   subtotal: z.string().max(100), baseSubtotal: z.string().max(100),
   taxes: z.string().max(100), fees: z.string().max(100),
   paymentInstructions: z.string().max(10000), paymentAuthorization: z.string().max(4000),
+  paymentProvider: z.enum(["existing", "toku"]),
   hostedUrl: z.string().max(2000), linkVerification: z.string().max(4000),
   deadline: z.string().max(100), deadlineOverrideReason: z.string().max(2000),
   deadlineOverrideEvidence: z.string().max(2000), agreedServiceStart: z.string().max(100),

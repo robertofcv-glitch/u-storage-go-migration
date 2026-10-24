@@ -9,17 +9,20 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { accessIsDocumented } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
+import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
 type Checklist = Record<"inventory" | "route" | "timing" | "contact" | "scope" | "pricing", boolean>;
 type FinalOffer = {
   id: string; version: number; amount: string; currency: string; deadline: string; snapshot: any;
-  paymentRequest?: { instructions?: string; hostedUrl?: string; linkVerification?: string };
+  paymentRequest?: { instructions?: string; hostedUrl?: string; linkVerification?: string; method?: string };
+  paymentReadiness?: PaymentReadiness;
   acceptedAt?: string | null; supersededAt?: string | null; deliveryState?: string | null;
   deactivationEvidence?: string | null;
 };
 type ReviewPayload = {
+  delivery?: DeliveryReadiness;
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
   preparationDraft?: Record<string, string | boolean | null> | null;
@@ -107,6 +110,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [taxes, setTaxes] = useState("");
   const [fees, setFees] = useState("");
   const [paymentInstructions, setPaymentInstructions] = useState("");
+  const [paymentProvider, setPaymentProvider] = useState("existing");
   const [paymentAuthorization, setPaymentAuthorization] = useState("");
   const [hostedUrl, setHostedUrl] = useState("");
   const [linkVerification, setLinkVerification] = useState("");
@@ -130,7 +134,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const savedContactOutcome = useRef("");
   const savedPreparationDraft = useRef<Record<string, string | boolean>>({});
   const preparationDraft = {
-    amount, currency, terms, exclusions, subtotal, baseSubtotal, taxes, fees, paymentInstructions,
+    amount, currency, terms, exclusions, subtotal, baseSubtotal, taxes, fees, paymentInstructions, paymentProvider,
     paymentAuthorization, hostedUrl, linkVerification, deadline, deadlineOverrideReason,
     deadlineOverrideEvidence, agreedServiceStart, serviceTimezone, policyVersion, termsConfirmed,
     appliedAncillaryBase: appliedAncillaryBase ?? "", baseAmount, maneuverAdjustment,
@@ -156,6 +160,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     setAmount(value("amount")); setCurrency(value("currency") || "MXN"); setTerms(value("terms"));
     setExclusions(value("exclusions")); setSubtotal(value("subtotal")); setBaseSubtotal(value("baseSubtotal"));
     setTaxes(value("taxes")); setFees(value("fees")); setPaymentInstructions(value("paymentInstructions"));
+    setPaymentProvider(value("paymentProvider") || "existing");
     setPaymentAuthorization(value("paymentAuthorization")); setHostedUrl(value("hostedUrl")); setLinkVerification(value("linkVerification"));
     setDeadline(value("deadline")); setDeadlineOverrideReason(value("deadlineOverrideReason"));
     setDeadlineOverrideEvidence(value("deadlineOverrideEvidence")); setAgreedServiceStart(value("agreedServiceStart"));
@@ -172,7 +177,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     savedPreparationDraft.current = {
       amount: value("amount"), currency: value("currency") || "MXN", terms: value("terms"), exclusions: value("exclusions"),
       subtotal: value("subtotal"), baseSubtotal: value("baseSubtotal"), taxes: value("taxes"), fees: value("fees"),
-      paymentInstructions: value("paymentInstructions"), paymentAuthorization: value("paymentAuthorization"),
+      paymentInstructions: value("paymentInstructions"), paymentAuthorization: value("paymentAuthorization"), paymentProvider: value("paymentProvider") || "existing",
       hostedUrl: value("hostedUrl"), linkVerification: value("linkVerification"), deadline: value("deadline"),
       deadlineOverrideReason: value("deadlineOverrideReason"), deadlineOverrideEvidence: value("deadlineOverrideEvidence"),
       agreedServiceStart: value("agreedServiceStart"), serviceTimezone: value("serviceTimezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -220,15 +225,15 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const createOffer = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, amount, currency, terms, exclusions,
-      subtotal, taxes, fees, paymentInstructions,
+      subtotal, taxes, fees, paymentInstructions, paymentProvider,
       pricingAgreement: {
         baseAmount: effectiveBaseAmount.toFixed(2),
         maneuverAdjustment: maneuverAdjustment || "0",
         reason: `${maneuverReason.trim()} | Contact evidence: ${maneuverEvidence.trim()}`,
       },
-      ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
+      ...(paymentProvider !== "toku" && hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
         ...(ancillaryItems.length ? { baseSubtotal: exactBaseSubtotal, addOnAmounts: {} } : {}),
-      ...(!hostedUrl.trim() ? { paymentAuthorization } : {}),
+      ...(paymentProvider !== "toku" && !hostedUrl.trim() ? { paymentAuthorization } : {}),
       ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
       deadline: localDateTimeToIso(deadline, serviceTimezone), policyVersion,
       agreedServiceStart: localDateTimeToIso(agreedServiceStart, serviceTimezone), serviceTimezone,
@@ -242,12 +247,6 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       return refresh();
     },
     onError: error => setActionError((error as Error).message),
-  });
-  const sendOffer = useMutation({
-    mutationFn: ({ id, language }: { id: string; language: Lang }) =>
-      request(`/api/admin/quotes/${quoteId}/final-offers/${id}/send`, "POST", { language }),
-    onSuccess: refresh,
-    onError: error => { setActionError((error as Error).message); void refresh(); },
   });
   const deactivate = useMutation({
     mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/deactivate`, "POST", { evidence: deactivateEvidence.trim() }),
@@ -310,7 +309,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
     deadline && agreedServiceStart && serviceTimezoneValid && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
-    (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
+    (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
     (hasAncillaryItems
@@ -328,6 +327,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     if (offer.supersededAt) return { label: tx(lang, "Sustituida", "Superseded"), color: "bg-slate-100 text-slate-700" };
     if (["review", "sending"].includes(state)) return { label: tx(lang, "Envío sin resolver", "Unresolved send"), color: "bg-amber-100 text-amber-900" };
     if (offer.acceptedAt || ["accepted", "provider_accepted"].includes(state)) return { label: tx(lang, "Aceptada por proveedor", "Provider accepted"), color: "bg-emerald-100 text-emerald-900" };
+    if (state === "failed") return { label: tx(lang, "Envío rechazado · no aceptado", "Send rejected · not accepted"), color: "bg-amber-100 text-amber-900" };
     if (state && state !== "prepared") return { label: state, color: "bg-amber-100 text-amber-900" };
     return { label: tx(lang, "Preparada · no enviada", "Prepared · not sent"), color: "bg-[#eee6f0] text-[#4e2069]" };
   };
@@ -430,6 +430,10 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
        </section>}
       <section className="space-y-3 rounded-xl border border-[#ff6c00]/30 bg-[#fff8f1] p-4">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea. La aceptación del cliente se documenta por separado; no se registra desde esta revisión administrativa.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot. Customer acknowledgment is recorded separately through acceptance, not by this admin review.")}</p></div>
+        <label className="block text-sm">{tx(lang, "Método de preparación de pago", "Payment preparation method")}<select className="ml-2 rounded border p-2" value={paymentProvider} onChange={event => setPaymentProvider(event.target.value)} disabled={!canPrepare}>
+          <option value="existing">{tx(lang, "Método existente autorizado", "Authorized existing method")}</option>
+          <option value="toku">Toku · {tx(lang, "enlace después de preparar (MXN)", "link after preparation (MXN)")}</option>
+        </select></label>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div><Label htmlFor="final-offer-total">{tx(lang, "Total exacto", "Exact total")}</Label><Input id="final-offer-total" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></div>
           <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input value={currency} maxLength={3} onChange={event => setCurrency(event.target.value.toUpperCase())} /></div>
@@ -440,7 +444,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <div><Label>{tx(lang, "Inicio acordado del servicio", "Agreed service start")}</Label><Input type="datetime-local" value={agreedServiceStart} onChange={event => setAgreedServiceStart(event.target.value)} /></div>
           <div><Label>{tx(lang, "Zona horaria del servicio (IANA)", "Service timezone (IANA)")}</Label><Input value={serviceTimezone} onChange={event => setServiceTimezone(event.target.value)} placeholder="America/Mexico_City" /></div>
           <div><Label>{tx(lang, "Versión de política", "Policy version")}</Label><Input value={policyVersion} onChange={event => setPolicyVersion(event.target.value)} /></div>
-          <div><Label>{tx(lang, "Liga de pago (opcional)", "Hosted payment link (optional)")}</Label><Input type="url" value={hostedUrl} onChange={event => setHostedUrl(event.target.value)} /></div>
+          {paymentProvider !== "toku" && <div><Label>{tx(lang, "Liga de pago (opcional)", "Hosted payment link (optional)")}</Label><Input type="url" value={hostedUrl} onChange={event => setHostedUrl(event.target.value)} /></div>}
           {!hostedUrl.trim() && <div className="sm:col-span-2"><Label>{tx(lang, "Autorización del método de pago existente", "Existing payment method authorization")}</Label><Input value={paymentAuthorization} onChange={event => setPaymentAuthorization(event.target.value)} placeholder={tx(lang, "Quién autorizó el método y cómo se verificaron las instrucciones", "Who authorized this method and how instructions were verified")} /></div>}
           {hostedUrl && <div className="sm:col-span-2"><Label>{tx(lang, "Verificación de liga", "Link verification evidence")}</Label><Input value={linkVerification} onChange={event => setLinkVerification(event.target.value)} /></div>}
         </div>
@@ -493,13 +497,13 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>
           {currentOffer.paymentRequest?.hostedUrl && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />{tx(lang, "Abrir liga de pago", "Open payment link")}</a>}
-          <Button size="sm" disabled={!canPrepare || sendOffer.isPending || unresolved || !!currentOffer.acceptedAt || !!currentOffer.supersededAt || linkDeactivated} onClick={() => { setActionError(""); sendOffer.mutate({ id: currentOffer.id, language: lang }); }}>
-            {sendOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}{tx(lang, "Enviar al destinatario congelado", "Send to frozen recipient")}
-          </Button>
         </div>
+        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare}
+          delivery={data?.delivery} refresh={refresh} onError={setActionError} />
         {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
         {unresolved && <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar evidencia de aceptación (sin reenviar)", "Check acceptance evidence (no resend)")}</Button>}
-        {!!currentOffer.paymentRequest?.hostedUrl && !linkDeactivated && <div className="space-y-2 border-t border-[#eee8ef] pt-3"><Label>{tx(lang, "Evidencia de desactivación manual", "Manual deactivation evidence")}</Label><Textarea value={deactivateEvidence} onChange={event => setDeactivateEvidence(event.target.value)} placeholder={tx(lang, "Registra confirmación o conciliación realizada fuera de la plataforma.", "Record confirmation or reconciliation completed outside the platform.")} rows={2} /><p className="text-xs text-amber-800">{tx(lang, "La desactivación es manual; la plataforma no la aplica al proveedor.", "Deactivation is manual; the platform does not enforce it with the provider.")}</p><Button variant="outline" size="sm" disabled={!deactivateEvidence.trim() || deactivate.isPending} onClick={() => deactivate.mutate(currentOffer.id)}>{deactivate.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Registrar desactivación manual", "Record manual deactivation")}</Button></div>}
+        {currentOffer.paymentRequest?.method === "toku_bound" && <p className="text-xs text-amber-900">{tx(lang, "La expiración o conciliación del enlace Toku se solicita a Finanzas; no se sustituye con una declaración manual.", "Finance controls Toku link expiry or reconciliation; a manual assertion cannot replace it.")}</p>}
+        {!!currentOffer.paymentRequest?.hostedUrl && currentOffer.paymentRequest.method !== "toku_bound" && !linkDeactivated && <div className="space-y-2 border-t border-[#eee8ef] pt-3"><Label>{tx(lang, "Evidencia de desactivación manual", "Manual deactivation evidence")}</Label><Textarea value={deactivateEvidence} onChange={event => setDeactivateEvidence(event.target.value)} placeholder={tx(lang, "Registra confirmación o conciliación realizada fuera de la plataforma.", "Record confirmation or reconciliation completed outside the platform.")} rows={2} /><p className="text-xs text-amber-800">{tx(lang, "La desactivación es manual; la plataforma no la aplica al proveedor.", "Deactivation is manual; the platform does not enforce it with the provider.")}</p><Button variant="outline" size="sm" disabled={!deactivateEvidence.trim() || deactivate.isPending} onClick={() => deactivate.mutate(currentOffer.id)}>{deactivate.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Registrar desactivación manual", "Record manual deactivation")}</Button></div>}
       </section>}
       {offers.length > 1 && <section className="space-y-2"><h3 className="text-sm font-semibold text-[#24152e]">{tx(lang, "Historial de ofertas", "Offer history")}</h3>{offers.map(offer => { const state = lifecycle(offer); return <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#eee8ef] p-3"><div><span className="font-semibold">v{offer.version} · {money(offer.amount, offer.currency)}</span><span className="ml-2 text-xs text-[#6d6075]">{offer.acceptedAt ? tx(lang, "Proveedor aceptó solicitud", "Provider accepted request") : tx(lang, "Preparada", "Prepared")}</span></div><div className="flex items-center gap-2"><Badge className={state.color}>{state.label}</Badge><Button variant="ghost" size="sm" onClick={() => previewPdf(offer)}><Download className="mr-1 h-4 w-4" />PDF</Button></div></div>; })}</section>}
       {currentOffer && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-sm text-amber-950">{tx(lang, "Para reemitir, primero se requiere la reapertura controlada de inventario. Una liga de pago debe quedar reconciliada y desactivada manualmente. El servidor bloquea servicio, fondos y envíos inciertos.", "Reissuing requires a controlled inventory reopen first. Any hosted payment link must be reconciled and manually deactivated. The server blocks linked service, funds, and uncertain sends.")}</p><Button className="mt-2" variant="outline" size="sm" disabled={linkedService || unresolved || reopen.isPending || (!!currentOffer.paymentRequest?.hostedUrl && !linkDeactivated)} onClick={() => reopen.mutate()}>{reopen.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Solicitar reapertura controlada", "Request controlled reopen")}</Button></div>}

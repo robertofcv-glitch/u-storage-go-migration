@@ -271,3 +271,30 @@ normal preview startup remained blocked. The restored source database was not
 used as a fallback. Component browser fixtures verify the real payment UI in
 isolation; they are not evidence of a real Clerk session. Restore the disposable
 local preview database lifecycle before doing full-app signed-in checks.
+
+## Quote-scoped final-offer requests
+
+Final review now requests a managed, copy-only link **after** immutable revision
+preparation. The quote-management endpoints
+`POST /api/admin/quotes/:quoteId/final-offers/:offerId/payment/{request,bind,recover}`
+require quote module and quote-management permission plus same-origin JSON.
+Their body is `{ expectedVersion }`; amount/customer/deadline, operation identity
+and methods are derived on the server, not caller-supplied. They do not expose
+the provider URL, grant Payments access, execute a worker, approve operations
+or authorize refunds. Finance approval remains in the existing Payments flow.
+
+One debt and create-operation identity survive reloads and partial failures.
+`recover` only reads matching local durable provider acceptance and a persisted
+open session; it makes no provider call and cannot reconstruct an unknown debt.
+Simulation intents remain simulations after configuration changes.
+
+The one-time binding manifest selects separately retained outgoing PDFs and the
+authorized branded checkout path. Customer checkout/PDF/email agree on this
+revision. Managed public checkout stays non-payable until verifiable email
+acceptance; manual WhatsApp sharing does not unlock payment or establish Sent.
+Runtime/account/origin holds, deactivation, cancellation, expiry and supersession
+close payment access without replacing immutable terms or URLs.
+
+Migration `0028_final_offer_payment_binding.sql` must be included in the approved
+additive release. No source or production migration, live Toku call or real
+customer send is authorized by these synthetic implementation checks.

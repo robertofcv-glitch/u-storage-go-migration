@@ -95,3 +95,51 @@ disposable synthetic PostgreSQL database and injects isolated transports. It
 checks exact PDF contents, provider acceptance, stale fingerprints, concurrent
 sends, supersession, unsafe links and payment non-transfer. No real email,
 provider checkout or monetary operation is exercised.
+
+## Managed payment preparation and delivery
+
+Choose **Toku** when preparing an MXN offer to freeze a `toku_pending` request.
+Identical preparation submissions reuse the existing current revision; changing
+reviewed terms requires a fresh revision. This does not create a provider debt.
+
+The review's **Enviar cotización** sequence is:
+1. Prepare and preview the immutable commercial revision.
+2. Request its copy-only Toku operation using the frozen payment-request UUID.
+   Quote-management permission suffices for this scoped request; it does not
+   grant Payments, operation approval or refund authority.
+3. Finance reviews and approves the exact existing operation through Payments.
+   The worker retains its activation, configuration and exact-payload gates.
+4. Refresh readiness and explicitly bind the accepted, open provider session.
+   Binding requires the expected offer version and exact amount, MXN currency,
+   contact, deadline and copy-only delivery. Simulation and unresolved provider
+   outcomes cannot bind.
+5. Preview the outgoing bound PDF, choose a delivery channel and explicitly send.
+   Email is the verifiable primary channel. Provider acceptance establishes Sent;
+   neither acceptance nor queued status establishes delivered/read.
+
+`0028_final_offer_payment_binding.sql` is an additive reviewed migration. It
+adds the append-only manifest and unique bound-link index, retaining original
+preparation PDFs alongside bound ES/EN PDFs. Quote terms/payment instructions
+are never rewritten. Email, customer PDF, checkout and reconciliation select
+the bound artifacts. The manifest pins snapshot, operation and artifact hashes,
+actor and time. Binding cannot be replaced, removed or added after a send intent.
+Install this migration through the approved schema rollout before releasing code;
+the preview launcher installs it only on its marker-verified disposable database.
+
+Unknown send outcomes block blind resend. Local recovery may project an
+already-accepted durable operation only when identity, recipient and exact
+outgoing attachment match. If acceptance or provider session evidence is
+missing, Finance/provider reconciliation is required, not another debt or send.
+Provider refusal remains distinct from uncertainty. Expired and superseded
+revisions fail all execution and checkout checks.
+
+WhatsApp currently has no persisted verified sender/template approval contract,
+so integrated revision dispatch is disabled rather than inferred from credentials.
+Manual text and encoded `wa.me` handoffs preserve exact revision/payment references
+and normalize Mexico/E.164 recipients. The UI states that the application did not
+send the message; these actions never establish Sent. No new provider onboarding,
+credential-based activation, or delivery/read assertion is introduced.
+
+Synthetic coverage includes `server/finalOfferDelivery.browser.test.ts` and
+`shared/finalOfferDelivery.test.ts` in addition to the guarded DB suites.
+These fixtures do not establish real signed-in Clerk or live transport readiness.
