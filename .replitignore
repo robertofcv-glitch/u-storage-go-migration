@@ -1,3 +1,4 @@
 /generated-artifacts/
+/reports/staging-smoke/result.json
 /quote-cleanup-APPROVED.sql
 .migration-private/

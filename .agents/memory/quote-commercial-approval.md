@@ -83,3 +83,16 @@ confirmation and require individual finance review for cancellation involving
 them until a supplemental-funds policy is approved. Late incoming evidence can
 arrive after a cancellation request or approval, so recheck obligations at each
 approval and new execution intent, not only when cancellation is requested.
+
+Managed payment-link binding must not rewrite a frozen commercial offer or
+retroactively replace the artifact used as send evidence.
+
+**Why:** Provider link creation requires an existing offer identity, while offer
+preparation already produces PDFs. Treating these as one implicit step would
+permit a stale PDF, guessed payment path or altered customer commitment.
+
+**How to apply:** Follow the staged preparation/binding contract in
+`docs/commercial-stage-experience.md`: retain immutable commercial terms and
+artifact history, bind once before any dispatch, and reconcile against the
+exact bound outgoing artifact. This is a downstream design decision, not a
+claim that binding is already implemented or authorized for production.
