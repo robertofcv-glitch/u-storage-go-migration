@@ -104,6 +104,7 @@ async function recordReceipt(tx: any, link: any, transaction: any, event: any) {
   if (minor(transaction.amount) !== minor(revision?.amount || "0")) exception = minor(transaction.amount) < minor(revision?.amount || "0") ? "partial_payment" : "overpayment";
   if (transaction.verifiedFee === undefined) throw new TokuError("fee_evidence_required");
   const receipt = { quoteId: link.quoteId, offerRevisionId: link.offerRevisionId, key: "toku:" + transaction.providerId,
+    source: "toku_provider",
     amount: transaction.amount, currency: transaction.currency, reference: "toku:" + transaction.providerId,
     evidenceReference: "toku_event:" + event.eventId, effectiveAt: transaction.effectiveAt,
     transactionFee: transaction.verifiedFee, feeEvidence: "toku_authenticated_fees:" + transaction.providerId + ":" + event.eventId,

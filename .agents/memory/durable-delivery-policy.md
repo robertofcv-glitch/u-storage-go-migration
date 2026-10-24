@@ -28,3 +28,14 @@ even after the successful staff action has committed.
 **How to apply:** Serialize effectful dispatch, handoff, synchronization and
 binding changes; allow authorized snapshot reads concurrently. Revalidate the
 selected parent/recipients at the actual mutation boundary.
+
+Payment follow-ups must avoid new payment demands while received funds or
+unresolved payment evidence require Finance review, even if the balance is
+not yet verified as fully paid.
+
+**Why:** An unverified receipt is not proof of settlement, but sending a fresh
+full-amount payment request during that uncertainty risks duplicate collection.
+
+**How to apply:** Keep contact recording available while withholding payment
+CTAs until the existing financial review resolves the evidence. Do not silently
+subtract unverified declarations from the balance or treat them as settled.

@@ -16,6 +16,52 @@ or refund approvers are silently provisioned.
 
 ## Time and follow-up
 
+### Sent-stage work queue
+
+Etapa actual now contains the sent-offer evidence, exact-revision customer
+acknowledgment, effective deadline, ledger amounts/exceptions, deliberate
+reminders, call outcomes and pending receipt capture. Finance retains the
+deeper ledger, validation and cancellation controls. A failed check is presented
+as unavailable, never as an unpaid balance or a successful provider check.
+
+Reminder intents are separate from contact evidence. The additive
+`0029_sent_quote_followup.sql` migration must accompany the schema (including
+its receipt-source guard); the disposable launch preview installs it only
+inside its existing marked synthetic database. No production installation,
+provider activation or outbound release is implied.
+
+An email reminder requires the existing approved mailbox and transactional
+policy. Queueing is durable; dispatch rechecks the exact sent revision, expiry,
+cancellation and **all** recorded funds under the shared quote lock immediately
+before transport. Recorded or uncertain funds suppress payment reminders.
+Provider acceptance does not mean delivered or read. Interrupted/ambiguous
+claims remain blocked, not automatically resent; their stable reminder ID is
+the support-mailbox operation identity. There is no automatic reminder campaign.
+The history distinguishes queued, accepted, failed, suppressed, ambiguous and
+manual-share-only outcomes; Gmail does not provide delivery/read evidence here.
+
+Manual WhatsApp is a browser composer handoff, not a provider send. It never
+counts as an evidenced closure attempt. After expiry its message is contact-only
+and includes no payment CTA. Staff must separately record actual contact outcome
+with distinct evidence for the correct offer revision. A copied/open composer
+cannot be recalled: staff must verify the current workspace before sharing.
+
+Receipt capture records source, amount, currency, effective date, reference and
+evidence as pending validation (or financial reconciliation for exceptions).
+Expiry does not hide received money. Commercial permissions never grant Finance
+verification. A Toku declaration is explicitly held for authenticated provider
+evidence; neither Finance reconciliation nor a manually entered Toku reference
+can turn it into verified settlement. Receipt source is immutable.
+
+Authorized Finance staff can request recovery of an existing stored signed Toku
+event. When the local transaction is missing, authenticated provider detail
+lookup must correlate it to the quote's immutable session/customer/account
+before queuing recovery. Recovery itself never writes a receipt or marks paid:
+the existing worker re-fetches authenticated facts and applies its settlement
+guards. Missing events require provider webhook replay; list responses cannot
+substitute. Migration/activation holds remain in force and a human Toku override
+is not implemented.
+
 The successful-send window uses the earlier of send +48 hours or service -24 hours,
 and never exceeds the earlier deadline already disclosed in the immutable PDF.
 This conservative cap avoids extending terms while waiting for delivery evidence.

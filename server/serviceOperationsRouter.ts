@@ -14,6 +14,7 @@ import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleEr
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
+import { getSentQuoteFollowup, sentFollowupCommand } from "./services/sentQuoteFollowup";
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
 import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
@@ -57,7 +58,15 @@ export function registerServiceOperationsRouter() {
     } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try { res.json(await getQuoteFinance(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/sent-followup", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try { res.json(await getSentQuoteFollowup(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/sent-followup", ...admin, async (req, res) => {
+    try { res.json(await sentFollowupCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
     try { res.json(await financeCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }

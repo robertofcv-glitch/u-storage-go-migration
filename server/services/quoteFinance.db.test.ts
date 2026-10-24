@@ -13,9 +13,11 @@ import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
 import { respondToAssignment } from "./dispatchService";
 import { getQuoteFunnel } from "./quoteFunnel";
+import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
+import { DefinitiveRejection } from "./durableDelivery";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
@@ -40,7 +42,7 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   const deadline = new Date(Math.min(sentAt.getTime() + 48 * 3600_000, start.getTime() - 24 * 3600_000));
   const context = await finalReviewContext(db, q);
   const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", currency: "MXN",
-    sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { quote: { contactEmail: customer.email }, fingerprints: context.fingerprints,
+    sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { quote: { contactEmail: customer.email, contactPhone: "+525555555555" }, fingerprints: context.fingerprints,
       paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31" },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, acceptedAt: sentAt,
@@ -58,6 +60,128 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   const verify = (r: any, action = "verify") => command({ action, receiptId: r.id, reason: "Synthetic bank settlement verified", evidenceReference: "synthetic-bank-statement" });
   return { q, offer, command, receive, verify, admin, customer, operator, deadline, start };
 }
+const enqueue = (f: any, channel = "email", key = `reminder-${f.q.id}`) => queueSentReminder(f.q.id,
+  { action: "reminder", key, offerRevisionId: f.offer.id, channel }, f.operator.id);
+test("durable reminders replay exact identity, serialize dispatch and never extend the offer", async () => {
+  const f = await fixture();
+  const r = await enqueue(f);
+  assert.equal(r.id, (await enqueue(f)).id);
+  await assert.rejects(enqueue(f, "manual_whatsapp"), /key reused/);
+  let calls = 0;
+  const transport: any = async () => { calls++; return { state: "accepted", id: "synthetic-provider-message" }; };
+  const results = await Promise.all([dispatchSentReminder(f.q.id, r.id, f.operator.id, transport),
+    dispatchSentReminder(f.q.id, r.id, f.operator.id, transport)]);
+  assert.ok(results.some(r => r.status === "provider_accepted"));
+  assert.equal(calls, 1);
+  assert.equal((await dispatchSentReminder(f.q.id, r.id, f.operator.id, transport)).status, "provider_accepted");
+  const finance = await getQuoteFinance(f.q.id, f.admin.id);
+  assert.equal(new Date(finance.deadline!).toISOString(), f.deadline.toISOString());
+  assert.equal(finance.followups.length, 0, "provider acceptance is not a call outcome");
+});
+test("funds arriving after enqueue suppress dispatch, even before verification or acknowledgment", async () => {
+  const f = await fixture({ ack: false });
+  const r = await enqueue(f);
+  await f.receive();
+  let calls = 0;
+  const result = await dispatchSentReminder(f.q.id, r.id, f.operator.id,
+    (async () => { calls++; throw new Error("must not send"); }) as any);
+  assert.equal(result.status, "suppressed");
+  assert.match(result.safeError, /funds/);
+  assert.equal(calls, 0);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "0.00");
+});
+test("a queued CTA that expires before dispatch is suppressed at the final check", async () => {
+  const f = await fixture();
+  const r = await enqueue(f);
+  const originalNow = Date.now;
+  let calls = 0;
+  try {
+    Date.now = () => f.deadline.getTime() + 1;
+    const result = await dispatchSentReminder(f.q.id, r.id, f.operator.id,
+      (async () => { calls++; throw new Error("must not send"); }) as any);
+    assert.equal(result.status, "suppressed");
+    assert.match(result.safeError, /expired/);
+  } finally { Date.now = originalNow; }
+  assert.equal(calls, 0);
+});
+test("payment received during provider dispatch serializes without duplicate reminder or confirmation", async () => {
+  const f = await fixture();
+  const r = await enqueue(f);
+  let receipt: Promise<any> | undefined;
+  const transport: any = async () => {
+    receipt = f.receive();
+    return { state: "accepted", id: "synthetic-racing-message" };
+  };
+  assert.equal((await dispatchSentReminder(f.q.id, r.id, f.operator.id, transport)).status, "provider_accepted");
+  const incoming = await receipt;
+  await f.verify(incoming);
+  await assert.rejects(enqueue(f, "email", "another-deliberate-intent"), /closed|funds/);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
+});
+test("expired manual WhatsApp is contact-only and never supplies evidenced closure attempts", async () => {
+  const f = await fixture({ expired: true });
+  await assert.rejects(enqueue(f), /expired/);
+  const r = await enqueue(f, "manual_whatsapp");
+  const result = await dispatchSentReminder(f.q.id, r.id, f.operator.id);
+  assert.equal(result.status, "manual_share_only");
+  assert.match(decodeURIComponent(result.manualUrl), /No realices pagos/);
+  assert.doesNotMatch(result.manualUrl, /https%3A%2F%2F.*pay/);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).followups.length, 0);
+  await expireQuotePayments();
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+});
+test("queued reminders suppress stale revisions and cancellation; ambiguous sends cannot be retried", async () => {
+  const f = await fixture();
+  const r = await enqueue(f);
+  const transport: any = async () => { throw new Error("synthetic timeout"); };
+  assert.equal((await dispatchSentReminder(f.q.id, r.id, f.operator.id, transport)).status, "ambiguous");
+  assert.equal((await dispatchSentReminder(f.q.id, r.id, f.operator.id, transport)).status, "ambiguous");
+  await assert.rejects(enqueue(f, "email", "different-new-intent"), /Existing reminder/);
+  const g = await fixture();
+  const queued = await enqueue(g);
+  await g.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation", initiator: "customer", evidenceReference: "synthetic-cancel" });
+  assert.equal((await dispatchSentReminder(g.q.id, queued.id, g.operator.id, transport)).status, "suppressed");
+  const h = await fixture();
+  const stale = await enqueue(h);
+  await h.command({ action: "followup", key: "contact-before-new-review", offerRevisionId: h.offer.id,
+    channel: "phone", outcome: "contacted", evidenceReference: "synthetic-prior-revision-call" });
+  const { quoteCommand } = await import("./quoteLifecycle");
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, h.q.id) }))!;
+  await quoteCommand({ quoteId: q.id, actorId: h.admin.id, command: "reopen", expectedVersion: q.commercialVersion,
+    key: "synthetic-reopen-followup", reason: "Customer changes require new review" });
+  assert.equal((await dispatchSentReminder(h.q.id, stale.id, h.operator.id, transport)).status, "suppressed");
+  const history = await getSentQuoteFollowup(h.q.id, h.operator.id);
+  assert.equal(history.finance.followups[0].offerRevisionId, h.offer.id, "prior contacts retain their original revision in the work queue");
+});
+test("definite rejection stays failed and permissions are checked before replay or recovery", async () => {
+  const f = await fixture();
+  const r = await enqueue(f);
+  assert.equal((await dispatchSentReminder(f.q.id, r.id, f.operator.id,
+    (async () => { throw new DefinitiveRejection(); }) as any)).status, "failed");
+  await assert.rejects(dispatchSentReminder(f.q.id, r.id, f.customer.id), /authority/);
+  await assert.rejects(sentFollowupCommand(f.q.id, { action: "recover", eventId: "manual-toku-reference", reason: "test" }, f.operator.id), /authority/);
+  await assert.rejects(sentFollowupCommand(f.q.id, { action: "recover", eventId: "manual-toku-reference", reason: "test" }, f.admin.id), /safeguards/);
+  const view = await getSentQuoteFollowup(f.q.id, f.operator.id);
+  assert.equal(view.sendEvidence.currentSend, true);
+  assert.equal(view.acknowledgment?.offerRevisionId, f.offer.id);
+  assert.equal(view.reminders[0].status, "failed");
+  assert.equal(view.toku.blocked, true);
+});
+test("Toku declarations preserve pending evidence but never allow human finance settlement", async () => {
+  const f = await fixture();
+  const r: any = await f.receive({ source: "toku_declaration", reference: "customer-entered-provider-reference" });
+  assert.equal(r.status, "reconciliation");
+  assert.equal(r.exception, "provider_evidence_required");
+  await assert.rejects(f.verify(r, "reconcile"), /human override is disabled/);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "0.00");
+  await assert.rejects(db.update(quotePaymentReceipts).set({ source: "bank_transfer" }).where(eq(quotePaymentReceipts.id, r.id)),
+    (e: any) => /immutable/.test(e.cause?.message || e.message));
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql`select set_config('app.quote_actor', ${f.admin.id}, true)`);
+    await tx.update(quotePaymentReceipts).set({ status: "verified", verifiedBy: f.admin.id, verifiedAt: new Date() })
+      .where(eq(quotePaymentReceipts.id, r.id));
+  }), (e: any) => /Toku declaration cannot be verified/.test(e.cause?.message || e.message));
+});
 test("receipt upload and staff quote permission never verify money; full evidence confirms once without assignment", async () => {
   const f = await fixture();
   const r: any = await f.receive();

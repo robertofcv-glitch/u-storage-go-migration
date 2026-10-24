@@ -20,6 +20,7 @@ const key = z.string().min(8).max(150);
 const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
 export const financeInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("receipt"), key, offerRevisionId: id, amount, currency: z.string().regex(/^[A-Z]{3}$/),
+    source: z.enum(["bank_transfer", "external_other", "toku_declaration"]).default("bank_transfer"),
     reference: required, evidenceReference: required, effectiveAt: z.coerce.date(), transactionFee: amount,
     feeEvidence: z.string().trim().max(2000).default("") }).strict(),
   z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required }).strict(),
@@ -156,7 +157,7 @@ async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: st
   }
   if (reasonCode === "no_response_after_followup") {
     const attempts = await tx.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.quoteId, q.id));
-    if (!attempts.length) fail("No-response closure requires recorded follow-up evidence");
+    if (!attempts.some((a: any) => a.offerRevisionId === e.offer?.id)) fail("No-response closure requires recorded follow-up evidence for this revision");
   }
   const { supersedeFinalOffers } = await import("./finalOffers");
   await supersedeFinalOffers(tx, q);
@@ -166,6 +167,8 @@ async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: st
 }
 export async function financeCommand(quoteId: string, input: unknown, actorId: string) {
   const b = financeInput.parse(input);
+  const { additionalChargeAuthority } = await import("./quoteAdditionalCharges");
+  if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
   if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
   if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
   if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
@@ -187,7 +190,8 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       if (await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: eq(quoteAdditionalChargeReceipts.reference, b.reference) }))
         fail("Reference already belongs to an additional-charge receipt");
       const duplicate = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, b.reference)) });
-      const exception = duplicate ? "duplicate_reference" : await eligibleReceipt(tx, q, { ...b, id: "" }, now);
+      const exception = b.source === "toku_declaration" || /^toku[:_]/i.test(b.reference)
+        ? "provider_evidence_required" : duplicate ? "duplicate_reference" : await eligibleReceipt(tx, q, { ...b, id: "" }, now);
       const { action, ...values } = b;
       const [r] = await tx.insert(quotePaymentReceipts).values({ ...values, quoteId, fingerprint, actorId,
         status: exception ? "reconciliation" : "awaiting_validation", exception }).returning();
@@ -197,6 +201,8 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (b.action === "verify" || b.action === "reconcile") {
       const r = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.id, b.receiptId), eq(quotePaymentReceipts.quoteId, quoteId)) });
       if (!r) fail("Receipt not found", 404);
+      if (r.source === "toku_declaration" || /^toku[:_]/i.test(r.key) || /^toku[:_]/i.test(r.reference))
+        fail("Toku settlement requires authenticated provider evidence; human override is disabled");
       if (r.status === "verified") return r;
       const exception = await eligibleReceipt(tx, q, r, now);
       // Real duplicates, late and wrong-currency funds cannot be allocated by this command.
@@ -389,7 +395,7 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
           eligible: null, eligibility: "pending_finance_review" },
     authorized: false,
   } : null;
-  return { offer: o, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
+  return { offer: o, commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
     refundPreview,
     state: state ? { deliveryState: state.deliveryState, acceptedAt: state.acceptedAt, supersededAt: state.supersededAt } : null,
     sentAt: state?.acceptedAt || w?.sentAt || null, verifiedAt,
@@ -405,7 +411,11 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
       ["application_only", "external_unverified"].includes(w.deactivationStatus),
     paymentRequestStatus: w?.deactivationStatus || "missing_send_or_timing",
     received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),
-    receipts: totals.receipts, exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation,
+    receipts: totals.receipts.map((r: any) => {
+      const providerReceipt = /^toku[:_]/i.test(r.key);
+      return { ...r, source: providerReceipt ? "toku_provider" : r.source,
+        providerManaged: providerReceipt || r.source === "toku_declaration" || /^toku[:_]/i.test(r.reference) };
+    }), exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation,
     refunds: refunds.map(r => ({ ...r, providerManaged: r.key.startsWith("toku:") })),
     nextFollowUpAt: q.commercialStage === "sent" ? w?.expiresAt || null : null,
     canOperate: await additionalChargeAuthority(actorId),

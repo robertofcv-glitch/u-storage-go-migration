@@ -83,6 +83,15 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
         audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null } });
     }
+    if (p.endsWith("/sent-followup")) return route.fulfill({ json: {
+      finance: { offer: { id: "offer-fixture", version: 1, amount: "10000.00", currency: "MXN" },
+        commercialStage: stage, deadline: "2026-01-01T12:00:00Z", timezone: "America/Mexico_City",
+        received: "0.00", verified: "0.00", balance: "10000.00", payable: false,
+        receipts: [], exceptions: [], followups: [], canOperate: true, canVerify: false },
+      acknowledgment: null, sendEvidence: { currentSend: true, providerEvidence: null },
+      lastProviderEvidence: null, reminders: [], emailReady: false,
+      canOperate: true, canRecover: false, toku: { links: [], events: [], blocked: true },
+    } });
     if (p.endsWith("/finance")) return route.fulfill({ json: {
       offer: null, deadline: quote().paymentDeadline, timezone: "UTC", payable: false, received: "0", verified: stage === "confirmed" ? "10000.00" : "0", balance: "10000",
       receipts: [], exceptions: [], followups: [{ id: "f", channel: "phone", outcome: "Fixture follow-up", createdAt: "2026-01-01" }],

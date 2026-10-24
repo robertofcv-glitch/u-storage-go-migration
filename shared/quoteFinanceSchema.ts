@@ -8,6 +8,7 @@ export const quotePaymentReceipts = pgTable("quote_payment_receipts", {
   key: text("key").notNull(), fingerprint: text("fingerprint").notNull(),
   amount: decimal("amount", { precision: 12, scale: 2 }).notNull(), currency: text("currency").notNull(),
   reference: text("reference").notNull(), evidenceReference: text("evidence_reference").notNull(),
+  source: text("source").notNull().default("bank_transfer"),
   effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
   transactionFee: decimal("transaction_fee", { precision: 12, scale: 2 }).notNull(), feeEvidence: text("fee_evidence").notNull(),
   status: text("status").notNull().default("awaiting_validation"), exception: text("exception"),
@@ -37,6 +38,17 @@ export const quoteFollowupAttempts = pgTable("quote_followup_attempts", {
   channel: text("channel").notNull(), outcome: text("outcome").notNull(), evidenceReference: text("evidence_reference").notNull(),
   actorId: varchar("actor_id").notNull(), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [uniqueIndex("quote_followup_key").on(t.quoteId, t.key)]);
+// Provider intent history is distinct from evidenced customer contact.
+export const quoteReminderIntents = pgTable("quote_reminder_intents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(), offerRevisionId: varchar("offer_revision_id").notNull(),
+  key: text("key").notNull(), fingerprint: text("fingerprint").notNull(),
+  actorId: varchar("actor_id").notNull(), channel: text("channel").notNull(),
+  status: text("status").notNull().default("queued"), providerId: text("provider_id"),
+  safeError: text("safe_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("quote_reminder_key").on(t.quoteId, t.key), index("quote_reminder_quote").on(t.quoteId)]);
 export const quoteCancellations = pgTable("quote_cancellations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`), quoteId: varchar("quote_id").notNull().unique(),
   status: text("status").notNull(), reasonCode: text("reason_code").notNull(), reason: text("reason").notNull(),

@@ -22,6 +22,7 @@ import { reconcile } from "./reconciliation";
 import { requestRefund } from "./refunds";
 import { overview, exportCsv } from "./analytics";
 import { registerTokuRouter } from "../../tokuRouter";
+import { requestSentTokuRecovery, getSentQuoteFollowup } from "../sentQuoteFollowup";
 
 let admin: any, sales: any, client: any;
 const syntheticSecret = "synthetic-not-a-provider-secret";
@@ -39,7 +40,7 @@ function setup(mode: "missing" | "migration" | "live" = "migration") {
     TOKU_REDIRECT_ORIGINS: "https://payments.example.test", TOKU_HOSTED_ORIGINS: "https://checkout.example.test" });
 }
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0029_sent_quote_followup.sql"])
     await db.execute(sql.raw(await readFile("migrations/" + f, "utf8")));
   [admin, sales, client] = await db.insert(users).values([
     { email: "toku-admin@example.test", userType: "admin" }, { email: "toku-sales@example.test", userType: "admin" }, { email: "toku-client@example.test", userType: "client" },
@@ -201,6 +202,37 @@ async function quotedFixture() {
     providerUrl:"https://checkout.example.test/session"}).where(eq(tokuLinks.id,link.id));
   return {q,offer,link:(await db.query.tokuLinks.findFirst({where:eq(tokuLinks.id,link.id)}))!};
 }
+test("guarded sent recovery authenticates unknown transaction correlation and never settles from the request", async () => {
+  const f = await quotedFixture(), foreign = await quotedFixture();
+  const transactionId = "trs_" + randomUUID(), eventId = "wheve_" + randomUUID();
+  const body = { id: eventId, event_type: "transaction.success", transaction: { id: transactionId } };
+  await ingestEvent(Buffer.from(JSON.stringify(body)), sign(eventId));
+  await db.update(tokuEvents).set({ state: "review", safeError: "synthetic_provider_timeout" }).where(eq(tokuEvents.eventId, eventId));
+  let calls = 0;
+  const authenticated = fact(f.link, transactionId).data;
+  const api = new TokuAdapter(() => process.env, (async (url: any) => {
+    calls++;
+    return new Response(JSON.stringify(String(url).endsWith("/fees")
+      ? { transaction_id: transactionId, transaction_amount: authenticated.transaction.amount, fee_amount: "3.00",
+          fees: [{ account_id: f.link.accountId }] }
+      : authenticated));
+  }) as typeof fetch);
+  await assert.rejects(requestSentTokuRecovery(f.q.id, transactionId, "Not a signed event", admin.id, api), /Stored signed event not found/);
+  assert.equal(calls, 0, "manual transaction references never trigger settlement");
+  await assert.rejects(requestSentTokuRecovery(foreign.q.id, eventId, "Wrong quote", admin.id, api), /does not belong/);
+  const queued = await requestSentTokuRecovery(f.q.id, eventId, "Reviewed signed event after provider timeout", admin.id, api);
+  assert.equal(queued.state, "pending");
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 0);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  const unavailable = new TokuAdapter(() => process.env, (async () => { throw new Error("synthetic network failure"); }) as typeof fetch);
+  await assert.rejects(requestSentTokuRecovery(f.q.id, eventId, "Provider remains unavailable", admin.id, unavailable), /Provider evidence unavailable/);
+  await processEvents(api);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
+  const projection = await getSentQuoteFollowup(f.q.id, admin.id);
+  assert.equal(projection.toku.events.some(e => e.eventId === eventId && e.state === "processed"), true);
+  assert.equal(projection.lastProviderEvidence?.type, "toku.webhook_receipt");
+  assert.equal(JSON.stringify(projection.toku).includes("rawBody"), false);
+});
 test("exact current full quote payment confirms once; partial and superseded facts preserve funds without implicit confirmation", async () => {
   const full = await quotedFixture();
   const id = "trs_"+randomUUID(), event = {eventId:"wheve_"+randomUUID()};
