@@ -13,5 +13,7 @@ export function useClientCompanies(enabled = true) {
     enabled: enabled && !!identity.data?.user && !identity.error,
     retry: false,
     staleTime: 30000,
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
 }

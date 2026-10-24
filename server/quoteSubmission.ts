@@ -8,6 +8,7 @@ import { quoteAccessCopy, quoteAccessRequestSchema, quoteContactEmailSchema, val
 import { getActiveUserId } from "./authMiddleware";
 import { isAuthenticated } from "./clerkAuth";
 import { storage } from "./storage";
+import { clientWorkspace } from "./clientWorkspace";
 import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
 import { prepareQuoteIdentity } from "./quoteAccessIdentity";
 import { logEvent } from "./privateLogging";
@@ -76,7 +77,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
   try {
     const userId = getActiveUserId(req);
     const verifiedEmail = (req as any).clerkVerifiedEmail as string | undefined;
-    const companyId = userId ? (await storage.ensureClientCompany(userId)).id : null;
+    const companyId = userId ? (await clientWorkspace(req, true)).companyId : null;
     const emailAvailability = await preQuoteEmailAvailability();
     const receipt = await db.transaction(async tx => {
       const [quote] = await tx.select().from(quotes).where(eq(quotes.id, req.params.id)).for("update");
@@ -98,7 +99,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
         isPartial: false, workflowMode: "dispatch",
         // Unverified intake must not trigger partner solicitation.
         workflowStatus: ownerId ? "solicited" : "intake",
-        userId: ownerId, companyId: ownerId ? companyId : null, updatedAt: new Date(),
+        userId: ownerId, companyId: quote.companyId || (ownerId ? companyId : null), updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id));
       if (!quote.userId && contactEmail.success) {
         await tx.insert(guestQuoteSubmissions).values({
@@ -138,7 +139,6 @@ export function quoteAccessRouter() {
       res.status(403).json({ message: copyFor(req).denied }); return;
     }
     try {
-      const company = await storage.ensureClientCompany(userId);
       const quoteId = await db.transaction(async tx => {
         const [quote] = await tx.select().from(quotes).where(eq(quotes.quoteNumber, parsed.data.reference)).for("update");
         if (!quote || quote.isPartial) return null;
@@ -148,7 +148,7 @@ export function quoteAccessRouter() {
           .where(and(eq(guestQuoteSubmissions.quoteId, quote.id), eq(guestQuoteSubmissions.contactEmail, verifiedEmail!)));
         if (!submission) return null;
         await tx.update(quotes).set({
-          userId, companyId: company.id, updatedAt: new Date(),
+          userId, updatedAt: new Date(),
           ...(quote.workflowStatus === "intake" ? { workflowStatus: "solicited" } : {}),
         }).where(and(eq(quotes.id, quote.id), sql`${quotes.userId} IS NULL`));
         await tx.update(guestQuoteSubmissions).set({ claimedAt: new Date() }).where(eq(guestQuoteSubmissions.quoteId, quote.id));

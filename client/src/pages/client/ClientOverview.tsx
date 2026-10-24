@@ -7,6 +7,7 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
+import { useClientFetch } from "@/components/client/ClientWorkspace";
 
 interface Quote {
   id: string;
@@ -59,14 +60,15 @@ const getStatusLabel = (status: string | null, t: any) => {
 };
 
 export default function ClientOverview() {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
   const { user: authUser } = useAuth();
 
   const { data: dashboardData, isLoading, error, refetch } = useQuery<DashboardData>({
     queryKey: ['client-dashboard'],
-    queryFn: async () => {
-      const response = await fetch('/api/client/dashboard');
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/client/dashboard', { signal });
       if (!response.ok) throw new Error('Failed to fetch dashboard');
       return response.json();
     },

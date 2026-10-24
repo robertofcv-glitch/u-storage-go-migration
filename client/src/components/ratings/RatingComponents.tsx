@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useClientFetch } from "@/components/client/ClientWorkspace";
 import { Star, ThumbsUp, ThumbsDown, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -197,6 +198,7 @@ export function RatingForm({
   onSuccess,
   onCancel,
 }: RatingFormProps) {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language === "es";
   

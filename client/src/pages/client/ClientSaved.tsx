@@ -18,8 +18,12 @@ import { Package, Truck, MapPin, Home, Plus, Pencil, Trash2, Loader2 } from "luc
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { SavedAddress } from "@shared/schema";
+import { useClientFetch, useClientWorkspace } from "@/components/client/ClientWorkspace";
 
 export default function ClientSaved() {
+  const fetch = useClientFetch();
+  const workspace = useClientWorkspace();
+  const canEdit = workspace?.role !== "viewer";
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -38,7 +42,7 @@ export default function ClientSaved() {
     { href: "/dashboard/saved", label: t('dashboard.client.nav.saved'), icon: MapPin },
   ];
 
-  const { data: addressesData, isLoading } = useQuery({
+  const { data: addressesData, isLoading, isError, refetch } = useQuery({
     queryKey: ["/api/addresses"],
     queryFn: async () => {
       const res = await fetch("/api/addresses", { credentials: "include" });
@@ -59,6 +63,7 @@ export default function ClientSaved() {
       return res.json();
     },
     onSuccess: () => {
+      workspace?.markClean();
       queryClient.invalidateQueries({ queryKey: ["/api/addresses"] });
       toast.success(isSpanish ? "Dirección guardada" : "Address saved");
       closeDialog();
@@ -153,6 +158,7 @@ export default function ClientSaved() {
             </p>
           </div>
           <Button 
+            disabled={!canEdit}
             className="bg-[var(--usg-orange)] text-[var(--usg-ink)] hover:bg-orange-600"
             data-testid="button-add-address"
             onClick={() => setIsAddDialogOpen(true)}
@@ -167,7 +173,7 @@ export default function ClientSaved() {
             <CardTitle>{isSpanish ? "Mis Direcciones" : "My Addresses"}</CardTitle>
           </CardHeader>
           <CardContent>
-            {isLoading ? (
+            {isError ? <div role="alert"><p>{isSpanish ? "No se pudieron cargar las direcciones." : "Could not load addresses."}</p><Button onClick={() => refetch()}>{isSpanish ? "Reintentar" : "Retry"}</Button></div> : isLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin text-[var(--usg-orange)]" />
               </div>
@@ -200,6 +206,7 @@ export default function ClientSaved() {
                     </div>
                     <div className="flex items-center gap-2">
                       <Button 
+                        disabled={!canEdit}
                         variant="ghost" 
                         size="sm"
                         onClick={() => openEditDialog(address)}
@@ -208,6 +215,7 @@ export default function ClientSaved() {
                         <Pencil className="h-4 w-4" />
                       </Button>
                       <Button 
+                        disabled={!canEdit}
                         variant="ghost" 
                         size="sm"
                         className="text-red-600 hover:text-red-700 hover:bg-red-50"

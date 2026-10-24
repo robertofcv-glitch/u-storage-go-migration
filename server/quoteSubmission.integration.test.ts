@@ -136,7 +136,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       const owner = await storage.getUserByEmail(provider.owner.email);
       const quote = await storage.getQuote(guest.id);
       assert.equal(quote?.userId, owner?.id);
-      assert.ok(quote?.companyId);
+      assert.equal(quote?.companyId, null, "Claiming a personal quote never creates or selects a client company");
       assert.equal(quote?.workflowStatus, "solicited");
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 200);
       assert.equal((await request(`/api/inventory/${guest.id}`, undefined, "owner")).status, 200);

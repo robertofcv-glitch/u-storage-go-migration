@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useClientFetch } from "@/components/client/ClientWorkspace";
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -42,6 +43,7 @@ interface InventoryEditorProps {
 }
 
 export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRecalculate, defaultCollapsed = false, onDraftItemsChange, draftMode = false }: InventoryEditorProps) {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const { toast } = useToast();

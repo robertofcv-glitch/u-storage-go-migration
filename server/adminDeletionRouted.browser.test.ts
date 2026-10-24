@@ -109,7 +109,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
         const before = writes.length;
         await confirm().evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
         await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
-        await page.getByText(lang === "en" ? "No quotes registered" : "No hay cotizaciones registradas", { exact: true }).waitFor();
+        await page.getByText(lang === "en" ? "No submitted quotes yet" : "Aún no hay cotizaciones enviadas", { exact: true }).waitFor();
         assert.equal(writes.length, before + 1, "double clicks send exactly one request");
         assert.equal(await page.getByTestId("quote-row-q").count(), 0);
       }
@@ -139,7 +139,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     }
     removed = new Set();
     await go("/admin/dashboard/quotes");
-    await page.getByTestId("button-view-quote-q").click();
+    await page.getByRole("button", { name: "Open", exact: true }).click();
     await action().click();
     conflict = true;
     await fill("q");
@@ -161,14 +161,14 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     assert.equal(await page.getByRole("heading", { name: "CLEAN-001", exact: true }).count(), 0, "back cannot show deleted cached details");
     removed = new Set();
     await go("/admin/dashboard/quotes");
-    await page.getByTestId("button-view-quote-q").click();
+    await page.getByRole("button", { name: "Open", exact: true }).click();
     await action().click();
     await fill("q");
     const pendingDelete = page.waitForRequest(req => req.method() === "DELETE");
     await confirm().click();
     await pendingDelete;
     await page.goBack();
-    await page.getByText("No quotes registered", { exact: true }).waitFor();
+    await page.getByText("No submitted quotes yet", { exact: true }).waitFor();
     assert.ok(new URL(page.url()).pathname === "/admin/dashboard/quotes", "late success must refresh without redirecting an unmounted detail");
     // An interrupted identity operation stays visible and never looks successful.
     removed = new Set(["q"]);

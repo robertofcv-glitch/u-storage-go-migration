@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
@@ -27,6 +27,7 @@ import {
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { invalidateOrganizationQueries } from "@/lib/organization";
+import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
 
 interface UserDetails {
   id: string;
@@ -211,9 +212,9 @@ export default function AdminUserDetails() {
   const roles = rolesData?.roles || [];
   const assignedPlatformRoles = rolesData?.platformRoles || [];
   const activeRoleNames = roles.filter((role) => role.isActive).map((role) => role.role);
-  const hasClientProfile = true;
+  const hasClientProfile = activeRoleNames.includes('client');
   const hasPartnerProfile = activeRoleNames.includes('mover');
-  const hasAdminProfile = activeRoleNames.includes('admin') || assignedPlatformRoles.length > 0 || canManagePlatformRoles;
+  const hasAdminProfile = activeRoleNames.includes('admin') || assignedPlatformRoles.length > 0;
   const availableProfiles = useMemo(() => [
     ...(hasClientProfile ? ['client' as const] : []),
     ...(hasPartnerProfile ? ['mover' as const] : []),
@@ -239,7 +240,7 @@ export default function AdminUserDetails() {
   };
   const memberships = membershipsData?.memberships || [];
   const lifecycleOperation = user?.isActive === false ? 'reactivate' : 'suspend';
-  const { data: lifecycleImpact, isLoading: lifecycleImpactLoading } = useQuery<OrganizationImpactPreview>({
+  const { data: lifecycleImpact, isLoading: lifecycleImpactLoading, isError: lifecycleImpactError } = useQuery<OrganizationImpactPreview>({
     queryKey: [`/api/admin/organization/users/${userId}/impact-preview`, lifecycleOperation],
     queryFn: () => fetch(`/api/admin/organization/users/${userId}/impact-preview?operation=${lifecycleOperation}`, { credentials: 'include' }).then(async (res) => {
       if (!res.ok) throw new Error('Failed to load impact preview');
@@ -250,15 +251,19 @@ export default function AdminUserDetails() {
   const profileMemberships = memberships.filter((entry) => {
     const membership = entry.membership || entry;
     const company = entry.company || membership.company;
-    return activeProfile === 'mover'
-      ? company?.classification === 'partner'
-      : activeProfile === 'client'
-        ? company?.classification !== 'partner'
-        : false;
+    // A person may hold client and partner memberships simultaneously; both
+    // profile views intentionally retain the complete relationship list.
+    return activeProfile === 'mover' || activeProfile === 'client';
   });
   const membershipMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { role?: string; status?: string } }) => fetch(`/api/admin/users/${userId}/memberships/${id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(async (res) => { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Failed to update membership'); return res.json(); }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/memberships`] }),
+    mutationFn: ({ id, data, remove }: { id: string; data?: { role?: string; status?: string }; remove?: boolean }) => fetch(`/api/admin/users/${userId}/memberships/${id}`, { method: remove ? 'DELETE' : 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }).then(async (res) => { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Failed to update membership'); return res.json(); }),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/memberships`] });
+      void invalidateOrganizationQueries(queryClient);
+      toast({ title: variables.remove
+        ? (lang === 'es' ? 'Membresía eliminada' : 'Membership removed')
+        : (lang === 'es' ? 'Membresía actualizada' : 'Membership updated') });
+    },
     onError: (error: any) => toast({ title: lang === 'es' ? 'No se pudo actualizar la membresía' : 'Membership update failed', description: error.message, variant: 'destructive' }),
   });
   const quotes = quotesData?.quotes || [];
@@ -329,6 +334,7 @@ export default function AdminUserDetails() {
         : `/api/admin/users/${userId}/roles/${role}`;
       const res = await fetch(url, {
         method: action === 'add' ? 'POST' : 'DELETE',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: action === 'add' ? JSON.stringify({ role }) : undefined,
       });
@@ -337,10 +343,18 @@ export default function AdminUserDetails() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/roles`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
+      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
+      void invalidateOrganizationQueries(queryClient);
       toast({
         title: lang === 'es' ? 'Rol actualizado' : 'Role updated',
       });
     },
+    onError: (error: any) => toast({
+      title: lang === 'es' ? 'No se pudo actualizar el perfil' : 'Profile update failed',
+      description: error.message,
+      variant: 'destructive',
+    }),
   });
 
   const updateAdminRoleMutation = useMutation({
@@ -516,6 +530,24 @@ export default function AdminUserDetails() {
           )}
         </div>
 
+        {(activeProfile !== 'client' || !hasClientProfile) && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />{lang === 'es' ? 'Perfiles de usuario y socio' : 'User & partner profiles'}</CardTitle>
+              <CardDescription>{lang === 'es' ? 'Los perfiles de cliente y socio son roles de identidad, separados de los roles de empresa y plataforma.' : 'Client and partner profiles are identity roles, separate from company memberships and platform roles.'}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {(['client', 'mover'] as const).map((role) => {
+                const assignment = roles.find((item) => item.role === role);
+                return <div key={role} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                  <div><p className="font-medium">{role === 'client' ? (lang === 'es' ? 'Usuario cliente' : 'Client user') : 'Mover'}</p><p className="text-xs text-muted-foreground">{assignment ? (assignment.isActive ? (lang === 'es' ? 'Activo' : 'Active') : (lang === 'es' ? 'Inactivo' : 'Inactive')) : (lang === 'es' ? 'No asignado' : 'Not assigned')}</p></div>
+                  <Switch aria-label={`${lang === 'es' ? 'Perfil' : 'Profile'} ${role}`} checked={!!assignment?.isActive} onCheckedChange={(checked) => toggleRoleMutation.mutate({ role, action: checked ? 'add' : 'remove' })} disabled={toggleRoleMutation.isPending} />
+                </div>;
+              })}
+            </CardContent>
+          </Card>
+        )}
+
         <div className={activeProfile === 'client' ? "grid gap-6 md:grid-cols-2" : "hidden"}>
           <Card data-testid="card-user-info">
             <CardHeader>
@@ -540,6 +572,7 @@ export default function AdminUserDetails() {
                       <Label>{lang === 'es' ? 'Email' : 'Email'}</Label>
                       <Input
                         type="email"
+                        readOnly
                         value={editForm.email}
                         onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                         data-testid="input-email"
@@ -647,7 +680,8 @@ export default function AdminUserDetails() {
             <CardContent>
               <div className="space-y-3">
                 {['client', 'mover', 'admin'].map((role) => {
-                  const hasRole = roles.some(r => r.role === role && r.isActive);
+                  const roleAssignment = roles.find(r => r.role === role);
+                  const hasRole = !!roleAssignment?.isActive;
                   return (
                     <div key={role} className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex items-center gap-2">
@@ -664,6 +698,9 @@ export default function AdminUserDetails() {
                               ? (lang === 'es' ? 'Acceso asignado' : 'Access assigned')
                               : (lang === 'es' ? 'Sin acceso administrativo' : 'No administrative access')}
                           </span>
+                        )}
+                        {role !== 'admin' && roleAssignment && !roleAssignment.isActive && (
+                          <span className="text-xs text-muted-foreground">{lang === 'es' ? 'Inactivo' : 'Inactive'}</span>
                         )}
                       </div>
                       {role === 'admin' ? (
@@ -713,15 +750,21 @@ export default function AdminUserDetails() {
                 const membership = entry.membership || entry;
                 const company = entry.company || membership.company;
                 return (
-                <div key={membership.id} className="flex items-center justify-between rounded-lg border p-3">
-                  <span>{company?.companyName || company?.name || membership.companyName || '—'}</span>
-                  <div className="flex gap-2"><select className="rounded border px-1 text-sm" value={membership.role} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { role: e.target.value } })}><option value="owner">Owner</option><option value="admin">Admin</option>{company?.classification === 'partner' ? <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option><option value="viewer">Viewer</option></> : <><option value="member">Member</option><option value="viewer">Viewer</option></>}</select><select className="rounded border px-1 text-sm" value={membership.status} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { status: e.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select></div>
+                  <div key={membership.id} id={`membership-${membership.id}`} className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0"><p className="font-medium">{company?.companyName || company?.name || membership.companyName || '—'}</p><p className="text-xs text-muted-foreground">{company?.classification === 'both' ? (lang === 'es' ? 'Cliente y socio' : 'Client & partner') : company?.classification === 'partner' ? (lang === 'es' ? 'Empresa socia' : 'Partner company') : (lang === 'es' ? 'Empresa cliente' : 'Client company')}</p></div>
+                  <div className="flex flex-wrap gap-2"><select aria-label={lang === 'es' ? 'Rol de membresía' : 'Membership role'} className="rounded border px-2 py-2 text-sm" value={membership.role} disabled={membership.role === 'owner' || membershipMutation.isPending} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { role: e.target.value } })}><option value="owner" disabled>Owner</option><option value="admin">Admin</option>{(company?.classification === 'client' || company?.classification === 'both') && <><option value="member">Member</option><option value="viewer">Viewer</option></>}{(company?.classification === 'partner' || company?.classification === 'both') && <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option>{company?.classification === 'partner' && <option value="viewer">Viewer</option>}</>}</select><select aria-label={lang === 'es' ? 'Estado de membresía' : 'Membership status'} className="rounded border px-2 py-2 text-sm" value={membership.status} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { status: e.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select></div>
                 </div>
                 );
               })}</div>
             )}
           </CardContent>
         </Card>
+        <OrganizationRelationships
+          context="user"
+          userId={user.id}
+          userName={user.fullName || user.email || undefined}
+          memberships={memberships}
+        />
 
         {activeProfile === 'admin' && (
           <div className="space-y-6">
@@ -1078,12 +1121,12 @@ export default function AdminUserDetails() {
         </div>
         </div>
       </div>
-      <AlertDialog open={lifecycleOpen} onOpenChange={setLifecycleOpen}>
+      <AlertDialog open={lifecycleOpen} onOpenChange={(open) => { if (!lifecycleMutation.isPending) setLifecycleOpen(open); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{user.isActive === false ? (lang === 'es' ? '¿Reactivar este usuario?' : 'Reactivate this user?') : (lang === 'es' ? '¿Suspender este usuario?' : 'Suspend this user?')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {lifecycleImpactLoading
+              {lifecycleImpactError ? (lang === 'es' ? 'No se pudo verificar el impacto. Cierra esta ventana e inténtalo de nuevo.' : 'Could not verify impact. Close this dialog and try again.') : lifecycleImpactLoading
                 ? (lang === 'es' ? 'Calculando el impacto…' : 'Calculating impact…')
                 : user.isActive === false
                   ? (lang === 'es' ? `El usuario recuperará el acceso de plataforma y podrá usar ${lifecycleImpact?.affectedMemberships ?? memberships.length} membresía(s) activas.` : `The user will regain platform access and can use ${lifecycleImpact?.affectedMemberships ?? memberships.length} active membership(s).`)
@@ -1091,8 +1134,8 @@ export default function AdminUserDetails() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{lang === 'es' ? 'Cancelar' : 'Cancel'}</AlertDialogCancel>
-            <AlertDialogAction disabled={lifecycleImpactLoading} onClick={() => lifecycleMutation.mutate(user.isActive === false)}>{user.isActive === false ? (lang === 'es' ? 'Confirmar reactivación' : 'Confirm reactivation') : (lang === 'es' ? 'Confirmar suspensión' : 'Confirm suspension')}</AlertDialogAction>
+            <AlertDialogCancel disabled={lifecycleMutation.isPending}>{lang === 'es' ? 'Cancelar' : 'Cancel'}</AlertDialogCancel>
+            <Button type="button" disabled={lifecycleImpactLoading || lifecycleImpactError || lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate(user.isActive === false)}>{user.isActive === false ? (lang === 'es' ? 'Confirmar reactivación' : 'Confirm reactivation') : (lang === 'es' ? 'Confirmar suspensión' : 'Confirm suspension')}</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

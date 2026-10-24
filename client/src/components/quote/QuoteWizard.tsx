@@ -113,6 +113,8 @@ export interface PartnerTheme {
   headerText?: string;
 }
 
+import { useClientFetch } from "@/components/client/ClientWorkspace";
+
 interface QuoteWizardProps {
   skipAccountStep?: boolean;
   /** Public submit-first flow: collect contact details, never require signup. */
@@ -161,6 +163,7 @@ export function QuoteWizard({
   reservationContext,
   quoteSessionId: providedQuoteSessionId,
 }: QuoteWizardProps) {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const [step, setStep] = useState(1);
   const [highestVisitedStep, setHighestVisitedStep] = useState(1);

@@ -5,6 +5,9 @@ import { useLocation } from "wouter";
 import { QuoteWizard, QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { useMemo } from "react";
+import { useCurrentIdentity } from "@/hooks/useAuth";
+import { useClientFetch, useClientWorkspace } from "@/components/client/ClientWorkspace";
 
 // Clear quote session data from sessionStorage to prevent quote reuse
 const cleanupQuoteSession = () => {
@@ -16,6 +19,10 @@ const cleanupQuoteSession = () => {
 };
 
 export default function ClientNewQuote() {
+  const fetch = useClientFetch();
+  const workspace = useClientWorkspace();
+  const identity = useCurrentIdentity();
+  const quoteSessionId = useMemo(() => crypto.randomUUID(), [workspace?.id, identity.data?.user?.id]);
   const { t } = useTranslation();
   const [_, setLocation] = useLocation();
   const { toast } = useToast();
@@ -36,7 +43,6 @@ export default function ClientNewQuote() {
         throw new Error('No quote ID found. Please try again.');
       }
       
-      const quoteSessionId = sessionStorage.getItem('ruku_quote_session_id');
       const response = await fetch(`/api/quotes/${data.partialQuoteId}/link-user`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -75,14 +81,15 @@ export default function ClientNewQuote() {
   return (
     <DashboardLayout links={sidebarLinks} userType="client">
       <div className="w-full max-w-full overflow-x-hidden px-4 py-4">
-        <QuoteWizard
+        {workspace?.role === "viewer" ? <p role="status">{t("common.readOnly", { defaultValue: "Solo lectura / Read only" })}</p> : <QuoteWizard
+          quoteSessionId={quoteSessionId}
           skipAccountStep={true}
           onSubmit={handleQuoteSubmit}
           onCancel={() => {
             cleanupQuoteSession();
             setLocation('/dashboard');
           }}
-        />
+        />}
       </div>
     </DashboardLayout>
   );

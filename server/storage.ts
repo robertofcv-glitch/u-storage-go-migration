@@ -233,7 +233,6 @@ export interface IStorage {
   getCompanyMemberships(userId: string): Promise<PartnerCompanyMembership[]>;
   ensureCompanyOwnerMembership(companyId: string, userId: string): Promise<PartnerCompanyMembership>;
   ensureMoverCompanyMemberships(): Promise<number>;
-  ensureClientCompany(userId: string, accountDatabase?: typeof db): Promise<import("@shared/schema").Company>;
   
   // Partner status operations
   updatePartnerStatus(moverProfileId: string, status: string, actorType: string, actorId?: string, actorName?: string, note?: string): Promise<MoverProfile>;
@@ -730,7 +729,6 @@ export class DatabaseStorage implements IStorage {
     
     // Add client role for the placeholder user
     await this.addUserRole({ userId: user.id, role: 'client' });
-    await this.ensureClientCompany(user.id);
     
     return user;
   }
@@ -766,29 +764,6 @@ export class DatabaseStorage implements IStorage {
       })
       .returning();
     return user;
-  }
-
-  /** Returns the user's durable personal client company, creating it once. */
-  async ensureClientCompany(userId: string, accountDatabase = db): Promise<import("@shared/schema").Company> {
-    return accountDatabase.transaction(async tx => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${userId}))`);
-      const existing = await tx.select({ company: companies }).from(companyMemberships)
-        .innerJoin(companies, eq(companyMemberships.companyId, companies.id))
-        .where(and(eq(companyMemberships.userId, userId), eq(companyMemberships.status, "active")));
-      const client = existing.find(({ company }) =>
-        company.isActive && !company.moverProfileId && (company.classification === "client" || company.classification === "both"));
-      if (client) return client.company;
-      const user = await tx.select().from(users).where(eq(users.id, userId)).then(rows => rows[0]);
-      const [company] = await tx.insert(companies).values({
-        name: user?.fullName || user?.email || "Client",
-        classification: "client", ownerUserId: userId,
-      }).returning();
-      await tx.insert(companyMemberships).values({
-        companyId: company.id, userId, role: "owner", status: "active",
-        acceptedAt: new Date(), invitedBy: userId, updatedBy: userId,
-      });
-      return company;
-    });
   }
 
   // Mover profile operations
@@ -1096,9 +1071,10 @@ export class DatabaseStorage implements IStorage {
     const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base;
     // Generate a sequential quote number
     const quoteNumber = await this.generateQuoteNumber();
-    let companyId = persistableQuote.companyId;
-    if (!companyId && persistableQuote.userId) {
-      companyId = (await this.ensureClientCompany(persistableQuote.userId)).id;
+    const companyId = persistableQuote.companyId || null;
+    if (companyId) {
+      const { assertClientCompanyAssociation } = await import("./clientWorkspace");
+      await assertClientCompanyAssociation(persistableQuote.userId, companyId, true);
     }
     return db.transaction(async (tx) => {
       const { resolveAncillarySelection, persistAncillaryLinks } = await import("./services/ancillaryServices");
@@ -1743,8 +1719,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createSavedAddress(address: InsertSavedAddress): Promise<SavedAddress> {
-    let companyId = address.companyId;
-    if (!companyId) companyId = (await this.ensureClientCompany(address.userId)).id;
+    const companyId = address.companyId || null;
+    if (companyId) {
+      const { assertClientCompanyAssociation } = await import("./clientWorkspace");
+      await assertClientCompanyAssociation(address.userId, companyId, true);
+    }
     const [newAddress] = await db
       .insert(savedAddresses)
       .values({ ...address, companyId })

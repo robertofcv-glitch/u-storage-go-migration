@@ -12,6 +12,7 @@ import { format, formatDistanceToNow, differenceInDays } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { useState, useEffect, type ReactNode } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { useClientFetch } from "@/components/client/ClientWorkspace";
 import {
   DndContext,
   closestCenter,
@@ -69,6 +70,7 @@ interface Bid {
 }
 
 interface QuoteWithBids {
+  canAct?: boolean;
   id: string;
   bids: Bid[];
 }
@@ -208,6 +210,7 @@ function SortableBidItem({ bid, rank, isAcceptable, lang, locale, onMoveToAccept
 }
 
 export default function ClientMoves() {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const locale = lang === 'es' ? es : enUS;
@@ -216,7 +219,7 @@ export default function ClientMoves() {
   const [selectedQuoteId, setSelectedQuoteId] = useState<string | null>(null);
   const [showBidsSheet, setShowBidsSheet] = useState(false);
 
-  const { data, isLoading } = useQuery<{ quotes: Quote[] }>({
+  const { data, isLoading, isError, refetch } = useQuery<{ quotes: Quote[] }>({
     queryKey: ['client-quotes'],
     queryFn: async () => {
       const response = await fetch('/api/client/quotes', { credentials: 'include' });
@@ -295,6 +298,7 @@ export default function ClientMoves() {
   });
 
   const saveCurrentOrder = (newAcceptable: Bid[], newNotAcceptable: Bid[]) => {
+    if (quoteDetails?.quote.canAct === false) return;
     // Build rankings: acceptable bids get ranks 1, 2, 3, etc.
     // Not acceptable bids are not sent (they'll be cleared to null by backend)
     const bidRankings = newAcceptable.map((bid, index) => ({
@@ -465,6 +469,7 @@ export default function ClientMoves() {
   }
 
   const quotes = data?.quotes || [];
+  if (isError) return <DashboardLayout links={sidebarLinks} userType="client"><div role="alert"><p>{lang === "es" ? "No se pudieron cargar las mudanzas." : "Could not load moves."}</p><Button onClick={() => refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div></DashboardLayout>;
   const receivingOffers = quotes.filter(q => ['bidding_open', 'bidding_closed'].includes(q.workflowStatus || ''));
   const activeMoves = quotes.filter(q => ['selection', 'confirmed', 'scheduled', 'in_progress'].includes(q.workflowStatus || ''));
   const completedMoves = quotes.filter(q => q.workflowStatus === 'completed');
@@ -751,7 +756,7 @@ export default function ClientMoves() {
 
                 {(acceptableBids.length > 0 || notAcceptableBids.length > 0) ? (
                   <DndContext
-                    sensors={sensors}
+                    sensors={quoteDetails?.quote.canAct === false ? [] : sensors}
                     collisionDetection={closestCenter}
                     onDragEnd={handleDragEnd}
                   >
@@ -784,7 +789,7 @@ export default function ClientMoves() {
                                 isAcceptable={true}
                                 lang={lang}
                                 locale={locale}
-                                onMoveToNotAcceptable={() => moveToNotAcceptable(bid)}
+                                onMoveToNotAcceptable={quoteDetails?.quote.canAct === false ? undefined : () => moveToNotAcceptable(bid)}
                               />
                             ))
                           )}
@@ -830,7 +835,7 @@ export default function ClientMoves() {
                                 isAcceptable={false}
                                 lang={lang}
                                 locale={locale}
-                                onMoveToAcceptable={() => moveToAcceptable(bid)}
+                                onMoveToAcceptable={quoteDetails?.quote.canAct === false ? undefined : () => moveToAcceptable(bid)}
                               />
                             ))
                           )}

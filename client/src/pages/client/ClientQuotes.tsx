@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
 import { customerQuoteStageLabel, quoteWorkspaceStage } from "@shared/quoteWorkspace";
+import { useClientFetch } from "@/components/client/ClientWorkspace";
 
 interface Quote {
   commercialStage?: string | null;
@@ -25,6 +26,7 @@ interface Quote {
 }
 
 export default function ClientQuotes() {
+  const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "es" ? "es" : "en";
   const { getStatusLabel, getStatusColor } = useWorkflowStatuses();
@@ -33,8 +35,8 @@ export default function ClientQuotes() {
 
   const { data, isLoading, isError, refetch } = useQuery<{ quotes: Quote[] }>({
     queryKey: ['client-quotes'],
-    queryFn: async () => {
-      const response = await fetch('/api/client/quotes');
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/client/quotes', { signal });
       if (!response.ok) throw new Error('Failed to fetch quotes');
       return response.json();
     },

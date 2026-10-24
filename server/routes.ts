@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
@@ -281,6 +282,7 @@ export async function registerRoutes(
   await initializeAdminDeletion();
   startPreQuoteNotificationWorker();
   app.use("/api", quotePersistenceAccess);
+  app.use("/api", clientWorkspaceGuard);
   app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
@@ -469,9 +471,6 @@ export async function registerRoutes(
         }
       }
 
-      // Every registered account has a durable client company for quotes and
-      // saved addresses; partner companies remain separately classified.
-      await storage.ensureClientCompany(user.id);
 
       // Don't send password back
       const { password: _, ...userWithoutPassword } = user;
@@ -1192,7 +1191,8 @@ export async function registerRoutes(
       }
 
       const user = await storage.getUser(userId);
-      const rawQuotes = await storage.getQuotesByUser(userId);
+      const context = await clientWorkspace(req);
+      const rawQuotes = await workspaceRecords(context, "quotes");
       
       // Sanitize quotes to only include client-safe fields
       const quotes = await Promise.all(rawQuotes.map(sanitizeQuoteForClient));
@@ -1225,7 +1225,8 @@ export async function registerRoutes(
       if (!userId) {
         return res.status(401).json({ message: "User not found" });
       }
-      const rawQuotes = await storage.getQuotesByUser(userId);
+      const context = await clientWorkspace(req);
+      const rawQuotes = await workspaceRecords(context, "quotes");
       
       // Enhance quotes with bid counts and assigned mover info
       const quotesWithDetails = await Promise.all(rawQuotes.map(async (quote) => {
@@ -1282,8 +1283,8 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Quote not found" });
       }
 
-      // Verify ownership
-      if (quote.userId !== userId) {
+      // Reads are workspace-scoped; binding actions retain customer ownership.
+      if (!workspaceContains(await clientWorkspace(req), quote)) {
         return res.status(403).json({ message: "Access denied" });
       }
       
@@ -1335,6 +1336,7 @@ export async function registerRoutes(
       res.json({ 
         quote: {
           ...await sanitizeQuoteForClient(quote),
+          canAct: quote.userId === userId && (await clientWorkspace(req)).role !== "viewer",
           inventoryItems,
           bids,
         }
@@ -1469,6 +1471,7 @@ export async function registerRoutes(
       // Only pass fields that are part of InsertQuote schema
       const newQuote = await storage.createQuote({
         userId,
+        companyId: (await clientWorkspace(req, true)).companyId,
         isPartial: true,
         addOnIds: req.body.addOnIds,
         addOnQuantities: req.body.addOnQuantities,
@@ -2361,9 +2364,9 @@ export async function registerRoutes(
         });
       }
 
-      const company = await storage.ensureClientCompany(getActiveUserId(req)!);
+      const context = await clientWorkspace(req, true);
       const quote = await storage.createQuote({
-        ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: company.id,
+        ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: context.companyId,
         addOnIds: req.body.addOnIds,
         addOnQuantities: req.body.addOnQuantities,
       });
@@ -2816,6 +2819,7 @@ export async function registerRoutes(
         
         const newQuote = await storage.createQuote({
           userId,
+          companyId: activeUserId ? (await clientWorkspace(req, true)).companyId : null,
           addOnIds: req.body.addOnIds,
           addOnQuantities: req.body.addOnQuantities,
           needsInsurance: needsInsurance === true, needsBox: needsBox === true,
@@ -3796,7 +3800,7 @@ export async function registerRoutes(
       if (!userId) {
         return res.status(401).json({ message: "Unauthorized" });
       }
-      const addresses = await storage.getSavedAddresses(userId);
+      const addresses = await workspaceRecords(await clientWorkspace(req), "addresses");
       res.json({ addresses });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -3813,6 +3817,7 @@ export async function registerRoutes(
       const { label, fullAddress, city, state, zipCode, country } = req.body;
       const address = await storage.createSavedAddress({
         userId,
+        companyId: (await clientWorkspace(req, true)).companyId,
         label,
         fullAddress,
         city,
@@ -3837,7 +3842,7 @@ export async function registerRoutes(
       if (!existingAddress) {
         return res.status(404).json({ message: "Address not found" });
       }
-      if (existingAddress.userId !== userId) {
+      if (!workspaceContains(await clientWorkspace(req, true), existingAddress)) {
         return res.status(403).json({ message: "Access denied" });
       }
       
@@ -3867,7 +3872,7 @@ export async function registerRoutes(
       if (!existingAddress) {
         return res.status(404).json({ message: "Address not found" });
       }
-      if (existingAddress.userId !== userId) {
+      if (!workspaceContains(await clientWorkspace(req, true), existingAddress)) {
         return res.status(403).json({ message: "Access denied" });
       }
       
@@ -4314,7 +4319,9 @@ export async function registerRoutes(
   app.patch("/api/admin/users/:userId", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
-      const { fullName, email, phone, preferredLanguage, isActive } = req.body;
+      const { fullName, firstName, lastName, email, phone, preferredLanguage, isActive } = req.body;
+      if (isActive !== undefined && typeof isActive !== "boolean") return res.status(400).json({ message: "isActive must be a boolean" });
+      if (preferredLanguage !== undefined && !["es", "en"].includes(preferredLanguage)) return res.status(400).json({ message: "Unsupported language" });
 
       const existingUser = await storage.getUser(userId);
       if (!existingUser) {
@@ -4338,18 +4345,24 @@ export async function registerRoutes(
 
       // If email is being changed, check it's not taken
       if (email && email !== existingUser.email) {
-        const emailUser = await storage.getUserByEmail(email);
-        if (emailUser && emailUser.id !== userId) {
-          return res.status(400).json({ message: "Email already in use" });
-        }
+        return res.status(409).json({ code: "VERIFIED_IDENTITY_PROVIDER_REQUIRED",
+          message: "Sign-in email must be changed and verified with the identity provider, not in the local account editor" });
       }
 
-      const updatedUser = await storage.updateUser(userId, {
-        fullName,
-        email,
-        phone,
-        preferredLanguage,
-        isActive,
+      const updatedUser = await db.transaction(async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('account-superadmin-lifecycle'))`);
+        if (isActive === false) {
+          const privileged = await tx.execute(sql`SELECT u.id FROM users u WHERE u.is_active = true
+            AND EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin' AND r.is_active=true)
+            AND (EXISTS (SELECT 1 FROM admin_permissions a WHERE a.user_id=u.id AND a.is_super_admin=true)
+              OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='super_admin' AND r.is_active=true))`);
+          if (privileged.rows.some(row => row.id === userId) && privileged.rows.length <= 1)
+            throw new Error("The last active superadmin cannot be suspended");
+        }
+        const [updated] = await tx.update(users).set({ fullName, firstName, lastName, email, phone, preferredLanguage, isActive, updatedAt: new Date() }).where(eq(users.id, userId)).returning();
+        await tx.insert(activityLogs).values({ userId: getCallerUserId(req), action: "user.account.updated",
+          entityType: "user", entityId: userId, details: { isActive, preferredLanguage } });
+        return updated;
       });
 
       res.json({ user: updatedUser, success: true });
@@ -9586,29 +9599,8 @@ Return the response as JSON with this exact format:
       if (callerId !== userId) {
         return res.status(403).json({ message: "Access denied" });
       }
-      const addresses = await storage.getSavedAddresses(userId);
+      const addresses = await workspaceRecords(await clientWorkspace(req), "addresses");
       res.json({ addresses });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Create saved address
-  app.post("/api/addresses", isAuthenticated, async (req: Request, res: Response) => {
-    try {
-      const address = await storage.createSavedAddress(req.body);
-      res.json({ address });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Delete saved address
-  app.delete("/api/addresses/:id", isAuthenticated, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      await storage.deleteSavedAddress(id);
-      res.json({ message: "Address deleted" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -9681,10 +9673,10 @@ Return the response as JSON with this exact format:
   // ---------- USER ROLES ROUTES (Admin) ----------
 
   // Get user roles
-  app.get("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.get("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
-      const roles = await storage.getUserRoles(userId);
+      const roles = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
       const access = await getPlatformAdminAccess(userId);
       const assignedDefinitions = access.platformRoles.length
         ? await db.select().from(platformRoles).where(inArray(platformRoles.slug, access.platformRoles))
@@ -9706,10 +9698,16 @@ Return the response as JSON with this exact format:
   });
 
   // Add role to user
-  app.post("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const { role } = req.body;
+      if (!["client", "mover", "admin"].includes(role)) return res.status(400).json({ message: "Unsupported profile" });
+      if (role === "mover") {
+        const { getCompanyMemberships } = await import("./companyAuthorization");
+        if (!(await getCompanyMemberships(userId)).length) return res.status(409).json({
+          message: "Assign an existing mover membership first, or use deliberate new-mover onboarding. Granting a profile does not create a business." });
+      }
       const user = req.user as any;
       if (await isManagedPlatformRole(role)) {
         return res.status(400).json({ message: "Platform admin roles must be assigned from Admin management" });
@@ -9726,10 +9724,6 @@ Return the response as JSON with this exact format:
         grantedBy: user?.id,
       });
       
-      // If adding mover role, ensure mover profile exists
-      if (role === 'mover') {
-        await storage.ensureMoverProfile(userId);
-      }
       
       // Log activity
       await storage.logActivity({
@@ -9748,7 +9742,7 @@ Return the response as JSON with this exact format:
   });
 
   // Remove role from user
-  app.delete("/api/admin/users/:userId/roles/:role", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.delete("/api/admin/users/:userId/roles/:role", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId, role } = req.params;
       const user = req.user as any;
@@ -9784,7 +9778,7 @@ Return the response as JSON with this exact format:
   });
 
   // Sync user roles (add/remove to match provided array)
-  app.put("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.put("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const { roles } = req.body;
@@ -9812,12 +9806,15 @@ Return the response as JSON with this exact format:
         return res.status(400).json({ message: "Use Admin management to change administrator access" });
       }
       
+      if (roles.includes("mover") && !currentRoleNames.includes("mover")) {
+        const { getCompanyMemberships } = await import("./companyAuthorization");
+        if (!(await getCompanyMemberships(userId)).length) return res.status(409).json({
+          message: "Assign an existing mover membership or use new-mover onboarding before granting this profile" });
+      }
       await syncAccountProfiles(userId, roles, getCallerUserId(req)!);
       
       // If mover role is included, ensure mover profile exists
-      if (roles.includes('mover')) {
-        await storage.ensureMoverProfile(userId);
-      }
+      // Profile synchronization never provisions a business.
       
       const updatedRoles = await storage.getUserRoles(userId);
       res.json({ roles: updatedRoles });

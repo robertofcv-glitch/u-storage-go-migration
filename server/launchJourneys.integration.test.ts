@@ -108,7 +108,7 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
       { userId: account.id, role: account.userType! },
       ...(index === 2 ? [{ userId: account.id, role: "operations" }] : []),
     ]));
-    await storage.ensureClientCompany(accounts[0].id);
+    // Ordinary clients start without a company.
     await db.insert(adminPermissions).values({ userId: accounts[2].id, canManageQuotes: true, isSuperAdmin: false });
     const [syntheticPartner] = await db.insert(moverProfiles).values({
       userId: accounts[1].id, companyName: "Synthetic launch mover",

@@ -8,6 +8,7 @@ import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { createQueryClient } from "./lib/queryClient";
+import { ClientWorkspaceProvider } from "@/components/client/ClientWorkspace";
 import { useAuth } from "@/hooks/useAuth";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useAuth as useClerkAuth } from "@clerk/react";
@@ -113,7 +114,7 @@ function Router() {
   if (location === "/dashboard" || location.startsWith("/dashboard/")) {
     return <ClientDashboardAccess>
       <DashboardLayout links={getClientSidebarLinks(t)} userType="client">
-        <DashboardSection><Switch>
+        <ClientWorkspaceProvider><DashboardSection><Switch>
           <Route path="/dashboard" component={ClientOverview} />
           <Route path="/dashboard/quotes" component={ClientQuotes} />
           <Route path="/dashboard/quotes/:quoteId" component={ClientQuoteDetails} />
@@ -122,7 +123,7 @@ function Router() {
           <Route path="/dashboard/company" component={ClientCompany} />
           <Route path="/dashboard/new-quote" component={ClientNewQuote} />
           <Route component={NotFound} />
-        </Switch></DashboardSection>
+        </Switch></DashboardSection></ClientWorkspaceProvider>
       </DashboardLayout>
     </ClientDashboardAccess>;
   }

@@ -141,8 +141,7 @@ export async function setupAuth(app: Express) {
       (req as any).isAuthenticated = () => true;
       // Clerk owns authentication. Approval, role permissions and partner
       // operating restrictions are enforced by the application routes.
-      step = "client-company";
-      await storage.ensureClientCompany(user.id, getAccountDatabase());
+      step = "identity-ready";
       if (req.path === "/impersonate/current") {
         logEvent("auth.identity_connected", { stage: step, result: "ready" });
       }

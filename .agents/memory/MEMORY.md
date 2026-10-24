@@ -22,6 +22,7 @@
 - [Platform contact number](platform-contact-policy.md) — use 800 966 0000 throughout the platform, especially QR and customer/partner experiences.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
 - [Client company workspaces](client-company-workspaces.md) — Company & team starts with explicit company creation, then offers personal/company space switching.
+- [Client workspace authority](client-workspace-authority.md) — explicit request scope, optional groups and company membership never confer another customer's commercial authority.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
 - [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales access includes assisted sales; owned-draft discard uses original creator; sales stages gate sending/payment; TOKU is separate.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
