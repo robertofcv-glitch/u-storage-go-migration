@@ -32,13 +32,39 @@ export const fallbackAncillaryServices = (): AncillaryService[] => LEGACY_ADD_ON
   ...s, description: "Price confirmed during review", descriptionEs: "Precio confirmado durante la revisión",
   active: true, customerVisible: true, sortOrder, pricingMode: "review", currency: "MXN", fixedAmount: null, version: 0,
 }));
+/** Only explicit, reviewed exact-ID aliases establish equivalence. */
+export function canonicalAncillaryIds(ids: string[], catalog: AncillaryService[]): string[] {
+  return [...new Set(ids.map(id => catalog.find(s => s.legacyAliases?.includes(id))?.id || id))];
+}
+/** An explicit ID list (including []) wins over stale draft flags/snapshots. */
+export function restoreAncillaryIds(quote: any, catalog: AncillaryService[]): string[] {
+  if (Array.isArray(quote.addOnIds)) return canonicalAncillaryIds(quote.addOnIds, catalog);
+  return selectedAncillaryIds(quote, catalog, (quote.quoteAddOns || []).map((row: any) => row.addOn?.id || row.addOnId).filter(Boolean));
+}
 export function selectedAncillaryIds(quote: any, catalog: AncillaryService[], linked: string[] = []): string[] {
-  const canonicalId = (id: string) => catalog.find(s => s.legacyAliases?.includes(id))?.id || id;
-  return [...new Set([
+  return canonicalAncillaryIds([
     ...(quote.finalReview?.ancillarySelections || []).map((s: AncillaryService) => s.id),
     ...linked,
     ...catalog.filter(s => s.legacyFlag && quote[s.legacyFlag]).map(s => s.id),
-  ].map(canonicalId))].sort();
+  ], catalog).sort();
+}
+/** Display saved scope without adding charges or consulting mutable offer data. */
+export function ancillarySummarySelections(quote: any): AncillaryService[] {
+  const catalog = new Map(fallbackAncillaryServices().map(item => [item.id, item]));
+  for (const row of quote.quoteAddOns || []) {
+    const item = row.addOn;
+    if (!item?.id || catalog.has(item.id)) continue;
+    catalog.set(item.id, { ...fallbackAncillaryServices()[0], id: item.id, identity: item.id,
+      legacyFlag: null, name: item.nameEn || item.name || item.id, nameEs: item.nameEs || item.nameEn || item.name || item.id });
+  }
+  for (const item of quote.finalReview?.ancillarySelections || []) {
+    const prior = catalog.get(item.id);
+    catalog.set(item.id, { ...fallbackAncillaryServices()[0], legacyFlag: null, ...prior, ...item,
+      name: item.name || prior?.name || item.id, nameEs: item.nameEs || item.name || prior?.nameEs || item.id });
+  }
+  const items = [...catalog.values()];
+  return selectedAncillaryIds(quote, items, (quote.quoteAddOns || []).map((row: any) => row.addOn?.id).filter(Boolean))
+    .map(id => catalog.get(id)!).filter(Boolean);
 }
 export function ancillaryBreakdown(selected: AncillaryService[], currency: string, base: string, amounts: Record<string, string>) {
   const baseMinor = moneyMinor(base);

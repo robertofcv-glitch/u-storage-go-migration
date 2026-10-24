@@ -18,7 +18,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
   const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [react(), tailwindcss()],
     css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets") } },
-    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: false }, appType: "custom" });
+    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get("/__ancillary", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/ancillaryBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
@@ -32,15 +32,24 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       const errors: string[] = [];
       page.on("pageerror", e => errors.push(e.message));
       const items = fallbackAncillaryServices();
+      items[0].legacyAliases = ["old-insurance"];
       items[1] = { ...items[1], pricingMode: "fixed", fixedAmount: "125.10" };
-      let catalogError = false, ready = true, writes: any[] = [];
+      let catalogError = false, adminCatalogError = false, ready = true, writes: any[] = [];
+      let savedQuote: any = { id: "fixture", updatedAt: "2026-01-01", quoteReviewVersion: 0,
+        commercialStage: "under_review", workflowMode: "dispatch", fromAddress: "Fixture origin",
+        toAddress: "Fixture destination", needsInsurance: true, quoteServices: [],
+        quoteAddOns: [{ addOn: { id: "old-insurance", nameEn: "Insurance", nameEs: "Seguro" } }],
+        finalReview: { ancillarySelections: [items[0]] }, inventoryItems: [], offers: [] };
       await page.route("**/api/**", async route => {
         const p = new URL(route.request().url()).pathname;
         if (p === "/api/addons") return route.fulfill(catalogError
-          ? { status: 503, json: { message: "Catalog temporarily unavailable" } }
+          ? { status: 503, json: { message: "SELECT private_schema.ancillary_service_config failed" } }
           : { json: { addOns: items, ready } });
+        if (p === "/api/admin/addons/readiness") return route.fulfill({ json: {
+          ready: false, missingRequirements: ["ancillary_service_config.configuration"], aliasConflicts: [], potentialDuplicateLegacyIds: [],
+        } });
         if (p === "/api/admin/addons" && route.request().method() === "GET")
-          return route.fulfill({ json: { addOns: items, ready } });
+          return route.fulfill(adminCatalogError ? { status: 503, json: { message: "Configuration invalid" } } : { json: { addOns: items, ready, readiness: { missingRequirements: ready ? [] : ["ancillary_service_config.configuration"], aliasConflicts: [], potentialDuplicateLegacyIds: [] } } });
         if (p.startsWith("/api/admin/addons")) {
           const body = route.request().postDataJSON(); writes.push(body);
           return route.fulfill({ json: { addOn: { ...body, id: "new-id", version: 1 } } });
@@ -49,6 +58,23 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           quoteReviewVersion: 0, details: {}, contactOutcome: "", checklist: {}, missing: [], calculated: true, offers: [],
           ancillary: { selected: items.slice(0, 2) },
         } });
+        if (p === "/api/admin/quotes/fixture") return route.fulfill({ json: savedQuote });
+        if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: items, ready, canManageCatalog: lang === "en" } });
+        if (p.endsWith("/review-workspace")) {
+          if (route.request().method() === "PATCH") {
+            const body = route.request().postDataJSON();
+            writes.push(body);
+            savedQuote = { ...savedQuote, ...body.intake, updatedAt: "2026-01-02",
+              quoteReviewVersion: 1, quoteAddOns: [], finalReview: {
+                ancillarySelections: items.filter(item => body.addOnIds.includes(item.id)),
+              } };
+          }
+          return route.fulfill({ json: { editable: true, quote: savedQuote } });
+        }
+        if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review" } });
+        if (p === "/api/services") return route.fulfill({ json: { services: [] } });
+        if (p.startsWith("/api/admin/services")) return route.fulfill({ json: { services: [] } });
+        if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
         return route.fulfill({ json: {} });
       });
       const visit = (query = "") => page.goto(`http://127.0.0.1:${address.port}/__ancillary?lang=${lang}&${query}`);
@@ -56,6 +82,11 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       const boxLabel = lang === "en" ? "Boxes" : "Cajas";
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).check();
       assert.match(await page.getByTestId("selection").innerText(), /ancillary-boxes/);
+      await visit();
+      assert.equal(await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).isChecked(), true);
+      await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).uncheck();
+      await visit();
+      assert.equal(await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).isChecked(), false);
       assert.ok(await page.getByText(/125[.,]10/).count());
       assert.ok(await page.getByText(lang === "en" ? /Price confirmed during review/ : /Precio confirmado durante/).count());
       await visit("missing=1");
@@ -64,6 +95,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       catalogError = true;
       await visit();
       await page.getByRole("button", { name: lang === "en" ? "Retry" : "Reintentar", exact: true }).waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /SELECT|private_schema|ancillary_service_config/);
       catalogError = false;
       await page.getByRole("button", { name: lang === "en" ? "Retry" : "Reintentar", exact: true }).click();
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).waitFor();
@@ -93,10 +125,66 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       assert.equal(await apply.isEnabled(), true);
       await apply.click();
       assert.ok(await page.locator("input").evaluateAll(inputs => inputs.some(input => input.value === "1125.31")));
+      adminCatalogError = true;
+      await visit("mode=settings");
+      await page.getByText(lang === "en" ? /This is not compatibility mode/ : /Esto no es modo de compatibilidad/).waitFor();
+      assert.equal(await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).isDisabled(), true);
+      await page.getByRole("button", { name: lang === "en" ? "Check setup (read-only)" : "Comprobar configuración (solo lectura)", exact: true }).click();
+      await page.getByText("ancillary_service_config.configuration", { exact: true }).waitFor();
+      adminCatalogError = false;
+      await page.getByRole("button", { name: lang === "en" ? "Retry" : "Reintentar", exact: true }).click();
+      await page.getByText(lang === "en" ? "Catalog ready to configure" : "Catálogo listo para configurar", { exact: true }).waitFor();
       ready = false;
       await visit("mode=settings");
       await page.getByText(lang === "en" ? /Add-on configuration is not ready/ : /La configuración de adicionales no está lista/).waitFor();
       assert.equal(await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).isDisabled(), true);
+      await page.getByRole("button", { name: lang === "en" ? "Check again (read-only)" : "Verificar de nuevo (solo lectura)" }).click();
+      await page.getByText("ancillary_service_config.configuration", { exact: true }).waitFor();
+      await visit();
+      assert.equal(await page.getByText(/compatibility|compatibilidad|backend|ancillary_service_config/).count(), 0, "customers never see setup details");
+      const insurance = lang === "en" ? "Insurance" : "Seguro";
+      await page.getByRole("checkbox", { name: new RegExp(insurance) }).check();
+      await visit();
+      assert.equal(await page.getByRole("checkbox", { name: new RegExp(insurance) }).isChecked(), true);
+      await page.getByRole("checkbox", { name: new RegExp(insurance) }).uncheck();
+      await visit();
+      assert.equal(await page.getByRole("checkbox", { name: new RegExp(insurance) }).isChecked(), false);
+      await visit("mode=summary");
+      const summary = page.getByTestId("ancillary-selection-summary");
+      await summary.getByText(insurance, { exact: true }).waitFor();
+      assert.equal(await summary.getByText(insurance, { exact: true }).count(), 1);
+      assert.equal(await summary.getByText(/Storage|Almacenaje/).count(), 0);
+      assert.ok(await summary.getByText(lang === "en" ? /not free/ : /no gratuito/).count());
+      // Actual review component: one control per extra, aliases deduplicated,
+      // a background catalog check must not resurrect a removed legacy flag.
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      const insuranceChoice = dialog.getByRole("checkbox", { name: new RegExp(insurance) });
+      assert.equal(await insuranceChoice.count(), 1);
+      await insuranceChoice.uncheck();
+      await page.evaluate(() => window.dispatchEvent(new Event("ancillary-refetch")));
+      assert.equal(await insuranceChoice.isChecked(), false);
+      assert.equal(await dialog.locator('a[href="/admin/dashboard/ancillary-services"]').count(), lang === "en" ? 1 : 0);
+      await dialog.getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.deepEqual(writes.at(-1).addOnIds, []);
+      assert.equal(writes.at(-1).intake.needsInsurance, false);
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+      assert.equal(await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(insurance) }).isChecked(), false);
+      await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(boxLabel) }).check();
+      await page.getByRole("dialog").getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      assert.deepEqual(writes.at(-1).addOnIds, ["ancillary-boxes"]);
+      ready = true;
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+      await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(boxLabel) }).uncheck();
+      await page.evaluate(() => window.dispatchEvent(new Event("ancillary-refetch")));
+      await page.getByRole("dialog").getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      assert.deepEqual(writes.at(-1).addOnIds, []);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
       assert.deepEqual(errors, []);
       await page.close();

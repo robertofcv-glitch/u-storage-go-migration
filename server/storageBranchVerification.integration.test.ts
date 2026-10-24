@@ -20,6 +20,7 @@ test("selected branch verification uses canonical identity, not address geocodin
   pool.options.options = "-c default_transaction_read_only=on";
   const setup = getAccountDatabase();
   const enabled = { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true };
+
   await setup.insert(ustorageSettings).values(enabled).onConflictDoNothing();
   await setup.update(ustorageSettings).set(enabled);
   const [branch] = await setup.select().from(ustorageBranches)

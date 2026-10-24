@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
+import { ancillaryReadiness } from "./services/ancillaryReadiness";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
@@ -5113,7 +5114,9 @@ export async function registerRoutes(
     try {
       if (!await storage.getQuote(req.params.quoteId)) return res.status(404).json({ message: "Quote not found" });
       res.setHeader("Cache-Control", "no-store");
-      res.json(await ancillaryCatalog());
+      const access = (req as any).platformAdminAccess;
+      res.json({ ...await ancillaryCatalog(), canManageCatalog:
+        access?.effectivePermissions?.some((p: string) => p === "*" || p === "module:settings") === true });
     } catch (error: any) { res.status(503).json({ message: error.message }); }
   });
 
@@ -5924,15 +5927,24 @@ export async function registerRoutes(
       res.setHeader("Cache-Control", "no-store");
       res.json({ ...catalog, addOns: catalog.addOns.filter(a => a.active && a.customerVisible) });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(503).json({ message: "Additional services could not be loaded. Please retry." });
     }
   });
 
   // Get all add-ons (admin)
+  app.get("/api/admin/addons/readiness", requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await ancillaryReadiness(db));
+    } catch {
+      res.status(503).json({ message: "Catalog readiness could not be checked. Verify target access and retry; no changes were made." });
+    }
+  });
+
   app.get("/api/admin/addons", requireAdmin, async (req: Request, res: Response) => {
     try {
       res.setHeader("Cache-Control", "no-store");
-      res.json(await ancillaryCatalog());
+      res.json({ ...await ancillaryCatalog(), readiness: await ancillaryReadiness(db) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

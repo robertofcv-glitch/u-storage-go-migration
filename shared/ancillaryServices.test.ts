@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ancillaryBreakdown, ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds } from "./ancillaryServices";
+import { ancillaryBreakdown, ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds, restoreAncillaryIds, canonicalAncillaryIds, ancillarySummarySelections } from "./ancillaryServices";
 import { insertQuoteSchema } from "./schema";
 
 test("legacy meanings, explicit mapping, and duplicate flag/catalog selections", () => {
@@ -10,6 +10,25 @@ test("legacy meanings, explicit mapping, and duplicate flag/catalog selections",
   assert.deepEqual(selectedAncillaryIds({ needsInsurance: true, finalReview: { ancillarySelections: [catalog[0]] } },
     catalog, ["old-insurance", catalog[0].id]), [catalog[0].id]);
   assert.ok(catalog.every(s => s.fixedAmount === null && s.pricingMode === "review"));
+});
+test("explicit draft selections and removals override stale flags and frozen labels", () => {
+  const catalog = fallbackAncillaryServices();
+  catalog[0].legacyAliases = ["reviewed-old-id"];
+  const old = { needsInsurance: true, finalReview: { ancillarySelections: [catalog[0]] } };
+  assert.deepEqual(restoreAncillaryIds({ ...old, addOnIds: [] }, catalog), []);
+  assert.deepEqual(restoreAncillaryIds({ ...old, addOnIds: [catalog[1].id] }, catalog), [catalog[1].id]);
+  assert.deepEqual(restoreAncillaryIds(old, catalog), [catalog[0].id]);
+  assert.deepEqual(canonicalAncillaryIds(["reviewed-old-id", catalog[0].id, "unknown"], catalog), [catalog[0].id, "unknown"]);
+});
+test("summaries count exact saved aliases and flags once, preserving reviewed labels and separating storage", () => {
+  const insurance = { ...fallbackAncillaryServices()[0], name: "Reviewed protection", legacyAliases: ["old-id"] };
+  const result = ancillarySummarySelections({ needsInsurance: true, storageOption: "need",
+    quoteAddOns: [{ addOn: { id: "old-id", nameEn: "Old label" } }],
+    finalReview: { ancillarySelections: [insurance, insurance] } });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].name, "Reviewed protection");
+  assert.equal(result[0].pricingMode, "review");
+  assert.equal(result[0].fixedAmount, null);
 });
 test("minor-unit pricing, explicit zero, unknown items, currency and malformed money", () => {
   const [a, b] = fallbackAncillaryServices();

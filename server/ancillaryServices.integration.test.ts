@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { addOns, quoteAddOns, activityLogs, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches } from "@shared/schema";
+import { addOns, quoteAddOns, activityLogs, adminPermissions, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
@@ -48,6 +48,8 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await db.insert(userRoles).values([{ userId: viewer.id, role: "ventas" }, { userId: viewer.id, role: role.slug }]);
     await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, "viewer"));
     assert.equal((await request("/api/admin/addons", "GET", undefined, "viewer")).status, 403);
+    assert.equal((await request("/api/admin/addons/readiness", "GET", undefined, "viewer")).status, 403);
+    await db.insert(adminPermissions).values({ userId: viewer.id, canManageQuotes: true });
     for (const [actor, moduleKey] of [["payments", "module:payments"], ["catalog", "module:settings"]]) {
       const user = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
       const [definition] = await db.insert(platformRoles).values({ slug: `ancillary-${actor}`, name: actor }).returning();
@@ -63,6 +65,9 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.equal((await request("/api/admin/addons", "POST", {}, "")).status, 401);
     // Exercise real endpoints while the optional sidecar is entirely absent.
     await pool.query("DROP TABLE ancillary_service_config");
+    const readinessBefore = await ok(await request("/api/admin/addons/readiness"));
+    assert.equal(readinessBefore.ready, false);
+    assert.ok(readinessBefore.missingRequirements.includes("ancillary_service_config.configuration"));
     {
       const [branch] = await db.select().from(ustorageBranches);
       const [legacy] = await db.insert(addOns).values({
@@ -104,6 +109,7 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       assert.equal((await db.select().from(addOns).where(eq(addOns.id, legacy.id)))[0].price, "999.99");
     }
     await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
+    assert.equal((await ok(await request("/api/admin/addons/readiness"))).ready, true);
     const body = { identity: "staff-access", name: "Reviewed access help", nameEs: "Apoyo de acceso revisado",
       description: "Staff reviewed scope", descriptionEs: "Alcance revisado por personal", active: true,
       customerVisible: false, sortOrder: 0, pricingMode: "fixed", fixedAmount: "300.10", currency: "MXN", legacyFlag: null };
@@ -149,6 +155,8 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     const refreshed = await ok(await request(`/api/admin/quotes/${q.id}`));
     assert.equal((refreshed.quote || refreshed).finalReview.ancillarySelections[0].id, id);
     const staffCatalog = await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`));
+    assert.equal(staffCatalog.canManageCatalog, true);
+    assert.equal((await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`, "GET", undefined, "viewer"))).canManageCatalog, false);
     assert.ok(staffCatalog.addOns.some((s: any) => s.id === id));
     const { version: latest, ...unused } = (await ok(await request("/api/admin/addons"))).addOns.find((s: any) => s.id === id);
     const { id: _id, ...latestConfig } = unused;

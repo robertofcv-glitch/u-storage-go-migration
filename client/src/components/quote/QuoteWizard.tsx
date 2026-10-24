@@ -28,7 +28,7 @@ import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
-import { LEGACY_ADD_ONS } from "@shared/ancillaryServices";
+import { LEGACY_ADD_ONS, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -598,11 +598,7 @@ export function QuoteWizard({
       needsPacking: Boolean(initialDraftData.needsPacking),
       needsUnpacking: Boolean(initialDraftData.needsUnpacking),
       needsBox: Boolean(initialDraftData.needsBox),
-      addOnIds: Array.from(new Set([
-        ...(Array.isArray(initialDraftData.addOnIds) ? initialDraftData.addOnIds : []),
-        ...((initialDraftData.finalReview?.ancillarySelections || []).map((item: any) => item.id).filter(Boolean)),
-        ...LEGACY_ADD_ONS.filter(item => initialDraftData[item.legacyFlag]).map(item => item.id),
-      ])),
+      addOnIds: restoreAncillaryIds(initialDraftData, fallbackAncillaryServices()),
       clientNotes: initialDraftData.clientNotes || "",
       contactName: initialDraftData.contactName || initialContactName,
       contactEmail: initialDraftData.contactEmail || initialContactEmail,
@@ -2149,12 +2145,6 @@ export function QuoteWizard({
                         retainedLabels={ancillaryLabels}
                         ids={form.watch("addOnIds") || []}
                         isSpanish={isSpanish}
-                        legacyFlags={[
-                          ...(form.getValues("needsInsurance") ? ["needsInsurance"] : []),
-                          ...(form.getValues("needsBox") ? ["needsBox"] : []),
-                          ...(form.getValues("needsPacking") ? ["needsPacking"] : []),
-                          ...(form.getValues("needsUnpacking") ? ["needsUnpacking"] : []),
-                        ]}
                         onAvailabilityChange={setAncillaryState}
                         onCatalogLoaded={(catalog) => {
                           setAncillaryLabels(previous => ({ ...previous, ...Object.fromEntries(catalog.map(item => [item.id, { name: item.name, nameEs: item.nameEs }])) }));

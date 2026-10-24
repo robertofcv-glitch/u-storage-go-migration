@@ -62,6 +62,62 @@ Do not expose unreviewed sample services as commercially approved offerings.
 
 ## Capability readiness and activation
 
+### Read-only preflight
+
+Run `npx tsx scripts/check-ancillary-readiness.ts` in the explicitly identified
+target environment. It starts a read-only transaction, reports missing
+sidecar columns/types, canonical rows/mappings, invalid configurations,
+missing backing catalog rows, duplicate flag mappings, conflicting/nonexistent
+aliases, and unclassified catalog IDs. Exit codes: `0` ready, `2` setup
+requirements missing, `1` check failed (readiness **unknown**, not compatible).
+The authenticated Settings-only endpoint `/api/admin/addons/readiness` provides
+the same diagnostics even if the catalog itself fails validation. Public
+catalog responses never contain these diagnostics. A catalog failure must not
+be interpreted as an empty catalog or an approved compatibility fallback.
+
+An unclassified ID is only a **potential** duplicate requiring exact-ID review.
+The check does not classify from labels, assign aliases, run migrations or
+approve prices. Base-service rows and storage subscriptions are separate
+catalogs, not candidates for automatic merging.
+
+The Finance status panel reports compatibility/loading/failure separately,
+lists setup blockers after a successful read, and offers a read-only recheck.
+Quote reviewers get a Finance link only if their existing active role has
+Settings access; otherwise they are directed to an authorized catalog
+administrator. Placement remains Finance; authorization remains Settings.
+
+### Reviewed activation procedure
+
+1. Name the exact target, owner, approval window and rollback/backup evidence
+   in the operational approval. Approval for an isolated test does not approve
+   a shared, restored-source or published target.
+2. Run the preflight and mapping preview read-only in that target. Preserve
+   their output with the approval. A failed check leaves readiness unknown.
+   Review every unclassified ID; no equivalence is established by its label.
+3. Review `0025_ancillary_service_config.sql`: it only creates the sidecar and
+   inserts missing canonical request rows. `ON CONFLICT` preserves existing
+   configurations and sample prices. It does not repair a partially incompatible
+   table: resolve preflight column/type/configuration blockers explicitly first.
+4. Only after target-specific approval, apply the reviewed SQL with the existing
+   maintenance tooling, **not application startup**. Re-running the same
+   migration is safe; verify readiness again.
+5. If exact aliases are separately approved, regenerate the mapping preview
+   after migration and compare the complete before/proposed arrays. The preview
+   merges existing aliases without removing them, rejects cross-identity and
+   configured-ID conflicts, and emits guarded SQL that aborts on a changed
+   version/alias list. It never executes its output. Record the approving
+   operator and mapping in the audit when applying the separately approved
+   statements; repeat applications require a fresh preview.
+6. Verify Finance create/edit/read-back with an authorized account and rejection
+   for quotes-only and payments-only accounts. Confirm the four defaults remain
+   request-only. Changing one to fixed requires an explicit approved amount;
+   legacy `add_ons.price` is never the source.
+7. Verify selection, deselection, draft restore and reopened reviews, including
+   inactive/staff-only choices, both languages and mobile. Compare sent-offer
+   snapshot bytes before and after catalog changes. Do not rewrite old quotes.
+8. Keep read-only, outbound, payment, commercial-launch and background-job
+   safeguards unchanged. Production publication/activation needs its own approval.
+
 Readiness checks require the sidecar's expected columns plus all four canonical
 mapping rows. When absent, public/partner/assisted intake retains the four
 compatible request-only choices and saved legacy flags. Existing catalog rows
@@ -118,6 +174,7 @@ node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts \
   server/services/ancillaryServices.db.test.ts \
   server/ancillaryServices.integration.test.ts \
   server/ancillaryServices.browser.test.ts \
+  server/ancillaryCapture.browser.test.ts \
   server/services/finalOffers.db.test.ts \
   server/services/quoteFinance.db.test.ts \
   server/assistedStorage.browser.test.ts \

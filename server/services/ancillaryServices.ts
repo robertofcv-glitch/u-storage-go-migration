@@ -3,7 +3,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
 import { addOns, quoteAddOns, ancillaryServiceConfig, activityLogs } from "@shared/schema";
-import { ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds, type AncillaryService } from "@shared/ancillaryServices";
+import { ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds, LEGACY_ADD_ONS, type AncillaryService } from "@shared/ancillaryServices";
 import { canonical } from "@shared/finalOffer";
 
 const error = (message: string, status = 409) => Object.assign(new Error(message), { status, code: "ADD_ON_CONFIGURATION" });
@@ -31,6 +31,23 @@ export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: Ancillar
     if (configuration.identity !== r.identity) throw error("Catalog identity configuration is inconsistent", 503);
     return [r.id, { ...configuration, id: r.id, identity: r.identity, version: r.version }];
   }) : fallbackAncillaryServices().map(s => [s.id, s] as [string, AncillaryService]));
+  for (const legacy of LEGACY_ADD_ONS) {
+    const current = configured.get(legacy.id);
+    if (current?.identity !== legacy.identity || current.legacyFlag !== legacy.legacyFlag)
+      throw error(`Canonical mapping requires review: ${legacy.id}`, 503);
+  }
+  const mappedFlags = new Set<string>();
+  const aliasOwners = new Set<string>();
+  for (const service of configured.values()) {
+    if (service.legacyFlag) {
+      if (mappedFlags.has(service.legacyFlag)) throw error("Duplicate legacy flag mapping; exact-ID review required", 503);
+      mappedFlags.add(service.legacyFlag);
+    }
+    for (const alias of service.legacyAliases || []) {
+      if (aliasOwners.has(alias) || configured.has(alias)) throw error("Conflicting exact-ID aliases; review required", 503);
+      aliasOwners.add(alias);
+    }
+  }
   const aliases = new Set([...configured.values()].flatMap(s => s.legacyAliases || []));
   for (const a of originals) if (!configured.has(a.id) && !aliases.has(a.id)) configured.set(a.id, {
     id: a.id, identity: `legacy-${a.id}`, name: a.name, nameEs: a.nameEs || a.name,

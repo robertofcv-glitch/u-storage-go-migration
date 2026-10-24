@@ -24,3 +24,14 @@ financial commitment, but must not let a new offer use stale pricing evidence.
 **How to apply:** Preserve old snapshots without inferring new charges, and keep
 optional catalog readiness independent of basic quote reads/capture until the
 separately approved rollout.
+
+An explicit saved selection list, even an empty one, must take precedence over
+older draft flags and snapshot labels. Import legacy intent only when hydrating
+an old record, not on every catalog refresh.
+
+**Why:** Drafts can contain older snapshots alongside newer user removals;
+re-merging that older intent silently brings removed services back.
+
+**How to apply:** Keep one editable selection state and derive compatibility
+flags from it. Preserve unknown saved selections visibly for an explicit
+decision, and never infer alias identity from display labels.

@@ -52,6 +52,7 @@ import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
+import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 
 interface CrmOutboxEntry {
   id: string;
@@ -416,7 +417,6 @@ export default function AdminQuoteDetails() {
     .map((p) => ({ id: p.id, companyName: p.companyName || p.user?.fullName || 'Unknown' }));
 
   const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
-  const customAncillarySelections = (quote?.finalReview?.ancillarySelections || []).filter(item => !item.legacyFlag);
   const documents = documentsData?.documents || [];
   const history = historyData?.history || [];
 
@@ -1188,24 +1188,8 @@ export default function AdminQuoteDetails() {
                 </div>
                 <div className="col-span-2">
                   <p className="text-sm font-medium text-muted-foreground mb-2">{lang === 'es' ? 'Servicios Adicionales' : 'Additional Services'}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {quote.needsInsurance && <Badge variant="secondary">{lang === 'es' ? 'Seguro' : 'Insurance'}</Badge>}
-                    {quote.needsPacking && <Badge variant="secondary">{lang === 'es' ? 'Empaque' : 'Packing'}</Badge>}
-                    {quote.needsUnpacking && <Badge variant="secondary">{lang === 'es' ? 'Desempaque' : 'Unpacking'}</Badge>}
-                    {quote.needsBox && <Badge variant="secondary">{lang === 'es' ? 'Cajas' : 'Boxes'}</Badge>}
-                    {quote.storageOption && <Badge variant="secondary">{lang === 'es' ? 'Almacenaje' : 'Storage'}</Badge>}
-                    {customAncillarySelections.map(item => (
-                      <div key={item.id} className="inline-flex flex-wrap items-center gap-2 rounded-md border border-[#d9c4bd] bg-[#fff8f2] px-2 py-1">
-                        <Badge variant="secondary">{lang === 'es' ? item.nameEs || item.name || item.identity : item.name || item.identity}</Badge>
-                        <span className="text-xs text-muted-foreground">{item.pricingMode === "fixed" && item.fixedAmount != null
-                          ? `${lang === 'es' ? 'Cargo fijo propuesto' : 'Proposed fixed charge'} · ${item.currency || quote.estimatedCurrency || 'MXN'} ${Number(item.fixedAmount).toLocaleString(lang === 'es' ? 'es-MX' : 'en-US', { minimumFractionDigits: 2 })} · ${lang === 'es' ? 'sujeto a revisión' : 'subject to review'}`
-                          : lang === 'es' ? 'Precio confirmado durante la revisión' : 'Price confirmed during review'}</span>
-                      </div>
-                    ))}
-                    {!quote.needsInsurance && !quote.needsPacking && !quote.needsUnpacking && !quote.needsBox && !quote.storageOption && customAncillarySelections.length === 0 && (
-                      <span className="text-muted-foreground text-sm">{lang === 'es' ? 'Ninguno' : 'None'}</span>
-                    )}
-                  </div>
+                  <AncillarySelectionSummary quote={quote} isSpanish={lang === "es"} />
+                  {quote.storageOption && quote.storageOption !== "none" && <p className="mt-3 text-sm"><b>{lang === "es" ? "Almacenaje (separado)" : "Storage (separate)"}:</b> {quote.storageOption}</p>}
                   {quote.quoteServices?.length > 0 && (
                     <div className="mt-3 space-y-2">
                       {quote.quoteServices.map((item) => {

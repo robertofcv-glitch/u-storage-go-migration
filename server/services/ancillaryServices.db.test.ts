@@ -1,6 +1,9 @@
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions } from "@shared/schema";
@@ -9,6 +12,7 @@ import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
 import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
 import { storage } from "../storage";
+import { ancillaryReadiness } from "./ancillaryReadiness";
 
 before(async () => {
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
@@ -30,6 +34,9 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
   let fixed: any, staff: any;
   await t.test("missing optional capability does not block legacy quote reads/capture", async () => {
     assert.equal((await ancillaryCatalog()).ready, false);
+    const diagnostics = await ancillaryReadiness(db);
+    assert.equal(diagnostics.ready, false);
+    assert.ok(diagnostics.missingRequirements.includes("canonical configuration: ancillary-insurance"));
     const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { needsPacking: true }));
     assert.equal(patch.needsPacking, true);
     assert.equal(patch.finalReview.ancillarySelections[0].pricingMode, "review");
@@ -40,6 +47,9 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const migration = await readFile("migrations/0025_ancillary_service_config.sql", "utf8");
     await pool.query(migration);
     await pool.query(migration);
+    const readiness = await ancillaryReadiness(db);
+    assert.equal(readiness.ready, true);
+    assert.ok(readiness.potentialDuplicateLegacyIds.includes(sample.id));
     const legacy = await get(sample.id);
     assert.equal(legacy.pricingMode, "review");
     assert.equal(legacy.fixedAmount, null);
@@ -59,6 +69,24 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const writes = await Promise.allSettled([saveAncillaryConfiguration(fixed.id, body, actor), saveAncillaryConfiguration(fixed.id, body, actor)]);
     assert.equal(writes.filter(x => x.status === "fulfilled").length, 1);
     await assert.rejects(update(fixed.id, { fixedAmount: "1.234" }));
+  });
+  await t.test("readiness identifies exact mapping conflicts without modifying data", async () => {
+    const [sample] = await db.insert(addOns).values({ name: "Not an identity", description: "Unclassified" }).returning();
+    const original = await get("ancillary-insurance");
+    const boxes = await get("ancillary-boxes");
+    // Strip expectedVersion because configuration validation is strict.
+    const { expectedVersion: _a, ...a } = configBody(original, { legacyAliases: [sample.id] });
+    const { expectedVersion: _b, ...b } = configBody(boxes, { legacyAliases: [sample.id] });
+    await db.update(ancillaryServiceConfig).set({ configuration: a }).where(eq(ancillaryServiceConfig.id, original.id));
+    await db.update(ancillaryServiceConfig).set({ configuration: b }).where(eq(ancillaryServiceConfig.id, boxes.id));
+    const diagnostic = await ancillaryReadiness(db);
+    assert.equal(diagnostic.ready, false);
+    assert.deepEqual(diagnostic.aliasConflicts, [sample.id]);
+    await assert.rejects(ancillaryCatalog(), /Conflicting/);
+    const { expectedVersion: _c, ...c } = configBody(original);
+    const { expectedVersion: _d, ...d } = configBody(boxes);
+    await db.update(ancillaryServiceConfig).set({ configuration: c }).where(eq(ancillaryServiceConfig.id, original.id));
+    await db.update(ancillaryServiceConfig).set({ configuration: d }).where(eq(ancillaryServiceConfig.id, boxes.id));
   });
   let q: any;
   await t.test("atomic draft scope deduplicates flags and catalog and rejects staff-only/intake tampering", async () => {
@@ -97,6 +125,21 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const scope = await db.transaction(tx => ancillaryReviewContext(tx, q));
     assert.equal(scope.selected.filter(s => s.identity === "insurance").length, 1);
     assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, q.id))).length, 2, "read never rewrites historical links");
+    const directory = await mkdtemp(join(tmpdir(), "ancillary-mapping-preview-"));
+    try {
+      const [nextAlias] = await db.insert(addOns).values({ name: "Exact ID pending approval", description: "Sample", price: "222" }).returning();
+      const file = join(directory, "mapping.json");
+      await writeFile(file, JSON.stringify({ insurance: [nextAlias.id] }));
+      const before = await db.select().from(ancillaryServiceConfig);
+      const preview = execFileSync(process.execPath, ["--import", "tsx", "scripts/preview-ancillary-mapping.ts", file], { encoding: "utf8" });
+      assert.match(preview, /PREVIEW ONLY/);
+      assert.ok(preview.includes(alias.id) && preview.includes(nextAlias.id));
+      assert.match(preview, /No aliases are removed/);
+      assert.match(preview, /Mapping target changed or migration missing/);
+      assert.deepEqual(await db.select().from(ancillaryServiceConfig), before, "preview never applies aliases or touches versions");
+      await writeFile(file, JSON.stringify({ boxes: [alias.id] }));
+      assert.throws(() => execFileSync(process.execPath, ["--import", "tsx", "scripts/preview-ancillary-mapping.ts", file], { encoding: "utf8", stdio: "pipe" }), /Command failed/);
+    } finally { await rm(directory, { recursive: true, force: true }); }
     await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance", fixed.id] });
   });
   await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
