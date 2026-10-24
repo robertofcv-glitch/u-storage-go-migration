@@ -17,7 +17,7 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_assisted_session_secret";
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
-  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, sales: "synthetic-sales@u-storagelogistics.com", viewer: "synthetic-viewer@u-storagelogistics.com", client: "synthetic-client@example.test" };
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, sales: "synthetic-sales@u-storagelogistics.com", other: "synthetic-other@u-storagelogistics.com", viewer: "synthetic-viewer@u-storagelogistics.com", client: "synthetic-client@example.test" };
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
   mock.method(clerkClient.users, "getUser", async (subject: string) => ({
     id: subject, primaryEmailAddressId: "primary", passwordEnabled: true,
@@ -48,8 +48,8 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       assert.equal(response.status, 200, await response.clone().text());
       identities[subject] = (await response.json()).user.id;
     }
-    for (const subject of ["sales", "viewer"]) {
-      await db.insert(userRoles).values({ userId: identities[subject], role: subject === "sales" ? "ventas" : "admin" }).onConflictDoNothing();
+    for (const subject of ["sales", "other", "viewer"]) {
+      await db.insert(userRoles).values({ userId: identities[subject], role: subject !== "viewer" ? "ventas" : "admin" }).onConflictDoNothing();
       await db.insert(adminPermissions).values({ userId: identities[subject], canManageQuotes: subject === "viewer" }).onConflictDoNothing();
     }
     // The actual managed sales definition, not an invented permission fallback.
@@ -73,7 +73,7 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       await db.insert(inventoryItems).values({ quoteId: quote.id, itemName: "Retained chair", room: "living", quantity: 3 });
       return quote;
     };
-    const draft = await create();
+    const draft = await create({ createdByAdminId: identities.sales, actingEmployeeId: identities.sales, followUpOwnerId: identities.other });
     await t.test("missing table or guards disables only discard, not quote visibility", async () => {
       assert.equal(await assistedDiscardReady(), false, "ORM export does not install guards");
       await db.execute(sql`DROP TABLE assisted_draft_closures`);
@@ -89,24 +89,33 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       }
       assert.ok((await storage.getAdminQuotesList()).some(q => q.id === draft.id));
       await db.execute(sql.raw(await readFile("migrations/0022_assisted_draft_closure.sql", "utf8")));
+      assert.equal(await assistedDiscardReady(), false, "creator immutability requires its separate narrow guard");
+      await db.execute(sql.raw(await readFile("migrations/0026_assisted_discard_creator.sql", "utf8")));
       assert.equal(await assistedDiscardReady(), true);
       await inDatabaseTransaction(async () => {
         await db.execute(sql`SET LOCAL transaction_read_only=on`);
         assert.equal(await assistedDiscardReady(), false, "read-only safeguards must not be relaxed by discard");
       });
     });
-    await t.test("real guards deny anonymous, clients, missing capability and missing management grant", async () => {
+    await t.test("original creator needs no management grant; follow-up assignee, other sales and ordinary manager are denied", async () => {
       for (const prefix of prefixes) {
-        for (const [actor, expected] of [[null, 401], ["client", 403], ["viewer", 403], ["sales", 403]] as const) {
+        for (const [actor, expected] of [[null, 401], ["client", 403], ["viewer", 403], ["other", 403]] as const) {
           const response = await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true }, actor);
           assert.equal(response.status, expected, `${prefix}/${actor}: ${await response.text()}`);
         }
         assert.equal((await request(`${prefix}/${draft.id}/discard`, "POST", {})).status, 400);
       }
-      await db.update(adminPermissions).set({ canManageQuotes: true }).where(eq(adminPermissions.userId, identities.sales));
       const list = await request(prefixes[0], "GET", undefined, "sales");
       assert.equal(list.status, 200, await list.clone().text());
-      assert.equal((await list.json()).discard.allowed, true);
+      const payload = await list.json();
+      assert.equal(payload.drafts.find((q: any) => q.id === draft.id).discard.allowed, true);
+      const otherList = await (await request(prefixes[1], "GET", undefined, "other")).json();
+      assert.equal(otherList.drafts.find((q: any) => q.id === draft.id).discard.allowed, false);
+      const noCreator = await create({ createdByAdminId: null, followUpOwnerId: identities.sales });
+      assert.equal((await request(`${prefixes[0]}/${noCreator.id}/discard`, "POST", { confirm: true }, "sales")).status, 403);
+      assert.equal((await request(`${prefixes[1]}/${noCreator.id}/discard`, "POST", { confirm: true }, "root")).status, 200);
+      await assert.rejects(db.update(quotes).set({ createdByAdminId: identities.other }).where(eq(quotes.id, draft.id)), errorMatches(/immutable/));
+      await assert.rejects(db.update(quotes).set({ actingEmployeeId: identities.other }).where(eq(quotes.id, draft.id)), errorMatches(/immutable/));
     });
     await t.test("duplicate confirmations retain exact quote, customer, inventory, provenance and one event", async () => {
       const before = await storage.getQuote(draft.id);
@@ -137,6 +146,11 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       }
       assert.ok(!(await storage.getAdminQuotesList()).some(q => q.id === draft.id));
       assert.ok(!(await storage.getQuotesByUser(customer.id)).some(q => q.id === draft.id));
+      for (const prefix of prefixes) {
+        assert.equal((await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true }, "other")).status, 403);
+        assert.equal((await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true }, "root")).status, 200);
+      }
+      await assert.rejects(discardAssistedDraft(draft.id, identities.other), (e: any) => e.code === "ASSISTED_DISCARD_FORBIDDEN");
     });
     await t.test("stale aliases, generic writes, relinks and direct SQL cannot resume or change closed history", async () => {
       for (const prefix of prefixes) {

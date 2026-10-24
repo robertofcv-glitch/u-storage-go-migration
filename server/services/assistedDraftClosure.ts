@@ -2,6 +2,30 @@ import { eq, sql } from "drizzle-orm";
 import { assistedDraftClosures, quotes } from "@shared/schema";
 import { db, inDatabaseTransaction } from "../db";
 import type { Quote } from "@shared/schema";
+import { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
+import { getPlatformAdminAccess } from "../authMiddleware";
+export { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
+
+export async function assistedDiscardActor(actorId: string, activeRole?: string | null) {
+  const access = await getPlatformAdminAccess(actorId, activeRole);
+  return {
+    actorId, superadmin: access.effectivePermissions.includes("*"),
+    sales: access.effectivePermissions.includes("module:quotes"),
+  };
+}
+export function canDiscardAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "createdByAdminId">,
+  actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
+  return quote.quoteOrigin === "assisted" &&
+    (actor.superadmin || (actor.sales && !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId));
+}
+
+export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null) {
+  const [quote] = await db.select().from(quotes).where(eq(quotes.id, id));
+  const actor = await assistedDiscardActor(actorId, activeRole);
+  if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+  if (!canDiscardAssistedDraft(quote, actor))
+    throw new AssistedDraftError("ASSISTED_DISCARD_FORBIDDEN", 403, "Only the original creator or a superadmin may discard this draft.");
+}
 
 export class AssistedDraftError extends Error {
   constructor(public code: string, public status: number, message: string) { super(message); }
@@ -9,38 +33,8 @@ export class AssistedDraftError extends Error {
 
 /** Read-only capability check. Never install migrations at application startup. */
 export async function assistedDiscardReady() {
-  const result = await db.execute(sql`
-    SELECT current_setting('transaction_read_only')='off'
-      AND to_regclass('public.assisted_draft_closures') IS NOT NULL
-      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='quotes'::regclass
-        AND tgname='assisted_closed_quote_guard' AND tgenabled='O')
-      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='inventory_items'::regclass
-        AND tgname='assisted_closed_child_guard' AND tgenabled='O')
-      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('assisted_draft_closures')
-        AND tgname='assisted_closure_guard' AND tgenabled='O')
-      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('assisted_draft_closures')
-        AND tgname='assisted_closure_audit' AND tgenabled='O')
-      AND NOT EXISTS (
-        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('quote_activity_log','quote_status_history')
-        AND NOT EXISTS (SELECT 1 FROM pg_trigger g
-          WHERE g.tgrelid=c.oid AND g.tgname='assisted_closed_history_guard' AND g.tgenabled='O')
-      )
-      AND (SELECT count(*)=3 FROM information_schema.columns WHERE table_schema='public'
-        AND table_name='assisted_draft_closures' AND column_name IN ('quote_id','discarded_by','discarded_at'))
-      AND NOT EXISTS (
-        SELECT 1 FROM information_schema.columns c
-        WHERE c.table_schema='public' AND c.column_name='quote_id'
-          AND c.table_name IN ('quote_services','quote_add_ons',
-            'quote_intake_attachments','quote_documents','quote_calculations','crm_outbox','pre_quote_notifications','quote_followup_attempts',
-            'operational_services','quote_bids',
-            'quote_invitations','quote_offer_revisions','quote_final_offer_states','quote_customer_decisions','guest_quote_submissions',
-            'payments','quote_payment_receipts','quote_finance_events','quote_offer_payment_windows',
-            'quote_cancellations','quote_refunds','toku_links')
-          AND NOT EXISTS (SELECT 1 FROM pg_trigger g
-            WHERE g.tgrelid=to_regclass(c.table_name) AND g.tgname='assisted_closed_child_guard' AND g.tgenabled='O')
-      ) AS ready`);
-  return result.rows[0]?.ready === true;
+  const readiness = await inspectAssistedDiscardReadiness();
+  return readiness.schemaReady && readiness.writable;
 }
 
 export async function discardedDraftIds(): Promise<Set<string>> {
@@ -69,11 +63,14 @@ export async function withActiveAssistedDraft<T>(id: string, work: (quote: Quote
   });
 }
 
-export async function discardAssistedDraft(id: string, actorId: string) {
-  if (!await assistedDiscardReady()) throw new AssistedDraftError("ASSISTED_DISCARD_UNAVAILABLE", 503, "Discard is unavailable. An administrator must verify its schema and write safeguards. Nothing changed.");
+export async function discardAssistedDraft(id: string, actorId: string, activeRole?: string | null) {
   return inDatabaseTransaction(async () => {
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id)).for("update");
     if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+    const actor = await assistedDiscardActor(actorId, activeRole);
+    if (!canDiscardAssistedDraft(quote, actor))
+      throw new AssistedDraftError("ASSISTED_DISCARD_FORBIDDEN", 403, "Only the original creator or a superadmin may discard this draft.");
+    if (!await assistedDiscardReady()) throw new AssistedDraftError("ASSISTED_DISCARD_UNAVAILABLE", 503, "Discard is unavailable. An administrator must verify its schema and write safeguards. Nothing changed.");
     const [previous] = await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, id));
     if (previous) return previous;
     // Eligibility, related commitments, immutability and the single audit event

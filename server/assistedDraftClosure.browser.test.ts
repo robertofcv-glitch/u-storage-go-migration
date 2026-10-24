@@ -28,6 +28,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
   let removed = new Set<string>(), requests = 0, resumes = 0, fail = false, allowed = true, available = true;
+  let reason: string | null = null, failureCode = "ASSISTED_DISCARD_FAILED";
   let release: (() => void) | undefined;
   const fixture = async (route: any) => {
     const p = new URL(route.request().url()).pathname;
@@ -40,7 +41,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       requests++;
       assert.deepEqual(route.request().postDataJSON(), { confirm: true });
       await new Promise<void>(resolve => { release = resolve; });
-      if (fail) return route.fulfill({ status: 503, json: { code: "ASSISTED_DISCARD_FAILED" } });
+      if (fail) return route.fulfill({ status: 503, json: { code: failureCode } });
       removed.add(p.split("/").at(-2)!);
       return route.fulfill({ json: { discarded: true } });
     }
@@ -50,8 +51,8 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     if (p === "/api/admin/quotes/draft-0") return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: {
-      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" } })).filter(d => !removed.has(d.id)),
-      discard: { allowed, available },
+      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed: allowed && i !== 1 } })).filter(d => !removed.has(d.id)),
+      discard: { allowed, available, reason },
     } });
     if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
     if (p.endsWith("/eligible-owners")) return route.fulfill({ json: { teamMembers: [] } });
@@ -74,6 +75,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
       const first = page.getByTestId("assisted-draft-draft-0");
       await first.waitFor();
+      assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).count(), 0, "another salesperson's card has no discard action");
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 6);
       assert.equal(await page.locator("button button").count(), 0);
       const beforeCancel = requests;
@@ -140,6 +142,23 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
     await page.getByText("Discard is unavailable. Ask an administrator to check the update and write safeguards.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
+    reason = "approval_required";
+    await page.reload();
+    await page.getByText("You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
+    available = true; reason = null; removed.clear();
+    for (const [code, text] of [
+      ["ASSISTED_DISCARD_UNAVAILABLE", "Discard is unavailable because of write safeguards or write approval."],
+      ["ASSISTED_DISCARD_FORBIDDEN", "Only the original creator or a superadmin may discard this draft."],
+    ]) {
+      failureCode = code; fail = true;
+      await page.reload();
+      await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard draft", exact: true }).click();
+      const before = requests;
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard draft", exact: true }).click();
+      await waitForRequest(before); release!();
+      await page.getByRole("alert").filter({ hasText: text }).waitFor();
+      await page.getByRole("button", { name: "Keep draft", exact: true }).click();
+    }
     allowed = false;
     await page.reload(); await page.getByTestId("assisted-draft-draft-1").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).count(), 0);

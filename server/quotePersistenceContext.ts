@@ -3,10 +3,41 @@ import { randomUUID } from "node:crypto";
 import type { RequestHandler } from "express";
 import { logEvent } from "./privateLogging";
 
-const context = new AsyncLocalStorage<{ active: boolean }>();
+const context = new AsyncLocalStorage<{ active: boolean; operation: "quote" | "discard" }>();
+// Independent operation approval; never authorizes schema activation.
+export const ASSISTED_DISCARD_APPROVAL = "owned-assisted-draft-discard-v1";
+export function isAssistedDiscardApproved() {
+  return process.env.ASSISTED_DISCARD_APPROVAL === ASSISTED_DISCARD_APPROVAL;
+}
 let approvedAndReady = false;
 export function setQuotePersistenceReady(ready: boolean) { approvedAndReady = ready; }
-export function hasQuoteWriteScope() { return approvedAndReady && context.getStore()?.active === true; }
+export function hasQuoteWriteScope() {
+  const scope = context.getStore();
+  return scope?.active === true && (scope.operation === "discard" ? isAssistedDiscardApproved() : approvedAndReady);
+}
+
+export function isAssistedDiscardRoute(method: string, path: string) {
+  return method === "POST" && /^\/api\/admin\/(?:assisted-quotes|quotes\/assisted)\/drafts\/[^/]+\/discard$/.test(path);
+}
+
+// Install only after authentication, per-record authorization and confirmation.
+export const assistedDiscardAccess: RequestHandler = (req, res, next) => {
+  if (!isAssistedDiscardRoute(req.method, req.path) ||
+      process.env.FRESH_LAUNCH_MODE === "true" ||
+      process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return next();
+  if (!isAssistedDiscardApproved()) return res.status(503).json({
+    code: "ASSISTED_DISCARD_UNAVAILABLE", reason: "approval_required",
+    message: "Discard requires separate write approval. Nothing changed.",
+  });
+  runWriteScope("discard", res, next);
+};
+
+function runWriteScope(operation: "quote" | "discard", res: Parameters<RequestHandler>[1], next: Parameters<RequestHandler>[2]) {
+  const scope = { active: true, operation };
+  res.once("finish", () => { scope.active = false; });
+  res.once("close", () => { scope.active = false; });
+  context.run(scope, next);
+}
 
 export function isQuotePersistenceRoute(method: string, path: string): boolean {
   return method === "POST" && (
@@ -39,10 +70,7 @@ function enterQuoteWriteScope(res: Parameters<RequestHandler>[1], next: Paramete
     return res.status(503).json({ code: "QUOTE_SAVING_UNAVAILABLE", outcome: "not_saved", supportReference,
       message: "Quote saving is temporarily unavailable. Please try again." });
   }
-  const scope = { active: true };
-  res.once("finish", () => { scope.active = false; });
-  res.once("close", () => { scope.active = false; });
-  context.run(scope, next);
+  runWriteScope("quote", res, next);
 }
 
 // Installed AFTER authentication and migration action guards. Neither headers,

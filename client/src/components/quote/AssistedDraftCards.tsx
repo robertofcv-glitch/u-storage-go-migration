@@ -9,10 +9,11 @@ export type AssistedDraftCard = {
   contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null;
   status?: string; createdBy?: { fullName?: string; email?: string }; creator?: { fullName?: string | null; email?: string | null };
   followUpOwner?: { fullName?: string | null; email?: string | null };
+  discard?: { allowed: boolean };
 };
 
 export function AssistedDraftCards({ drafts, discard, spanish, open }: {
-  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean }; spanish: boolean; open: (id: string) => void;
+  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean; reason?: string | null }; spanish: boolean; open: (id: string) => void;
 }) {
   const queries = useQueryClient();
   const [selected, setSelected] = useState<AssistedDraftCard | null>(null);
@@ -28,11 +29,15 @@ export function AssistedDraftCards({ drafts, discard, spanish, open }: {
       const response = await fetch(`/api/admin/assisted-quotes/drafts/${encodeURIComponent(selected.id)}/discard`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
       });
-      if (!response.ok) throw new Error("discard_failed");
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.code || "discard_failed");
+      }
       // Keep the confirmed result out of all active caches immediately, even
       // when the subsequent refresh fails. The full list replenishes preview #6.
-      queries.setQueriesData({ queryKey: ["/api/admin/assisted-quotes/drafts"] }, (old: any) =>
-        old ? { ...old, drafts: old.drafts?.filter((d: AssistedDraftCard) => d.id !== selected.id) } : old);
+      for (const key of ["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"])
+        queries.setQueriesData({ queryKey: [key] }, (old: any) =>
+          old ? { ...old, drafts: old.drafts?.filter((d: AssistedDraftCard) => d.id !== selected.id) } : old);
       setSelected(null); setSuccess(true);
       await Promise.all([
         queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
@@ -42,13 +47,22 @@ export function AssistedDraftCards({ drafts, discard, spanish, open }: {
         queries.invalidateQueries({ queryKey: ["/api/client/quotes"], exact: true }),
         queries.invalidateQueries({ queryKey: ["/api/client/dashboard"], exact: true }),
       ]);
-    } catch {
-      setError(spanish ? "No se pudo descartar el borrador. Reintenta o recarga Cotizaciones para verificar su estado." : "Could not discard the draft. Retry or reload Quotes to check its status.");
+    } catch (failure) {
+      const code = failure instanceof Error ? failure.message : "";
+      setError(code === "ASSISTED_DISCARD_FORBIDDEN"
+        ? (spanish ? "Solo el creador original o un superadministrador puede descartar este borrador." : "Only the original creator or a superadmin may discard this draft.")
+        : code === "ASSISTED_DISCARD_UNAVAILABLE"
+          ? (spanish ? "Descartar no está disponible por las protecciones o la autorización de escritura. Nada cambió; pide a un administrador verificar la activación." : "Discard is unavailable because of write safeguards or write approval. Nothing changed; ask an administrator to verify activation.")
+          : (spanish ? "No se pudo descartar el borrador. Reintenta o recarga Cotizaciones para verificar su estado." : "Could not discard the draft. Retry or reload Quotes to check its status."));
     } finally { pending.current = false; setBusy(false); }
   };
   return <>
     {success && <p role="status" className="mb-3 text-sm">{spanish ? "Borrador descartado. Su historial se conserva." : "Draft discarded. Its history is retained."}</p>}
-    {discard?.allowed && !discard.available && <p role="status" className="mb-3 text-sm">{spanish ? "Descartar no está disponible. Pide a un administrador verificar la actualización y las protecciones de escritura." : "Discard is unavailable. Ask an administrator to check the update and write safeguards."}</p>}
+    {drafts.some(d => d.discard?.allowed) && !discard?.available && <p role="status" className="mb-3 text-sm">{
+      discard?.reason === "approval_required"
+        ? (spanish ? "Tienes permiso para descartar tus borradores, pero falta la autorización de escritura para esta función. Pide a un administrador verificar la activación." : "You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.")
+        : (spanish ? "Descartar no está disponible. Pide a un administrador verificar la actualización y las protecciones de escritura." : "Discard is unavailable. Ask an administrator to check the update and write safeguards.")
+    }</p>}
     {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "Los borradores de tu equipo aparecerán aquí." : "Your team's drafts will appear here."}</p> :
       <div className="grid gap-2 md:grid-cols-2">{drafts.slice(0, 6).map(draft =>
         <div key={draft.id} data-testid={`assisted-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
@@ -56,7 +70,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open }: {
           <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (spanish ? "Equipo de ventas" : "Sales team")} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => open(draft.id)}>{spanish ? "Continuar borrador" : "Resume draft"}</Button>
-            {discard?.allowed && <Button type="button" variant="ghost" disabled={!discard.available || busy} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
+            {draft.discard?.allowed && <Button type="button" variant="ghost" disabled={!discard?.available || busy} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
           </div>
         </div>)}</div>}
     <AlertDialog open={!!selected} onOpenChange={value => { if (!value && !pending.current) setSelected(null); }}>

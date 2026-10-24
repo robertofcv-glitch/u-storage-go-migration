@@ -38,3 +38,14 @@ The exploratory validity and refund discussion has been superseded by the approv
 **Why:** The owner resolved the deadline, refund and closure choices in follow-up approval forms; the earlier exploratory note is stale.
 
 **How to apply:** Consult the current approval ledger and preserve the separate production-activation boundary. TOKU integration remains separate work; do not include its implementation in the lifecycle overhaul.
+
+Sales staff may discard only drafts they originally created, even after
+follow-up reassignment. Superadmins may discard any eligible draft individually.
+Discard retains history; it is not permanent deletion or bulk closure.
+
+**Why:** The owner explicitly requested owned-draft discard and a superadmin
+override without unrelated permission grants.
+
+**How to apply:** Use immutable original assisted creator evidence, never mutable
+follow-up assignment. Deny ordinary staff when creator evidence is missing;
+quote-management permission alone is not discard authority.

@@ -1,4 +1,4 @@
-import type { Express, Request, Response } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
@@ -12,7 +12,7 @@ import { audioConfigured, getServiceReadiness } from "./services/serviceReadines
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
-import { quotePersistenceAccess, assistedPersistenceAccess } from "./quotePersistenceContext";
+import { quotePersistenceAccess, assistedPersistenceAccess, assistedDiscardAccess, isAssistedDiscardApproved } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -81,7 +81,8 @@ import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
-import { AssistedDraftError, assistedDiscardReady, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { AssistedDraftError, inspectAssistedDiscardReadiness, assistedDiscardActor, canDiscardAssistedDraft, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { inspectQuoteWriterReadiness } from "./db";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
 import { z } from "zod";
@@ -3949,24 +3950,37 @@ export async function registerRoutes(
   app.get(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
     const quotes = (await storage.getAdminQuotesList()).filter((q: any) => q.quoteOrigin === "assisted" && q.isPartial);
     const actorId = getCallerUserId(req)!;
-    const [permissions, access, ready] = await Promise.all([
-      storage.getAdminPermissions(actorId), getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole), assistedDiscardReady(),
+    const [actor, readiness] = await Promise.all([
+      assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardReadiness(),
     ]);
-    const canDiscard = access.effectivePermissions.includes("*") || permissions?.canManageQuotes === true;
-    res.set("Cache-Control", "no-store").json({ drafts: quotes, discard: { allowed: canDiscard, available: ready } });
+    const scoped = process.env.FRESH_LAUNCH_MODE !== "true" && process.env.CLERK_ACCOUNT_MODE === "existing-platform";
+    const approved = !scoped || isAssistedDiscardApproved();
+    const writable = scoped ? approved && await inspectQuoteWriterReadiness().catch(() => false) : readiness.writable;
+    const reason = !readiness.schemaReady ? "schema_unavailable" : !approved ? "approval_required" : !writable ? "writer_unavailable" : null;
+    const drafts = quotes.map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
+    res.set("Cache-Control", "no-store").json({
+      drafts, discard: { allowed: drafts.some(q => q.discard.allowed), available: reason === null, reason },
+    });
   });
 
-  app.post(["/api/admin/assisted-quotes/drafts/:id/discard", "/api/admin/quotes/assisted/drafts/:id/discard"], ...assistedGuard, requireAdminPermission("canManageQuotes"), async (req: Request, res: Response) => {
-    if (!z.object({ confirm: z.literal(true) }).strict().safeParse(req.body).success)
-      return res.status(400).json({ code: "CONFIRMATION_REQUIRED", message: "Confirm discard before continuing." });
+  const discardFailure = (res: Response, error: unknown) => res.status(error instanceof AssistedDraftError ? error.status : 503).json({
+    code: error instanceof AssistedDraftError ? error.code : "ASSISTED_DISCARD_FAILED",
+    message: error instanceof AssistedDraftError ? error.message : "Could not discard draft. Nothing changed; retry or reload Quotes.",
+  });
+  app.post(["/api/admin/assisted-quotes/drafts/:id/discard", "/api/admin/quotes/assisted/drafts/:id/discard"], ...assistedGuard,
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        await assertAssistedDiscardAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+        if (!z.object({ confirm: z.literal(true) }).strict().safeParse(req.body).success)
+          return res.status(400).json({ code: "CONFIRMATION_REQUIRED", message: "Confirm discard before continuing." });
+        next();
+      } catch (error) { discardFailure(res, error); }
+    }, assistedDiscardAccess, async (req: Request, res: Response) => {
     try {
-      const closure = await discardAssistedDraft(req.params.id, getCallerUserId(req)!);
+      const closure = await discardAssistedDraft(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
       res.set("Cache-Control", "no-store").json({ discarded: true, closure });
     } catch (error) {
-      res.status(error instanceof AssistedDraftError ? error.status : 503).json({
-        code: error instanceof AssistedDraftError ? error.code : "ASSISTED_DISCARD_FAILED",
-        message: error instanceof AssistedDraftError ? error.message : "Could not discard draft. Nothing changed; retry or reload Quotes.",
-      });
+      discardFailure(res, error);
     }
   });
 

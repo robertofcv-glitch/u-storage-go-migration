@@ -92,6 +92,12 @@ function getQuoteDatabase(): typeof readOnlyDb {
   }
   return quoteDb;
 }
+/** Read-only inspection of the dedicated writer; never enters a write scope. */
+export async function inspectQuoteWriterReadiness() {
+  const result = await getQuoteDatabase().execute(
+    (await import("drizzle-orm")).sql`SELECT current_setting('transaction_read_only')='off' AS writable`);
+  return result.rows[0]?.writable === true;
+}
 // Existing services continue to use db; only an approved, active quote request
 // can select the dedicated writer. General application writes stay read-only.
 export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {

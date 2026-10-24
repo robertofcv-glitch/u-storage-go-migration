@@ -78,3 +78,15 @@ declare a provider payment successful.
 Require durable authenticated provider evidence plus matching local financial
 identity for provider projections, while preserving the existing human branch.
 Provider refunds must reserve the same quote-policy budget as manual refunds.
+
+Check retained-history references as well as guards when an independently
+declared ORM table may already exist.
+
+**Why:** Independent ORM history declarations can omit foreign keys to avoid
+schema import cycles. `CREATE TABLE IF NOT EXISTS` then leaves that table without
+the references in the reviewed SQL; successful migration execution alone does
+not prove complete readiness.
+
+**How to apply:** Inspect catalog keys/references and validate missing constraints
+through an explicitly approved additive migration. Never delete orphaned
+history or relax readiness merely to make activation succeed.

@@ -48,6 +48,14 @@ the server build. No manual SQL-console action is required for this path.
 Removing the approval flag and restarting/re-publishing disables this scoped
 write permission. It does not remove the new schema or delete any saved data.
 
+Retained assisted-draft discard has a separate, exact-route write scope and
+independent operation approval. It is intentionally **not** part of the
+quote-saving matcher: neither this repair's approval nor its schema activation
+authorizes discard or installs its guards. Conversely, discard approval cannot
+enable quote creation, edit, resume, finalize, payments, workers or other admin
+writes. See [assisted-draft discard](assisted-draft-discard.md) for read-only
+inspection, the two narrow manually approved migrations, and operation activation.
+
 ## Verification and diagnostics
 
 Expected startup logs: `quote.schema_repair` started/completed when needed,
