@@ -1,5 +1,6 @@
 node_modules
 /generated-artifacts/
+/reports/staging-smoke/result.json
 /quote-cleanup-APPROVED.sql
 dist
 .DS_Store
