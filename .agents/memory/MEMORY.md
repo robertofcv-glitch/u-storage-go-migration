@@ -21,6 +21,7 @@
 - [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
 - [Platform contact number](platform-contact-policy.md) — use 800 966 0000 throughout the platform, especially QR and customer/partner experiences.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.
+- [Client company workspaces](client-company-workspaces.md) — Company & team starts with explicit company creation, then offers personal/company space switching.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
 - [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales access includes assisted sales; owned-draft discard uses original creator; sales stages gate sending/payment; TOKU is separate.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
@@ -38,5 +39,6 @@
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.
 - [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.
 - [Ancillary commercial boundary](ancillary-commercial-boundary.md) — Spanish-only authoring with automatic English; no sample-price approval; preserve exact IDs and sent offers.
+- [Partner document authority](partner-document-authority.md) — U-Storage defines required review documents; other documents are internal, not a partner-selected destination.
 - [Partner sourcing intent](partner-sourcing-intent.md) — direct allocation launches first; later bidding retains preliminary range, Commercial selection and fallback on the same partner identity.
 - [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.

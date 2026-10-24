@@ -40,7 +40,8 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       const type = (id: string, patch = {}) => ({ id, key: id, nameEs: id === "private" ? "Archivo privado" : "Seguro", nameEn: id === "private" ? "Private record" : "Insurance",
         descriptionEs: "Ejemplo de registro", descriptionEn: "Example record", scope: "company", handlingMode: "review", requiresExpiry: false,
         isRequired: true, isActive: true, sortOrder: 0, ...patch });
-      const types = [type("private", { handlingMode: "private" }), type("review"), type("vehicle", { scope: "vehicle" })];
+      const types = [type("private", { handlingMode: "private", isRequired: false }), type("review"), type("vehicle", { scope: "vehicle" }),
+        type("legacy-review", { nameEs: "Revisión anterior", nameEn: "Legacy review", isRequired: false })];
       const archived = type("archived", { nameEs: "Registro archivado", nameEn: "Archived record", archivedAt: "2025-01-01", isActive: false });
       let rows: any[] = [
         { id: "saved", documentTypeId: "private", documentType: types[0], fileName: "private.pdf", handlingMode: "private", scope: "company", isCurrent: true, status: "saved", uploadedAt: "2026-01-01" },
@@ -59,6 +60,7 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
           const body = route.request().postDataJSON(); writes.push(body);
           assert.equal(body.expectedCompanyId, "company-a");
           assert.ok(body.fileData);
+          assert.ok(!("handlingMode" in body) && !("isRequired" in body), "The partner does not choose document classification");
           const selectedType = types.find(t => t.id === body.documentTypeId)!;
           assert.ok(selectedType);
           if (selectedType.scope === "vehicle") assert.ok(["v1", "v2"].includes(body.vehicleId));
@@ -90,6 +92,40 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       assert.ok(await page.getByText(es ? "Vencido" : "Expired", { exact: true }).count());
       assert.ok(await page.getByText("retained.pdf", { exact: true }).count());
       assert.ok((await page.locator("body").innerText()).includes(es ? "Guardado" : "Saved"));
+      const companyTab = page.getByRole("tab", { name: es ? "Documentos de empresa" : "Company documents", exact: true });
+      const vehicleTab = page.getByRole("tab", { name: es ? "Documentos de vehículos" : "Vehicle documents", exact: true });
+      assert.equal(await companyTab.getAttribute("aria-selected"), "true");
+      assert.equal(await page.getByTestId("document-target-vehicle-v1").count(), 0);
+      await companyTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.getByTestId("document-target-vehicle-v1").waitFor();
+      assert.equal(await vehicleTab.getAttribute("aria-selected"), "true");
+      assert.equal(await page.getByText("private.pdf", { exact: true }).count(), 0);
+      await page.getByRole("combobox", { name: es ? "Vehículo" : "Vehicle", exact: true }).click();
+      await page.getByRole("option", { name: "Truck Two", exact: true }).click();
+      assert.equal(await page.getByTestId("document-target-vehicle-v1").count(), 0);
+      await page.getByTestId("document-target-vehicle-v2").waitFor();
+      await page.getByRole("combobox", { name: es ? "Tipo de documento" : "Document type", exact: true }).click();
+      assert.deepEqual(await page.getByRole("option").allTextContents(), [es ? "Todos los tipos" : "All types", es ? "Seguro" : "Insurance"]);
+      await page.keyboard.press("Escape");
+      await vehicleTab.focus();
+      await page.keyboard.press("ArrowLeft");
+      await page.getByText("private.pdf", { exact: true }).waitFor();
+      assert.equal(await companyTab.getAttribute("aria-selected"), "true");
+      assert.equal(await page.getByRole("combobox", { name: es ? "Vehículo" : "Vehicle", exact: true }).count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.getByText(es ? "U-Storage define los requisitos" : "U-Storage sets the requirements", { exact: true }).waitFor();
+      assert.equal(await page.getByText(es ? "Dos destinos. Tú eliges." : "Two destinations. Your choice.", { exact: true }).count(), 0);
+      const internalCard = page.getByTestId("document-target-private-company");
+      await internalCard.getByText(es ? "Interno" : "Internal", { exact: true }).waitFor();
+      assert.equal(await internalCard.getByText(es ? "Obligatorio" : "Required", { exact: true }).count(), 0);
+      await page.getByTestId("document-target-review-company").getByText(es ? "Obligatorio" : "Required", { exact: true }).waitFor();
+      await internalCard.getByRole("button", { name: es ? "Usar para un requisito" : "Use for a requirement", exact: true }).click();
+      const requirementDialog = page.getByRole("dialog");
+      await requirementDialog.getByRole("combobox", { name: es ? "Requisito de U-Storage" : "U-Storage requirement" }).click();
+      assert.deepEqual(await page.getByRole("option").allTextContents(), [es ? "Seguro" : "Insurance"], "Only U-Storage-defined required company types can receive a copy");
+      await page.keyboard.press("Escape");
+      await requirementDialog.getByRole("button", { name: es ? "Cancelar" : "Cancel", exact: true }).click();
       await page.getByRole("button", { name: es ? "Renovar versión" : "Renew version" }).nth(1).click();
       await page.locator('input[type="file"]').setInputFiles({ name: "renewal.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nsynthetic\n%%EOF") });
       await page.getByText("renewal.pdf", { exact: true }).waitFor();
@@ -111,7 +147,7 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       await page.reload();
       const companyTarget = page.getByTestId("document-target-review-company");
       await companyTarget.getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).waitFor();
-      await page.getByRole("combobox").nth(2).click();
+      await page.getByRole("combobox", { name: es ? "Estado" : "Status", exact: true }).click();
       await page.getByRole("option", { name: es ? "Requisitos faltantes" : "Missing requirements", exact: true }).click();
       assert.equal(await page.getByTestId("document-target-private-company").count(), 0, "private types are not required review");
       await companyTarget.getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).click();
@@ -119,20 +155,32 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       await page.locator('input[type="file"]').setInputFiles({ name: "first-company.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nfirst company\n%%EOF") });
       await page.getByText("first-company.pdf", { exact: true }).waitFor();
       assert.equal(writes.find(write => write.fileName === "first-company.pdf").expiresOn, "2028-01-01");
+      await vehicleTab.click();
+      assert.equal(await companyTarget.count(), 0, "Company uploads do not appear in the vehicle tab");
       for (const vehicle of ["v1", "v2"]) {
         await page.getByTestId(`document-target-vehicle-${vehicle}`).getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).click();
         await page.locator('input[type="file"]').setInputFiles({ name: `first-${vehicle}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nfirst vehicle\n%%EOF") });
         await page.getByText(`first-${vehicle}.pdf`, { exact: true }).waitFor();
       }
       assert.equal(rows.filter(row => row.documentTypeId === "vehicle" && row.isCurrent).length, 2);
+      await companyTab.click();
+      await page.getByText("first-company.pdf", { exact: true }).waitFor();
+      assert.equal(await page.getByText("first-v1.pdf", { exact: true }).count(), 0);
       // Newly configured types are reachable in a populated library as well.
       types.push(type("new-type", { nameEs: "Tipo nuevo", nameEn: "New type" }));
       await page.reload();
       await page.getByTestId("document-target-new-type-company").getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).waitFor();
       await page.goto(`http://127.0.0.1:${address.port}/__documents?lang=${lang}&mode=admin`);
       await page.getByRole("heading", { name: es ? "Documentos de socios" : "Partner documents", exact: true }).waitFor();
-      await page.getByRole("button", { name: es ? "Editar" : "Edit", exact: true }).first().click();
+      await page.locator("article").filter({ has: page.getByRole("heading", { name: es ? "Archivo privado" : "Private record", exact: true }) })
+        .getByRole("button", { name: es ? "Editar" : "Edit", exact: true }).click();
+      await page.getByRole("combobox", { name: es ? "Clasificación de U-Storage" : "U-Storage classification" }).waitFor();
+      const configurationSaved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/document-types/private" && response.request().method() === "PUT");
       await page.getByRole("button", { name: es ? "Guardar tipo" : "Save type", exact: true }).click();
+      await configurationSaved;
+      const configurationWrite = writes.find(write => write.key === "private");
+      assert.equal(configurationWrite.isRequired, false);
+      assert.equal(configurationWrite.handlingMode, "private");
       await page.getByRole("button", { name: es ? "Revisiones" : "Reviews", exact: false }).click();
       await page.getByText("shared.pdf", { exact: true }).waitFor();
       await page.getByRole("button", { name: es ? "Revisar" : "Review", exact: true }).click();

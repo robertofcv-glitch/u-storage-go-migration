@@ -61,7 +61,9 @@ test("real document API: authentication, company roles, private compatibility de
     const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: company.id, name: "Synthetic truck" }).returning();
     const [foreignVehicle] = await db.insert(partnerVehicles).values({ moverProfileId: other.id, name: "Foreign truck" }).returning();
     const type = await ok(await request("/api/admin/document-types", "POST", { key: "private", nameEs: "Privado", nameEn: "Private", handlingMode: "private" }, "operations"));
-    const sharedType = await ok(await request("/api/admin/document-types", "POST", { key: "shared", nameEs: "Compartido", nameEn: "Shared", scope: "vehicle" }, "operations"));
+    assert.equal((await request("/api/admin/document-types", "POST", { key: "partner-choice", nameEs: "Interno", nameEn: "Internal" }, "owner")).status, 403, "Only U-Storage staff can define catalogue classifications");
+    assert.equal((await request("/api/admin/document-types", "POST", { key: "inconsistent", nameEs: "Inválido", nameEn: "Invalid", isRequired: true, handlingMode: "private" }, "operations")).status, 400);
+    const sharedType = await ok(await request("/api/admin/document-types", "POST", { key: "shared", nameEs: "Compartido", nameEn: "Shared", scope: "vehicle", isRequired: true }, "operations"));
     const body = { documentTypeId: type.id, fileName: "safe.pdf", fileType: "application/pdf", fileSize: 999,
       fileData: Buffer.from("%PDF-1.4\nsynthetic\n%%EOF").toString("base64"), expectedCompanyId: company.id };
     assert.equal((await request("/api/mover/documents", "GET", undefined, "")).status, 403);
@@ -89,11 +91,13 @@ test("real document API: authentication, company roles, private compatibility de
     assert.match(download.headers.get("cache-control")!, /no-store/);
     assert.match(download.headers.get("content-disposition")!, /attachment/);
     assert.equal(download.headers.get("x-content-type-options"), "nosniff");
-    const sharedBody = { ...body, documentTypeId: sharedType.id, vehicleId: vehicle.id };
+    const sharedBody = { ...body, documentTypeId: sharedType.id, vehicleId: vehicle.id, handlingMode: "private", status: "approved", isRequired: false };
     assert.equal((await request("/api/mover/documents", "POST", { ...sharedBody, vehicleId: foreignVehicle.id }, "owner")).status, 404);
     assert.equal((await request("/api/mover/documents", "POST", { ...body, expectedCompanyId: other.id }, "owner")).status, 409);
     assert.equal((await request("/api/mover/documents", "POST", { ...body, fileType: "text/html" }, "owner")).status, 400);
     const original = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
+    assert.equal(original.handlingMode, "review", "A partner cannot make a U-Storage requirement internal");
+    assert.equal(original.status, "submitted", "Required uploads enter review rather than accepting a forged approval");
     const sessionResponse = await request("/api/partner/companies", "GET", undefined, "owner");
     await ok(sessionResponse);
     const cookie = sessionResponse.headers.get("set-cookie")?.split(";")[0];
@@ -111,7 +115,7 @@ test("real document API: authentication, company roles, private compatibility de
     assert.equal((await ok(await request(`/api/admin/documents/${replacement.id}/history`, "GET", undefined, "operations"))).length, 2);
     assert.equal((await request(`/api/mover/documents/${replacement.id}`, "DELETE", {}, "owner")).status, 409);
     await ok(await request(`/api/admin/document-types/${type.id}`, "PUT", { descriptionEs: "Actualizado", sortOrder: 5 }, "operations"));
-    assert.equal((await request(`/api/admin/document-types/${type.id}`, "PUT", { handlingMode: "review" }, "operations")).status, 409);
+    assert.equal((await request(`/api/admin/document-types/${type.id}`, "PUT", { handlingMode: "review", isRequired: true }, "operations")).status, 409);
     await ok(await request(`/api/admin/document-types/${type.id}`, "DELETE", undefined, "operations"));
     assert.equal((await request("/api/mover/documents", "POST", body, "owner")).status, 409);
     assert.equal((await request(`/api/mover/documents/${privateDoc.id}/file`, "GET", undefined, "owner")).status, 200);

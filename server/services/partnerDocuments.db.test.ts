@@ -48,12 +48,34 @@ test("document library migration, lifecycle, isolation and immutable evidence", 
     await assert.rejects(pool.query("UPDATE partner_documents SET file_data='changed' WHERE id=$1", [legacy.id]), /immutable/);
   });
   const privateType = await saveDocumentType(null, {
-    key: "private-record", nameEs: "Archivo privado", nameEn: "Private record", handlingMode: "private", isRequired: true,
+    key: "private-record", nameEs: "Archivo privado", nameEn: "Private record", handlingMode: "private", isRequired: false,
   }, owner.id);
   const sharedType = await saveDocumentType(null, {
     key: "vehicle-review", nameEs: "Seguro", nameEn: "Insurance", handlingMode: "review",
     scope: "vehicle", requiresExpiry: true, isRequired: true,
   }, reviewer.id);
+  await t.test("U-Storage classification couples requirements to review and keeps other types internal", async () => {
+    await assert.rejects(saveDocumentType(null, {
+      key: "invalid-required", nameEs: "Inválido", nameEn: "Invalid", isRequired: true, handlingMode: "private",
+    }), /Required documents/);
+    await assert.rejects(saveDocumentType(null, {
+      key: "invalid-optional", nameEs: "Inválido", nameEn: "Invalid", isRequired: false, handlingMode: "review",
+    }), /Required documents/);
+    const internal = await saveDocumentType(null, { key: "internal-default", nameEs: "Interno", nameEn: "Internal" }, reviewer.id);
+    assert.equal(internal.handlingMode, "private");
+    const internalFile = await uploadLibraryDocument(company.id, owner.id, {
+      documentTypeId: internal.id, ...pdf(), handlingMode: "review", isRequired: true, status: "submitted",
+    });
+    assert.equal(internalFile.handlingMode, "private", "Partners cannot choose a review destination");
+    assert.equal(internalFile.status, "saved");
+    await assert.rejects(getLibraryDocument(internalFile.id, undefined, true), /not found/);
+    await assert.rejects(saveDocumentType(internal.id, { isRequired: true }, reviewer.id), /retain/);
+    const required = await saveDocumentType(null, { key: "required-default", nameEs: "Obligatorio", nameEn: "Required", isRequired: true }, reviewer.id);
+    assert.equal(required.handlingMode, "review");
+    const updated = await saveDocumentType(required.id, { descriptionEn: "Metadata only" }, reviewer.id);
+    assert.equal(updated.isRequired, true);
+    assert.equal(updated.handlingMode, "review");
+  });
   let privateId: string;
   await t.test("private metadata, file and history excluded for every administrative read", async () => {
     const row = await uploadLibraryDocument(company.id, owner.id, { documentTypeId: privateType.id, ...pdf("secret") });
@@ -68,7 +90,7 @@ test("document library migration, lifecycle, isolation and immutable evidence", 
     await assert.rejects(libraryHistory(row.id, undefined, true), /not found/);
     await assert.rejects(reviewLibraryDocument(row.id, reviewer.id, { status: "approved" }), /not found/);
     await assert.rejects(getLibraryDocument(row.id, foreign.id), /not found/);
-    await assert.rejects(saveDocumentType(privateType.id, { handlingMode: "review" }), /retain/);
+    await assert.rejects(saveDocumentType(privateType.id, { handlingMode: "review", isRequired: true }), /retain/);
     await assert.rejects(saveDocumentType(privateType.id, { scope: "vehicle" }), /retain/);
   });
   let first: string;
@@ -110,10 +132,15 @@ test("document library migration, lifecycle, isolation and immutable evidence", 
     assert.notEqual(latest.id, current.id);
   });
   await t.test("private sharing requires explicit confirmation and purge removes all private versions", async () => {
-    const copyType = await saveDocumentType(null, { key: "company-review", nameEs: "Compartido", nameEn: "Shared" });
+    const copyType = await saveDocumentType(null, { key: "company-review", nameEs: "Compartido", nameEn: "Shared", isRequired: true });
     await assert.rejects(uploadLibraryDocument(company.id, owner.id, { documentTypeId: copyType.id }, privateId!), /confirmation/);
     const copy = await uploadLibraryDocument(company.id, owner.id, { documentTypeId: copyType.id, confirmSharing: true }, privateId!);
     assert.equal(copy.handlingMode, "review");
+    const [optionalLegacy] = await db.insert(documentTypes).values({
+      key: "optional-legacy-review", nameEs: "Revisión anterior", nameEn: "Legacy review",
+      isRequired: false, handlingMode: "review",
+    }).returning();
+    await assert.rejects(uploadLibraryDocument(company.id, owner.id, { documentTypeId: optionalLegacy.id, confirmSharing: true }, privateId!), /confirmation/);
     await uploadLibraryDocument(company.id, owner.id, { documentTypeId: privateType.id, ...pdf("replacement") });
     await deletePrivateDocuments(privateId!, company.id);
     assert.equal((await db.select().from(partnerDocuments).where(eq(partnerDocuments.documentTypeId, privateType.id))).length, 0);
@@ -131,6 +158,7 @@ test("document library migration, lifecycle, isolation and immutable evidence", 
     assert.equal(once.length, twice.length);
     assert.equal(twice.filter(t => t.key.startsWith("example-")).length, 17);
     assert.ok(twice.filter(t => t.key.startsWith("example-")).every(t => !t.isRequired));
+    assert.ok(twice.filter(t => t.key.startsWith("example-")).every(t => t.handlingMode === "private"));
   });
 });
 test("strict bytes, signatures, filenames, MIME and calendar dates", () => {

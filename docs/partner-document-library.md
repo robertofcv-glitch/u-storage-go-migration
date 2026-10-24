@@ -2,6 +2,16 @@
 
 ## Policy
 
+- U-Storage, not the partner, defines document requirements and classification.
+  New catalogue types are either required with U-Storage review, or non-required
+  internal records. The staff classification control sets both flags together;
+  the API rejects contradictory combinations. Uploads take their handling/status
+  from the server-side catalogue, never partner-supplied classification fields.
+  Optional starter examples begin as internal until U-Storage marks them required.
+  Copying an internal file can only fulfill an active, matching U-Storage
+  requirement, with explicit confirmation and the internal original retained.
+  Existing legacy review records retain their visibility and audit history;
+  this change does not silently relabel already-shared files as internal.
 - `/mover/dashboard/documents`: company members with `company:read` can read the
   active company's records; only `company:manage` (owner/admin) can upload, copy
   or delete. Pending/document-review companies retain onboarding access.

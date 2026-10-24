@@ -15,7 +15,7 @@ const catalogueInput = z.object({
   descriptionEs: z.string().max(2000).nullable().optional(),
   descriptionEn: z.string().max(2000).nullable().optional(),
   scope: z.enum(["company", "vehicle"]).default("company"),
-  handlingMode: z.enum(["private", "review"]).default("review"),
+  handlingMode: z.enum(["private", "review"]).optional(),
   requiresExpiry: z.boolean().default(false), isRequired: z.boolean().default(false),
   isActive: z.boolean().default(true), sortOrder: z.number().int().min(0).max(100000).default(0),
 }).strict();
@@ -68,7 +68,10 @@ export async function saveDocumentType(id: string | null, input: unknown, actorI
   return db.transaction(async tx => {
     if (!id) {
       const parsed = catalogueInput.parse(input);
-      const [created] = await tx.insert(documentTypes).values(parsed).returning();
+      const handlingMode = parsed.isRequired ? "review" : "private";
+      if (parsed.handlingMode && parsed.handlingMode !== handlingMode)
+        return fail(400, "Required documents must use U-Storage review; other documents are internal / Los documentos obligatorios requieren revisión de U-Storage; los demás son internos");
+      const [created] = await tx.insert(documentTypes).values({ ...parsed, handlingMode }).returning();
       await tx.insert(documentTypeEvents).values({ documentTypeId: created.id, actorId, action: "created", configuration: created });
       return created;
     }
@@ -76,6 +79,14 @@ export async function saveDocumentType(id: string | null, input: unknown, actorI
     if (!old) return fail(404, "Document type not found");
     // Strict whitelist; updates may be partial, but never accept archive timestamps or IDs.
     const patch = catalogueInput.partial().parse(input);
+    // U-Storage classifies the catalogue. Never infer visibility from an upload
+    // payload or silently reclassify existing types/files on a metadata-only edit.
+    if (patch.isRequired !== undefined || patch.handlingMode !== undefined) {
+      const handlingMode = (patch.isRequired ?? old.isRequired) ? "review" : "private";
+      if (patch.handlingMode && patch.handlingMode !== handlingMode)
+        return fail(400, "Required documents must use U-Storage review; other documents are internal / Los documentos obligatorios requieren revisión de U-Storage; los demás son internos");
+      patch.handlingMode = handlingMode;
+    }
     if (old.archivedAt && patch.isActive)
       return fail(409, "Archived types cannot be reactivated / Los tipos archivados no se pueden reactivar");
     if (patch.scope && patch.scope !== old.scope || patch.handlingMode && patch.handlingMode !== old.handlingMode) {
@@ -101,7 +112,7 @@ export async function archiveDocumentType(id: string, actorId?: string) {
 export async function installDocumentTemplates(actorId?: string) {
   await db.transaction(async tx => {
   const created = await tx.insert(documentTypes).values(PARTNER_DOCUMENT_TEMPLATES.map(([key, nameEs, nameEn, scope, requiresExpiry], i) => ({
-    key: `example-${key}`, nameEs, nameEn, scope, requiresExpiry, isRequired: false, handlingMode: "review", sortOrder: 100 + i,
+    key: `example-${key}`, nameEs, nameEn, scope, requiresExpiry, isRequired: false, handlingMode: "private", sortOrder: 100 + i,
     descriptionEs: "Ejemplo opcional; depende de la jurisdicción y operación. No es una lista legal completa.",
     descriptionEn: "Optional example; depends on jurisdiction and operations. Not a complete legal checklist.",
   }))).onConflictDoNothing({ target: documentTypes.key }).returning();
@@ -151,7 +162,7 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
       const [source] = await tx.select().from(partnerDocuments).where(and(eq(partnerDocuments.id, sourceId),
         eq(partnerDocuments.moverProfileId, companyId), eq(partnerDocuments.handlingMode, "private")));
       if (!source) return fail(404, "Private source not found");
-      if (body.confirmSharing !== true || type.handlingMode !== "review" || source.scope !== type.scope)
+      if (body.confirmSharing !== true || !type.isRequired || type.handlingMode !== "review" || source.scope !== type.scope)
         return fail(400, "Explicit sharing confirmation and a matching review type required");
       uploadBody = { ...source, vehicleId: source.vehicleId, expiresOn: body.expiresOn ?? source.expiresOn };
     }
