@@ -9,7 +9,7 @@
 - [Clara recovery policy](clara-recovery-policy.md) — empty additions can be valid; metered recovery needs evidence, and recovered replies must be applied as whole transactions.
 - [Restricted admin compatibility](restricted-admin-compatibility.md) — preserve superadmin wildcard for future sections; missing definitions are not legacy grants; preserve custom policies.
 - [Private log boundary](private-log-boundary.md) — deny arbitrary console payloads; extend safe structured events rather than re-enabling free-text diagnostics.
-- [Workflow contract verification](workflow-contract-testing.md) — distinguish saved-context reads from derived writes; use documented behavior, not legacy labels, for assertions.
+- [Workflow contract verification](workflow-contract-testing.md) — test intended reads/writes; check stale backend processes after merges before assuming a database rollout is needed.
 - [Task approval boundary](task-approval-boundary.md) — chat plan approval is not background-task acceptance; do not claim launch controls appeared without evidence.
 - [Native AI provisioning](native-ai-provisioning.md) — use setupReplitAIIntegrations for native OpenAI setup; connector discovery is not native provisioning.
 - [Durable delivery policy](durable-delivery-policy.md) — ambiguous messaging acceptance requires review; CRM replay needs unique identity and exact-payload approval.
@@ -37,4 +37,4 @@
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.
 - [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.
-- [Ancillary commercial boundary](ancillary-commercial-boundary.md) — sample prices are not approved charges; exact-ID compatibility and frozen sent offers preserve commercial meaning.
+- [Ancillary commercial boundary](ancillary-commercial-boundary.md) — Spanish-only authoring with automatic English; no sample-price approval; preserve exact IDs and sent offers.

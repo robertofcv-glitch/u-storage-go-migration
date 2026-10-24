@@ -14,3 +14,15 @@ dispatch label despite the documented canonical commercial stage.
 **How to apply:** Establish the expected behavior from the workflow definitions
 and restricted launch requirements before changing assertions or product logic.
 Keep negative tests for forged writes, and test reload/resave as well as creation.
+
+After task merges, distinguish frontend hot reload from a restarted backend
+before diagnosing old catalog responses as a database rollout problem.
+
+**Why:** The preview displayed newly merged controls while its long-running
+server still returned the previous catalog contract. Restarting loaded the
+correct working list without applying a database transition.
+
+**How to apply:** Compare the running API's response to the merged contract,
+restart the existing application workflow once when server code is stale, and
+verify the response afterward. Do not migrate or reset data merely to compensate
+for an old server process.

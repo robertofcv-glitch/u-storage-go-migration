@@ -5,6 +5,7 @@ import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileA
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { ancillaryReadiness } from "./services/ancillaryReadiness";
+import { spanishAncillaryContent, translateAncillaryContent } from "./services/ancillaryTranslation";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
@@ -5971,6 +5972,31 @@ export async function registerRoutes(
   });
 
   // Create add-on (admin)
+  // Uses the existing addons/Settings permission guard. Translation cannot write
+  // configuration, approve pricing, change identities or alter saved quotes.
+  app.post("/api/admin/addons/translate", requireAdmin, async (req: Request, res: Response) => {
+    const parsed = z.object({
+      serviceId: z.string().min(1).max(100).nullable(),
+      expectedVersion: z.number().int().nonnegative().optional(),
+      source: spanishAncillaryContent,
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Contenido en español inválido." });
+    try {
+      const catalog = await ancillaryCatalog();
+      const readiness = await ancillaryReadiness(db);
+      if (!catalog.ready || !readiness.ready)
+        return res.status(503).json({ message: "Primero debe completarse la configuración del catálogo." });
+      const previous = parsed.data.serviceId ? catalog.addOns.find(item => item.id === parsed.data.serviceId) : undefined;
+      if (parsed.data.serviceId && !previous) return res.status(404).json({ message: "Servicio no encontrado." });
+      if (previous && parsed.data.expectedVersion !== previous.version)
+        return res.status(409).json({ message: "El catálogo cambió. Recarga antes de guardar." });
+      res.set("Cache-Control", "no-store");
+      return res.json(await translateAncillaryContent(parsed.data.source, previous));
+    } catch {
+      return res.status(502).json({ message: "No pudimos generar la traducción al inglés. No se guardaron cambios. Conserva el texto en español y reintenta." });
+    }
+  });
+
   app.post("/api/admin/addons", requireAdmin, async (req: Request, res: Response) => {
     try {
       const addOn = await saveAncillaryConfiguration(null, req.body, getCallerUserId(req)!);

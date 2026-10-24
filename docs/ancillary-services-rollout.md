@@ -16,7 +16,13 @@ Authorized Settings administrators may add/edit/reorder services, configure
 pricing, or remove them from new selection without deleting history. Superadmin
 wildcard access and existing quote-stage/ownership rules remain unchanged.
 Generated service/item identities are internal, not routine setup fields.
-Optional bilingual labels default to the supplied name; descriptions are optional.
+Names, optional descriptions and item labels are authored only in Spanish.
+The Settings-authorized translation endpoint generates English automatically
+before saving changed text, reusing existing English for unchanged Spanish.
+The website language switch then selects the saved Spanish or English content.
+Price/order-only edits do not call a translation provider. Translation failures
+keep the Spanish draft and prevent partial saves; they never copy Spanish into
+English as a pretend translation. No translation rewrites historical snapshots.
 
 No rates are approved by this change. Baseline services display **Precio pendiente
 de configurar**, never zero/free or legacy seeded charges. Boxes have Chica,
@@ -82,6 +88,24 @@ Draft estimate PDFs show requested scope, not seeded sample prices or final char
 
 ## Target-specific approval procedure — no automatic application
 
+### Isolated workspace preview
+
+The launch preview has a separate, marker-verified loopback database. If the owner
+asks to enable editing there, first run:
+
+```
+node --import tsx scripts/activate-preview-ancillary.mjs
+```
+
+With explicit approval for that preview, add `--apply`. This helper accepts no
+database URL and never uses the inherited source connection. It verifies the
+prepared dataset/rehearsal marker, creates a private backup and receipt, applies
+0025 and 0026 atomically, checks readiness and verifies that quote/offer/payment
+history is unchanged. It does not approve prices, activate production, or run
+during startup or publishing. Existing preview configuration survives restarts.
+
+### Shared, restored-source and production targets
+
 No shared/restored-source/production target is approved by this task.
 Do not apply migrations or reset catalogs at startup, during readiness checks,
 or merely because isolated tests passed.
@@ -145,6 +169,15 @@ npm run build
 ```
 
 Database fixtures explicitly apply reviewed SQL only to disposable targets.
+After building, run `npm run test:staging` to check the actual compiled publishing
+artifact. Its disposable, marker-verified database exercises missing optional
+setup, the old 0025-only catalog, custom labels/prices, and explicit fixture-only
+0026 activation. Each state must expose the same four baseline working services,
+hide legacy working choices, and leave saved legacy rows/configuration unchanged
+by reads. Admin catalog routes must still reject anonymous access.
+This does not activate configuration or approve prices on preview or production;
+those remain subject to the target-specific procedure above.
+
 Coverage includes fixed/percentage/item arithmetic and rounding, pending prices,
 invalid quantities and items, currency mismatches, explicit empty precedence,
 retired services/items, permissions, version races, quantity retention/removal,

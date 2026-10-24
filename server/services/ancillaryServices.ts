@@ -32,7 +32,13 @@ export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: Ancillar
     const configuration = ancillaryConfigInput.parse(r.configuration);
     if (configuration.identity !== r.identity) throw error("Catalog identity configuration is inconsistent", 503);
     const retired = r.id === "ancillary-packing" || r.id === "ancillary-unpacking";
+    // Match the reviewed transition's untouched-default rename on reads too.
+    // Publishing new code must not require a data migration just to show the
+    // agreed working list. Custom labels, prices and stored history stay intact.
+    const defaultInsurance = r.id === "ancillary-insurance" &&
+      configuration.name === "Insurance" && configuration.nameEs === "Seguro";
     configured.set(r.id, { ...configuration, id: r.id, identity: r.identity, version: r.version,
+      ...(defaultInsurance ? { name: "Additional insurance", nameEs: "Seguro adicional" } : {}),
       ...(retired ? { active: false, customerVisible: false, retired: true } : {}) });
   }
   for (const legacy of BASELINE_ADD_ONS) {

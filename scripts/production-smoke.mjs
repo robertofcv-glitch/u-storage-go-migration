@@ -57,6 +57,59 @@ try {
   }
   assert.ok(ready, `Compiled startup timed out: ${output}`);
   checks.push("compiled production startup");
+  // Exercise the actual publish artifact against old and new database states.
+  // Maintenance SQL below is restricted to this marker-verified disposable
+  // fixture, never the preview/source/production connection.
+  const expectedServices = [
+    ["ancillary-insurance", "Seguro adicional"],
+    ["ancillary-boxes", "Cajas"],
+    ["ancillary-disassembly-packing", "Servicio de desarmado y empaque"],
+    ["ancillary-arranging", "Servicio de Acomodo"],
+  ];
+  await database.query(`INSERT INTO add_ons(id,name,name_es,description,description_es,price,active)
+    VALUES ('smoke-legacy-insurance','Old insurance','Seguro de Mudanza','','',50,true),
+      ('smoke-legacy-boxes','Old boxes','Cajas de Mudanza','','',75,true),
+      ('smoke-legacy-storage','Old storage','Almacenamiento (1 mes)','','',100,true)`);
+  const historyBefore = (await database.query("SELECT * FROM add_ons WHERE id LIKE 'smoke-legacy-%' ORDER BY id")).rows;
+  const catalog = async (label, insuranceName = "Seguro adicional") => {
+    const response = await fetch(base + "/api/addons");
+    assert.equal(response.status, 200, label);
+    assert.match(response.headers.get("cache-control"), /no-store/, label);
+    const result = await response.json();
+    assert.deepEqual(result.addOns.map(service => [service.id, service.nameEs]),
+      expectedServices.map(([id, name]) => [id, id === "ancillary-insurance" ? insuranceName : name]), label);
+    assert.ok(result.addOns.every(service => service.active && service.customerVisible && !service.retired), label);
+    assert.deepEqual((await database.query("SELECT * FROM add_ons WHERE id LIKE 'smoke-legacy-%' ORDER BY id")).rows,
+      historyBefore, `${label}: historical records and sample prices unchanged`);
+    checks.push(label);
+    return result;
+  };
+  const tableBefore = (await database.query("SELECT to_regclass('public.ancillary_service_config') AS name")).rows[0].name;
+  const unconfigured = await catalog("published catalog shows only the four agreed services without optional setup");
+  assert.equal(unconfigured.ready, false);
+  assert.ok(unconfigured.addOns.every(service => service.pricingMode === "review" && service.fixedAmount === null));
+  assert.equal((await database.query("SELECT to_regclass('public.ancillary_service_config') AS name")).rows[0].name, tableBefore,
+    "Catalog reads must not install optional schema");
+  await database.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
+  const legacyBefore = (await database.query("SELECT * FROM ancillary_service_config ORDER BY id")).rows;
+  const legacy = await catalog("published catalog hides old packing/unpacking before the separately approved transition");
+  assert.equal(legacy.ready, false);
+  assert.deepEqual((await database.query("SELECT * FROM ancillary_service_config ORDER BY id")).rows, legacyBefore,
+    "New labels and retirement are read projections, not writes to old configuration");
+  await database.query(`UPDATE ancillary_service_config
+    SET configuration=configuration || '{"name":"Company insurance","nameEs":"Seguro personalizado","pricingMode":"fixed","fixedAmount":"125.50"}'::jsonb
+    WHERE id='ancillary-insurance'`);
+  const customized = await catalog("published catalog preserves custom labels and configured prices", "Seguro personalizado");
+  assert.equal(customized.addOns.find(service => service.id === "ancillary-insurance").fixedAmount, "125.50");
+  await database.query(`UPDATE ancillary_service_config
+    SET configuration=configuration || '{"name":"Insurance","nameEs":"Seguro"}'::jsonb
+    WHERE id='ancillary-insurance'`);
+  await database.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
+  const transitionedBefore = (await database.query("SELECT * FROM ancillary_service_config ORDER BY id")).rows;
+  const transitioned = await catalog("published catalog remains the same four services after explicit fixture activation");
+  assert.equal(transitioned.ready, true);
+  assert.equal(transitioned.addOns.find(service => service.id === "ancillary-insurance").fixedAmount, "125.50");
+  assert.deepEqual((await database.query("SELECT * FROM ancillary_service_config ORDER BY id")).rows, transitionedBefore);
   for (const [token, expected] of [[undefined, 401], ["wrong", 401], [syntheticWorkerToken, 423]]) {
     const response = await fetch(base + "/api/internal/workers/run", {
       method: "POST", headers: token ? { "X-Worker-Authorization": `Bearer ${token}` } : {},
@@ -71,7 +124,7 @@ try {
     assert.equal(response.status, expected);
     checks.push(expected === 423 ? "email intake worker requires its approved mailbox" : "unauthorized email worker denied");
   }
-  for (const path of ["/", "/QR", "/login", "/admin/dashboard", "/mover/dashboard"]) {
+  for (const path of ["/", "/QR", "/login", "/admin/dashboard", "/admin/dashboard/ancillary-services", "/mover/dashboard"]) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200, path);
     const html = await response.text();
@@ -92,7 +145,12 @@ try {
       checks.push("built JavaScript and CSS assets");
     }
   }
+  assert.equal((await fetch(base + "/api/admin/addons/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  })).status, 401);
+  checks.push("anonymous catalog translation denied without provider calls");
   for (const path of ["/api/auth/user", "/api/client/quotes", "/api/quotes/synthetic", "/api/admin/users", "/api/admin/service-readiness",
+    "/api/admin/addons", "/api/admin/addons/readiness",
     "/api/admin/email-inbox/status", "/api/admin/email-inbox/tickets", "/api/admin/email-inbox/staff",
     "/api/admin/email-inbox/messages/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"]) {
     assert.equal((await fetch(base + path)).status, 401, path);

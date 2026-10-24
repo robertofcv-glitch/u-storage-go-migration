@@ -207,16 +207,31 @@ export function AdminAncillaryServices({ isSpanish }: { isSpanish: boolean }) {
   const save = useMutation({
     mutationFn: async () => {
       const { id, version, expectedVersion, itemQuantities: _itemQuantities, ...config } = draft as AncillaryService & { expectedVersion?: number };
-       if (!config.name.trim()) throw new Error(isSpanish ? "Ingresa el nombre del servicio." : "Enter a service name.");
+       if (!config.nameEs?.trim()) throw new Error(isSpanish ? "Ingresa el nombre del servicio en español." : "Enter the service name in Spanish.");
       if (!Number.isInteger(config.sortOrder) || config.sortOrder < 0) throw new Error(isSpanish ? "El orden debe ser un entero de cero o mayor." : "Order must be a non-negative integer.");
       if (config.pricingMode === "fixed" && (!config.fixedAmount || !/^\d{1,8}(\.\d{1,2})?$/.test(config.fixedAmount) || Number(config.fixedAmount) <= 0)) throw new Error(isSpanish ? "Ingresa un importe fijo positivo con máximo dos decimales." : "Enter a positive fixed amount with at most two decimals.");
        if (config.pricingMode === "percentage" && (!config.percentageRate || !/^\d{1,3}(\.\d{1,4})?$/.test(config.percentageRate) || Number(config.percentageRate) <= 0 || Number(config.percentageRate) > 100)) throw new Error(isSpanish ? "Ingresa un porcentaje entre 0 y 100." : "Enter a percentage from 0 to 100.");
        if (config.pricingMode === "catalog" && !(config.items || []).length) throw new Error(isSpanish ? "Agrega al menos un artículo al catálogo." : "Add at least one catalog item.");
-       if (config.pricingMode === "catalog" && (config.items || []).some(item => !item.name.trim())) throw new Error(isSpanish ? "Cada artículo necesita un nombre." : "Every catalog item needs a name.");
+       if (config.pricingMode === "catalog" && (config.items || []).some(item => !item.nameEs?.trim())) throw new Error(isSpanish ? "Cada artículo necesita un nombre en español." : "Every catalog item needs a Spanish name.");
+       const translationResponse = await fetch("/api/admin/addons/translate", {
+         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+           serviceId: editingId, expectedVersion: editingId ? (draft as AncillaryService).version : undefined,
+           source: { name: config.nameEs.trim(), description: config.descriptionEs?.trim() || "",
+             items: (config.items || []).map(item => ({ id: item.id, name: item.nameEs.trim() })) },
+         }),
+       });
+       if (!translationResponse.ok) throw new Error((await translationResponse.json().catch(() => null))?.message ||
+         (isSpanish ? "No se pudo traducir. No se guardaron cambios; reintenta." : "Translation failed. Nothing was saved; please retry."));
+       const english = await translationResponse.json() as {
+         name: string; description: string; items: { id: string; name: string }[];
+       };
        const payload = {
          ...config,
-         nameEs: config.nameEs?.trim() || config.name.trim(),
-         items: config.items?.map(item => ({ ...item, nameEs: item.nameEs?.trim() || item.name.trim() })),
+         name: english.name, nameEs: config.nameEs.trim(),
+         description: english.description, descriptionEs: config.descriptionEs?.trim() || "",
+         items: config.items?.map(item => ({ ...item, nameEs: item.nameEs.trim(),
+           name: english.items.find(row => row.id === item.id)?.name || "" })),
          fixedAmount: config.pricingMode === "fixed" ? config.fixedAmount : null,
          percentageRate: config.pricingMode === "percentage" ? config.percentageRate : null,
        };
@@ -267,24 +282,28 @@ export function AdminAncillaryServices({ isSpanish }: { isSpanish: boolean }) {
     },
     onError: error => setMessage({ ok: false, text: (error as Error).message }),
   });
-  const canEdit = query.isSuccess && query.data?.ready === true && query.data.readiness?.ready !== false && !query.isFetching;
+  const catalogReady = query.data?.ready === true && query.data.readiness?.ready !== false;
+  const canEdit = query.isSuccess && catalogReady && !query.isFetching;
   return <Card className="border-[#4e2069]/15 bg-[#fffdfa]">
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
       <CardTitle className="flex items-center gap-2 text-[#24152e]"><Settings2 className="h-5 w-5 text-[#ff6c00]" />{isSpanish ? "Servicios adicionales" : "Add-on services"}</CardTitle>
-      <CardDescription>{isSpanish ? "Administra el catálogo bilingüe. Las selecciones y compromisos comerciales revisados se conservan como instantáneas." : "Manage the bilingual catalog. Reviewed selections and commercial commitments are retained as snapshots."}</CardDescription>
+      <CardDescription>{isSpanish ? "Escribe los nombres y descripciones solo en español. La versión en inglés se genera automáticamente al guardar. Las cotizaciones y ofertas anteriores conservan su texto." : "Write names and descriptions in Spanish only. English is generated automatically when you save. Previous quotes and offers retain their saved text."}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
-      {query.isSuccess && <div role="status" className={`rounded-xl border p-4 text-sm ${query.data?.ready ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-amber-300 bg-amber-50 text-amber-950"}`}>
-        <p className="font-semibold">{query.data?.ready
+      {query.isSuccess && <div role="status" className={`rounded-xl border p-4 text-sm ${catalogReady ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-amber-300 bg-amber-50 text-amber-950"}`}>
+        <p className="font-semibold">{catalogReady
           ? (isSpanish ? "Catálogo listo para configurar" : "Catalog ready to configure")
-          : (isSpanish ? "La configuración de adicionales no está lista · modo de compatibilidad" : "Add-on configuration is not ready · compatibility mode")}</p>
-        {!query.data?.ready && <p className="mt-1">{isSpanish
-          ? "Las cuatro solicitudes siguen disponibles con precio por confirmar. Un operador debe revisar la migración aditiva y obtener aprobación específica para esta base de datos. Esta pantalla no ejecuta migraciones."
-          : "The four requests remain available with prices to confirm. An operator must review the additive migration and obtain approval for this specific database. This screen does not run migrations."}</p>}
+          : (isSpanish ? "Falta activar la configuración del catálogo" : "Catalog setup needs activation")}</p>
+        {!catalogReady && <p className="mt-1">{isSpanish
+          ? "Los clientes pueden solicitar los cuatro servicios, pero todavía no puedes guardar cambios ni configurar precios aquí. Falta completar la configuración de esta base de datos. Esto no borra cotizaciones ni servicios anteriores."
+          : "Customers can request the four services, but you cannot save changes or configure prices here yet. Setup for this database must be completed. This does not delete quotes or previous services."}</p>}
+        {!catalogReady && <details className="mt-3">
+        <summary className="cursor-pointer font-medium">{isSpanish ? "Detalles de configuración" : "Setup details"}</summary>
         {!!query.data?.readiness?.missingRequirements.length && <div className="mt-2"><b>{isSpanish ? "Requisitos pendientes:" : "Missing requirements:"}</b><ul className="list-inside list-disc break-all">{query.data.readiness.missingRequirements.map(item => <li key={item}>{item}</li>)}</ul></div>}
         {!!query.data?.readiness?.aliasConflicts.length && <p className="mt-2 break-all">{isSpanish ? "IDs con vínculos en conflicto:" : "Conflicting alias IDs:"} {query.data.readiness.aliasConflicts.join(", ")}</p>}
         {!!query.data?.readiness?.potentialDuplicateLegacyIds.length && <p className="mt-2 break-all">{isSpanish ? "IDs sin clasificar para revisar posibles duplicados (no son equivalencias confirmadas):" : "Unclassified IDs to review for potential duplicates (not confirmed equivalents):"} {query.data.readiness.potentialDuplicateLegacyIds.join(", ")}</p>}
         <p className="mt-2">{isSpanish ? "Procedimiento para el operador: docs/ancillary-services-rollout.md. No se aprueban importes de ejemplo ni cambios a ofertas enviadas." : "Operator procedure: docs/ancillary-services-rollout.md. Sample prices are not approved and sent offers remain unchanged."}</p>
+        </details>}
         <Button type="button" variant="outline" size="sm" className="mt-3" disabled={query.isFetching} onClick={() => query.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{isSpanish ? "Verificar de nuevo (solo lectura)" : "Check again (read-only)"}</Button>
       </div>}
       {query.isLoading && <div className="space-y-3"><div className="h-16 animate-pulse rounded-lg bg-[#f1ebf2]" /><div className="h-16 animate-pulse rounded-lg bg-[#f1ebf2]" /></div>}
@@ -315,23 +334,16 @@ export function AdminAncillaryServices({ isSpanish }: { isSpanish: boolean }) {
         </div>
         <fieldset disabled={!canEdit || save.isPending} className="min-w-0 space-y-3 rounded-xl border border-[#ddd4e2] bg-white p-4">
           <div className="flex items-center justify-between"><h3 className="font-bold text-[#24152e]">{editingId ? (isSpanish ? "Editar servicio" : "Edit service") : (isSpanish ? "Nuevo servicio" : "New service")}</h3>{editingId && <Button variant="ghost" size="sm" onClick={() => { setDraft(blank()); setEditingId(null); }}>{isSpanish ? "Nuevo" : "New"}</Button>}</div>
-           <div><Label htmlFor="addon-name-en">{isSpanish ? "Nombre del servicio" : "Service name"}</Label><Input id="addon-name-en" disabled={!query.data?.ready} value={draft.name} onChange={event => setField("name", event.target.value)} placeholder={isSpanish ? "Ej. Protección especial" : "e.g. Special handling"} /></div>
-           <details className="rounded-lg border border-[#e8e0e8] px-3 py-2">
-             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-[#4e2069]"><span>{isSpanish ? "Idiomas y descripción (opcional)" : "Languages & description (optional)"}</span><ChevronDown className="h-4 w-4" /></summary>
-             <div className="mt-3 space-y-3">
-               <div><Label htmlFor="addon-name-es">Nombre · ES</Label><Input id="addon-name-es" disabled={!query.data?.ready} value={draft.nameEs || ""} onChange={event => setField("nameEs", event.target.value)} placeholder={isSpanish ? "Traducción opcional" : "Optional translation"} /></div>
-               <div className="grid gap-2 sm:grid-cols-2"><div><Label htmlFor="addon-description-en">{isSpanish ? "Descripción · EN" : "Description · EN"}</Label><Textarea id="addon-description-en" disabled={!query.data?.ready} rows={2} value={draft.description || ""} onChange={event => setField("description", event.target.value)} /></div><div><Label htmlFor="addon-description-es">Descripción · ES</Label><Textarea id="addon-description-es" disabled={!query.data?.ready} rows={2} value={draft.descriptionEs || ""} onChange={event => setField("descriptionEs", event.target.value)} /></div></div>
-             </div>
-           </details>
+            <div><Label htmlFor="addon-name-es">{isSpanish ? "Nombre del servicio" : "Service name (Spanish)"}</Label><Input id="addon-name-es" lang="es" disabled={!query.data?.ready} value={draft.nameEs || ""} onChange={event => setField("nameEs", event.target.value)} placeholder="Ej. Protección especial" /></div>
+            <div><Label htmlFor="addon-description-es">{isSpanish ? "Descripción (opcional)" : "Description in Spanish (optional)"}</Label><Textarea id="addon-description-es" lang="es" disabled={!query.data?.ready} rows={3} value={draft.descriptionEs || ""} onChange={event => setField("descriptionEs", event.target.value)} /></div>
            <div className="grid gap-2 sm:grid-cols-2"><div><Label htmlFor="addon-pricing-mode">{isSpanish ? "Base de precio" : "Pricing basis"}</Label><Select disabled={!query.data?.ready} value={draft.pricingMode} onValueChange={value => setField("pricingMode", value)}><SelectTrigger id="addon-pricing-mode"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="review">{isSpanish ? "Pendiente · confirmar en revisión" : "Pending · confirm during review"}</SelectItem><SelectItem value="fixed">{isSpanish ? "Precio fijo" : "Fixed price"}</SelectItem><SelectItem value="percentage">{isSpanish ? "Porcentaje del subtotal base" : "Percentage of base subtotal"}</SelectItem><SelectItem value="catalog">{isSpanish ? "Catálogo por artículo" : "Item catalog"}</SelectItem></SelectContent></Select></div>
              {draft.pricingMode === "fixed" && <div><Label htmlFor="addon-fixed-amount">{isSpanish ? "Precio fijo" : "Fixed price"}</Label><Input id="addon-fixed-amount" disabled={!query.data?.ready} inputMode="decimal" value={draft.fixedAmount || ""} onChange={event => setField("fixedAmount", event.target.value)} /></div>}
              {draft.pricingMode === "percentage" && <div><Label htmlFor="addon-percentage">{isSpanish ? "Porcentaje (%)" : "Rate (%)"}</Label><Input id="addon-percentage" disabled={!query.data?.ready} inputMode="decimal" value={draft.percentageRate || ""} onChange={event => setField("percentageRate", event.target.value)} /></div>}
            </div>
            {draft.pricingMode === "catalog" && <div className="space-y-2 rounded-lg border border-[#e8e0e8] p-3">
              <div className="flex items-center justify-between"><p className="text-sm font-semibold">{isSpanish ? "Artículos" : "Catalog items"}</p><Button type="button" variant="outline" size="sm" onClick={addItem}><Plus className="mr-1 h-3.5 w-3.5" />{isSpanish ? "Agregar" : "Add item"}</Button></div>
-             {((draft as AncillaryService).items || []).map((item, index) => <div key={item.id} className="grid grid-cols-1 items-end gap-2 rounded-md bg-[#faf8fa] p-2 sm:grid-cols-[1fr_1fr_90px_auto_32px]">
-               <div><Label className="text-[10px]">{isSpanish ? "Nombre" : "Name"}</Label><Input className="h-8" value={item.name} onChange={event => setItem(item.id, "name", event.target.value)} placeholder="EN" /></div>
-               <div><Label className="text-[10px]">Nombre · ES</Label><Input className="h-8" value={item.nameEs || ""} onChange={event => setItem(item.id, "nameEs", event.target.value)} placeholder="ES" /></div>
+              {((draft as AncillaryService).items || []).map((item, index) => <div key={item.id} className="grid grid-cols-1 items-end gap-2 rounded-md bg-[#faf8fa] p-2 sm:grid-cols-[1fr_90px_auto_32px]">
+                <div><Label htmlFor={`addon-item-name-${index}`} className="text-[10px]">{isSpanish ? "Nombre del artículo" : "Item name (Spanish)"}</Label><Input id={`addon-item-name-${index}`} lang="es" className="h-8" value={item.nameEs || ""} onChange={event => setItem(item.id, "nameEs", event.target.value)} placeholder="Ej. Caja chica" /></div>
                <div><Label className="text-[10px]">{isSpanish ? "Precio / ud." : "Unit price"}</Label><Input className="h-8" inputMode="decimal" value={item.unitPrice || ""} onChange={event => setItem(item.id, "unitPrice", event.target.value || null)} placeholder="—" /></div>
                <label className="mb-2 flex items-center gap-1 text-[10px]"><Checkbox checked={item.active} onCheckedChange={value => setItem(item.id, "active", value === true)} />{isSpanish ? "Activo" : "Active"}</label>
                <Button type="button" variant="ghost" size="icon" aria-label={isSpanish ? `Quitar artículo ${index + 1}` : `Remove item ${index + 1}`} onClick={() => setDraft(current => ({ ...current, items: ((current as AncillaryService).items || []).filter(row => row.id !== item.id) }))}><Trash2 className="h-4 w-4" /></Button>

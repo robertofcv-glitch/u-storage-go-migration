@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import express from "express";
 import { chromium } from "playwright";
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
+import { translateAncillaryContent } from "./services/ancillaryTranslation";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -44,7 +45,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
         name: "Handling rate", nameEs: "Tarifa de manejo", pricingMode: "percentage" as const, fixedAmount: null, percentageRate: "10" };
       items.push(catalogService, percentageService);
       let reviewSelection: any[] = items.slice(0, 2);
-      let catalogError = false, adminCatalogError = false, ready = true, writes: any[] = [];
+      let catalogError = false, adminCatalogError = false, translationError = false, ready = true, writes: any[] = [];
       let savedQuote: any = { id: "fixture", updatedAt: "2026-01-01", quoteReviewVersion: 0,
         commercialStage: "under_review", workflowMode: "dispatch", fromAddress: "Fixture origin",
         toAddress: "Fixture destination", needsInsurance: true, quoteServices: [],
@@ -55,6 +56,19 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
         if (p === "/api/addons") return route.fulfill(catalogError
           ? { status: 503, json: { message: "SELECT private_schema.ancillary_service_config failed" } }
           : { json: { addOns: items, ready } });
+        if (p === "/api/admin/addons/translate") {
+          if (translationError) return route.fulfill({ status: 502, json: { message: "No se pudo traducir. No se guardaron cambios." } });
+          const body = route.request().postDataJSON();
+          const translations: Record<string, string> = {
+            "Cuidado frágil": "Fragile care", "Manejo revisado": "Reviewed handling", "Envoltura suave": "Soft wrap",
+          };
+          const english = await translateAncillaryContent(body.source, items.find(item => item.id === body.serviceId), async texts =>
+            Object.fromEntries(Object.entries(texts).map(([key, text]) => {
+              assert.ok(translations[text], `Unexpected translation fixture: ${text}`);
+              return [key, translations[text]];
+            })));
+          return route.fulfill({ json: english });
+        }
         if (p === "/api/admin/addons/readiness") return route.fulfill({ json: {
           ready: false, missingRequirements: ["ancillary_service_config.configuration"], aliasConflicts: [], potentialDuplicateLegacyIds: [],
         } });
@@ -114,7 +128,8 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).waitFor();
       await visit("mode=settings");
        assert.equal(await page.locator("#addon-identity").count(), 0, "technical identity stays hidden");
-      await page.locator("#addon-name-en").fill("Fragile care");
+      assert.equal(await page.locator("#addon-name-en, #addon-description-en").count(), 0, "No duplicate English authoring fields");
+      await page.locator("#addon-name-es").fill("Cuidado frágil");
        await page.locator("#addon-pricing-mode").click();
        await page.getByRole("option", { name: lang === "en" ? "Item catalog" : "Catálogo por artículo", exact: true }).waitFor();
        await page.getByRole("option", { name: lang === "en" ? "Fixed price" : "Precio fijo", exact: true }).waitFor();
@@ -122,17 +137,27 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
        await page.getByRole("option", { name: lang === "en" ? "Pending · confirm during review" : "Pendiente · confirmar en revisión", exact: true }).waitFor();
        await page.getByRole("option", { name: lang === "en" ? "Item catalog" : "Catálogo por artículo", exact: true }).click();
        await page.getByRole("button", { name: lang === "en" ? "Add item" : "Agregar", exact: true }).click();
-       await page.getByPlaceholder("EN").last().fill("Soft wrap");
-       await page.getByPlaceholder("ES").last().fill("Envoltura suave");
+       await page.locator('[id^="addon-item-name-"]').last().fill("Envoltura suave");
        await page.locator('input[inputmode="decimal"]').last().fill("25.50");
-       await page.locator("details > summary").click();
-      await page.locator("#addon-description-en").fill("Reviewed handling");
       await page.locator("#addon-description-es").fill("Manejo revisado");
+      const writeCount = writes.length;
+      translationError = true;
+      await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).click();
+      await page.getByText("No se pudo traducir. No se guardaron cambios.", { exact: true }).waitFor();
+      assert.equal(writes.length, writeCount, "Failed translation must not send a partial catalog save");
+      assert.equal(await page.locator("#addon-name-es").inputValue(), "Cuidado frágil", "Spanish draft survives a translation failure");
+      translationError = false;
       await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).click();
       await page.getByRole("status").filter({ hasText: lang === "en" ? "Configuration saved" : "Configuración guardada" }).waitFor();
        assert.match(writes.at(-1).identity, /^service-[a-f0-9]{8}$/);
        assert.equal(writes.at(-1).customerVisible, true);
       assert.equal(writes.at(-1).fixedAmount, null);
+       assert.equal(writes.at(-1).name, "Fragile care");
+       assert.equal(writes.at(-1).nameEs, "Cuidado frágil");
+       assert.equal(writes.at(-1).description, "Reviewed handling");
+       assert.equal(writes.at(-1).descriptionEs, "Manejo revisado");
+       assert.equal(writes.at(-1).items[0].name, "Soft wrap");
+       assert.equal(writes.at(-1).items[0].nameEs, "Envoltura suave");
        assert.equal(writes.at(-1).pricingMode, "catalog");
        assert.equal(writes.at(-1).items[0].unitPrice, "25.50");
       await page.getByRole("button").filter({ hasText: new RegExp(boxLabel) }).first().click();
@@ -171,7 +196,10 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.getByText(lang === "en" ? "Catalog ready to configure" : "Catálogo listo para configurar", { exact: true }).waitFor();
       ready = false;
       await visit("mode=settings");
-      await page.getByText(lang === "en" ? /Add-on configuration is not ready/ : /La configuración de adicionales no está lista/).waitFor();
+      await page.getByText(lang === "en" ? "Catalog setup needs activation" : "Falta activar la configuración del catálogo", { exact: true }).waitFor();
+      assert.equal(await page.getByText("ancillary_service_config.configuration", { exact: true }).isVisible(), false,
+        "Technical setup diagnostics are not the primary explanation");
+      await page.getByText(lang === "en" ? "Setup details" : "Detalles de configuración", { exact: true }).click();
       assert.equal(await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).isDisabled(), true);
       await page.getByRole("button", { name: lang === "en" ? "Check again (read-only)" : "Verificar de nuevo (solo lectura)" }).click();
       await page.getByText("ancillary_service_config.configuration", { exact: true }).waitFor();

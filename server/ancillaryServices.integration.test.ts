@@ -49,6 +49,7 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, "viewer"));
     assert.equal((await request("/api/admin/addons", "GET", undefined, "viewer")).status, 403);
     assert.equal((await request("/api/admin/addons/readiness", "GET", undefined, "viewer")).status, 403);
+    assert.equal((await request("/api/admin/addons/translate", "POST", {}, "viewer")).status, 403);
     await db.insert(adminPermissions).values({ userId: viewer.id, canManageQuotes: true });
     for (const [actor, moduleKey] of [["payments", "module:payments"], ["catalog", "module:settings"]]) {
       const user = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
@@ -59,10 +60,12 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     }
     assert.equal((await request("/api/admin/addons", "GET", undefined, "catalog")).status, 200);
     for (const [url, method] of [["/api/admin/addons", "GET"], ["/api/admin/addons", "POST"],
+      ["/api/admin/addons/translate", "POST"],
       ["/api/admin/addons/synthetic", "PATCH"], ["/api/admin/addons/synthetic", "DELETE"]]) {
       assert.equal((await request(url, method, method === "GET" ? undefined : {}, "payments")).status, 403);
     }
     assert.equal((await request("/api/admin/addons", "POST", {}, "")).status, 401);
+    assert.equal((await request("/api/admin/addons/translate", "POST", {}, "")).status, 401);
     // Exercise real endpoints while the optional sidecar is entirely absent.
     await pool.query("DROP TABLE ancillary_service_config");
     const readinessBefore = await ok(await request("/api/admin/addons/readiness"));
@@ -109,6 +112,18 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
     await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
     assert.equal((await ok(await request("/api/admin/addons/readiness"))).ready, true);
+    {
+      const current = (await ok(await request("/api/admin/addons"))).addOns.find((item: any) => item.id === "ancillary-insurance");
+      const body = { serviceId: current.id, expectedVersion: current.version, source: {
+        name: current.nameEs, description: current.descriptionEs,
+        items: (current.items || []).map((item: any) => ({ id: item.id, name: item.nameEs })),
+      } };
+      const english = await ok(await request("/api/admin/addons/translate", "POST", body, "catalog"));
+      assert.equal(english.name, current.name, "Unchanged content reuses English without contacting a provider");
+      assert.equal((await request("/api/admin/addons/translate", "POST", { ...body, expectedVersion: current.version + 1 })).status, 409);
+      assert.equal((await request("/api/admin/addons/translate", "POST", { ...body, serviceId: "missing-service" })).status, 404);
+      assert.equal((await request("/api/admin/addons/translate", "POST", { ...body, source: { ...body.source, fixedAmount: "500" } })).status, 400);
+    }
     const body = { identity: "staff-access", name: "Reviewed access help", nameEs: "Apoyo de acceso revisado",
       description: "Staff reviewed scope", descriptionEs: "Alcance revisado por personal", active: true,
       customerVisible: false, sortOrder: 0, pricingMode: "fixed", fixedAmount: "300.10", currency: "MXN", legacyFlag: null };
