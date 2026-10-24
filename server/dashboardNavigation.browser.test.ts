@@ -171,7 +171,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (/activity-logs/.test(p)) data = { logs: [], total: 0 };
         else if (/\/roles\/.*\/users/.test(p)) data = { users: [] };
         else if (/members/.test(p)) data = { members: [], memberships: [] };
-        else if (/workflow-statuses|addresses|dispatch\/|document-types|documents|ratings|invitations|bids|inventory-categories|truck-types/.test(p)) data = [];
+        else if (/workflow-statuses|addresses|dispatch\/|document-types|document-vehicles|documents|ratings|invitations|bids|inventory-categories|truck-types/.test(p)) data = [];
         network.push({ path: p, ms: performance.now() - requestStarted, status: 200 });
         await route.fulfill({ json: data }).catch(error => {
           // Abort is expected only for requests deliberately retired by a context change.
@@ -276,7 +276,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         failedApi = api;
         await page.reload();
         await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().waitFor();
-        assert.equal(await page.locator("header").isVisible(), true);
+        assert.equal(await page.locator("header").first().isVisible(), true);
         failedApi = "";
         await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().click();
         await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().waitFor({ state: "hidden" });

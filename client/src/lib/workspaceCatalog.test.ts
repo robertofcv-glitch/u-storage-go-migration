@@ -25,6 +25,21 @@ test("groups permitted admin links and hides empty workspaces", () => {
   assert.deepEqual(groupLinksByWorkspace(links, "admin", "en").map((group) => group.label), ["Overview", "Finance"]);
 });
 
+test("partner documents belongs to Operations with company authority and preserves saved layouts", () => {
+  const href = "/admin/dashboard/partner-documents";
+  const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "es");
+  assert.equal(groups.find(group => group.links.some(link => link.href === href))?.key, "admin-operations");
+  const link = adminSidebarLinks.find(link => link.href === href)!;
+  assert.equal(link.permission, "module:companies");
+  assert.equal(canSeeAdminLink(link, ["module:companies"]), true);
+  assert.equal(canSeeAdminLink(link, ["module:quotes"]), false);
+  assert.equal(canSeeAdminLink(link, ["*"]), true);
+  const saved = [{ href: "/admin/dashboard/inventory", workspaceKey: "admin-operations" as const, position: 0 }];
+  const reconciled = reconcileAdminWorkspaceLayout(saved);
+  assert.equal(reconciled.find(row => row.href === href)?.workspaceKey, "admin-operations");
+  assert.deepEqual(reconcileAdminWorkspaceLayout(reconciled), reconciled);
+});
+
 test("places the catalog alongside Payments in Finance with its own Settings permission", () => {
   const route = "/admin/dashboard/ancillary-services";
   const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "es-MX");

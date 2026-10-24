@@ -81,6 +81,7 @@ const AdminSeoMarketing = lazy(() => import("@/pages/admin/AdminSeoMarketing"));
 const AdminBlog = lazy(() => import("@/pages/admin/AdminBlog"));
 const AdminPayments = lazy(() => import("@/pages/admin/AdminPayments"));
 const AdminAncillaryServices = lazy(() => import("@/pages/admin/AdminAncillaryServices"));
+const AdminPartnerDocuments = lazy(() => import("@/pages/admin/AdminPartnerDocuments"));
 const TokuCheckout = lazy(() => import("@/pages/TokuCheckout"));
 const AdminServices = lazy(() => import("@/pages/admin/AdminServices"));
 const AdminServiceDetails = lazy(() => import("@/pages/admin/AdminServiceDetails"));
@@ -173,6 +174,7 @@ function Router() {
               <Route path="/admin/dashboard/blog" component={AdminBlog} />
               <Route path="/admin/dashboard/payments" component={AdminPayments} />
               <Route path="/admin/dashboard/ancillary-services" component={AdminAncillaryServices} />
+              <Route path="/admin/dashboard/partner-documents" component={AdminPartnerDocuments} />
               <Route path="/admin/dashboard/whatsapp-inbox" component={AdminWhatsAppInbox} />
               <Route path="/admin/dashboard/settings" component={AdminSettings} />
               <Route component={NotFound} />

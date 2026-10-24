@@ -1,0 +1,124 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { clerkClient } from "@clerk/express";
+import { db, pool } from "./db";
+import { freshLaunchState, moverProfiles, companies, partnerCompanyMemberships, partnerVehicles, platformRoles, platformRoleModules, userRoles } from "@shared/schema";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+
+test("real document API: authentication, company roles, private compatibility denial, versioned review and switching", { timeout: 120000 }, async () => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_documents";
+  process.env.SESSION_SECRET = "synthetic_documents_session";
+  await pool.query(await readFile("migrations/0027_partner_document_library.sql", "utf8"));
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL };
+  mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
+  mock.method(clerkClient.users, "getUser", async (id: string) => ({
+    id, primaryEmailAddressId: "primary", passwordEnabled: true,
+    emailAddresses: [{ id: "primary", emailAddress: emails[id] || `${id}@u-storage.com.mx`, verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json({ limit: "15mb" }));
+  app.use((req, _res, next) => {
+    const id = req.header("x-fixture-actor");
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: id || null, sessionId: id || null }),
+      { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const request = (url: string, method = "GET", body?: unknown, actor = "root", cookie?: string) =>
+    fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json",
+      ...(actor ? { "x-fixture-actor": actor } : {}), ...(cookie ? { cookie } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const ok = async (response: Response) => { assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`); return response.json(); };
+  try {
+    const identities: Record<string, any> = {};
+    for (const actor of ["root", "owner", "other", "fleet", "viewer", "operations", "sales"])
+      identities[actor] = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
+    for (const [actor, module] of [["operations", "module:companies"], ["sales", "module:quotes"]]) {
+      const [role] = await db.insert(platformRoles).values({ slug: `document-${actor}`, name: actor }).returning();
+      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: module });
+      await db.insert(userRoles).values([{ userId: identities[actor].id, role: "ventas" }, { userId: identities[actor].id, role: role.slug }]);
+      await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, actor));
+    }
+    const [company] = await db.insert(moverProfiles).values({ userId: identities.owner.id, companyName: "Synthetic first", partnerStatus: "pending" }).returning();
+    const [other] = await db.insert(moverProfiles).values({ userId: identities.other.id, companyName: "Synthetic second", partnerStatus: "pending" }).returning();
+    for (const row of [company, other])
+      await db.insert(companies).values({ id: row.id, name: row.companyName, moverProfileId: row.id, classification: "partner", ownerUserId: row.userId });
+    await db.insert(partnerCompanyMemberships).values([
+      { companyId: company.id, userId: identities.owner.id, role: "owner", status: "active" },
+      { companyId: company.id, userId: identities.fleet.id, role: "fleet_manager", status: "active" },
+      { companyId: company.id, userId: identities.viewer.id, role: "viewer", status: "active" },
+      { companyId: other.id, userId: identities.other.id, role: "owner", status: "active" },
+      { companyId: other.id, userId: identities.owner.id, role: "owner", status: "active" },
+    ]);
+    const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: company.id, name: "Synthetic truck" }).returning();
+    const [foreignVehicle] = await db.insert(partnerVehicles).values({ moverProfileId: other.id, name: "Foreign truck" }).returning();
+    const type = await ok(await request("/api/admin/document-types", "POST", { key: "private", nameEs: "Privado", nameEn: "Private", handlingMode: "private" }, "operations"));
+    const sharedType = await ok(await request("/api/admin/document-types", "POST", { key: "shared", nameEs: "Compartido", nameEn: "Shared", scope: "vehicle" }, "operations"));
+    const body = { documentTypeId: type.id, fileName: "safe.pdf", fileType: "application/pdf", fileSize: 999,
+      fileData: Buffer.from("%PDF-1.4\nsynthetic\n%%EOF").toString("base64"), expectedCompanyId: company.id };
+    assert.equal((await request("/api/mover/documents", "GET", undefined, "")).status, 403);
+    for (const actor of ["fleet", "viewer"]) {
+      assert.equal((await request("/api/mover/documents", "GET", undefined, actor)).status, 200);
+      assert.equal((await request("/api/mover/documents", "POST", body, actor)).status, 403);
+    }
+    for (const path of ["/api/admin/document-types", "/api/admin/partner-documents", "/api/admin/movers/id/documents", "/api/admin/documents/id/file", "/api/admin/documents/id/history"])
+      assert.equal((await request(path, "GET", undefined, "sales")).status, 403, path);
+    assert.equal((await request("/api/mover/document-vehicles", "GET", undefined, "owner")).status, 200);
+    const privateDoc = await ok(await request("/api/mover/documents", "POST", body, "owner"));
+    assert.equal(privateDoc.status, "saved");
+    assert.ok(!("fileData" in privateDoc));
+    for (const actor of ["root", "operations"]) {
+      assert.equal((await ok(await request("/api/admin/partner-documents", "GET", undefined, actor))).length, 0);
+      assert.equal((await ok(await request(`/api/admin/movers/${company.id}/documents`, "GET", undefined, actor))).length, 0);
+      for (const tail of ["file", "history"])
+        assert.equal((await request(`/api/admin/documents/${privateDoc.id}/${tail}`, "GET", undefined, actor)).status, 404);
+      assert.equal((await request(`/api/admin/documents/${privateDoc.id}/review`, "PUT", { status: "approved" }, actor)).status, 404);
+    }
+    for (const tail of ["file", "history"])
+      assert.equal((await request(`/api/mover/documents/${privateDoc.id}/${tail}`, "GET", undefined, "other")).status, 404);
+    const download = await request(`/api/mover/documents/${privateDoc.id}/file?download=1`, "GET", undefined, "owner");
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get("cache-control")!, /no-store/);
+    assert.match(download.headers.get("content-disposition")!, /attachment/);
+    assert.equal(download.headers.get("x-content-type-options"), "nosniff");
+    const sharedBody = { ...body, documentTypeId: sharedType.id, vehicleId: vehicle.id };
+    assert.equal((await request("/api/mover/documents", "POST", { ...sharedBody, vehicleId: foreignVehicle.id }, "owner")).status, 404);
+    assert.equal((await request("/api/mover/documents", "POST", { ...body, expectedCompanyId: other.id }, "owner")).status, 409);
+    assert.equal((await request("/api/mover/documents", "POST", { ...body, fileType: "text/html" }, "owner")).status, 400);
+    const original = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
+    const sessionResponse = await request("/api/partner/companies", "GET", undefined, "owner");
+    await ok(sessionResponse);
+    const cookie = sessionResponse.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie, "company selection uses authenticated preference session");
+    await ok(await request("/api/partner/companies/active", "PUT", { companyId: other.id }, "owner", cookie));
+    assert.equal((await ok(await request("/api/mover/documents", "GET", undefined, "owner", cookie))).length, 0);
+    assert.equal((await request(`/api/mover/documents/${original.id}/file`, "GET", undefined, "owner", cookie)).status, 404);
+    assert.equal((await request("/api/mover/documents", "POST", sharedBody, "owner", cookie)).status, 409);
+    await ok(await request("/api/partner/companies/active", "PUT", { companyId: company.id }, "owner", cookie));
+    await ok(await request(`/api/admin/documents/${original.id}/review`, "PUT", { status: "approved" }, "operations"));
+    const replacement = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
+    assert.equal((await request(`/api/admin/documents/${original.id}/review`, "PUT", { status: "approved" }, "operations")).status, 409);
+    assert.equal((await request(`/api/admin/documents/${replacement.id}/review`, "PUT", { status: "rejected", reviewNote: " " }, "operations")).status, 400);
+    await ok(await request(`/api/admin/documents/${replacement.id}/review`, "PUT", { status: "rejected", reviewNote: "Please replace unreadable file" }, "operations"));
+    assert.equal((await ok(await request(`/api/admin/documents/${replacement.id}/history`, "GET", undefined, "operations"))).length, 2);
+    assert.equal((await request(`/api/mover/documents/${replacement.id}`, "DELETE", {}, "owner")).status, 409);
+    await ok(await request(`/api/admin/document-types/${type.id}`, "PUT", { descriptionEs: "Actualizado", sortOrder: 5 }, "operations"));
+    assert.equal((await request(`/api/admin/document-types/${type.id}`, "PUT", { handlingMode: "review" }, "operations")).status, 409);
+    await ok(await request(`/api/admin/document-types/${type.id}`, "DELETE", undefined, "operations"));
+    assert.equal((await request("/api/mover/documents", "POST", body, "owner")).status, 409);
+    assert.equal((await request(`/api/mover/documents/${privateDoc.id}/file`, "GET", undefined, "owner")).status, 200);
+    await ok(await request(`/api/mover/documents/${privateDoc.id}`, "DELETE", { expectedCompanyId: company.id }, "owner"));
+    assert.equal((await request(`/api/mover/documents/${privateDoc.id}/file`, "GET", undefined, "owner")).status, 404);
+  } finally {
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+    mock.restoreAll(); await pool.end();
+  }
+});

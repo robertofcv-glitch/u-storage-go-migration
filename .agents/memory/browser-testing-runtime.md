@@ -76,3 +76,14 @@ and let the real component localize them. A requested move day is still a
 calendar choice when the quote API serializes it as a midnight-UTC timestamp;
 do not localize that value as an instant. Exercise a negative-offset browser
 timezone and compare the requested day with candidate-window calendar labels.
+
+Select controls can duplicate visible labels in hidden native options. Use a
+visible semantic control or unique rendered file label in component tests instead
+of taking the first exact-text match.
+
+**Why:** A document fixture was fully rendered without browser errors while a
+text locator kept waiting on a hidden select option. Increasing timeout did not
+test the intended rendered content.
+
+**How to apply:** Diagnose visibility and the actual matched element before
+changing application loading or retry behavior.

@@ -1,429 +1,210 @@
-import { useState, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
-import { LayoutDashboard, FileText, Car, Building2, Truck, Users, Upload, CheckCircle2, AlertCircle, Clock, XCircle, File, Eye, Trash2, Loader2, FileCheck } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { useAuth } from "@/hooks/useAuth";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { DocumentHistory } from "@/components/documents/DocumentHistory";
+import { DocumentType, expiredState, localizedTypeName, PartnerDocument } from "@/components/documents/documentTypes";
+import { AlertCircle, Building2, Car, CheckCircle2, Download, Eye, FileCheck2, FileText, Loader2, LockKeyhole, Search, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 
-interface DocumentType {
-  id: string;
-  key: string;
-  nameEs: string;
-  nameEn: string;
-  descriptionEs: string | null;
-  descriptionEn: string | null;
-  isRequired: boolean;
-  isActive: boolean;
-  sortOrder: number;
-}
-
-interface PartnerDocument {
-  id: string;
-  moverProfileId: string;
-  documentTypeId: string;
-  fileName: string;
-  fileType: string | null;
-  fileSize: number | null;
-  status: string;
-  reviewNote: string | null;
-  reviewedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-  documentType?: DocumentType;
-}
+interface OwnedVehicle { id: string; name: string; licensePlate?: string | null; isActive: boolean }
+const MAX_BYTES = 10 * 1024 * 1024;
+const allowedTypes = ["application/pdf", "image/jpeg", "image/png"];
 
 export default function MoverDocuments() {
-  const { t, i18n } = useTranslation();
-  const { user } = useAuth();
-  const { active } = usePartnerCompany();
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  const { active, can } = usePartnerCompany();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const [uploadingTypeId, setUploadingTypeId] = useState<string | null>(null);
-  const [previewDoc, setPreviewDoc] = useState<PartnerDocument | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const client = useQueryClient();
+  const canManage = can("company:manage");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [targetFilter, setTargetFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [uploadType, setUploadType] = useState<DocumentType | null>(null);
+  const [uploadVehicle, setUploadVehicle] = useState("");
+  const [uploadCompanyId, setUploadCompanyId] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [sharingSource, setSharingSource] = useState<PartnerDocument | null>(null);
+  const [sharingCompanyId, setSharingCompanyId] = useState("");
+  const [reviewType, setReviewType] = useState("");
+  const [reviewExpiry, setReviewExpiry] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const isSpanish = i18n.language === 'es';
-
+  const scopeId = active?.company.id;
+  const queryOptions = { enabled: !!active, retry: 1 };
+  const types = useQuery<DocumentType[]>({
+    queryKey: ["mover-document-types", scopeId],
+    ...queryOptions,
+    queryFn: async ({ signal }) => { const r = await fetch("/api/mover/document-types", { signal, credentials: "include" }); if (!r.ok) throw new Error("types"); return r.json(); },
+  });
+  const docs = useQuery<PartnerDocument[]>({
+    queryKey: ["mover-documents", scopeId],
+    ...queryOptions,
+    queryFn: async ({ signal }) => { const r = await fetch("/api/mover/documents", { signal, credentials: "include" }); if (!r.ok) throw new Error("docs"); return r.json(); },
+  });
+  const vehicles = useQuery<OwnedVehicle[]>({
+    queryKey: ["mover-document-vehicles", scopeId],
+    ...queryOptions,
+    queryFn: async ({ signal }) => { const r = await fetch("/api/mover/document-vehicles", { signal, credentials: "include" }); if (!r.ok) throw new Error("vehicles"); return r.json(); },
+  });
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["mover-documents", scopeId] });
+    void client.invalidateQueries({ queryKey: ["mover-document-types", scopeId] });
+  };
+  const upload = useMutation({
+    mutationFn: async ({ file, type, vehicleId, expectedCompanyId }: { file: File; type: DocumentType; vehicleId: string | null; expectedCompanyId: string }) => {
+      if (file.size > MAX_BYTES) throw new Error(es ? "El archivo supera el límite de 10 MB." : "File exceeds the 10 MB limit.");
+      if (!allowedTypes.includes(file.type)) throw new Error(es ? "Solo PDF, JPEG o PNG." : "PDF, JPEG or PNG only.");
+      if (type.requiresExpiry && !expiry) throw new Error(es ? "Indica la fecha de vencimiento." : "Enter an expiration date.");
+      const data = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(new Error("File read failed")); reader.readAsDataURL(file); });
+      const response = await fetch("/api/mover/documents", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedCompanyId, documentTypeId: type.id, vehicleId, fileName: file.name, fileType: file.type, fileData: data, expiresOn: expiry || null }) });
+      if (!response.ok) throw new Error(response.status === 409 ? (es ? "La empresa activa cambió. Vuelve a cargar el archivo." : "The active company changed. Please upload again.") : response.status === 413 ? (es ? "El archivo es demasiado grande." : "File is too large.") : "Upload failed");
+      return response.json();
+    },
+    onSuccess: () => { refresh(); setUploadType(null); setExpiry(""); toast({ title: es ? "Registro guardado" : "Record saved" }); },
+    onError: error => toast({ title: es ? "No se pudo subir" : "Upload failed", description: error.message, variant: "destructive" }),
+  });
+  const submitCopy = useMutation({
+    mutationFn: async () => {
+      if (!sharingSource || !reviewType) throw new Error("Choose a review type");
+      if (availableTypes.find(t => t.id === reviewType)?.requiresExpiry && !reviewExpiry) throw new Error(es ? "Indica la fecha de vencimiento." : "Enter an expiration date.");
+      const response = await fetch(`/api/mover/documents/${sharingSource.id}/submit-copy`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedCompanyId: sharingCompanyId, documentTypeId: reviewType, confirmSharing: true, ...(reviewExpiry ? { expiresOn: reviewExpiry } : {}) }) });
+      if (!response.ok) throw new Error(response.status === 409 ? (es ? "La empresa activa cambió. Vuelve a abrir el envío." : "The active company changed. Reopen the submission.") : "Could not submit copy");
+      return response.json();
+    },
+    onSuccess: () => { refresh(); setSharingSource(null); toast({ title: es ? "Copia enviada a revisión" : "Copy submitted for review" }); },
+    onError: () => toast({ title: es ? "No se pudo enviar" : "Submission failed", variant: "destructive" }),
+  });
+  const remove = useMutation({
+    mutationFn: async ({ id, expectedCompanyId }: { id: string; expectedCompanyId: string }) => { const r = await fetch(`/api/mover/documents/${id}`, { method: "DELETE", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedCompanyId }) }); if (!r.ok) throw new Error(r.status === 409 ? (es ? "La empresa cambió o este envío compartido se conserva en el historial." : "The company changed or this shared submission is retained in history.") : "Delete failed"); },
+    onSuccess: refresh,
+    onError: error => toast({ title: error.message, variant: "destructive" }),
+  });
+  const allTypes = useMemo(() => {
+    const merged = new Map<string, DocumentType>();
+    for (const type of types.data || []) merged.set(type.id, type);
+    for (const doc of docs.data || []) if (doc.documentType && !merged.has(doc.documentType.id)) merged.set(doc.documentType.id, doc.documentType);
+    return Array.from(merged.values());
+  }, [types.data, docs.data]);
+  const availableTypes = allTypes.filter(t => t.isActive && !t.archivedAt);
+  const currentDocs = docs.data || [];
+  const displayTypes = allTypes.filter(t => t.isActive || currentDocs.some(d => d.documentTypeId === t.id));
+  const applicableRequired = useMemo(() => {
+    const applicable = availableTypes.filter(t => t.isRequired && t.handlingMode === "review");
+    return applicable.flatMap(t => t.scope === "company" ? [{ type: t, vehicle: null as OwnedVehicle | null }] : (vehicles.data || []).filter(v => v.isActive).map(vehicle => ({ type: t, vehicle })));
+  }, [availableTypes, vehicles.data]);
+  const requiredStatus = applicableRequired.map(item => {
+    const current = currentDocs.find(d => d.documentTypeId === item.type.id && (d.vehicleId || null) === (item.vehicle?.id || null) && d.isCurrent !== false);
+    const state = !current || item.type.requiresExpiry && !current.expiresOn ? "missing" : expiredState(current.expiresOn) === "expired" ? "expired" : current.status === "approved" ? "valid" : "missing";
+    return { ...item, document: current, state };
+  });
+  const requiredComplete = requiredStatus.filter(item => item.state === "valid").length;
+  const requiredOutstanding = requiredStatus.filter(item => item.state !== "valid");
+  // Catalogue applicability creates targets, not the existence of an upload.
+  // Empty/new requirements must have the same upload path as existing versions.
+  const documentCards = displayTypes.flatMap(type => {
+    if (typeFilter !== "all" && typeFilter !== type.id) return [];
+    const targets: Array<OwnedVehicle | null> = type.scope === "company" ? [null] : vehicles.data || [];
+    return targets.flatMap(vehicle => {
+      const vehicleId = vehicle?.id || null;
+      if (targetFilter !== "all" && (targetFilter === "company" ? vehicleId !== null : targetFilter !== vehicleId)) return [];
+      const targetEntries = currentDocs.filter(doc => doc.documentTypeId === type.id && (doc.vehicleId || null) === vehicleId);
+      const current = targetEntries.find(doc => doc.isCurrent !== false);
+      const acceptsUpload = type.isActive && !type.archivedAt && (!vehicle || vehicle.isActive);
+      if (!targetEntries.length && !acceptsUpload) return [];
+      if (statusFilter === "missing") {
+        if (!requiredOutstanding.some(item => item.type.id === type.id && (item.vehicle?.id || null) === vehicleId)) return [];
+      } else if (statusFilter === "expired" || statusFilter === "expiring") {
+        if (!current || expiredState(current.expiresOn) !== statusFilter) return [];
+      } else if (statusFilter !== "all" && current?.status !== statusFilter) return [];
+      const searchable = `${localizedTypeName(type, es)} ${vehicle?.name || ""} ${targetEntries.map(doc => doc.fileName).join(" ")}`;
+      if (!searchable.toLowerCase().includes(search.toLowerCase())) return [];
+      return [{ type, vehicle, targetEntries, current, acceptsUpload }];
+    });
+  });
+  const name = (type: DocumentType) => localizedTypeName(type, es);
   const sidebarLinks = [
-    { href: "/mover/dashboard", label: t('dashboard.mover.nav.overview'), icon: LayoutDashboard },
-    { href: "/mover/dashboard/profile", label: t('dashboard.mover.nav.profile'), icon: Building2 },
-    { href: "/mover/dashboard/documents", label: isSpanish ? 'Documentos' : 'Documents', icon: FileCheck },
-    { href: "/mover/dashboard/jobs", label: t('dashboard.mover.nav.jobs'), icon: Truck },
-    { href: "/mover/dashboard/quotes", label: t('dashboard.mover.nav.quotes'), icon: FileText },
-    { href: "/mover/dashboard/fleet", label: t('dashboard.mover.nav.fleet'), icon: Car },
-    { href: "/mover/dashboard/drivers", label: t('dashboard.mover.nav.drivers'), icon: Users },
+    { href: "/mover/dashboard", label: es ? "Resumen" : "Overview", icon: Building2 },
+    { href: "/mover/dashboard/documents", label: es ? "Documentos" : "Documents", icon: FileCheck2 },
+    { href: "/mover/dashboard/fleet", label: es ? "Flota" : "Fleet", icon: Car },
+    { href: "/mover/dashboard/company", label: es ? "Empresa y equipo" : "Company & team", icon: Users },
   ];
-
-  const { data: documentTypes = [], isLoading: typesLoading } = useQuery<DocumentType[]>({
-    queryKey: ['mover-document-types'],
-    queryFn: async () => {
-      const response = await fetch('/api/mover/document-types');
-      if (!response.ok) throw new Error('Failed to fetch document types');
-      return response.json();
-    },
-  });
-
-  const { data: myDocuments = [], isLoading: docsLoading } = useQuery<PartnerDocument[]>({
-    queryKey: ['mover-documents', active?.company.id],
-    enabled: !!active,
-    queryFn: async ({ signal }) => {
-      const response = await fetch('/api/mover/documents', { signal });
-      if (!response.ok) throw new Error('Failed to fetch documents');
-      return response.json();
-    },
-  });
-
-  const uploadMutation = useMutation({
-    mutationFn: async ({ documentTypeId, file }: { documentTypeId: string; file: File }) => {
-      const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => {
-          const result = reader.result as string;
-          resolve(result.split(',')[1]);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-
-      const response = await fetch('/api/mover/documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          documentTypeId,
-          fileName: file.name,
-          fileType: file.type,
-          fileSize: file.size,
-          fileData: base64,
-        }),
-      });
-
-      if (!response.ok) throw new Error('Failed to upload document');
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['mover-documents'] });
-      setUploadingTypeId(null);
-      toast({
-        title: isSpanish ? 'Documento subido' : 'Document uploaded',
-        description: isSpanish ? 'Tu documento ha sido enviado para revisión' : 'Your document has been submitted for review',
-      });
-    },
-    onError: () => {
-      setUploadingTypeId(null);
-      toast({
-        title: isSpanish ? 'Error' : 'Error',
-        description: isSpanish ? 'No se pudo subir el documento' : 'Failed to upload document',
-        variant: 'destructive',
-      });
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: async (documentId: string) => {
-      const response = await fetch(`/api/mover/documents/${documentId}`, {
-        method: 'DELETE',
-      });
-      if (!response.ok) throw new Error('Failed to delete document');
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['mover-documents'] });
-      toast({
-        title: isSpanish ? 'Documento eliminado' : 'Document deleted',
-      });
-    },
-    onError: () => {
-      toast({
-        title: isSpanish ? 'Error' : 'Error',
-        description: isSpanish ? 'No se pudo eliminar el documento' : 'Failed to delete document',
-        variant: 'destructive',
-      });
-    },
-  });
-
-  const handleFileSelect = (documentTypeId: string) => {
-    setUploadingTypeId(documentTypeId);
-    fileInputRef.current?.click();
+  const openUpload = (type: DocumentType, vehicleId: string | null = null) => { setUploadType(type); setUploadVehicle(vehicleId || ""); setUploadCompanyId(scopeId || ""); setExpiry(""); };
+  const onFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file && uploadType && uploadCompanyId) upload.mutate({ file, type: uploadType, vehicleId: uploadType.scope === "vehicle" ? uploadVehicle || null : null, expectedCompanyId: uploadCompanyId });
+    event.target.value = "";
   };
+  const historic = (doc: PartnerDocument) => doc.isCurrent === false;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && uploadingTypeId) {
-      uploadMutation.mutate({ documentTypeId: uploadingTypeId, file });
-    }
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
+  return <DashboardLayout links={sidebarLinks} userType="mover"><main className="mx-auto max-w-6xl space-y-6">
+    <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">U-Storage Go · {es ? "Biblioteca privada" : "Private library"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos" : "Documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Tus archivos de empresa y flota, con un canal distinto para la revisión humana." : "Company and fleet records, with a separate channel for human review."}</p></div>
+      {active && <Badge variant="outline" className="w-fit"><Building2 className="mr-1.5 h-3.5 w-3.5" />{active.company.companyName}</Badge>}
+    </header>
 
-  const getDocumentForType = (typeId: string) => {
-    return myDocuments.find(doc => doc.documentTypeId === typeId);
-  };
+    <section className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+      <Card className="border-action/20 bg-action/[0.035]">
+        <CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-lg"><ShieldCheck className="h-5 w-5 text-action" />{es ? "Dos destinos. Tú eliges." : "Two destinations. Your choice."}</CardTitle><CardDescription>{es ? "Antes de cada carga, revisa quién podrá ver el archivo." : "Before each upload, check who will be able to see the file."}</CardDescription></CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-lg border bg-background p-3"><p className="flex items-center gap-2 font-semibold"><LockKeyhole className="h-4 w-4" />{es ? "Privado · solo tu empresa" : "Private · your company only"}</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{es ? "Guardado para consulta de miembros autorizados. No se envía a revisión. No es una copia de seguridad permanente ni cifrado de extremo a extremo." : "Saved for authorized company members. Not sent for review. Not a permanent backup or end-to-end encrypted."}</p></div>
+          <div className="rounded-lg border bg-background p-3"><p className="flex items-center gap-2 font-semibold"><Eye className="h-4 w-4" />{es ? "Revisión · U-Storage Go" : "Review · U-Storage Go"}</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{es ? "Compartes una copia con nuestro equipo para validación humana. Los envíos y su historial se conservan." : "Share a copy with our team for human validation. Submissions and their history are retained."}</p></div>
+          {!canManage && <p className="sm:col-span-2 text-xs text-muted-foreground">{es ? "Tienes acceso de consulta. Contacta al administrador de la empresa para gestionar archivos." : "You have read access. Contact your company administrator to manage files."}</p>}
+        </CardContent>
+      </Card>
+      <Card><CardHeader className="pb-2"><CardTitle className="text-lg">{es ? "Requisitos de revisión" : "Review requirements"}</CardTitle><CardDescription>{es ? "Solo tipos obligatorios de revisión; privados y opcionales no cuentan." : "Required review types only; private and optional records do not count."}</CardDescription></CardHeader><CardContent><div className="flex items-baseline justify-between"><span className="text-3xl font-bold">{requiredComplete}<span className="text-lg text-muted-foreground"> / {applicableRequired.length}</span></span><span className="text-sm text-muted-foreground">{es ? "vigentes" : "current"}</span></div><Progress className="mt-3 h-2" value={applicableRequired.length ? requiredComplete / applicableRequired.length * 100 : 100} /><p className="mt-2 text-xs text-muted-foreground">{es ? "Una aprobación vencida no cuenta como vigente." : "An expired approval does not count as current."}</p><div className="mt-3 max-h-36 space-y-1 overflow-y-auto border-t pt-2">{requiredOutstanding.length ? requiredOutstanding.map(item => <div key={`${item.type.id}-${item.vehicle?.id || "company"}`} className="flex items-start justify-between gap-2 text-xs"><span className="min-w-0">{name(item.type)}{item.vehicle ? ` · ${item.vehicle.name}` : ""}</span><Badge variant="outline" className={item.state === "expired" ? "shrink-0 border-red-300 text-red-800" : "shrink-0 border-amber-300 text-amber-800"}>{item.state === "expired" ? (es ? "Vencido" : "Expired") : (es ? "Falta revisión vigente" : "Missing current review")}</Badge></div>) : <p className="text-xs text-muted-foreground">{es ? "No hay requisitos obligatorios pendientes." : "No required documents are outstanding."}</p>}</div></CardContent></Card>
+    </section>
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'approved':
-        return (
-          <Badge className="bg-green-100 text-green-700 border-green-200">
-            <CheckCircle2 className="h-3 w-3 mr-1" />
-            {isSpanish ? 'Aprobado' : 'Approved'}
-          </Badge>
-        );
-      case 'rejected':
-        return (
-          <Badge className="bg-red-100 text-red-700 border-red-200">
-            <XCircle className="h-3 w-3 mr-1" />
-            {isSpanish ? 'Rechazado' : 'Rejected'}
-          </Badge>
-        );
-      case 'submitted':
-        return (
-          <Badge className="bg-blue-100 text-blue-700 border-blue-200">
-            <Clock className="h-3 w-3 mr-1" />
-            {isSpanish ? 'En revisión' : 'Under Review'}
-          </Badge>
-        );
-      default:
-        return (
-          <Badge variant="outline" className="text-slate-500">
-            <AlertCircle className="h-3 w-3 mr-1" />
-            {isSpanish ? 'Pendiente' : 'Pending'}
-          </Badge>
-        );
-    }
-  };
+    {uploadType && <Card className="border-action/40 shadow-sm"><CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
+      <div className="flex-1"><p className="font-semibold">{es ? "Destino de esta carga" : "Upload destination"}: {name(uploadType)}</p><p className="text-sm text-muted-foreground">{uploadType.handlingMode === "private" ? (es ? "Privado: solo miembros autorizados de la empresa." : "Private: authorized company members only.") : (es ? "Compartido con U-Storage Go para revisión humana." : "Shared with U-Storage Go for human review.")}</p></div>
+      {uploadType.scope === "vehicle" && <div className="w-full sm:w-64"><Label>{es ? "Vehículo" : "Vehicle"}</Label><Select value={uploadVehicle} onValueChange={setUploadVehicle}><SelectTrigger><SelectValue placeholder={es ? "Elige vehículo" : "Select vehicle"} /></SelectTrigger><SelectContent>{(vehicles.data || []).map(v => <SelectItem key={v.id} value={v.id}>{v.name}{v.licensePlate ? ` · ${v.licensePlate}` : ""}</SelectItem>)}</SelectContent></Select></div>}
+      <div><Label>{es ? "Vence el" : "Expires on"}{uploadType.requiresExpiry ? " *" : ` · ${es ? "opcional" : "optional"}`}</Label><Input type="date" value={expiry} onChange={e => setExpiry(e.target.value)} /></div>
+      <Button variant="outline" onClick={() => setUploadType(null)}>{es ? "Cancelar" : "Cancel"}</Button>
+      <Button disabled={!canManage || upload.isPending || (uploadType.scope === "vehicle" && !uploadVehicle) || (uploadType.requiresExpiry && !expiry)} onClick={() => fileRef.current?.click()}>{upload.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}{es ? "Elegir archivo" : "Choose file"}</Button>
+    </CardContent></Card>}
+    <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="hidden" onChange={onFile} />
 
-  const requiredTypes = documentTypes.filter(t => t.isRequired);
-  const approvedCount = requiredTypes.filter(t => {
-    const doc = getDocumentForType(t.id);
-    return doc?.status === 'approved';
-  }).length;
-  const progressPercent = requiredTypes.length > 0 ? (approvedCount / requiredTypes.length) * 100 : 0;
-
-  const isLoading = typesLoading || docsLoading;
-
-  if (isLoading) {
-    return (
-      <DashboardLayout links={sidebarLinks} userType="mover">
-        <div className="flex items-center justify-center h-64">
-          <Loader2 className="h-8 w-8 animate-spin text-[var(--usg-orange)]" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  return (
-    <DashboardLayout links={sidebarLinks} userType="mover">
-      <div className="flex flex-col gap-4 lg:gap-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--usg-ink)]">
-            {isSpanish ? 'Mis Documentos' : 'My Documents'}
-          </h1>
-          <p className="text-muted-foreground">
-            {isSpanish 
-              ? 'Sube los documentos requeridos para verificar tu cuenta de partner' 
-              : 'Upload required documents to verify your partner account'}
-          </p>
-        </div>
-
-        <input
-          type="file"
-          ref={fileInputRef}
-          className="hidden"
-          accept=".pdf,.jpg,.jpeg,.png"
-          onChange={handleFileChange}
-          data-testid="file-input"
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileCheck className="h-5 w-5 text-[var(--usg-orange)]" />
-              {isSpanish ? 'Progreso de Verificación' : 'Verification Progress'}
-            </CardTitle>
-            <CardDescription>
-              {isSpanish 
-                ? `${approvedCount} de ${requiredTypes.length} documentos requeridos aprobados`
-                : `${approvedCount} of ${requiredTypes.length} required documents approved`}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Progress value={progressPercent} className="h-3" />
-            <div className="flex justify-between mt-2 text-sm text-muted-foreground">
-              <span>{Math.round(progressPercent)}%</span>
-              <span>
-                {progressPercent === 100 
-                  ? (isSpanish ? 'Documentación completa' : 'Documentation complete')
-                  : (isSpanish ? 'Documentos pendientes' : 'Documents pending')}
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          {documentTypes.map((docType) => {
-            const existingDoc = getDocumentForType(docType.id);
-            const isUploading = uploadMutation.isPending && uploadingTypeId === docType.id;
-
-            return (
-              <Card key={docType.id} className="relative" data-testid={`doc-card-${docType.key}`}>
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="text-lg">
-                        {isSpanish ? docType.nameEs : docType.nameEn}
-                        {docType.isRequired && (
-                          <span className="text-red-500 ml-1">*</span>
-                        )}
-                      </CardTitle>
-                      <CardDescription className="mt-1">
-                        {isSpanish ? docType.descriptionEs : docType.descriptionEn}
-                      </CardDescription>
-                    </div>
-                    {existingDoc && getStatusBadge(existingDoc.status)}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {existingDoc ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg">
-                        <File className="h-5 w-5 text-slate-400 flex-shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{existingDoc.fileName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {existingDoc.fileSize 
-                              ? `${(existingDoc.fileSize / 1024).toFixed(1)} KB` 
-                              : ''}
-                            {existingDoc.createdAt && ` - ${new Date(existingDoc.createdAt).toLocaleDateString()}`}
-                          </p>
-                        </div>
-                      </div>
-
-                      {existingDoc.reviewNote && existingDoc.status === 'rejected' && (
-                        <div className="p-3 bg-red-50 rounded-lg border border-red-200">
-                          <p className="text-sm text-red-700">
-                            <strong>{isSpanish ? 'Motivo:' : 'Reason:'}</strong> {existingDoc.reviewNote}
-                          </p>
-                        </div>
-                      )}
-
-                      <div className="flex gap-2">
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
-                              onClick={() => setPreviewDoc(existingDoc)}
-                              data-testid={`view-doc-${docType.key}`}
-                            >
-                              <Eye className="h-4 w-4 mr-1" />
-                              {isSpanish ? 'Ver' : 'View'}
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="max-w-4xl max-h-[90vh]">
-                            <DialogHeader>
-                              <DialogTitle>{existingDoc.fileName}</DialogTitle>
-                              <DialogDescription>
-                                {isSpanish ? 'Vista previa del documento' : 'Document preview'}
-                              </DialogDescription>
-                            </DialogHeader>
-                            <div className="flex-1 overflow-auto">
-                              {existingDoc.fileType?.startsWith('image/') ? (
-                                <img 
-                                  src={`/api/mover/documents/${existingDoc.id}/file`} 
-                                  alt={existingDoc.fileName}
-                                  className="max-w-full h-auto"
-                                />
-                              ) : (
-                                <iframe
-                                  src={`/api/mover/documents/${existingDoc.id}/file`}
-                                  className="w-full h-[70vh]"
-                                  title={existingDoc.fileName}
-                                />
-                              )}
-                            </div>
-                          </DialogContent>
-                        </Dialog>
-
-                        {existingDoc.status !== 'approved' && (
-                          <>
-                            <Button 
-                              variant="outline" 
-                              size="sm"
-                              onClick={() => handleFileSelect(docType.id)}
-                              disabled={isUploading}
-                              data-testid={`replace-doc-${docType.key}`}
-                            >
-                              {isUploading ? (
-                                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                              ) : (
-                                <Upload className="h-4 w-4 mr-1" />
-                              )}
-                              {isSpanish ? 'Reemplazar' : 'Replace'}
-                            </Button>
-                            <Button 
-                              variant="ghost" 
-                              size="sm"
-                              className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => deleteMutation.mutate(existingDoc.id)}
-                              disabled={deleteMutation.isPending}
-                              data-testid={`delete-doc-${docType.key}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center p-6 border-2 border-dashed rounded-lg bg-slate-50/50">
-                      <Upload className="h-8 w-8 text-slate-400 mb-2" />
-                      <p className="text-sm text-muted-foreground mb-3 text-center">
-                        {isSpanish 
-                          ? 'Arrastra o selecciona un archivo' 
-                          : 'Drag or select a file'}
-                      </p>
-                      <Button 
-                        onClick={() => handleFileSelect(docType.id)}
-                        disabled={isUploading}
-                        data-testid={`upload-doc-${docType.key}`}
-                      >
-                        {isUploading ? (
-                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        ) : (
-                          <Upload className="h-4 w-4 mr-2" />
-                        )}
-                        {isSpanish ? 'Subir documento' : 'Upload document'}
-                      </Button>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        PDF, JPG, PNG (max 10MB)
-                      </p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-
-        {documentTypes.length === 0 && (
-          <Card>
-            <CardContent className="p-8">
-              <div className="flex flex-col items-center justify-center text-slate-400">
-                <FileText className="h-12 w-12 mb-2" />
-                <p>{isSpanish ? 'No hay tipos de documentos configurados' : 'No document types configured'}</p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </DashboardLayout>
-  );
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+      <div className="relative flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder={es ? "Buscar documento, tipo o vehículo" : "Search document, type or vehicle"} className="pl-9" /></div>
+      <Select value={typeFilter} onValueChange={setTypeFilter}><SelectTrigger className="lg:w-52"><SelectValue placeholder={es ? "Tipo" : "Type"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los tipos" : "All types"}</SelectItem>{allTypes.map(t => <SelectItem key={t.id} value={t.id}>{name(t)}</SelectItem>)}</SelectContent></Select>
+      <Select value={targetFilter} onValueChange={setTargetFilter}><SelectTrigger className="lg:w-52"><SelectValue placeholder={es ? "Destino" : "Target"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Empresa y vehículos" : "Company & vehicles"}</SelectItem><SelectItem value="company">{es ? "Empresa" : "Company"}</SelectItem>{(vehicles.data || []).map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select>
+      <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="lg:w-48"><SelectValue placeholder={es ? "Estado" : "Status"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los estados" : "All statuses"}</SelectItem><SelectItem value="missing">{es ? "Requisitos faltantes" : "Missing requirements"}</SelectItem><SelectItem value="saved">{es ? "Privado guardado" : "Privately saved"}</SelectItem><SelectItem value="submitted">{es ? "En revisión" : "Under review"}</SelectItem><SelectItem value="approved">{es ? "Aprobado" : "Approved"}</SelectItem><SelectItem value="rejected">{es ? "Rechazado" : "Rejected"}</SelectItem><SelectItem value="expired">{es ? "Vencidos" : "Expired"}</SelectItem><SelectItem value="expiring">{es ? "Por vencer · 30 días" : "Expiring · 30 days"}</SelectItem></SelectContent></Select>
+    </div>
+    {(types.isLoading || docs.isLoading || vehicles.isLoading) ? <div className="grid gap-3 md:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-36 animate-pulse rounded-xl bg-muted" />)}</div>
+      : (types.isError || docs.isError || vehicles.isError) ? <Card><CardContent className="flex flex-col items-center gap-3 py-10 text-center"><AlertCircle className="h-8 w-8 text-destructive" /><p>{es ? "No se pudieron cargar todos tus documentos." : "We could not load your documents."}</p><Button variant="outline" onClick={() => { void types.refetch(); void docs.refetch(); void vehicles.refetch(); }}>{es ? "Reintentar" : "Retry"}</Button></CardContent></Card>
+      : <section className="space-y-6">
+        {documentCards.map(({ type, vehicle, targetEntries, current, acceptsUpload }) => {
+            return <Card key={`${type.id}-${vehicle?.id || "company"}`} data-testid={`document-target-${type.id}-${vehicle?.id || "company"}`} className="overflow-hidden">
+              <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3"><div><CardTitle className="flex flex-wrap items-center gap-2 text-base">{name(type)}{type.isRequired && <Badge variant="outline">{es ? "Obligatorio" : "Required"}</Badge>}<Badge variant="outline">{type.handlingMode === "private" ? (es ? "Privado" : "Private") : (es ? "Revisión" : "Review")}</Badge></CardTitle><CardDescription>{type.scope === "company" ? (es ? "Empresa" : "Company") : `${vehicle?.name}${vehicle?.licensePlate ? ` · ${vehicle.licensePlate}` : ""}`} {type.requiresExpiry && `· ${es ? "Fecha de vencimiento requerida" : "Expiration date required"}`}</CardDescription></div>
+                {canManage && acceptsUpload && <Button size="sm" variant="outline" onClick={() => openUpload(type, vehicle?.id || null)}><Upload className="mr-1.5 h-4 w-4" />{current ? (es ? "Renovar versión" : "Renew version") : (es ? "Subir" : "Upload")}</Button>}</CardHeader>
+              <CardContent className="space-y-3">
+                {!current && <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{es ? "Aún no hay un archivo para este destino." : "No file for this target yet."}{!type.isActive && <p className="mt-1 text-xs">{es ? "Tipo archivado · solo consulta" : "Archived type · view only"}</p>}{type.handlingMode === "review" && type.isRequired && <p className="mt-1 text-xs">{es ? "Requerido para revisión" : "Required for review"}</p>}</div>}
+                {current && <div className="rounded-lg bg-muted/50 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><FileText className="h-5 w-5 shrink-0 text-action" /><div className="min-w-0"><p className="truncate text-sm font-medium">{current.fileName}</p><p className="text-xs text-muted-foreground">{new Date(current.uploadedAt || current.createdAt).toLocaleDateString(es ? "es-MX" : "en-US")} {current.fileSize ? `· ${(current.fileSize / 1024).toFixed(0)} KB` : ""}</p></div></div><div className="flex flex-wrap gap-1.5"><Badge variant={current.handlingMode === "private" || type.handlingMode === "private" ? "secondary" : current.status === "approved" ? "default" : "outline"}>{current.handlingMode === "private" || type.handlingMode === "private" ? (es ? "Guardado · privado" : "Saved · private") : current.status === "approved" ? (es ? "Aprobado" : "Approved") : current.status === "rejected" ? (es ? "Rechazado" : "Rejected") : current.status === "submitted" ? (es ? "En revisión" : "Under review") : (es ? "Pendiente" : "Pending")}</Badge>
+                    {current.expiresOn && <Badge variant="outline" className={expiredState(current.expiresOn) === "expired" ? "border-red-300 text-red-800" : expiredState(current.expiresOn) === "expiring" ? "border-amber-300 text-amber-800" : ""}>{expiredState(current.expiresOn) === "expired" ? (es ? "Vencido" : "Expired") : expiredState(current.expiresOn) === "expiring" ? (es ? "Vence pronto" : "Expiring soon") : `${es ? "Vence" : "Expires"} ${current.expiresOn}`}</Badge>}</div></div>
+                  {current.reviewNote && <p className="mt-2 rounded border-l-2 border-destructive bg-background p-2 text-sm">{current.reviewNote}</p>}
+                  <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => window.open(`/api/mover/documents/${current.id}/file`, "_blank", "noopener,noreferrer")}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><Button size="sm" variant="outline" onClick={() => window.open(`/api/mover/documents/${current.id}/file?download=1`, "_blank", "noopener,noreferrer")}><Download className="mr-1 h-4 w-4" />{es ? "Descargar" : "Download"}</Button>
+                {current.handlingMode === "private" && canManage && <Button size="sm" variant="outline" onClick={() => { setSharingSource(current); setSharingCompanyId(scopeId || ""); setReviewType(""); setReviewExpiry(""); }}><Eye className="mr-1 h-4 w-4" />{es ? "Enviar copia a revisión" : "Submit a copy for review"}</Button>}
+                    {current.handlingMode === "private" && canManage && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => { if (window.confirm(es ? "¿Eliminar este registro privado y sus versiones?" : "Delete this private record and its versions?")) remove.mutate({ id: current.id, expectedCompanyId: scopeId || "" }); }}><Trash2 className="h-4 w-4" /></Button>}</div>
+                  {current.handlingMode !== "private" && current.status === "rejected" && <p className="mt-2 text-sm text-destructive">{es ? "Revisa la nota y carga una nueva versión." : "Review the note and upload a new version."}</p>}
+                  <DocumentHistory documentId={current.id} isSpanish={es} />
+                </div>}
+                {targetEntries.filter(historic).map(old => <div key={old.id} className="rounded-lg border p-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><span className="truncate">{old.fileName}</span><Badge variant="outline">{es ? "Versión anterior" : "Previous version"} · {old.status}</Badge></div><div className="mt-2 flex gap-2"><Button size="sm" variant="ghost" onClick={() => window.open(`/api/mover/documents/${old.id}/file`, "_blank", "noopener,noreferrer")}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><DocumentHistory documentId={old.id} isSpanish={es} /></div></div>)}
+              </CardContent>
+            </Card>;
+        })}
+        {documentCards.length === 0 && <Card><CardContent className="py-12 text-center"><FileCheck2 className="mx-auto h-9 w-9 text-muted-foreground" /><h2 className="mt-3 font-semibold">{es ? "Sin registros para estos filtros" : "No records match these filters"}</h2><p className="mt-1 text-sm text-muted-foreground">{es ? "Cambia los filtros para ver los tipos disponibles." : "Adjust filters to see available document types."}</p></CardContent></Card>}
+      </section>}
+    {sharingSource && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true"><Card className="w-full max-w-lg"><CardHeader><CardTitle>{es ? "Compartir una copia para revisión" : "Share a copy for review"}</CardTitle><CardDescription>{es ? "El original privado se conserva. La copia y todas sus decisiones de revisión quedarán en el historial." : "Your private original stays in place. The copy and its review decisions remain in history."}</CardDescription></CardHeader><CardContent className="space-y-3"><Label>{es ? "Tipo revisable" : "Reviewable type"}</Label><Select value={reviewType} onValueChange={setReviewType}><SelectTrigger><SelectValue placeholder={es ? "Selecciona tipo" : "Select type"} /></SelectTrigger><SelectContent>{availableTypes.filter(t => t.scope === (sharingSource.scope || "company") && t.handlingMode === "review").map(t => <SelectItem value={t.id} key={t.id}>{name(t)}</SelectItem>)}</SelectContent></Select><Label>{es ? "Vencimiento" : "Expiration"}{availableTypes.find(t => t.id === reviewType)?.requiresExpiry ? " *" : ` · ${es ? "opcional" : "optional"}`}</Label><Input type="date" value={reviewExpiry} onChange={e => setReviewExpiry(e.target.value)} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setSharingSource(null)}>{es ? "Cancelar" : "Cancel"}</Button><Button disabled={!reviewType || submitCopy.isPending || Boolean(availableTypes.find(t => t.id === reviewType)?.requiresExpiry && !reviewExpiry)} onClick={() => submitCopy.mutate()}>{submitCopy.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}{es ? "Confirmar y compartir" : "Confirm and share"}</Button></div></CardContent></Card></div>}
+  </main></DashboardLayout>;
 }

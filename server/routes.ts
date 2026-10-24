@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
@@ -342,8 +343,8 @@ export async function registerRoutes(
     }
   };
   guardAdminModule("module:users", ["admins", "users", "roles", "non-admin-users"]);
-  guardAdminModule("module:companies", ["movers", "partners", "active-partners"]);
-  guardAdminModule("module:quotes", ["quotes", "bids", "invitations", "documents", "document-types"]);
+  guardAdminModule("module:companies", ["movers", "partners", "active-partners", "partner-documents", "documents", "document-types"]);
+  guardAdminModule("module:quotes", ["quotes", "bids", "invitations"]);
   app.use("/api", opportunityTimelineRouter());
   guardAdminModule("module:analytics", ["analytics"]);
   guardAdminModule("module:ratings", ["ratings", "rating-requests"]);
@@ -10320,206 +10321,8 @@ Return the response as JSON with this exact format:
     }
   });
 
-  // ---------- DOCUMENT TYPES MANAGEMENT ----------
-
-  // Admin: Get all document types
-  app.get("/api/admin/document-types", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const types = await storage.getDocumentTypes();
-      res.json(types);
-    } catch (error: any) {
-      console.error("Error fetching document types:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Create document type
-  app.post("/api/admin/document-types", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const docType = await storage.createDocumentType(req.body);
-      res.status(201).json(docType);
-    } catch (error: any) {
-      console.error("Error creating document type:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Update document type
-  app.put("/api/admin/document-types/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const docType = await storage.updateDocumentType(id, req.body);
-      res.json(docType);
-    } catch (error: any) {
-      console.error("Error updating document type:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Delete document type
-  app.delete("/api/admin/document-types/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      await storage.deleteDocumentType(id);
-      res.json({ message: "Document type deleted" });
-    } catch (error: any) {
-      console.error("Error deleting document type:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // ---------- PARTNER DOCUMENTS MANAGEMENT ----------
-
-  // Partner: Get active document types (for upload UI)
-  app.get("/api/mover/document-types", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
-    try {
-      const types = await storage.getActiveDocumentTypes();
-      res.json(types);
-    } catch (error: any) {
-      console.error("Error fetching document types:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Partner: Get my documents
-  app.get("/api/mover/documents", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
-    try {
-      const documents = await storage.getPartnerDocumentsWithTypes((req as any).company.id);
-      res.json(documents);
-    } catch (error: any) {
-      console.error("Error fetching partner documents:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Partner: Upload document
-  app.post("/api/mover/documents", requireCompanyPermission("company:manage"), async (req: Request, res: Response) => {
-    try {
-      const companyId = (req as any).company.id;
-
-      const { documentTypeId, fileName, fileType, fileSize, fileData } = req.body;
-
-      if (!documentTypeId || !fileName || !fileData) {
-        return res.status(400).json({ message: "Missing required fields" });
-      }
-
-      // Check if document for this type already exists - update it
-      const existing = await storage.getPartnerDocumentByType(companyId, documentTypeId);
-      if (existing) {
-        const updated = await storage.updatePartnerDocument(existing.id, {
-          fileName,
-          fileType,
-          fileSize,
-          fileData,
-          status: 'submitted',
-        });
-        return res.json(updated);
-      }
-
-      const document = await storage.createPartnerDocument({
-        moverProfileId: companyId,
-        documentTypeId,
-        fileName,
-        fileType,
-        fileSize,
-        fileData,
-        status: 'submitted',
-      });
-
-      res.status(201).json(document);
-    } catch (error: any) {
-      console.error("Error uploading document:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Partner: Delete my document
-  app.delete("/api/mover/documents/:id", requireCompanyPermission("company:manage"), async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const doc = await storage.getPartnerDocument(id);
-      if (!doc || doc.moverProfileId !== (req as any).company.id) {
-        return res.status(404).json({ message: "Document not found" });
-      }
-
-      await storage.deletePartnerDocument(id);
-      res.json({ message: "Document deleted" });
-    } catch (error: any) {
-      console.error("Error deleting document:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Get partner documents for a mover
-  app.get("/api/admin/movers/:moverId/documents", requireAdmin, requireAdminPermission('canManageMovers'), async (req: Request, res: Response) => {
-    try {
-      const { moverId } = req.params;
-      const documents = await storage.getPartnerDocumentsWithTypes(moverId);
-      res.json(documents);
-    } catch (error: any) {
-      console.error("Error fetching partner documents:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Review/approve/reject partner document
-  app.put("/api/admin/documents/:id/review", requireAdmin, requireAdminPermission('canManageMovers'), async (req: Request, res: Response) => {
-    try {
-      const user = (req as any).dbUser as User;
-      const { id } = req.params;
-      const { status, reviewNote } = req.body;
-
-      if (!status || !['approved', 'rejected'].includes(status)) {
-        return res.status(400).json({ message: "Status must be 'approved' or 'rejected'" });
-      }
-
-      const doc = await storage.reviewPartnerDocument(id, user.id, status, reviewNote);
-      res.json(doc);
-    } catch (error: any) {
-      console.error("Error reviewing document:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Admin: Download/view document file
-  app.get("/api/admin/documents/:id/file", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const doc = await storage.getPartnerDocument(id);
-      if (!doc || !doc.fileData) {
-        return res.status(404).json({ message: "Document not found" });
-      }
-
-      const base64Data = doc.fileData;
-      const buffer = Buffer.from(base64Data, 'base64');
-      res.setHeader('Content-Type', doc.fileType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `inline; filename="${doc.fileName}"`);
-      res.send(buffer);
-    } catch (error: any) {
-      console.error("Error downloading document:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  // Partner: View own document file
-  app.get("/api/mover/documents/:id/file", requireCompanyPermission("company:read"), async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const doc = await storage.getPartnerDocument(id);
-      if (!doc || doc.moverProfileId !== (req as any).company.id || !doc.fileData) {
-        return res.status(404).json({ message: "Document not found" });
-      }
-
-      const base64Data = doc.fileData;
-      const buffer = Buffer.from(base64Data, 'base64');
-      res.setHeader('Content-Type', doc.fileType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `inline; filename="${doc.fileName}"`);
-      res.send(buffer);
-    } catch (error: any) {
-      console.error("Error downloading document:", error);
-      res.status(500).json({ message: error.message });
-    }
-  });
+  // One policy for current, historical and legacy-compatible document endpoints.
+  app.use(partnerDocumentRouter);
 
   // ---------- SEO & MARKETING PUBLIC ROUTES ----------
 

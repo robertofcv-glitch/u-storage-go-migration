@@ -15,12 +15,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { usePartnerStatuses } from "@/hooks/usePartnerStatuses";
+import { PartnerDocumentReviews } from "@/components/documents/PartnerDocumentReviews";
+import type { PartnerDocument } from "@/components/documents/documentTypes";
 import { format } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { 
   ArrowLeft, Building2, Mail, Phone, Globe, Calendar, 
   Save, Loader2, Truck, Users, Star, FileText, CheckCircle2, XCircle, MessageCircle, Lock, Shield, History,
-  FileCheck, Eye, Clock, AlertCircle, File
+  FileCheck
 } from "lucide-react";
 
 interface MoverProfile {
@@ -108,29 +110,6 @@ interface Rating {
   } | null;
 }
 
-interface PartnerDocument {
-  id: string;
-  moverProfileId: string;
-  documentTypeId: string;
-  fileName: string;
-  fileType: string | null;
-  fileSize: number | null;
-  status: string;
-  reviewNote: string | null;
-  reviewedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-  documentType?: {
-    id: string;
-    key: string;
-    nameEs: string;
-    nameEn: string;
-    descriptionEs: string | null;
-    descriptionEn: string | null;
-    isRequired: boolean;
-  };
-}
-
 export default function AdminMoverDetails() {
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
@@ -179,41 +158,12 @@ export default function AdminMoverDetails() {
 
   const { data: documentsData, refetch: refetchDocuments } = useQuery<PartnerDocument[]>({
     queryKey: [`/api/admin/movers/${moverId}/documents`],
-    queryFn: async () => {
-      const response = await fetch(`/api/admin/movers/${moverId}/documents`);
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/admin/movers/${moverId}/documents`, { signal, credentials: "include" });
       if (!response.ok) throw new Error('Failed to fetch documents');
       return response.json();
     },
     enabled: !!moverId,
-  });
-
-  const [reviewingDocId, setReviewingDocId] = useState<string | null>(null);
-  const [reviewNote, setReviewNote] = useState('');
-
-  const reviewDocumentMutation = useMutation({
-    mutationFn: async ({ docId, status, note }: { docId: string; status: string; note?: string }) => {
-      const response = await fetch(`/api/admin/documents/${docId}/review`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, reviewNote: note }),
-      });
-      if (!response.ok) throw new Error('Failed to review document');
-      return response.json();
-    },
-    onSuccess: () => {
-      refetchDocuments();
-      setReviewingDocId(null);
-      setReviewNote('');
-      toast({
-        title: lang === 'es' ? 'Documento revisado' : 'Document reviewed',
-      });
-    },
-    onError: () => {
-      toast({
-        title: lang === 'es' ? 'Error al revisar' : 'Review failed',
-        variant: 'destructive',
-      });
-    },
   });
 
   const { statuses, getStatusLabel, getStatusColor, getStatusOptions, getStatusDescription } = usePartnerStatuses();
@@ -897,135 +847,15 @@ export default function AdminMoverDetails() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {documents.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">
-                {lang === 'es' ? 'No hay documentos subidos' : 'No documents uploaded'}
-              </p>
-            ) : (
+            {documentsData === undefined ? (
               <div className="space-y-3">
-                {documents.map((doc) => {
-                  const isReviewing = reviewingDocId === doc.id;
-                  const docName = doc.documentType 
-                    ? (lang === 'es' ? doc.documentType.nameEs : doc.documentType.nameEn)
-                    : doc.fileName;
-                  
-                  return (
-                    <div 
-                      key={doc.id} 
-                      className="p-4 border rounded-lg"
-                      data-testid={`doc-${doc.id}`}
-                    >
-                      <div className="flex items-start justify-between mb-2">
-                        <div className="flex items-center gap-3">
-                          <File className="h-5 w-5 text-slate-400 flex-shrink-0" />
-                          <div>
-                            <p className="font-medium">{docName}</p>
-                            <p className="text-sm text-muted-foreground">{doc.fileName}</p>
-                            {doc.fileSize && (
-                              <p className="text-xs text-muted-foreground">
-                                {(doc.fileSize / 1024).toFixed(1)} KB{doc.createdAt && ` - ${format(new Date(doc.createdAt), 'PP', { locale })}`}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        <Badge 
-                          variant="outline"
-                          className={
-                            doc.status === 'approved' ? 'bg-green-100 text-green-700 border-green-200' :
-                            doc.status === 'rejected' ? 'bg-red-100 text-red-700 border-red-200' :
-                            doc.status === 'submitted' ? 'bg-blue-100 text-blue-700 border-blue-200' :
-                            'bg-gray-100 text-gray-700 border-gray-200'
-                          }
-                        >
-                          {doc.status === 'approved' && <CheckCircle2 className="h-3 w-3 mr-1" />}
-                          {doc.status === 'rejected' && <XCircle className="h-3 w-3 mr-1" />}
-                          {doc.status === 'submitted' && <Clock className="h-3 w-3 mr-1" />}
-                          {doc.status === 'pending' && <AlertCircle className="h-3 w-3 mr-1" />}
-                          {doc.status === 'approved' ? (lang === 'es' ? 'Aprobado' : 'Approved') :
-                           doc.status === 'rejected' ? (lang === 'es' ? 'Rechazado' : 'Rejected') :
-                           doc.status === 'submitted' ? (lang === 'es' ? 'En revisión' : 'Under Review') :
-                           (lang === 'es' ? 'Pendiente' : 'Pending')}
-                        </Badge>
-                      </div>
-
-                      {doc.reviewNote && (
-                        <div className="p-2 bg-slate-50 rounded mb-3">
-                          <p className="text-sm">
-                            <span className="font-medium">{lang === 'es' ? 'Nota:' : 'Note:'}</span> {doc.reviewNote}
-                          </p>
-                          {doc.reviewedAt && (
-                            <p className="text-xs text-muted-foreground mt-1">
-                              {format(new Date(doc.reviewedAt), 'PPp', { locale })}
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => window.open(`/api/admin/documents/${doc.id}/file`, '_blank')}
-                          data-testid={`view-doc-${doc.id}`}
-                        >
-                          <Eye className="h-4 w-4 mr-1" />
-                          {lang === 'es' ? 'Ver' : 'View'}
-                        </Button>
-
-                        {doc.status !== 'approved' && (
-                          <>
-                            {isReviewing ? (
-                              <div className="flex-1 flex items-center gap-2">
-                                <Input
-                                  value={reviewingDocId === doc.id ? reviewNote : ''}
-                                  onChange={(e) => setReviewNote(e.target.value)}
-                                  placeholder={lang === 'es' ? 'Nota (opcional)...' : 'Note (optional)...'}
-                                  className="flex-1"
-                                  data-testid={`review-note-${doc.id}`}
-                                />
-                                <Button
-                                  size="sm"
-                                  className="bg-green-600 hover:bg-green-700"
-                                  onClick={() => reviewDocumentMutation.mutate({ docId: doc.id, status: 'approved', note: reviewNote })}
-                                  disabled={reviewDocumentMutation.isPending}
-                                  data-testid={`approve-doc-${doc.id}`}
-                                >
-                                  {reviewDocumentMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="destructive"
-                                  onClick={() => reviewDocumentMutation.mutate({ docId: doc.id, status: 'rejected', note: reviewNote })}
-                                  disabled={reviewDocumentMutation.isPending}
-                                  data-testid={`reject-doc-${doc.id}`}
-                                >
-                                  {reviewDocumentMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => { setReviewingDocId(null); setReviewNote(''); }}
-                                >
-                                  {lang === 'es' ? 'Cancelar' : 'Cancel'}
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => { setReviewingDocId(doc.id); setReviewNote(''); }}
-                                data-testid={`review-doc-${doc.id}`}
-                              >
-                                {lang === 'es' ? 'Revisar' : 'Review'}
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                <div className="h-20 animate-pulse rounded-lg bg-muted" />
+                <Button variant="outline" size="sm" onClick={() => refetchDocuments()}>{lang === 'es' ? 'Reintentar carga' : 'Retry loading'}</Button>
               </div>
+            ) : documents.length === 0 ? (
+              <p className="text-center text-muted-foreground py-8">{lang === 'es' ? 'No hay documentos compartidos para revisión' : 'No shared review documents'}</p>
+            ) : (
+              <PartnerDocumentReviews documents={documents} isSpanish={lang === 'es'} queryKey={[`/api/admin/movers/${moverId}/documents`]} />
             )}
           </CardContent>
         </Card>

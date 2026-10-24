@@ -61,7 +61,7 @@ try {
   await verification.query(await readFile("migrations/admin_deletion_operations.sql", "utf8"));
   // Only this explicitly local, marker-verified rehearsal target may receive
   // reviewed business guards on restart. Never use the inherited/source URL.
-  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0023_quote_additional_charges.sql"]) {
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0023_quote_additional_charges.sql", "0027_partner_document_library.sql"]) {
     await verification.query(await readFile(resolve("migrations", file), "utf8"));
   }
   await verification.end();

@@ -1,0 +1,139 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { AlertCircle, Archive, Check, FileCheck2, FilePlus2, Loader2, Plus, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { PartnerDocumentReviews } from "@/components/documents/PartnerDocumentReviews";
+import { DocumentType, expiredState, PartnerDocument } from "@/components/documents/documentTypes";
+
+type Tab = "catalogue" | "reviews";
+type TypeDraft = Omit<DocumentType, "id" | "archivedAt"> & { id?: string; archivedAt?: string | null };
+const blankDraft: TypeDraft = { key: "", nameEs: "", nameEn: "", descriptionEs: "", descriptionEn: "", isRequired: false, isActive: true, sortOrder: 0, scope: "company", handlingMode: "review", requiresExpiry: false };
+const statusName = (value: string, es: boolean) => ({ submitted: es ? "En revisión" : "Under review", approved: es ? "Aprobado" : "Approved", rejected: es ? "Rechazado" : "Rejected", pending: es ? "Pendiente" : "Pending" }[value] || value);
+
+export default function AdminPartnerDocuments() {
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  const client = useQueryClient();
+  const [tab, setTab] = useState<Tab>("catalogue");
+  const [draft, setDraft] = useState<TypeDraft | null>(null);
+  const [query, setQuery] = useState("");
+  const [company, setCompany] = useState("all");
+  const [vehicle, setVehicle] = useState("all");
+  const [type, setType] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [expiry, setExpiry] = useState("all");
+  const typesQuery = useQuery<DocumentType[]>({
+    queryKey: ["admin-document-types"],
+    queryFn: async ({ signal }) => { const r = await fetch("/api/admin/document-types", { credentials: "include", signal }); if (!r.ok) throw new Error("catalogue"); return r.json(); },
+  });
+  const docsQuery = useQuery<PartnerDocument[]>({
+    queryKey: ["admin-partner-documents"],
+    queryFn: async ({ signal }) => { const r = await fetch("/api/admin/partner-documents", { credentials: "include", signal }); if (!r.ok) throw new Error("reviews"); return r.json(); },
+  });
+  const refreshTypes = () => { void client.invalidateQueries({ queryKey: ["admin-document-types"] }); };
+  const refreshDocs = () => { void client.invalidateQueries({ queryKey: ["admin-partner-documents"] }); };
+  const saveType = useMutation({
+    mutationFn: async (value: TypeDraft) => {
+      const id = value.id;
+      const payload = {
+        key: value.key,
+        nameEs: value.nameEs,
+        nameEn: value.nameEn,
+        descriptionEs: value.descriptionEs || null,
+        descriptionEn: value.descriptionEn || null,
+        isRequired: Boolean(value.isRequired),
+        isActive: Boolean(value.isActive),
+        sortOrder: Number(value.sortOrder),
+        scope: value.scope,
+        handlingMode: value.handlingMode,
+        requiresExpiry: Boolean(value.requiresExpiry),
+      };
+      const response = await fetch(id ? `/api/admin/document-types/${id}` : "/api/admin/document-types", { method: id ? "PUT" : "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (!response.ok) throw new Error(es ? "No se pudo guardar el tipo." : "Could not save document type.");
+      return response.json();
+    },
+    onSuccess: () => { refreshTypes(); setDraft(null); },
+  });
+  const archiveType = useMutation({
+    mutationFn: async (id: string) => { const response = await fetch(`/api/admin/document-types/${id}`, { method: "DELETE", credentials: "include" }); if (!response.ok) throw new Error(es ? "No se pudo archivar." : "Could not archive."); },
+    onSuccess: refreshTypes,
+  });
+  const templates = useMutation({
+    mutationFn: async () => { const r = await fetch("/api/admin/document-types/templates", { method: "POST", credentials: "include" }); if (!r.ok) throw new Error("Templates failed"); return r.json(); },
+    onSuccess: refreshTypes,
+  });
+  const typeRows = (typesQuery.data || []).slice().sort((a, b) => a.sortOrder - b.sortOrder || a.nameEn.localeCompare(b.nameEn));
+  const docs = docsQuery.data || [];
+  const companies = Array.from(new Set(docs.map(d => d.companyName).filter((v): v is string => !!v)));
+  const vehicles = Array.from(new Set(docs.map(d => d.vehicleName).filter((v): v is string => !!v)));
+  const filteredDocs = useMemo(() => docs.filter(doc => {
+    const name = es ? doc.documentType?.nameEs : doc.documentType?.nameEn;
+    const searchText = `${doc.companyName || ""} ${doc.vehicleName || ""} ${doc.fileName} ${name || ""}`.toLowerCase();
+    const expiryState = expiredState(doc.expiresOn);
+    return (company === "all" || doc.companyName === company)
+      && (vehicle === "all" || doc.vehicleName === vehicle)
+      && (type === "all" || doc.documentTypeId === type)
+      && (status === "all" || doc.status === status)
+      && (expiry === "all" || (expiry === "expired" ? expiryState === "expired" : expiry === "expiring" ? expiryState === "expiring" : expiryState === "none"))
+      && searchText.includes(query.toLowerCase());
+  }), [docs, company, vehicle, type, status, expiry, query, es]);
+  const editType = (item: DocumentType) => setDraft({ ...item });
+  const isLoading = tab === "catalogue" ? typesQuery.isLoading : docsQuery.isLoading;
+  const isError = tab === "catalogue" ? typesQuery.isError : docsQuery.isError;
+
+  return <main className="mx-auto max-w-7xl space-y-6">
+    <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">{es ? "Operaciones · Biblioteca" : "Operations · Library"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos de socios" : "Partner documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Configura el catálogo y revisa únicamente las copias compartidas por los socios." : "Configure the catalogue and review only copies partners have explicitly shared."}</p></div>
+      {tab === "catalogue" && <Button variant="outline" onClick={() => templates.mutate()} disabled={templates.isPending}>{templates.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}{es ? "Instalar ejemplos opcionales" : "Install optional starters"}</Button>}
+    </header>
+    <div className="flex gap-2 border-b">
+      <button onClick={() => setTab("catalogue")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "catalogue" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><FilePlus2 className="h-4 w-4" />{es ? "Catálogo" : "Catalogue"}</button>
+      <button onClick={() => setTab("reviews")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "reviews" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><FileCheck2 className="h-4 w-4" />{es ? "Revisiones" : "Reviews"}{docs.length > 0 && <Badge variant="secondary">{docs.filter(d => d.status === "submitted" && d.isCurrent !== false).length}</Badge>}</button>
+    </div>
+    <Card className="border-action/20 bg-action/[0.035]"><CardContent className="flex gap-3 p-4"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-action" /><p className="text-sm leading-relaxed">{es ? "La bandeja incluye solo registros compartidos explícitamente para revisión. Los archivos privados y sus metadatos no son visibles aquí. Las versiones y decisiones compartidas se conservan como historial." : "The queue includes only records explicitly shared for review. Private files and their metadata are not visible here. Shared versions and decisions are retained as history."}</p></CardContent></Card>
+
+    {isLoading ? <div className="grid gap-3 md:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-32 animate-pulse rounded-xl bg-muted" />)}</div>
+      : isError ? <Card><CardContent className="flex flex-col items-center gap-3 py-10 text-center"><AlertCircle className="h-8 w-8 text-destructive" /><p>{es ? "No se pudo cargar esta sección." : "This section could not be loaded."}</p><Button variant="outline" onClick={() => void (tab === "catalogue" ? typesQuery.refetch() : docsQuery.refetch())}>{es ? "Reintentar" : "Retry"}</Button></CardContent></Card>
+      : tab === "catalogue" ? <div className="space-y-4">
+        <div className="flex items-center justify-between"><div><h2 className="text-xl font-semibold">{es ? "Tipos documentales" : "Document types"}</h2><p className="text-sm text-muted-foreground">{es ? "Los tipos archivados conservan sus registros existentes, pero no aceptan nuevas cargas." : "Archived types retain existing records but cannot accept new uploads."}</p></div><Button onClick={() => setDraft({ ...blankDraft, sortOrder: typeRows.length * 10 })}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo tipo" : "New type"}</Button></div>
+        {draft && <Card className="border-action/40"><CardHeader><CardTitle>{draft.id ? (es ? "Editar tipo" : "Edit type") : (es ? "Nuevo tipo" : "New type")}</CardTitle><CardDescription>{es ? "Las ediciones de alcance o modalidad no cambian los archivos ya cargados." : "Scope or handling edits do not change existing uploaded records."}</CardDescription></CardHeader>
+          <CardContent><form className="space-y-4" onSubmit={e => { e.preventDefault(); saveType.mutate(draft); }}>
+            <div className="grid gap-4 md:grid-cols-2"><div><Label>{es ? "Clave" : "Key"}</Label><Input required value={draft.key} onChange={e => setDraft({ ...draft, key: e.target.value })} /></div><div><Label>{es ? "Orden numérico" : "Numeric order"}</Label><Input type="number" value={draft.sortOrder} onChange={e => setDraft({ ...draft, sortOrder: Number(e.target.value) })} /></div>
+              <div><Label>Nombre (Español)</Label><Input required value={draft.nameEs} onChange={e => setDraft({ ...draft, nameEs: e.target.value })} /></div><div><Label>Name (English)</Label><Input required value={draft.nameEn} onChange={e => setDraft({ ...draft, nameEn: e.target.value })} /></div>
+              <div><Label>Descripción (Español)</Label><Textarea value={draft.descriptionEs || ""} onChange={e => setDraft({ ...draft, descriptionEs: e.target.value })} /></div><div><Label>Description (English)</Label><Textarea value={draft.descriptionEn || ""} onChange={e => setDraft({ ...draft, descriptionEn: e.target.value })} /></div>
+              <div><Label>{es ? "Aplicabilidad" : "Applies to"}</Label><Select value={draft.scope} onValueChange={value => setDraft({ ...draft, scope: value as DocumentType["scope"] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="company">{es ? "Empresa" : "Company"}</SelectItem><SelectItem value="vehicle">{es ? "Vehículo" : "Vehicle"}</SelectItem></SelectContent></Select></div>
+              <div><Label>{es ? "Canal de gestión" : "Handling channel"}</Label><Select value={draft.handlingMode} onValueChange={value => setDraft({ ...draft, handlingMode: value as DocumentType["handlingMode"] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="private">{es ? "Privado · resguardo" : "Private · safekeeping"}</SelectItem><SelectItem value="review">{es ? "Compartido · revisión humana" : "Shared · human review"}</SelectItem></SelectContent></Select></div>
+            </div>
+            <div className="flex flex-wrap gap-6 rounded-lg bg-muted/50 p-3"><div className="flex items-center gap-2"><Switch checked={draft.isRequired} onCheckedChange={isRequired => setDraft({ ...draft, isRequired })} /><Label>{es ? "Obligatorio" : "Required"}</Label></div><div className="flex items-center gap-2"><Switch checked={draft.requiresExpiry} onCheckedChange={requiresExpiry => setDraft({ ...draft, requiresExpiry })} /><Label>{es ? "Requiere vencimiento" : "Requires expiration"}</Label></div><div className="flex items-center gap-2"><Switch checked={draft.isActive} onCheckedChange={isActive => setDraft({ ...draft, isActive })} /><Label>{es ? "Activo" : "Active"}</Label></div></div>
+            {(saveType.isError || templates.isError) && <p role="alert" className="text-sm text-destructive">{saveType.error?.message || (es ? "No se pudieron instalar los ejemplos." : "Could not install starters.")}</p>}
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setDraft(null)}>{es ? "Cancelar" : "Cancel"}</Button><Button type="submit" disabled={saveType.isPending}>{saveType.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{es ? "Guardar tipo" : "Save type"}</Button></div>
+          </form></CardContent></Card>}
+        <div className="space-y-2">{typeRows.map(item => <article key={item.id} className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{es ? item.nameEs : item.nameEn}</h3><Badge variant={item.isActive ? "secondary" : "outline"}>{item.isActive ? (es ? "Activo" : "Active") : (es ? "Inactivo / archivado" : "Inactive / archived")}</Badge><Badge variant="outline">{item.scope === "vehicle" ? (es ? "Vehículo" : "Vehicle") : (es ? "Empresa" : "Company")}</Badge><Badge variant="outline">{item.handlingMode === "private" ? (es ? "Privado" : "Private") : (es ? "Revisión" : "Review")}</Badge>{item.isRequired && <Badge variant="outline">{es ? "Obligatorio" : "Required"}</Badge>}{item.requiresExpiry && <Badge variant="outline">{es ? "Vencimiento" : "Expiry"}</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{es ? item.descriptionEs : item.descriptionEn}</p><p className="text-xs text-muted-foreground">{item.key} · {es ? "Orden" : "Order"} {item.sortOrder}</p></div>
+          <div className="flex shrink-0 gap-2"><Button variant="outline" size="sm" onClick={() => editType(item)}>{es ? "Editar" : "Edit"}</Button>{!item.archivedAt && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => { if (window.confirm(es ? "¿Archivar tipo? Los archivos existentes se conservarán." : "Archive type? Existing records will be retained.")) archiveType.mutate(item.id); }} disabled={archiveType.isPending}><Archive className="mr-1.5 h-4 w-4" />{es ? "Archivar" : "Archive"}</Button>}</div>
+        </article>)}
+        {!typeRows.length && <Card><CardContent className="py-10 text-center text-muted-foreground">{es ? "Aún no hay tipos configurados." : "No document types configured yet."}</CardContent></Card>}</div>
+      </div>
+      : <div className="space-y-4">
+        <div><h2 className="text-xl font-semibold">{es ? "Envíos compartidos" : "Shared submissions"}</h2><p className="text-sm text-muted-foreground">{es ? "Solo envíos a revisión. Usa filtros para encontrar la versión actual; revisiones obsoletas son bloqueadas por el servidor." : "Review submissions only. Filter to find the current version; stale reviews are blocked by the server."}</p></div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative lg:col-span-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={query} onChange={e => setQuery(e.target.value)} placeholder={es ? "Buscar empresa, archivo…" : "Search company, file…"} /></div>
+          <Select value={company} onValueChange={setCompany}><SelectTrigger><SelectValue placeholder={es ? "Empresa" : "Company"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todas las empresas" : "All companies"}</SelectItem>{companies.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent></Select>
+          <Select value={vehicle} onValueChange={setVehicle}><SelectTrigger><SelectValue placeholder={es ? "Vehículo" : "Vehicle"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los vehículos" : "All vehicles"}</SelectItem>{vehicles.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select>
+          <Select value={type} onValueChange={setType}><SelectTrigger><SelectValue placeholder={es ? "Tipo" : "Type"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los tipos" : "All types"}</SelectItem>{typeRows.map(t => <SelectItem key={t.id} value={t.id}>{es ? t.nameEs : t.nameEn}</SelectItem>)}</SelectContent></Select>
+          <Select value={status} onValueChange={setStatus}><SelectTrigger><SelectValue placeholder={es ? "Estado" : "Status"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los estados" : "All statuses"}</SelectItem>{["submitted", "approved", "rejected", "pending"].map(s => <SelectItem key={s} value={s}>{statusName(s, es)}</SelectItem>)}</SelectContent></Select>
+          <Select value={expiry} onValueChange={setExpiry}><SelectTrigger><SelectValue placeholder={es ? "Vencimiento" : "Expiry"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todas las fechas" : "All dates"}</SelectItem><SelectItem value="expired">{es ? "Vencidos" : "Expired"}</SelectItem><SelectItem value="expiring">{es ? "Vencen en 30 días" : "Expiring in 30 days"}</SelectItem><SelectItem value="none">{es ? "Sin fecha" : "No date"}</SelectItem></SelectContent></Select>
+        </div>
+        {filteredDocs.length ? <PartnerDocumentReviews documents={filteredDocs} isSpanish={es} queryKey={["admin-partner-documents"]} /> : <Card><CardContent className="flex flex-col items-center gap-2 py-12 text-center"><Check className="h-9 w-9 text-action" /><h3 className="font-semibold">{docs.length ? (es ? "No hay resultados para estos filtros" : "No results for these filters") : (es ? "La bandeja está al día" : "Queue is clear")}</h3><p className="text-sm text-muted-foreground">{es ? "Los documentos privados no aparecen aquí." : "Private documents do not appear here."}</p></CardContent></Card>}
+      </div>}
+    <p className="text-xs text-muted-foreground">{es ? "Los ejemplos de catálogo son opcionales, dependen de la jurisdicción y no representan asesoría ni una lista legal completa." : "Catalogue starters are optional, jurisdiction-dependent examples—not legal advice or a complete legal checklist."}</p>
+  </main>;
+}

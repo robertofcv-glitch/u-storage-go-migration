@@ -1,7 +1,7 @@
 export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-overview", label: { en: "Overview", es: "Resumen" }, routes: ["/admin/dashboard", "/admin/dashboard/analytics", "/admin/dashboard/activity"] },
   { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/quotes"] },
-  { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
+  { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/partner-documents", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
   { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/ratings", "/admin/dashboard/communications", "/admin/dashboard/whatsapp-inbox", "/admin/dashboard/ai-agent"] },
   { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/blog"] },
   { key: "admin-finance", label: { en: "Finance", es: "Finanzas" }, routes: ["/admin/dashboard/payments", "/admin/dashboard/ancillary-services"] },

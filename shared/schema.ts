@@ -333,6 +333,10 @@ export const documentTypes = pgTable("document_types", {
   sortOrder: integer("sort_order").default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
+  scope: text("scope").default("company").notNull(),
+  handlingMode: text("handling_mode").default("review").notNull(),
+  requiresExpiry: boolean("requires_expiry").default(false).notNull(),
+  archivedAt: timestamp("archived_at"),
 });
 
 // Partner documents - documents uploaded by partners
@@ -350,11 +354,35 @@ export const partnerDocuments = pgTable("partner_documents", {
   reviewNote: text("review_note"),
   uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
+  vehicleId: varchar("vehicle_id").references(() => partnerVehicles.id),
+  scope: text("scope").default("company").notNull(),
+  handlingMode: text("handling_mode").default("review").notNull(),
+  expiresOn: text("expires_on"),
+  isCurrent: boolean("is_current").default(true).notNull(),
+  uploadedBy: varchar("uploaded_by").references(() => users.id),
 }, (table) => [
   index("idx_partner_docs_mover").on(table.moverProfileId),
   index("idx_partner_docs_type").on(table.documentTypeId),
   index("idx_partner_docs_status").on(table.status),
 ]);
+
+export const partnerDocumentEvents = pgTable("partner_document_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  documentId: varchar("document_id").notNull().references(() => partnerDocuments.id, { onDelete: "cascade" }),
+  actorId: varchar("actor_id").references(() => users.id),
+  action: text("action").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const documentTypeEvents = pgTable("document_type_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  documentTypeId: varchar("document_type_id").notNull().references(() => documentTypes.id),
+  actorId: varchar("actor_id").references(() => users.id),
+  action: text("action").notNull(),
+  configuration: jsonb("configuration").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
 
 // Quote workflow statuses
 export const QUOTE_WORKFLOW_STATUS = {

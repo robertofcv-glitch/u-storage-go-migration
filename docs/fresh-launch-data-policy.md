@@ -24,6 +24,12 @@ are cleared. Email trigger definition metadata is cleared, not recipient/
 campaign state. Branch source/catalog provenance is configuration, not a customer
 reservation or an availability proof. Quote-specific proofs are not retained.
 
+Partner document catalogue definitions (`document_types`) remain reusable.
+Uploaded versions (`partner_documents`), review/change evidence
+(`partner_document_events`) and catalogue actor/change history
+(`document_type_events`) are excluded. See `docs/partner-document-library.md`
+for the additive migration and privacy/retention boundaries.
+
 ## Explicitly transform
 
 - `admin_workspace_sections`: keep layout/order, clear historical editor.

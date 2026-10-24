@@ -31,6 +31,7 @@ Preferred communication style: Simple, everyday language.
 - **Framework:** React 18 with TypeScript, Vite for build.
 - **Routing:** Wouter.
 - **Dashboard navigation:** Customer, partner and admin shells live outside section loading/error boundaries. Run `npm run test:navigation` for the production-compiled synthetic-provider fixture and cache-isolation checks; see `docs/dashboard-navigation-readiness.md` for measurements and real-session limitations.
+- **Partner document library:** Read `docs/partner-document-library.md` before changing document visibility, versions or retention. Operations catalogue/reviews require company-management authority; private files remain company-only. Reviewed SQL guards are required beyond ORM export.
 - **State Management:** TanStack Query for server state, React hooks for UI state, React Hook Form + Zod for forms.
 - **UI/Styling:** Tailwind CSS v4, Shadcn/ui (New York style), Radix UI, Framer Motion. Custom brand colors: Deep Ocean, Slate Mist, Frost Blue, Horizon Teal.
 - **Admin settings layout:** Use tabs when a dense settings page has distinct topics that may grow. Within a topic, use cards only for meaningful groups of related controls, and use progressive disclosure for advanced options.
