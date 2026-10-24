@@ -1,0 +1,103 @@
+import { useMemo } from "react";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
+import { ChartContainer } from "@/components/ui/chart";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import type { CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { salesStageCounts, salesSummary, SALES_STAGE_COLORS, type SalesStage, type SalesQuoteLike } from "@shared/quoteSalesWorkspace";
+
+type Props<T> = {
+  quotes: T[];
+  spanish: boolean;
+  onDrilldown: (filter: string) => void;
+};
+
+const text: Record<string, { en: string; es: string }> = {
+  total: { en: "My submitted quotes", es: "Mis cotizaciones enviadas" },
+  active: { en: "Active", es: "Activas" },
+  won: { en: "Won", es: "Ganadas" },
+  closed: { en: "Closed without win", es: "Cerradas sin ganar" },
+  review: { en: "Needs review", es: "Requieren revisión" },
+  chart: { en: "Current stage breakdown", es: "Desglose por etapa actual" },
+  scope: { en: "All available history · personal submission attribution", es: "Todo el historial disponible · atribución personal de envío" },
+};
+
+export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDrilldown }: Props<T>) {
+  const summary = useMemo(() => salesSummary(quotes), [quotes]);
+  const counts = useMemo(() => salesStageCounts(quotes), [quotes]);
+  const chartData = useMemo(() => ([
+    ...(["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost", "needs_review"] as SalesStage[]).map(stage => ({
+      stage,
+      label: stage === "needs_review" ? (spanish ? "Requiere revisión" : "Needs review") : COMMERCIAL_LABELS[stage as CommercialStage][spanish ? "es" : "en"],
+      count: counts[stage],
+      fill: SALES_STAGE_COLORS[stage],
+    })),
+  ]), [counts, spanish]);
+  const labels = (key: string) => text[key][spanish ? "es" : "en"];
+  const metrics = [
+    { key: "total", value: summary.total, filter: "all", accent: "border-l-[#4e2069]" },
+    { key: "active", value: summary.active, filter: "active", accent: "border-l-[#d77800]" },
+    { key: "won", value: summary.won, filter: "won", accent: "border-l-[#28715c]" },
+    { key: "closed", value: summary.closed, filter: "closed", accent: "border-l-[#a6484b]" },
+    { key: "review", value: summary.review, filter: "needs_review", accent: "border-l-[#746018]" },
+  ];
+  return (
+    <section aria-labelledby="personal-sales-heading" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ff6c00]">{spanish ? "Tu actividad" : "Your activity"}</p>
+          <h2 id="personal-sales-heading" className="mt-1 text-xl font-semibold">{spanish ? "Mi resumen comercial" : "My sales overview"}</h2>
+        </div>
+        <span className="text-xs text-muted-foreground">{labels("scope")}</span>
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">{spanish
+        ? "Solicitudes distintas atribuidas a tu envío registrado como personal o a tu creación original de una venta asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Ganadas = Confirmada. Cerradas sin ganar = Cancelada + Perdida. Requieren revisión conserva los estados no verificados. Son estados actuales, no ingresos acumulados ni conversiones históricas."
+        : "Distinct requests credited to your recorded staff submission or original assisted-sale creation, not follow-up assignment. Active = New + In review + Sent to customer. Won = Confirmed. Closed without win = Cancelled + Lost. Needs review retains unverified stages. These are current states, not cumulative revenue or historical conversions."}</p>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {metrics.map(item => (
+          <button key={item.key} type="button" onClick={() => onDrilldown(item.filter)} className={`rounded-xl border border-l-4 ${item.accent} bg-card p-4 text-left transition-transform hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} aria-label={`${labels(item.key)}: ${item.value}. ${spanish ? "Ver cotizaciones" : "View quotes"}`}>
+            <span className="block text-2xl font-semibold tabular-nums">{item.value}</span>
+            <span className="mt-1 block text-xs leading-snug text-muted-foreground">{labels(item.key)}</span>
+          </button>
+        ))}
+      </div>
+      <Card className="overflow-hidden border-[#4e2069]/15">
+        <CardContent className="grid gap-5 p-4 md:grid-cols-[minmax(0,1.35fr)_minmax(220px,.65fr)] md:p-5">
+          <div className="min-w-0">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="font-semibold">{labels("chart")}</h3>
+              <span className="text-xs text-muted-foreground">{spanish ? "Estado actual, no conversión" : "Current state, not conversion"}</span>
+            </div>
+            <ChartContainer config={{ count: { label: spanish ? "Cotizaciones" : "Quotes", color: "#4e2069" } }} className="h-[225px] w-full aspect-auto" aria-label={labels("chart")}>
+              <BarChart data={chartData} layout="vertical" margin={{ left: 8, right: 24, top: 2, bottom: 2 }} barCategoryGap={9}>
+                <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+                <XAxis type="number" allowDecimals={false} hide />
+                <YAxis type="category" dataKey="label" width={130} tickLine={false} axisLine={false} tick={{ fontSize: 11 }} />
+                <RechartsTooltip cursor={{ fill: "rgba(78,32,105,.06)" }} formatter={(value: number) => [value, spanish ? "Cotizaciones" : "Quotes"]} />
+                <Bar dataKey="count" radius={[0, 5, 5, 0]} isAnimationActive={false} onClick={row => onDrilldown(row.stage)} cursor="pointer">
+                  {chartData.map(row => <Cell key={row.stage} fill={row.fill} />)}
+                  <LabelList dataKey="count" position="right" fontSize={12} />
+                </Bar>
+              </BarChart>
+            </ChartContainer>
+          </div>
+          <div className="flex flex-col justify-center border-t pt-3 md:border-l md:border-t-0 md:pl-5 md:pt-0">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{spanish ? "Explorar cotizaciones" : "Explore quotes"}</p>
+            <div className="grid gap-1">
+              {chartData.map(row => (
+                <Button key={row.stage} variant="ghost" size="sm" className="h-8 justify-between px-2 text-left" onClick={() => onDrilldown(row.stage)}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: row.fill }} />
+                    <span className="truncate">{row.label}</span>
+                  </span>
+                  <span className="ml-2 font-mono tabular-nums">{row.count}</span>
+                </Button>
+              ))}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}

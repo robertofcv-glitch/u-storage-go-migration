@@ -12,8 +12,8 @@ export type AssistedDraftCard = {
   discard?: { allowed: boolean };
 };
 
-export function AssistedDraftCards({ drafts, discard, spanish, open }: {
-  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean; reason?: string | null }; spanish: boolean; open: (id: string) => void;
+export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }: {
+  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean; reason?: string | null }; spanish: boolean; open: (id: string) => void; limit?: number | null;
 }) {
   const queries = useQueryClient();
   const [selected, setSelected] = useState<AssistedDraftCard | null>(null);
@@ -43,6 +43,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open }: {
         queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
         queries.invalidateQueries({ queryKey: ["/api/admin/quotes/assisted/drafts"] }),
         queries.invalidateQueries({ queryKey: ["/api/admin/quotes"], exact: true }),
+        queries.invalidateQueries({ queryKey: ["/api/admin/quotes/sales-attribution"], exact: true }),
         queries.invalidateQueries({ queryKey: ["/api/admin/analytics"], exact: true }),
         queries.invalidateQueries({ queryKey: ["/api/client/quotes"], exact: true }),
         queries.invalidateQueries({ queryKey: ["/api/client/dashboard"], exact: true }),
@@ -64,7 +65,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open }: {
         : (spanish ? "Descartar no está disponible. Pide a un administrador verificar la actualización y las protecciones de escritura." : "Discard is unavailable. Ask an administrator to check the update and write safeguards.")
     }</p>}
     {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "Los borradores de tu equipo aparecerán aquí." : "Your team's drafts will appear here."}</p> :
-      <div className="grid gap-2 md:grid-cols-2">{drafts.slice(0, 6).map(draft =>
+      <div className="grid gap-2 md:grid-cols-2">{(limit == null ? drafts : drafts.slice(0, limit)).map(draft =>
         <div key={draft.id} data-testid={`assisted-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
           <div className="flex items-start justify-between gap-2"><strong className="break-words">{label(draft)}</strong><Badge className="bg-[#4e2069]">{spanish ? "Asistida" : "Assisted"}</Badge></div>
           <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (spanish ? "Equipo de ventas" : "Sales team")} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>

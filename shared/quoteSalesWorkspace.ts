@@ -1,0 +1,65 @@
+import { COMMERCIAL_STAGES, type CommercialStage, type CommercialState } from "./quoteLifecycle";
+
+export type SalesStage = CommercialStage | "needs_review";
+export const SALES_STAGES: SalesStage[] = [...COMMERCIAL_STAGES, "needs_review"];
+export const SALES_STAGE_COLORS: Record<SalesStage, string> = {
+  submitted_new: "#603080", under_review: "#a35400", sent: "#265fa6",
+  confirmed: "#157347", cancelled: "#b42338", lost: "#63576e", needs_review: "#746018",
+};
+export type SalesQuoteLike = {
+  id: string;
+  isPartial?: boolean | null;
+  commercialStage?: string | null;
+  commercialState?: CommercialState | string | null;
+  commercialEvidenceUnavailable?: boolean;
+};
+
+/** The read projection (or explicit persisted commercial stage) takes precedence
+ * over stale partial flags. Historical operational labels are not evidence. */
+export function isSalesDraft(q: SalesQuoteLike): boolean {
+  if (q.commercialState === "draft") return true;
+  if (COMMERCIAL_STAGES.includes(q.commercialState as CommercialStage)) return false;
+  if (q.commercialState == null && COMMERCIAL_STAGES.includes(q.commercialStage as CommercialStage)) return false;
+  return q.isPartial === true || q.commercialStage === "draft";
+}
+
+export function salesStage(q: SalesQuoteLike): SalesStage {
+  if (q.commercialEvidenceUnavailable) return "needs_review";
+  const state = q.commercialState ?? q.commercialStage;
+  return COMMERCIAL_STAGES.includes(state as CommercialStage) ? state as CommercialStage : "needs_review";
+}
+
+export function partitionSalesQuotes<T extends SalesQuoteLike>(quotes: T[], assistedDrafts: T[] = []): { drafts: T[]; submitted: T[] } {
+  const unique = new Map<string, T>();
+  for (const q of quotes) {
+    const prior = unique.get(q.id);
+    if (!prior || isSalesDraft(prior) || !isSalesDraft(q)) unique.set(q.id, q);
+  }
+  const submitted = [...unique.values()].filter(q => !isSalesDraft(q));
+  // The authorized assisted endpoint supplies unfinished records. A newer
+  // submitted list record always wins over a stale assisted-draft cache.
+  for (const q of assistedDrafts) if (!unique.has(q.id)) unique.set(q.id, { ...q, isPartial: true });
+  const submittedIds = new Set(submitted.map(q => q.id));
+  return { submitted, drafts: [...unique.values()].filter(q => !submittedIds.has(q.id)) };
+}
+
+export function salesStageCounts(quotes: SalesQuoteLike[]): Record<SalesStage, number> {
+  const counts = Object.fromEntries(SALES_STAGES.map(stage => [stage, 0])) as Record<SalesStage, number>;
+  for (const q of new Map(quotes.map(q => [q.id, q])).values()) if (!isSalesDraft(q)) counts[salesStage(q)]++;
+  return counts;
+}
+
+export function salesSummary(quotes: SalesQuoteLike[]) {
+  const c = salesStageCounts(quotes);
+  return { total: Object.values(c).reduce((a, b) => a + b, 0),
+    active: c.submitted_new + c.under_review + c.sent, won: c.confirmed,
+    closed: c.cancelled + c.lost, review: c.needs_review };
+}
+
+export function matchesSalesStage(q: SalesQuoteLike, filter: string): boolean {
+  const stage = salesStage(q);
+  return filter === "all" || stage === filter ||
+    (filter === "active" && ["submitted_new", "under_review", "sent"].includes(stage)) ||
+    (filter === "won" && stage === "confirmed") ||
+    (filter === "closed" && ["cancelled", "lost"].includes(stage));
+}

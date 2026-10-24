@@ -48,6 +48,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
         cache.invalidateQueries({ queryKey: ['/api/admin/quotes'] }),
+        cache.invalidateQueries({ queryKey: ['/api/admin/quotes/sales-attribution'] }),
         cache.invalidateQueries({ queryKey: ['admin-quotes'] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),

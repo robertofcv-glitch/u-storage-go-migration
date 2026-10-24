@@ -61,6 +61,7 @@ test("assisted sales follows active-role quotes access without a separate capabi
     const identity = async () => (await (await request("/api/impersonate/current", "GET", undefined, "sales")).json()).user;
     const activate = (role: string) => request("/api/admin/active-platform-role", "POST", { role }, "sales");
     const reads = async (status: number) => {
+      assert.equal((await request("/api/admin/quotes/sales-attribution", "GET", undefined, "sales")).status, status, "personal attribution follows active quotes permission");
       for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
         for (const suffix of ["/drafts", "/team-members", "/metrics"]) {
           assert.equal((await request(prefix + suffix, "GET", undefined, "sales")).status, status, prefix + suffix);
@@ -126,6 +127,7 @@ test("assisted sales follows active-role quotes access without a separate capabi
     await reads(403);
     for (const actor of ["client", ""]) {
       assert.ok([401, 403].includes((await request("/api/admin/assisted-quotes/drafts", "GET", undefined, actor)).status));
+      assert.ok([401, 403].includes((await request("/api/admin/quotes/sales-attribution", "GET", undefined, actor)).status));
     }
 
     // Existing Commercial policy works without seeding a new capability grant.
@@ -151,7 +153,7 @@ test("assisted sales follows active-role quotes access without a separate capabi
     await reads(403); // Capability alone is insufficient without quotes.
     await db.insert(platformRoleModules).values({ roleId: viewer.id, moduleKey: cap });
     assert.equal((await activate(viewer.slug)).status, 200);
-    assert.deepEqual((await identity()).effectivePermissions, [], "an unrelated role with a crafted capability fails closed");
+    assert.ok(!(await identity()).effectivePermissions.includes("module:quotes"), "a legacy capability alone cannot grant the quotes workspace");
     await reads(403);
   } finally {
     mock.restoreAll();

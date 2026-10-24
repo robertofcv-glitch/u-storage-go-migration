@@ -115,6 +115,7 @@ import { quoteAuditContext } from "./quoteAuditContext";
 import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { getQuoteFunnel } from "./services/quoteFunnel";
+import { getSalesAttribution } from "./services/quoteSalesAttribution";
 import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
@@ -4158,6 +4159,17 @@ export async function registerRoutes(
     } catch (error: any) {
       logEvent("quote.list_failed", { error }, "error");
       res.status(503).json({ message: "Quotes could not be loaded. Please retry.", code: "QUOTE_LIST_UNAVAILABLE" });
+    }
+  });
+
+  app.get("/api/admin/quotes/sales-attribution", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+    try {
+      // Match staff actions and assisted immutable creator attribution under
+      // impersonation, never use the impersonated customer's identity.
+      res.set("Cache-Control", "no-store").json(await getSalesAttribution(getCallerUserId(req)!));
+    } catch (error) {
+      logEvent("quote.list_failed", { error }, "error");
+      res.status(503).json({ code: "SALES_ATTRIBUTION_UNAVAILABLE", message: "Submission attribution could not be verified. Please retry." });
     }
   });
 

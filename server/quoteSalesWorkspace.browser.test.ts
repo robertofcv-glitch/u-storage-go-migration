@@ -1,0 +1,224 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+
+test("sales landing: bilingual personal drilldowns, collection parity, read-only stages, drafts and explicit failures", { timeout: 240_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "quote-sales-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "vite-cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom",
+  });
+  app.get("/admin/dashboard/quotes", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
+  const context = await browser.newContext();
+  let permission = ["module:quotes"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
+  let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0;
+  let holdAttribution = false, holdQuotes = false;
+  let releaseAttribution: (() => void) | undefined, releaseQuotes: (() => void) | undefined;
+  const mutations: string[] = [], settingsReads: string[] = [];
+  const quote = (id: string, commercialState: string, extra = {}) => ({
+    id, quoteNumber: `Q-${id}`, commercialState, contactName: `Synthetic ${id}`,
+    fromAddress: "Synthetic origin", toAddress: "Synthetic destination", createdAt: "2026-10-01T12:00:00Z",
+    finalPrice: "1500", estimatedCurrency: "MXN", followUpOwnerId: "replacement", followUpOwner: { id: "replacement", fullName: "Replacement owner" }, ...extra,
+  });
+  const records = () => zero ? [] : [
+    ...COMMERCIAL_STAGES.map(stage => quote(stage, stage, { quoteOrigin: stage === "under_review" ? "assisted" : stage === "sent" ? "partner" : "public" })),
+    quote("review", "needs_review", { commercialEvidenceUnavailable: true }),
+    quote("legacy", "needs_review", { workflowStatus: "completed", userId: "admin-fixture", followUpOwnerId: "admin-fixture" }),
+    quote("team", "submitted_new", { followUpOwnerId: "admin-fixture", estimatedCurrency: "USD", priceProposalCurrency: "MXN" }),
+    quote("public-draft", "draft", { isPartial: true }),
+    ...(!discarded ? [quote("draft-0", "draft", { isPartial: true })] : []),
+    ...(submittedDraft ? [quote("draft-6", "submitted_new", { isPartial: false })] : []),
+    quote("sent", "sent"),
+  ];
+  await context.route("**/*", async route => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
+    if (!p.startsWith("/api/")) {
+      if (new URL(route.request().url()).origin !== base) return route.abort();
+      return route.continue();
+    }
+    if (route.request().method() !== "GET") {
+      mutations.push(`${route.request().method()} ${p}`);
+      if (p.endsWith("/discard")) { discarded = true; return route.fulfill({ json: { discarded: true } }); }
+      return route.fulfill({ status: 403, json: {} });
+    }
+    if (p.includes("workflow-statuses")) settingsReads.push(p);
+    if (p === "/api/impersonate/current") return route.fulfill({ json: { user: {
+      id: "admin-fixture", email: "fixture@example.test", roles: [{ role: "admin" }], platformRoles: [role],
+      activePlatformRole: role, effectivePermissions: permission,
+    } } });
+    if (p === "/api/admin/quotes") {
+      listReads++;
+      if (holdQuotes) await new Promise<void>(resolve => { releaseQuotes = resolve; });
+      return route.fulfill({ status: failQuotes ? 503 : 200, json: failQuotes ? {} : { quotes: records() } });
+    }
+    if (p === "/api/admin/quotes/sales-attribution") {
+      attributionReads++;
+      if (holdAttribution) await new Promise<void>(resolve => { releaseAttribution = resolve; });
+      return route.fulfill({ status: failAttribution ? 503 : 200, json: failAttribution ? {} : {
+        mine: zero ? [] : [...COMMERCIAL_STAGES, "review", ...(submittedDraft ? ["draft-6"] : [])],
+        unknown: zero ? [] : ["legacy"], scope: "all_available_history",
+      } });
+    }
+    if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ status: failDrafts ? 503 : 200, json: {
+      drafts: zero ? [] : [...Array.from({ length: 7 }, (_, i) => ({
+        id: `draft-${i}`, contactName: `Synthetic draft ${i}`, discard: { allowed: i === 0 },
+      })).filter(d => !(discarded && d.id === "draft-0") && !(submittedDraft && d.id === "draft-6")),
+      { id: "draft-1", contactName: "Duplicated draft" }, { id: "sent", contactName: "Stale submitted cache" }],
+      discard: { allowed: true, available: true },
+    } });
+    if (p === "/api/admin/assisted-quotes/metrics") return route.fulfill({ json: { submittedCount: 99, firstFollowUpCount: 12 } });
+    if (p.endsWith("eligible-owners")) return route.fulfill({ json: { teamMembers: [{ id: "replacement", fullName: "Replacement owner" }] } });
+    return route.fulfill({ json: {} });
+  });
+  const page = await context.newPage(); page.setDefaultTimeout(12_000);
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const ids = async () => (await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute("data-testid")!.replace("quote-row-", "")))).sort();
+  const select = async (label: string, option: string | RegExp) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click();
+    await page.getByRole("option", { name: option }).click();
+  };
+  const visit = async (lang = "en") => {
+    await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+    await page.getByTestId("tab-received-quotes").waitFor();
+  };
+  try {
+    for (const width of [1440, 390, 320]) for (const lang of ["es", "en"] as const) {
+      const es = lang === "es";
+      role = width === 1440 ? "commercial" : "ventas";
+      permission = width === 320 ? ["*"] : ["module:quotes"];
+      await page.setViewportSize({ width, height: 900 }); await visit(lang);
+      await page.getByTestId("quote-row-team").waitFor();
+      assert.match(await page.getByTestId("quote-row-team").innerText(), /USD/, "a missing proposal must not relabel a final/estimated price with its unrelated default currency");
+      assert.equal(await page.getByTestId("tab-received-quotes").getAttribute("data-state"), "active");
+      assert.match(await page.getByTestId("tab-received-quotes").innerText(), /9/);
+      const all = await ids(); assert.equal(all.length, 9);
+      assert.ok(!all.includes("public-draft") && !all.includes("draft-0"));
+      assert.equal(await page.getByTestId("button-export-quote-operations").getAttribute("href"), "/api/admin/quotes/export.csv");
+      await page.getByRole("button", { name: "Kanban", exact: true }).click();
+      assert.deepEqual(await ids(), all);
+      for (const stage of COMMERCIAL_STAGES)
+        await page.getByRole("heading", { name: COMMERCIAL_LABELS[stage][lang], exact: true }).waitFor();
+      await page.getByRole("heading", { name: COMMERCIAL_LABELS.needs_review[lang], exact: true }).waitFor();
+      assert.equal(await page.locator("[draggable=true]").count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} board fits viewport`);
+      await page.getByTestId("input-search-quotes").fill("Synthetic team");
+      assert.deepEqual(await ids(), ["team"]);
+      await page.getByRole("button", { name: es ? "Lista" : "List", exact: true }).click();
+      assert.deepEqual(await ids(), ["team"]);
+      await page.getByRole("button", { name: es ? "Volver a todas las cotizaciones" : "Back to all quotes" }).click();
+      await select(es ? "Filtrar por responsable actual" : "Filter by current follow-up owner", es ? "A mi seguimiento" : "Assigned to me");
+      assert.deepEqual(await ids(), ["legacy", "team"], "follow-up assignment differs from personal attribution");
+      await page.getByTestId("tab-assisted-sales").click();
+      await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
+      const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 7/ : /^My submitted quotes: 7/ });
+      await total.waitFor();
+      for (const name of [es ? /^Activas: 3/ : /^Active: 3/, es ? /^Ganadas: 1/ : /^Won: 1/,
+        es ? /^Cerradas sin ganar: 2/ : /^Closed without win: 2/, es ? /^Requieren revisión: 1/ : /^Needs review: 1/])
+        await page.getByRole("button", { name }).waitFor();
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "all assisted drafts remain reachable and deduplicated");
+      assert.equal(await page.getByText(es ? "Borrador parcial" : "Partial draft", { exact: true }).count(), 1);
+      await page.getByText(es ? /1 cotización.*no tienen atribución/ : /1 submitted quote.*no verifiable/).waitFor();
+      await total.focus(); await page.keyboard.press("Enter");
+      assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort(), "personal total excludes team assignment-only records");
+      await page.getByRole("button", { name: "Kanban", exact: true }).click();
+      assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort());
+      await page.getByTestId("tab-assisted-sales").click();
+      await page.getByRole("button", { name: es ? /^Activas: 3/ : /^Active: 3/ }).click();
+      assert.deepEqual(await ids(), ["sent", "submitted_new", "under_review"]);
+      await page.getByTestId("tab-assisted-sales").click();
+      await page.getByRole("button", { name: `${COMMERCIAL_LABELS.cancelled[lang]} 1`, exact: true }).click();
+      assert.deepEqual(await ids(), ["cancelled"]);
+      await page.getByTestId("tab-quote-stages").click();
+      await page.getByText(es ? /pago completo verificado/ : /verified full payment tied/).waitFor();
+      assert.equal(await page.getByTestId("button-add-status").count(), 0);
+      assert.equal(await page.locator("[draggable=true]").count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} guide fits viewport`);
+      // Radix tabs preserve keyboard navigation in both languages.
+      await page.getByTestId("tab-quote-stages").focus(); await page.keyboard.press("Home");
+      await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
+      if (width === 1440 && lang === "en") {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.screenshot({ path: "generated-artifacts/quote-sales-overview.png", fullPage: true });
+      }
+    }
+    permission = ["module:quotes"]; await visit(); await page.getByTestId("tab-assisted-sales").click();
+    await page.getByRole("button", { name: "View details", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/public-draft", "non-assisted partial drafts use the existing read/detail route");
+    await visit(); await page.getByTestId("tab-assisted-sales").click();
+    await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Resume draft", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");
+    await visit();
+    await page.getByTestId("quote-row-sent").getByRole("button", { name: "Open", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/sent", "submitted rows open the existing stage-focused workspace");
+    await visit(); await page.getByTestId("tab-assisted-sales").click();
+    const beforeDiscard = [listReads, attributionReads];
+    await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard draft", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Discard draft", exact: true }).click();
+    await page.getByTestId("assisted-draft-draft-0").waitFor({ state: "detached" });
+    await page.getByText("Draft discarded. Its history is retained.", { exact: true }).waitFor();
+    assert.ok(listReads > beforeDiscard[0] && attributionReads > beforeDiscard[1], "discard invalidates list and personal projection");
+    // A submitted draft cannot remain in either capture source.
+    submittedDraft = true; await visit();
+    await page.getByTestId("quote-row-draft-6").waitFor();
+    await page.getByTestId("tab-assisted-sales").click();
+    await page.getByRole("button", { name: /^My submitted quotes: 8/ }).waitFor();
+    assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
+    // Failure, loading and a real zero have different visible presentations.
+    failAttribution = true; failDrafts = true; await visit(); await page.getByTestId("tab-assisted-sales").click();
+    await page.getByText("Personal overview unavailable", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
+    await page.getByText("Assisted-sales drafts could not be loaded.", { exact: true }).waitFor();
+    failAttribution = false; failDrafts = false;
+    await page.getByRole("button", { name: "Retry both queries" }).click();
+    await page.getByRole("button", { name: /^My submitted quotes: 8/ }).waitFor();
+    failQuotes = true; await visit(); await page.getByText("Could not load quotes.", { exact: true }).waitFor();
+    assert.equal(await page.getByText("No submitted quotes yet", { exact: true }).count(), 0);
+    failQuotes = false; await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByTestId("quote-row-team").waitFor();
+    await page.getByTestId("input-search-quotes").fill("no synthetic match anywhere");
+    await page.getByText("No matching quotes", { exact: true }).waitFor();
+    zero = true; holdAttribution = true; holdQuotes = true; await visit();
+    await page.getByLabel("Loading quotes", { exact: true }).waitFor();
+    await page.getByTestId("tab-assisted-sales").click();
+    await page.getByLabel("Loading personal overview", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
+    assert.equal(await page.getByText("There are no accessible drafts right now.", { exact: true }).count(), 0);
+    holdAttribution = false; holdQuotes = false; releaseAttribution!(); releaseQuotes!();
+    await page.getByRole("button", { name: /^My submitted quotes: 0/ }).waitFor();
+    await page.getByText("There are no accessible drafts right now.", { exact: true }).waitFor();
+    await page.getByTestId("tab-received-quotes").click();
+    await page.getByText("No submitted quotes yet", { exact: true }).waitFor();
+    // Without assisted access, no creation/resume action is fabricated.
+    permission = []; zero = false; await visit(); await page.getByTestId("tab-assisted-sales").click();
+    await page.getByRole("heading", { name: "My sales overview" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "New assisted sale" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Resume draft" }).count(), 0);
+    assert.deepEqual(mutations, ["POST /api/admin/assisted-quotes/drafts/draft-0/discard"]);
+    assert.deepEqual(settingsReads, [], "no historical settings reads or writes are needed on landing");
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Rendered page:", (await page.locator("body").innerText()).slice(0, 5000)); throw error;
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

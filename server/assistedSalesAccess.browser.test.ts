@@ -65,6 +65,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
       data = { quote: { id: "saved", customerName: "Synthetic saved draft" } };
     } else if (p === "/api/admin/assisted-quotes/drafts") data = { drafts: [] };
     else if (p === "/api/admin/quotes") data = { quotes: [] };
+     else if (p === "/api/admin/quotes/sales-attribution") data = { mine: [], unknown: [], scope: "all_available_history" };
     else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
     else if (p === "/api/admin/assisted-quotes/metrics") data = {};
     else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
@@ -76,6 +77,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
   page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(`${origin}/admin/dashboard/quotes`);
+     await page.getByTestId("tab-assisted-sales").click();
     await page.getByRole("button", { name: "New assisted sale" }).click();
     await page.getByRole("heading", { name: "Create assisted quote" }).waitFor();
     await page.reload();

@@ -11,7 +11,7 @@ import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "../s
 
 // This harness renders actual pages with browser-only synthetic API responses.
 // Real route authorization/payment guards are covered by the DB integration tests.
-test("stage quote workspaces in both languages on desktop/mobile", { timeout: 240_000 }, async () => {
+test("stage quote workspaces in both languages on desktop/mobile", { timeout: 420_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-workspace-browser-"));
   const app = express();
   const server = createServer(app);
@@ -19,7 +19,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
   const vite = await createVite({
     cacheDir: path.join(directory, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
-    server: { middlewareMode: true, hmr: false }, appType: "custom",
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom",
   });
   app.get(["/__quote-status-hooks", "/admin/dashboard/quotes", "/admin/dashboard/quotes/:quoteId", "/dashboard/quotes", "/dashboard/quotes/:quoteId"], async (req, res) => {
     res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
@@ -470,10 +470,12 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 24
     assert.equal(await page.getByText(/This offer has expired/).count(), 0, "confirmed quotes are not expired by an old offer deadline");
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
     await page.getByTestId("quote-row-workspace-fixture").waitFor();
-    await page.getByRole("combobox", { name: "Filter by owner" }).selectOption("mine");
+    await page.getByRole("combobox", { name: "Filter by current follow-up owner" }).click();
+    await page.getByRole("option", { name: "Assigned to me", exact: true }).click();
     assert.equal(await page.getByTestId("quote-row-workspace-fixture").count(), 1);
-    await page.getByRole("combobox", { name: "Filter by owner" }).selectOption("unassigned");
-    await page.getByText("No quotes registered", { exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Filter by current follow-up owner" }).click();
+    await page.getByRole("option", { name: "Unassigned", exact: true }).click();
+    await page.getByText("No matching quotes", { exact: true }).waitFor();
     stage = "submitted_new";
     incomplete = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);

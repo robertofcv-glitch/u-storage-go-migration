@@ -56,3 +56,12 @@ exception even while the real application is healthy.
 
 **How to apply:** Diagnose the fixture's own startup and asset-loading evidence;
 do not change working application configuration or authentication to repair it.
+
+Bind isolated Vite fixture HMR to each fixture's own ephemeral HTTP server when
+browser suites can overlap; disabling HMR alone does not isolate its websocket.
+
+**Why:** Concurrent fixture servers competed for the default websocket port and
+produced browser errors despite successful application interactions.
+
+**How to apply:** Give each fixture its own HTTP/websocket binding as well as a
+separate dependency cache. Do not suppress browser errors to hide port contention.

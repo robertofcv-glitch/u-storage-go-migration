@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { partitionSalesQuotes, salesStage, salesStageCounts, salesSummary, matchesSalesStage, SALES_STAGES } from "./quoteSalesWorkspace";
+
+test("sales collections partition all origins, deduplicate drafts and keep historical ambiguity submitted", () => {
+  const records = [
+    { id: "public", commercialState: "submitted_new" }, { id: "partner", commercialState: "sent" },
+    { id: "assisted", commercialState: "under_review", quoteOrigin: "assisted" },
+    { id: "draft", isPartial: true }, { id: "assisted-draft", commercialState: "draft", isPartial: true },
+    { id: "legacy", workflowStatus: "completed" }, { id: "unavailable", commercialEvidenceUnavailable: true },
+    { id: "stale-partial", isPartial: true, commercialState: "submitted_new" },
+    { id: "raw-stale-partial", isPartial: true, commercialStage: "submitted_new" },
+    { id: "assisted", commercialState: "draft", isPartial: true },
+  ];
+  const result = partitionSalesQuotes(records, [
+    { id: "assisted-draft", isPartial: true }, { id: "draft-elsewhere" }, { id: "assisted", isPartial: true },
+  ]);
+  assert.deepEqual(result.submitted.map(q => q.id), ["public", "partner", "assisted", "legacy", "unavailable", "stale-partial", "raw-stale-partial"]);
+  assert.deepEqual(result.drafts.map(q => q.id), ["draft", "assisted-draft", "draft-elsewhere"]);
+  assert.equal(salesStage({ id: "x", commercialState: "future" }), "needs_review");
+  assert.equal(salesStage({ id: "x", commercialState: "confirmed", commercialEvidenceUnavailable: true }), "needs_review");
+});
+
+test("current-state personal counts reconcile and paid cancellation is closed, not won", () => {
+  const records = SALES_STAGES.map((stage, i) => ({ id: String(i), commercialState: stage }));
+  records.push({ id: "5", commercialState: "lost" });
+  const result = salesSummary([...records, { id: "draft", commercialState: "draft" }]);
+  assert.deepEqual(result, { total: 7, active: 3, won: 1, closed: 2, review: 1 });
+  assert.equal(result.total, result.active + result.won + result.closed + result.review);
+  assert.equal(Object.values(salesStageCounts(records)).reduce((a, b) => a + b), 7);
+  assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "closed"), true);
+  assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "won"), false);
+  for (const filter of ["all", "active", "won", "closed", ...SALES_STAGES]) {
+    const list = records.filter(q => matchesSalesStage(q, filter));
+    const board = SALES_STAGES.flatMap(stage => list.filter(q => salesStage(q) === stage));
+    assert.deepEqual(new Set(list.map(q => q.id)), new Set(board.map(q => q.id)));
+  }
+  assert.deepEqual(salesSummary([]), { total: 0, active: 0, won: 0, closed: 0, review: 0 });
+});

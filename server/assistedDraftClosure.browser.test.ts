@@ -55,6 +55,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       discard: { allowed, available, reason },
     } });
     if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
+    if (p === "/api/admin/quotes/sales-attribution") return route.fulfill({ json: { mine: [], unknown: [], scope: "all_available_history" } });
     if (p.endsWith("/eligible-owners")) return route.fulfill({ json: { teamMembers: [] } });
     if (["/api/inventory-categories", "/api/truck-types", "/api/quote-workflow-statuses"].includes(p)) return route.fulfill({ json: [] });
     return route.fulfill({ json: {} });
@@ -73,10 +74,11 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       removed = new Set(); allowed = true; available = true; fail = false;
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+      await page.getByTestId("tab-assisted-sales").click();
       const first = page.getByTestId("assisted-draft-draft-0");
       await first.waitFor();
       assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).count(), 0, "another salesperson's card has no discard action");
-      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 6);
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "the dedicated draft workspace shows all drafts");
       assert.equal(await page.locator("button button").count(), 0);
       const beforeCancel = requests;
       await first.getByRole("button", { name, exact: true }).focus();
@@ -116,6 +118,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
         await page.screenshot({ path: "generated-artifacts/assisted-discard-mobile.png" });
       }
       await page.reload();
+      await page.getByTestId("tab-assisted-sales").click();
       await page.getByTestId("assisted-draft-draft-6").waitFor();
       assert.equal(await first.count(), 0);
       // New browser context reads retained closure rather than session-local state.
@@ -123,6 +126,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await otherContext.route("**/*", fixture);
       const other = await otherContext.newPage();
       await other.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+      await other.getByTestId("tab-assisted-sales").click();
       await other.getByTestId("assisted-draft-draft-6").waitFor();
       assert.equal(await other.getByTestId("assisted-draft-draft-0").count(), 0);
       await otherContext.close();
@@ -140,10 +144,12 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     available = false;
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
+    await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("Discard is unavailable. Ask an administrator to check the update and write safeguards.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
     reason = "approval_required";
     await page.reload();
+    await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
     available = true; reason = null; removed.clear();
     for (const [code, text] of [
@@ -152,6 +158,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     ]) {
       failureCode = code; fail = true;
       await page.reload();
+      await page.getByTestId("tab-assisted-sales").click();
       await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard draft", exact: true }).click();
       const before = requests;
       await page.getByRole("alertdialog").getByRole("button", { name: "Discard draft", exact: true }).click();
@@ -160,7 +167,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.getByRole("button", { name: "Keep draft", exact: true }).click();
     }
     allowed = false;
-    await page.reload(); await page.getByTestId("assisted-draft-draft-1").waitFor();
+    await page.reload(); await page.getByTestId("tab-assisted-sales").click(); await page.getByTestId("assisted-draft-draft-1").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).count(), 0);
     await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Resume draft" }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");

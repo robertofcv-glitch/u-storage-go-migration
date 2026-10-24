@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Loader2, Search, ShieldCheck, UserPlus } from "lucide-react";
@@ -24,6 +25,7 @@ export default function AdminAssistedQuote() {
   const [, setLocation] = useLocation();
   const params = useParams<{ draftId?: string }>();
   const { toast } = useToast();
+  const queries = useQueryClient();
   const isSpanish = i18n.language.startsWith("es");
   const isResume = Boolean(params.draftId);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -67,6 +69,12 @@ export default function AdminAssistedQuote() {
     try {
        await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}`, { method: "PATCH", body: JSON.stringify(data) });
        await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/finalize`, { method: "POST" });
+       await Promise.all([
+         queries.invalidateQueries({ queryKey: ["/api/admin/quotes"], exact: true }),
+         queries.invalidateQueries({ queryKey: ["/api/admin/quotes/sales-attribution"], exact: true }),
+         queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
+         queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/metrics"] }),
+       ]);
       clearQuoteSession();
       toast({
         title: isSpanish ? "Cotización creada" : "Quote created",
