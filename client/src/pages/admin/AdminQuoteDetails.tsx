@@ -173,7 +173,7 @@ interface QuoteDetails {
   }>;
   quoteServices: Array<{ id?: string; service: { id: string; nameEn: string; nameEs: string }; creator?: { fullName?: string | null; email?: string | null } | null; followUpOwner?: { id?: string; fullName?: string | null; email?: string | null } | null }>;
   quoteAddOns: Array<{ addOn: { id: string; nameEn: string; nameEs: string } }>;
-  finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; description?: string; descriptionEs?: string; pricingMode?: "fixed" | "review"; currency?: string; fixedAmount?: string | null; legacyFlag?: string | null }> } | null;
+  finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; description?: string; descriptionEs?: string; pricingMode?: "fixed" | "review" | "percentage" | "catalog"; currency?: string; fixedAmount?: string | null; percentageRate?: string | null; itemQuantities?: Record<string, number>; items?: Array<{ id: string; name: string; nameEs: string; unitPrice: string | null; active: boolean }>; legacyFlag?: string | null }> } | null;
   invitations: Array<{
     id: string;
     status: string;

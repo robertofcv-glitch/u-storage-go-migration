@@ -208,38 +208,8 @@ export async function seedDatabase() {
     console.log("Default services created");
   }
 
-  // Seed default add-ons
-  const addOns = await storage.getAllAddOns();
-  if (addOns.length === 0) {
-    await storage.createAddOn({
-      name: "Moving Insurance",
-      nameEs: "Seguro de Mudanza",
-      description: "Protect your belongings against damage or loss",
-      descriptionEs: "Protege tus pertenencias contra daños o pérdidas",
-      price: "50.00",
-      active: true,
-    });
-
-    await storage.createAddOn({
-      name: "Moving Boxes",
-      nameEs: "Cajas de Mudanza",
-      description: "High-quality boxes and packing materials",
-      descriptionEs: "Cajas y materiales de empaque de alta calidad",
-      price: "30.00",
-      active: true,
-    });
-
-    await storage.createAddOn({
-      name: "Storage (1 month)",
-      nameEs: "Almacenamiento (1 mes)",
-      description: "Secure storage for your items during transition",
-      descriptionEs: "Almacenamiento seguro para tus artículos durante la transición",
-      price: "200.00",
-      active: true,
-    });
-
-    console.log("Default add-ons created");
-  }
+  // Ancillary setup belongs to reviewed 0025/0026 migrations, never startup
+  // samples or an independent catalog. Capture has a no-price baseline fallback.
 
   // Initialize AI agent config
   const aiConfig = await storage.getAiAgentConfig();

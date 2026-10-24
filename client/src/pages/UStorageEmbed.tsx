@@ -153,7 +153,7 @@ export default function UStorageEmbed() {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept-Language": isSpanish ? "es" : "en" },
         credentials: "include",
-        body: JSON.stringify({ isPartial: false, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [] }),
+        body: JSON.stringify({ isPartial: false, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));

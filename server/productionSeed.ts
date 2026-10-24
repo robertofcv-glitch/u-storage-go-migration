@@ -215,17 +215,19 @@ export async function seedProductionConfig(config: ExportedConfig): Promise<void
 
   if (data.addOns.length > 0) {
     for (const item of data.addOns) {
-      const existing = await db.select().from(addOns).where(eq(addOns.name, item.name)).limit(1);
+      const existing = await db.select().from(addOns).where(eq(addOns.id, item.id)).limit(1);
       if (existing.length > 0) {
         await db.update(addOns).set({
           nameEs: item.nameEs,
           description: item.description,
           descriptionEs: item.descriptionEs,
           price: item.price,
-          active: item.active,
-        }).where(eq(addOns.name, item.name));
+          // Legacy rows alone never authorize active customer offerings.
+          // Sidecar configuration is imported separately by launch preparation.
+          active: existing[0].active,
+        }).where(eq(addOns.id, item.id));
       } else {
-        await db.insert(addOns).values(item);
+        await db.insert(addOns).values({ ...item, active: false });
       }
     }
     console.log(`  - Add-ons: ${data.addOns.length} upserted`);

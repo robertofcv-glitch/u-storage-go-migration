@@ -1463,6 +1463,7 @@ export async function registerRoutes(
         userId,
         isPartial: true,
         addOnIds: req.body.addOnIds,
+        addOnQuantities: req.body.addOnQuantities,
         needsInsurance: req.body.needsInsurance === true, needsBox: req.body.needsBox === true,
         needsPacking: req.body.needsPacking === true, needsUnpacking: req.body.needsUnpacking === true,
         fromAddress,
@@ -2356,6 +2357,7 @@ export async function registerRoutes(
       const quote = await storage.createQuote({
         ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: company.id,
         addOnIds: req.body.addOnIds,
+        addOnQuantities: req.body.addOnQuantities,
       });
 
       // Mirror partner leads (e.g. u-storage) to their CRM via the outbox (never blocks/fails lead creation)
@@ -2500,6 +2502,7 @@ export async function registerRoutes(
         if (needsUnpacking !== undefined) updateData.needsUnpacking = needsUnpacking;
         if (needsBox !== undefined) updateData.needsBox = needsBox;
         if (req.body.addOnIds !== undefined) updateData.addOnIds = req.body.addOnIds;
+        if (req.body.addOnQuantities !== undefined) updateData.addOnQuantities = req.body.addOnQuantities;
         if (clientNotes !== undefined) updateData.clientNotes = clientNotes;
 
         if (storageSizeLabel !== undefined) {
@@ -2804,6 +2807,7 @@ export async function registerRoutes(
         const newQuote = await storage.createQuote({
           userId,
           addOnIds: req.body.addOnIds,
+          addOnQuantities: req.body.addOnQuantities,
           needsInsurance: needsInsurance === true, needsBox: needsBox === true,
           needsPacking: needsPacking === true, needsUnpacking: needsUnpacking === true,
           fromAddress,
@@ -3433,7 +3437,7 @@ export async function registerRoutes(
       const OWNER_EDIT_FIELDS = new Set([
         'fromAddress', 'toAddress', 'fromBranchId', 'toBranchId', 'moveDate',
         'moveAvailabilityStart', 'moveAvailabilityEnd', 'preferredMoveDates', 'blockedMoveDates',
-        'homeSize', 'storageOption', 'needsInsurance', 'needsPacking', 'needsUnpacking', 'needsBox', 'addOnIds',
+        'homeSize', 'storageOption', 'needsInsurance', 'needsPacking', 'needsUnpacking', 'needsBox', 'addOnIds', 'addOnQuantities',
         'clientNotes', 'contactName', 'contactEmail', 'contactPhone',
         'fromFloor', 'toFloor', 'fromHasElevator', 'toHasElevator',
       ]);
@@ -4022,7 +4026,7 @@ export async function registerRoutes(
       const allowed = [
         "fromAddress", "toAddress", "moveAvailabilityStart", "moveAvailabilityEnd",
         "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption",
-        "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "addOnIds", "clientNotes",
+        "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "addOnIds", "addOnQuantities", "clientNotes",
         "adminNotes", "estimatedCurrency", "partner", "utmSource", "utmMedium",
         "utmCampaign", "utmTerm", "utmContent", "landingPage", "referrerUrl",
         "storageSizeLabel", "storageAccepted", "storageContractStatus",
@@ -5082,6 +5086,7 @@ export async function registerRoutes(
     inventoryItems: z.array(reviewItemSchema).max(2000).optional(),
     serviceIds: z.array(z.string().min(1)).max(100).optional(),
     addOnIds: z.array(z.string().min(1)).max(100).optional(),
+    addOnQuantities: z.record(z.record(z.number().int().min(1).max(9999))).optional(),
     reconfirmUnavailableIds: z.array(z.string().min(1)).max(100).optional(),
   }).strict();
   const supportedIntakeMime = new Set([
@@ -5220,7 +5225,8 @@ export async function registerRoutes(
             if (addedIds.length) await tx.insert(quoteServices).values(addedIds.map(serviceId => ({ quoteId: quote.id, serviceId, createdByAdminId: actorId })));
           }
         }
-        const ancillary = await resolveAncillarySelection(tx, { ...intake, ...(body.addOnIds !== undefined ? { addOnIds: body.addOnIds } : {}) }, quote, true, body.reconfirmUnavailableIds);
+        const ancillary = await resolveAncillarySelection(tx, { ...intake, ...(body.addOnIds !== undefined ? { addOnIds: body.addOnIds } : {}),
+          ...(body.addOnQuantities !== undefined ? { addOnQuantities: body.addOnQuantities } : {}) }, quote, true, body.reconfirmUnavailableIds);
         const previousAncillary = Object.keys(ancillary).length ? await ancillaryReviewContext(tx, quote) : null;
         if (previousAncillary && (JSON.stringify((ancillary as any).finalReview?.ancillarySelections) !== JSON.stringify(quote.finalReview?.ancillarySelections)
           || JSON.stringify(previousAncillary.selected.map(s => s.id).sort()) !== JSON.stringify((ancillary as any).finalReview.ancillarySelections.map((s: any) => s.id).sort()))) {

@@ -41,7 +41,7 @@ export default function ClientNewQuote() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ isPartial: false, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [] }),
+        body: JSON.stringify({ isPartial: false, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
       });
       if (!response.ok) {
         const error = await response.json();

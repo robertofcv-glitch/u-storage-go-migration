@@ -125,8 +125,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const c = await context(tx, q);
     let breakdown;
     if (c.ancillary.selected.length) {
-      if (c.ancillary.selected.some((s: any) => s.pricingMode === "fixed") && b.currency !== q.estimatedCurrency)
-        fail("Fixed add-ons must use the quote currency");
+      if (b.currency !== q.estimatedCurrency)
+        fail("Configured add-ons must use the quote currency");
       if (b.baseSubtotal === undefined) fail("Explicit base subtotal and reviewed add-on breakdown are required");
       breakdown = ancillaryBreakdown(c.ancillary.selected, b.currency, b.baseSubtotal!, b.addOnAmounts || {});
       if (breakdown.subtotal !== (await import("@shared/quoteFinance")).decimalMoney((await import("@shared/quoteLifecycle")).moneyMinor(b.subtotal)!))

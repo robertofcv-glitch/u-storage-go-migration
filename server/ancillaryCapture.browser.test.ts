@@ -39,7 +39,16 @@ test("actual public/embedded and assisted wizard selections survive save and res
         if (url.hostname !== "127.0.0.1") { unexpected.push("external request"); return route.abort(); }
         if (p === "/__fixture/storage") return route.fulfill({ json: { language, assisted, draft } });
         if (!p.startsWith("/api/")) return route.continue();
-        if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready } });
+         if (p === "/api/addons") {
+           const base = fallbackAncillaryServices();
+           const catalogService = { ...base[0], id: "catalog-service", identity: "catalog-service", legacyFlag: null, legacyAliases: undefined,
+             name: "Packing materials", nameEs: "Materiales de empaque", pricingMode: "catalog" as const, fixedAmount: null,
+             items: [
+               { id: "soft-wrap", name: "Soft wrap", nameEs: "Envoltura suave", unitPrice: "15.25", active: true },
+               { id: "large-carton", name: "Large carton", nameEs: "Caja grande", unitPrice: "20.50", active: true },
+             ] };
+           return route.fulfill({ json: { addOns: [...base, catalogService], ready } });
+         }
         if (p === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
         if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [branch] } });
         if (p === "/api/quotes/storage-recommendation") return route.fulfill({ json: {
@@ -64,15 +73,21 @@ test("actual public/embedded and assisted wizard selections survive save and res
         await page.getByTestId("button-next").click();
       };
       await services();
-      const insurance = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Seguro" : "Insurance") });
+       const insurance = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Seguro adicional" : "Additional insurance") });
       const boxes = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Cajas" : "Boxes") });
+       const catalogSelection = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Materiales de empaque" : "Packing materials") });
       await insurance.waitFor();
       assert.equal(await insurance.count(), 1);
       assert.equal(await insurance.isChecked(), true);
-      await insurance.uncheck(); await boxes.check();
+       await insurance.uncheck(); await boxes.check(); await catalogSelection.check();
+       const softWrapQuantity = page.getByRole("spinbutton", { name: /Soft wrap/ });
+       const largeCartonQuantity = page.getByRole("spinbutton", { name: /Large carton/ });
+       await softWrapQuantity.fill("2");
+       await largeCartonQuantity.fill("3");
       await page.getByTestId("button-next").click();
       await page.getByTestId("button-submit-quote").waitFor();
-      assert.deepEqual(writes.at(-1).addOnIds, ["ancillary-boxes"]);
+       assert.deepEqual(writes.at(-1).addOnIds, ["ancillary-boxes", "catalog-service"]);
+       assert.deepEqual(writes.at(-1).addOnQuantities, { "catalog-service": { "soft-wrap": 2, "large-carton": 3 } });
       assert.equal(writes.at(-1).needsInsurance, false);
       assert.equal(writes.at(-1).needsBox, true);
       // The initial snapshot deliberately remains stale. Explicit saved IDs win.
@@ -80,13 +95,22 @@ test("actual public/embedded and assisted wizard selections survive save and res
       await insurance.waitFor();
       assert.equal(await insurance.isChecked(), false);
       assert.equal(await boxes.isChecked(), true);
+       assert.equal(await catalogSelection.isChecked(), true);
+       assert.equal(await softWrapQuantity.inputValue(), "2");
+       assert.equal(await largeCartonQuantity.inputValue(), "3");
+       await catalogSelection.uncheck();
       await boxes.uncheck();
       await page.getByTestId("button-next").click();
       await page.getByTestId("button-submit-quote").waitFor();
       assert.deepEqual(writes.at(-1).addOnIds, []);
+       assert.deepEqual(writes.at(-1).addOnQuantities, {});
       await services();
       assert.equal(await boxes.isChecked(), false);
       assert.equal(await insurance.isChecked(), false);
+       assert.equal(await catalogSelection.isChecked(), false);
+       await catalogSelection.check();
+       assert.equal(await softWrapQuantity.inputValue(), "0", "deselected catalog quantities do not reappear when reselected");
+       await catalogSelection.uncheck();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       assert.deepEqual(unexpected, []);
       assert.deepEqual(errors, []);

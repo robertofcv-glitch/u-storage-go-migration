@@ -79,6 +79,9 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       }));
       const id = draft.quote.id;
       await db.insert(quoteAddOns).values({ quoteId: id, addOnId: legacy.id });
+      // Truly old quotes have no explicit selection snapshot; newer snapshots
+      // intentionally override stale links and flags, including empty arrays.
+      await db.update(quotes).set({ finalReview: null }).where(eq(quotes.id, id));
       const before = await ok(await request(`/api/admin/quotes/${id}/final-review`));
       assert.equal(before.ancillary.ready, false);
       const old = before.ancillary.selected.find((s: any) => s.id === legacy.id);
@@ -96,19 +99,15 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       assert.equal(removed.quote.needsInsurance, true);
       assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
       assert.ok(!(await ok(await request(`/api/admin/quotes/${id}/final-review`))).ancillary.selected.some((s: any) => s.id === legacy.id));
-      const retained = await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
+      const retiredSelection = await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
         expectedReviewVersion: removed.quote.quoteReviewVersion, addOnIds: ["ancillary-insurance", legacy.id],
-      }));
-      assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id)))[0].addOnId, legacy.id);
-      await db.update(addOns).set({ active: false }).where(eq(addOns.id, legacy.id));
-      assert.equal((await ok(await request(`/api/admin/quotes/${id}/final-review`))).ancillary.selected.find((s: any) => s.id === legacy.id).unavailable, true);
-      await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
-        expectedReviewVersion: retained.quote.quoteReviewVersion, addOnIds: ["ancillary-insurance"],
-      }));
+      });
+      assert.equal(retiredSelection.status, 409, "removed historical choices cannot be re-added as new offerings");
       assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
       assert.equal((await db.select().from(addOns).where(eq(addOns.id, legacy.id)))[0].price, "999.99");
     }
     await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
+    await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
     assert.equal((await ok(await request("/api/admin/addons/readiness"))).ready, true);
     const body = { identity: "staff-access", name: "Reviewed access help", nameEs: "Apoyo de acceso revisado",
       description: "Staff reviewed scope", descriptionEs: "Alcance revisado por personal", active: true,
@@ -129,13 +128,14 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.ok(audit.every(a => a.userId === root.id));
     const [branch] = await db.select().from(ustorageBranches);
     const draftBody = { fromAddress: "Synthetic public origin", toAddress: branch.address, toBranchId: branch.id, homeSize: "medium",
-      contactName: "Synthetic public customer", contactPhone: "5550000000", needsPacking: true, addOnIds: ["ancillary-packing"],
+      contactName: "Synthetic public customer", contactPhone: "5550000000", needsPacking: false, addOnIds: ["ancillary-disassembly-packing"],
       quoteSessionId: `qs_${crypto.randomUUID()}` };
     const created = await ok(await request("/api/quotes/partial", "POST", draftBody, ""));
     const publicQuote = created.quote || created;
     const publicId = publicQuote.id || created.quoteId;
     assert.ok(publicId);
-    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, publicId) }))!.needsPacking, true);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, publicId) }))!.needsPacking, false);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, publicId) }))!.finalReview!.ancillarySelections[0].id, "ancillary-disassembly-packing");
     const forged = await request("/api/quotes/partial", "POST", { ...draftBody, id: publicId, addOnIds: [id] }, "");
     assert.ok(!forged.ok, "public cannot forge staff-only extra");
     const crossSession = await request("/api/quotes/partial", "POST", { ...draftBody, id: publicId, quoteSessionId: `qs_${crypto.randomUUID()}` }, "");
@@ -166,6 +166,39 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await ok(await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
       expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id], reconfirmUnavailableIds: [id],
     }));
+    const catalogService = (await ok(await request("/api/admin/addons", "POST", {
+      ...body, identity: "route-catalog", customerVisible: true, pricingMode: "catalog", fixedAmount: null,
+      items: [{ id: "small", name: "Small", nameEs: "Chica", unitPrice: "12.34", active: true },
+        { id: "large", name: "Large", nameEs: "Grande", unitPrice: null, active: true }],
+    }))).addOn;
+    const chosen = { [catalogService.id]: { small: 3, large: 2 } };
+    for (const partner of [undefined, "u-storage"]) {
+      const quoteSessionId = `qs_${crypto.randomUUID()}`;
+      const capture = { ...draftBody, quoteSessionId, partner, addOnIds: [catalogService.id], addOnQuantities: chosen };
+      const created = await ok(await request("/api/quotes/partial", "POST", capture, ""));
+      const saved = created.quote;
+      const restored = (await db.query.quotes.findFirst({ where: eq(quotes.id, saved.id) }))!;
+      assert.deepEqual(restored.finalReview!.ancillarySelections[0].itemQuantities, chosen[catalogService.id]);
+      assert.ok(!(await request("/api/quotes/partial", "POST", { ...capture, id: saved.id,
+        addOnQuantities: { [catalogService.id]: { forgedItem: 1 } } }, "")).ok);
+      const removed = await ok(await request("/api/quotes/partial", "POST", {
+        ...capture, id: saved.id, addOnIds: [], addOnQuantities: {},
+      }, ""));
+      assert.deepEqual((await db.query.quotes.findFirst({ where: eq(quotes.id, removed.quote.id) }))!.finalReview!.ancillarySelections, []);
+    }
+    await ok(await request(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", {
+      addOnIds: [catalogService.id], addOnQuantities: chosen,
+    }));
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) }))!;
+    assert.deepEqual(q.finalReview!.ancillarySelections[0].itemQuantities, chosen[catalogService.id]);
+    const edited = await ok(await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
+      expectedReviewVersion: q.quoteReviewVersion, addOnIds: [catalogService.id],
+      addOnQuantities: { [catalogService.id]: { small: 9 } },
+    }));
+    assert.deepEqual(edited.quote.finalReview.ancillarySelections[0].itemQuantities, { small: 9 });
+    assert.equal((await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
+      expectedReviewVersion: q.quoteReviewVersion, addOnQuantities: chosen,
+    })).status, 409, "quantity-only concurrent edits retain review version checks");
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll();

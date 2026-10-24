@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions } from "@shared/schema";
-import { ancillaryCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext } from "./ancillaryServices";
+import { ancillaryCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext, validateAncillarySubmission } from "./ancillaryServices";
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
 import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
@@ -31,14 +31,14 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
   await db.insert(adminPermissions).values({ userId: actor, isSuperAdmin: true, canManageQuotes: true, canManageSettings: true });
   const get = async (id: string) => (await ancillaryCatalog()).addOns.find(s => s.id === id)!;
   const update = async (id: string, patch: any) => saveAncillaryConfiguration(id, configBody(await get(id), patch), actor);
-  let fixed: any, staff: any;
+  let fixed: any, staff: any, percent: any, itemCatalog: any;
   await t.test("missing optional capability does not block legacy quote reads/capture", async () => {
     assert.equal((await ancillaryCatalog()).ready, false);
     const diagnostics = await ancillaryReadiness(db);
     assert.equal(diagnostics.ready, false);
     assert.ok(diagnostics.missingRequirements.includes("canonical configuration: ancillary-insurance"));
-    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { needsPacking: true }));
-    assert.equal(patch.needsPacking, true);
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: ["ancillary-disassembly-packing"] }));
+    assert.equal(patch.needsPacking, false);
     assert.equal(patch.finalReview.ancillarySelections[0].pricingMode, "review");
     await assert.rejects(saveAncillaryConfiguration(null, configBody(fallbackAncillaryServices()[0]), actor), /rollout|legacy identities/);
   });
@@ -47,6 +47,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const migration = await readFile("migrations/0025_ancillary_service_config.sql", "utf8");
     await pool.query(migration);
     await pool.query(migration);
+    await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
     const readiness = await ancillaryReadiness(db);
     assert.equal(readiness.ready, true);
     assert.ok(readiness.potentialDuplicateLegacyIds.includes(sample.id));
@@ -56,6 +57,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.equal(legacy.customerVisible, false);
     assert.equal((await db.query.addOns.findFirst({ where: eq(addOns.id, sample.id) }))!.price, "50.00");
     fixed = await update("ancillary-boxes", { pricingMode: "fixed", fixedAmount: "125.10" });
+    await update("ancillary-insurance", { pricingMode: "fixed", fixedAmount: "0.20" });
     await pool.query(migration);
     assert.equal((await get(fixed.id)).fixedAmount, "125.10");
     staff = await saveAncillaryConfiguration(null, {
@@ -63,6 +65,13 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
       descriptionEs: "Solo personal", active: true, customerVisible: false, sortOrder: 8,
       pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null,
     }, actor);
+    const transition = await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8");
+    const before = await db.select().from(ancillaryServiceConfig);
+    await pool.query(transition);
+    assert.deepEqual(await db.select().from(ancillaryServiceConfig), before, "transition retry does not reset prices, names, visibility, versions or custom services");
+    assert.deepEqual((await ancillaryCatalog()).addOns.filter(s => s.active && s.customerVisible).map(s => s.nameEs),
+      ["Seguro adicional", "Cajas", "Servicio de desarmado y empaque", "Servicio de Acomodo"]);
+    await assert.rejects(update("ancillary-packing", { active: true }), /Historical/);
   });
   await t.test("versioned catalog edits serialize and reject stale writers", async () => {
     const body = configBody(await get(fixed.id), { sortOrder: 2 });
@@ -142,6 +151,47 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     } finally { await rm(directory, { recursive: true, force: true }); }
     await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance", fixed.id] });
   });
+  await t.test("catalog quantities persist atomically, reject tampering and stale items, and explicit empty selections win", async () => {
+    percent = await saveAncillaryConfiguration(null, {
+      ...configBody(fallbackAncillaryServices()[0]), identity: "percentage-test", legacyFlag: null,
+      pricingMode: "percentage", percentageRate: "2.5",
+    }, actor);
+    itemCatalog = await saveAncillaryConfiguration(null, {
+      ...configBody(fallbackAncillaryServices()[1]), identity: "catalog-test", legacyFlag: null,
+      pricingMode: "catalog", items: [
+        { id: "s", name: "Small", nameEs: "Chica", unitPrice: "0.10", active: true },
+        { id: "l", name: "Large", nameEs: "Grande", unitPrice: "12.34", active: true },
+      ],
+    }, actor);
+    let draft = await storage.createQuote({ fromAddress: "Quantity origin", toAddress: "Quantity destination", homeSize: "small", isPartial: true,
+      addOnIds: [itemCatalog.id], addOnQuantities: { [itemCatalog.id]: { s: 3, l: 2 } } }, { deferEligibility: true });
+    const quantities = () => (draft.finalReview as any).ancillarySelections[0]?.itemQuantities;
+    assert.deepEqual(quantities(), { s: 3, l: 2 });
+    draft = (await storage.getQuote(draft.id))!;
+    assert.deepEqual(quantities(), { s: 3, l: 2 });
+    for (const invalid of [{ x: 1 }, { s: -1 }, { s: 1.5 }, { s: 10000 }, { s: "2" }])
+      await assert.rejects(storage.updateQuote(draft.id, { addOnQuantities: { [itemCatalog.id]: invalid as any } }));
+    assert.deepEqual((await storage.getQuote(draft.id))!.finalReview!.ancillarySelections[0].itemQuantities, { s: 3, l: 2 });
+    await assert.rejects(storage.updateQuote(draft.id, { addOnQuantities: { forged: { s: 1 } } }), /Unexpected/);
+    await assert.rejects(storage.updateQuote(draft.id, { addOnIds: [percent.id], addOnQuantities: { [percent.id]: { s: 1 } } }), /Only catalog/);
+    itemCatalog = await update(itemCatalog.id, { items: itemCatalog.items.map((i: any) => ({ ...i, active: i.id !== "l" })) });
+    await assert.rejects(db.transaction(tx => validateAncillarySubmission(tx, draft)), /available catalog/);
+    await assert.rejects(storage.updateQuote(draft.id, { addOnIds: [itemCatalog.id] }), /unavailable/);
+    itemCatalog = await update(itemCatalog.id, { items: itemCatalog.items.map((i: any) => ({ ...i, active: true })) });
+    draft = await storage.updateQuote(draft.id, { addOnIds: [], addOnQuantities: {} });
+    assert.deepEqual(draft.finalReview!.ancillarySelections, []);
+    assert.equal((await db.transaction(tx => ancillaryReviewContext(tx, { ...draft, needsBox: true }))).selected.length, 0);
+    draft = await storage.updateQuote(draft.id, { addOnIds: [itemCatalog.id] });
+    assert.deepEqual(quantities(), {}, "reselecting does not restore removed quantities");
+    await assert.rejects(db.transaction(tx => validateAncillarySubmission(tx, draft)), /Select available/);
+    draft = await storage.updateQuote(draft.id, { addOnQuantities: { [itemCatalog.id]: { s: 2 } } });
+    await db.transaction(tx => validateAncillarySubmission(tx, draft));
+    await update(percent.id, { currency: "USD" });
+    await assert.rejects(storage.updateQuote(draft.id, { addOnIds: [percent.id], addOnQuantities: {} }), /different currency/);
+    percent = await update(percent.id, { currency: "MXN" });
+    q = await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance", fixed.id, percent.id, itemCatalog.id],
+      addOnQuantities: { [itemCatalog.id]: { s: 3, l: 2 } } });
+  });
   await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
     [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", isPartial: false,
       moveDate: new Date(Date.now() + 10 * 86400000), contactName: "Synthetic customer", contactEmail: "synthetic@example.test", contactPhone: "5550000000" })
@@ -162,23 +212,36 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.equal((await storage.getQuote(q.id))!.estimatedCost, firstBase);
     await validate(["pricing"]);
     const offerInput = {
-      expectedReviewVersion: q.quoteReviewVersion, amount: "1125.30", currency: "MXN", subtotal: "1125.30",
-      baseSubtotal: "1000.00", addOnAmounts: { "ancillary-insurance": "0.20" }, taxes: "0", fees: "0",
+      expectedReviewVersion: q.quoteReviewVersion, amount: "1175.28", currency: "MXN", subtotal: "1175.28",
+      baseSubtotal: "1000.00", addOnAmounts: {}, taxes: "0", fees: "0",
       exclusions: "No storage rental", terms: "Explicit reviewed scope and full payment terms",
       policyVersion: "approved-commercial-v1", paymentInstructions: "Use existing approved bank instructions",
       paymentAuthorization: "Finance approved the bank instructions for this synthetic offer",
       agreedServiceStart: new Date(q.moveDate).toISOString(), serviceTimezone: "America/Mexico_City",
       deadline: new Date(Date.now() + 24 * 3600000),
     };
-    await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, addOnAmounts: {} }, actor), /Explicit price/);
+    await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, addOnAmounts: { "ancillary-insurance": "0.20" } }, actor), /Unexpected/);
     await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, subtotal: "1000", amount: "1000" }, actor), /exactly once/);
     await assert.rejects(prepareFinalOffer(q.id, { ...offerInput, currency: "USD" }, actor), /currency/);
     const offer = await prepareFinalOffer(q.id, offerInput, actor);
-    assert.equal(offer.snapshot!.ancillaryBreakdown.addOnTotal, "125.30");
-    assert.equal(offer.snapshot!.ancillaryBreakdown.lines.length, 2);
+    assert.equal(offer.snapshot!.ancillaryBreakdown.addOnTotal, "175.28");
+    assert.equal(offer.snapshot!.ancillaryBreakdown.lines.length, 4);
+    assert.equal(offer.snapshot!.ancillaryBreakdown.lines.find((s: any) => s.id === percent.id).percentageBase, "1000.00");
+    assert.deepEqual(offer.snapshot!.ancillaryBreakdown.lines.find((s: any) => s.id === itemCatalog.id).itemQuantities, { s: 3, l: 2 });
     const original = JSON.stringify(offer.snapshot);
     await sendFinalOffer(q.id, offer.id, actor, "en", (async () => ({ state: "accepted", id: "synthetic-provider-id" })) as any);
     await update(fixed.id, { active: false, fixedAmount: "999.99", name: "Changed after send" });
+    await update(percent.id, { percentageRate: "99" });
+    await update(itemCatalog.id, { items: itemCatalog.items.map((i: any) => ({ ...i, unitPrice: "999.99", name: "Changed frozen item" })) });
+    const beforeTransition = await db.select().from(ancillaryServiceConfig);
+    const evidence = JSON.parse(execFileSync(process.execPath,
+      ["--import", "tsx", "scripts/preview-ancillary-transition.ts", "isolated-test-target"], { encoding: "utf8" }));
+    assert.equal(evidence.mode, "PREVIEW ONLY");
+    assert.equal(evidence.target, "isolated-test-target");
+    assert.deepEqual(evidence.reviewedRetirementSet, ["ancillary-packing", "ancillary-unpacking"]);
+    assert.ok(evidence.proposedAfter.some((s: any) => s.id === itemCatalog.id), "preview preserves administrator services");
+    await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
+    assert.deepEqual(await db.select().from(ancillaryServiceConfig), beforeTransition, "preview is read-only and retry preserves changed item prices and historical evidence");
     q = (await storage.getQuote(q.id))!;
     await db.transaction(tx => assertFinalOfferCurrent(tx, q, offer.id));
     const saved = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) });

@@ -8,8 +8,13 @@ export function AncillarySelectionSummary({ quote, isSpanish }: { quote: any; is
     {selected.map(item => <div key={item.id} className="rounded-md border px-2 py-1">
       <Badge variant="secondary">{isSpanish ? item.nameEs || item.name : item.name}</Badge>
       <p className="mt-1 text-xs text-muted-foreground">{item.pricingMode === "fixed" && item.fixedAmount != null
-        ? `${item.currency} ${Number(item.fixedAmount).toLocaleString(isSpanish ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} · ${isSpanish ? "cargo propuesto, sujeto a revisión" : "proposed charge, subject to review"}`
-        : isSpanish ? "A solicitud · precio por confirmar, no gratuito" : "By request · price to confirm, not free"}</p>
+        ? `${item.currency} ${Number(item.fixedAmount).toLocaleString(isSpanish ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} · ${isSpanish ? "precio fijo propuesto" : "proposed fixed price"}`
+        : item.pricingMode === "percentage" ? `${item.percentageRate}% · ${isSpanish ? "del subtotal base" : "of base subtotal"}`
+          : item.pricingMode === "catalog" ? (isSpanish ? "Catálogo por artículo" : "Item catalog")
+            : isSpanish ? "Precio pendiente de configurar" : "Price pending configuration"}</p>
+      {item.pricingMode === "catalog" && <div className="mt-1 space-y-0.5">{(item.items || []).filter((row: any) => row.active).map((row: any) => <p key={row.id} className="text-xs text-muted-foreground">
+        {isSpanish ? row.nameEs || row.name : row.name} × {item.itemQuantities?.[row.id] || 0} · {row.unitPrice == null ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : `${item.currency} ${row.unitPrice}`}
+      </p>)}</div>}
     </div>)}
     {!selected.length && <span className="text-sm text-muted-foreground">{isSpanish ? "Ninguno" : "None"}</span>}
   </div>;

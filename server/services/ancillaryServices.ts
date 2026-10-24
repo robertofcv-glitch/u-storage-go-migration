@@ -3,7 +3,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
 import { addOns, quoteAddOns, ancillaryServiceConfig, activityLogs } from "@shared/schema";
-import { ancillaryConfigInput, fallbackAncillaryServices, selectedAncillaryIds, LEGACY_ADD_ONS, type AncillaryService } from "@shared/ancillaryServices";
+import { ancillaryConfigInput, fallbackAncillaryServices, legacyAncillaryServices, selectedAncillaryIds, LEGACY_ADD_ONS, BASELINE_ADD_ONS, addOnQuantitiesInput, type AncillaryService } from "@shared/ancillaryServices";
 import { canonical } from "@shared/finalOffer";
 
 const error = (message: string, status = 409) => Object.assign(new Error(message), { status, code: "ADD_ON_CONFIGURATION" });
@@ -12,7 +12,7 @@ export async function ancillaryReady(tx: any = db) {
     and table_name='ancillary_service_config' and column_name in ('id','identity','configuration','version','updated_by','updated_at')`);
   if (Number(r.rows[0]?.n) !== 6) return false;
   const mapped = await tx.execute(sql`select count(*)::int as n from ancillary_service_config
-    where id in ('ancillary-insurance','ancillary-boxes','ancillary-packing','ancillary-unpacking')`);
+    where id in ('ancillary-insurance','ancillary-boxes','ancillary-disassembly-packing','ancillary-arranging')`);
   return Number(mapped.rows[0]?.n) === 4;
 }
 // A shared lock serializes selections/preparation against catalog edits.
@@ -23,15 +23,19 @@ export async function lockAncillaryCatalog(tx: any, write = false) {
 }
 export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: AncillaryService[]; ready: boolean }> {
   const ready = await ancillaryReady(tx);
+  const present = ready || (await tx.execute(sql`select to_regclass('public.ancillary_service_config') is not null as present`)).rows[0]?.present;
   const [rows, originals] = await Promise.all([
-    ready ? tx.select().from(ancillaryServiceConfig) : Promise.resolve([]), tx.select().from(addOns),
+    present ? tx.select().from(ancillaryServiceConfig) : Promise.resolve([]), tx.select().from(addOns),
   ]);
-  const configured = new Map<string, AncillaryService>(ready ? rows.map((r: any) => {
+  const configured = new Map<string, AncillaryService>([...legacyAncillaryServices(), ...fallbackAncillaryServices()].map(s => [s.id, s]));
+  for (const r of rows) {
     const configuration = ancillaryConfigInput.parse(r.configuration);
     if (configuration.identity !== r.identity) throw error("Catalog identity configuration is inconsistent", 503);
-    return [r.id, { ...configuration, id: r.id, identity: r.identity, version: r.version }];
-  }) : fallbackAncillaryServices().map(s => [s.id, s] as [string, AncillaryService]));
-  for (const legacy of LEGACY_ADD_ONS) {
+    const retired = r.id === "ancillary-packing" || r.id === "ancillary-unpacking";
+    configured.set(r.id, { ...configuration, id: r.id, identity: r.identity, version: r.version,
+      ...(retired ? { active: false, customerVisible: false, retired: true } : {}) });
+  }
+  for (const legacy of BASELINE_ADD_ONS) {
     const current = configured.get(legacy.id);
     if (current?.identity !== legacy.identity || current.legacyFlag !== legacy.legacyFlag)
       throw error(`Canonical mapping requires review: ${legacy.id}`, 503);
@@ -51,7 +55,7 @@ export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: Ancillar
   const aliases = new Set([...configured.values()].flatMap(s => s.legacyAliases || []));
   for (const a of originals) if (!configured.has(a.id) && !aliases.has(a.id)) configured.set(a.id, {
     id: a.id, identity: `legacy-${a.id}`, name: a.name, nameEs: a.nameEs || a.name,
-    description: a.description, descriptionEs: a.descriptionEs || "", active: a.active === true,
+    description: a.description, descriptionEs: a.descriptionEs || "", active: false, retired: true,
     customerVisible: false, sortOrder: 10000, pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null, version: 0,
   });
   return { ready, addOns: [...configured.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)) };
@@ -68,6 +72,8 @@ export async function saveAncillaryConfiguration(id: string | null, input: unkno
     if (id && !old) throw error("Add-on not found", 404);
     if (old && expectedVersion !== old.version) throw error("Catalog changed; reload before saving");
     if (old && old.identity !== config.identity) throw error("Stable identity cannot be changed");
+    if (old?.retired && (config.active || config.customerVisible || !config.retired))
+      throw error("Historical offerings cannot be reactivated; create a new service");
     if (old && old.legacyFlag !== config.legacyFlag) throw error("Legacy mappings require a separately reviewed migration");
     if (canonical(old?.legacyAliases || []) !== canonical(config.legacyAliases || []))
       throw error("Legacy alias changes require a separately reviewed migration");
@@ -88,7 +94,7 @@ export async function saveAncillaryConfiguration(id: string | null, input: unkno
 }
 export const addOnIdsInput = z.array(z.string().min(1).max(100)).max(100);
 export async function resolveAncillarySelection(tx: any, input: any, existing?: any, review = false, reconfirm: string[] = []) {
-  const touches = input.addOnIds !== undefined || fallbackAncillaryServices().some(s => input[s.legacyFlag!] !== undefined);
+  const touches = input.addOnIds !== undefined || input.addOnQuantities !== undefined || LEGACY_ADD_ONS.some(s => input[s.legacyFlag] !== undefined);
   if (!touches) return {};
   await lockAncillaryCatalog(tx);
   const catalog = await ancillaryCatalog(tx);
@@ -100,21 +106,30 @@ export async function resolveAncillarySelection(tx: any, input: any, existing?: 
       return !s?.legacyFlag || input[s.legacyFlag] !== false;
     }), ...catalog.addOns.filter(s => s.legacyFlag && input[s.legacyFlag] === true).map(s => s.id)])];
   const retainedSnapshots = existing?.finalReview?.ancillarySelections || [];
+  const quantities = input.addOnQuantities !== undefined ? addOnQuantitiesInput.parse(input.addOnQuantities) : undefined;
+  if (quantities && Object.keys(quantities).some(id => !ids.includes(id))) throw error("Unexpected item quantities", 400);
   const selected = ids.map(id => {
     const s = catalog.addOns.find(a => a.id === id);
     const prior = priorIds.includes(id);
     if (!s) throw error("A selected add-on is unavailable. Remove it or ask sales to review it.");
-    if (s.pricingMode === "fixed" && s.currency !== (input.estimatedCurrency || existing?.estimatedCurrency || "MXN"))
+    if (s.pricingMode !== "review" && s.currency !== (input.estimatedCurrency || existing?.estimatedCurrency || "MXN"))
       throw error(`Add-on ${s.identity} has a different currency from this quote`, 400);
-    if (!review && !s.customerVisible) throw error("This add-on is available only during authorized sales review", 400);
     if (!s.active) {
       if (!prior || !review || !reconfirm.includes(id)) throw error("Inactive add-on requires explicit removal or authorized reconfirmation");
       const saved = retainedSnapshots.find((a: any) => a.id === id);
       return { ...(saved || s), unavailable: true, reconfirmedVersion: s.version };
     }
-    return s;
+    if (!review && !s.customerVisible) throw error("This add-on is available only during authorized sales review", 400);
+    const saved = retainedSnapshots.find((a: any) => a.id === id);
+    const itemQuantities = quantities ? quantities[id] || {} : saved?.itemQuantities || {};
+    addOnQuantitiesInput.parse({ [id]: itemQuantities });
+    if (s.pricingMode !== "catalog" && Object.keys(itemQuantities).length)
+      throw error("Only catalog services accept item quantities; review the selection", 400);
+    if (Object.keys(itemQuantities).some(key => !s.items?.some(i => i.id === key && i.active)))
+      throw error("A selected catalog item is unavailable. Remove it before continuing.", 400);
+    return { ...s, ...(s.pricingMode === "catalog" ? { itemQuantities } : {}) };
   });
-  const flags = Object.fromEntries(fallbackAncillaryServices().map(s => [s.legacyFlag, selected.some(a => a.legacyFlag === s.legacyFlag)]));
+  const flags = Object.fromEntries(LEGACY_ADD_ONS.map(s => [s.legacyFlag, selected.some(a => a.legacyFlag === s.legacyFlag)]));
   return { ...flags, finalReview: { ...existing?.finalReview, ancillarySelections: selected } };
 }
 export async function persistAncillaryLinks(tx: any, quote: any) {
@@ -136,7 +151,7 @@ export async function ancillaryReviewContext(tx: any, quote: any) {
     const current = catalog.addOns.find(a => a.id === id);
     const saved = quote.finalReview?.ancillarySelections?.find((a: any) => a.id === id);
     if (!current) throw error("Selected add-on configuration unavailable", 503);
-    return { ...current, unavailable: !current.active,
+    return { ...current, ...(saved?.itemQuantities ? { itemQuantities: saved.itemQuantities } : {}), unavailable: !current.active,
       reconfirmed: !current.active && saved?.reconfirmedVersion === current.version };
   });
   const fingerprint = createHash("sha256").update(canonical(selected)).digest("hex");
@@ -147,6 +162,15 @@ export async function validateAncillarySubmission(tx: any, quote: any) {
   const review = await ancillaryReviewContext(tx, quote);
   if (review.selected.some(s => !s.active || !s.customerVisible))
     throw error("A selected add-on is no longer available for intake. Return to services and remove it or request sales review.");
-  if (review.selected.some(s => s.pricingMode === "fixed" && s.currency !== quote.estimatedCurrency))
+  if (review.selected.some(s => s.pricingMode !== "review" && s.currency !== quote.estimatedCurrency))
     throw error("A fixed add-on has a different currency from this quote. Return to services and review the selection.");
+  for (const service of review.selected) {
+    const quantities = service.itemQuantities || {};
+    addOnQuantitiesInput.parse({ [service.id]: quantities });
+    if (service.pricingMode === "catalog" && (!Object.keys(quantities).length ||
+      Object.keys(quantities).some(id => !service.items?.some(i => i.id === id && i.active))))
+      throw error("Select available catalog items and quantities before submitting.");
+    if (service.pricingMode !== "catalog" && Object.keys(quantities).length)
+      throw error("Service pricing changed; review the quantities before submitting.");
+  }
 }

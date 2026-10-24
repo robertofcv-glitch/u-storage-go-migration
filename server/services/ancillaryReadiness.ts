@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { ancillaryConfigInput, LEGACY_ADD_ONS } from "@shared/ancillaryServices";
+import { ancillaryConfigInput, BASELINE_ADD_ONS } from "@shared/ancillaryServices";
 
 /** No writes, provider calls, database names, connection strings or customer data. */
 export async function ancillaryReadiness(tx: any) {
@@ -37,7 +37,7 @@ export async function ancillaryReadiness(tx: any) {
       owners.set(alias, row.id);
     }
   }
-  for (const legacy of LEGACY_ADD_ONS) {
+  for (const legacy of BASELINE_ADD_ONS) {
     const row = rows.find((r: any) => r.id === legacy.id);
     if (!row) missingRequirements.push(`canonical configuration: ${legacy.id}`);
     else if (row.identity !== legacy.identity || row.configuration?.legacyFlag !== legacy.legacyFlag)

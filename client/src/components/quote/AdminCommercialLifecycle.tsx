@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { canonicalAncillaryIds, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
+import { ancillaryBreakdown, canonicalAncillaryIds, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, DollarSign, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
@@ -58,6 +58,24 @@ const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCE
 const stages: QuoteStage[] = [QUOTE_STAGE.SUBMITTED_NEW, QUOTE_STAGE.UNDER_REVIEW, QUOTE_STAGE.SENT, QUOTE_STAGE.CLOSED_WON];
 const t = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN") => value ? `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2 })} ${currency}` : "—";
+const snapshotAddOnQuantities = (source: any): Record<string, Record<string, number>> => Object.fromEntries(
+  (source?.finalReview?.ancillarySelections || [])
+    .filter((item: any) => Object.prototype.hasOwnProperty.call(item, "itemQuantities") && item.itemQuantities && typeof item.itemQuantities === "object")
+    .map((item: any) => [item.id, { ...item.itemQuantities }]),
+);
+const configuredCatalogTotal = (service: any, quantities: Record<string, number>) => {
+  const selected = Object.fromEntries(Object.entries(quantities).filter(([, quantity]) => Number.isInteger(quantity) && quantity >= 1 && quantity <= 9999));
+  if (!Object.keys(selected).length) return null;
+  try {
+    return ancillaryBreakdown([service], service.currency, "0", {}, { [service.id]: selected }).lines[0]?.amount || null;
+  } catch { return null; }
+};
+const configuredCatalogItemAmount = (service: any, itemId: string, quantity: number) => {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) return null;
+  try {
+    return ancillaryBreakdown([service], service.currency, "0", {}, { [service.id]: { [itemId]: quantity } }).lines[0]?.itemLines?.[0]?.amount || null;
+  } catch { return null; }
+};
 
 async function call(url: string, body: unknown) {
   const response = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -91,6 +109,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [inventoryDraft, setInventoryDraft] = useState<any[]>(quote?.inventoryItems || []);
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>(quote?.quoteServices?.map(item => item.service?.id).filter(Boolean) as string[] || []);
   const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>(quote?.quoteAddOns?.map(item => item.addOn?.id).filter(Boolean) as string[] || []);
+  const [selectedAddOnQuantities, setSelectedAddOnQuantities] = useState<Record<string, Record<string, number>>>(() => snapshotAddOnQuantities(quote));
   const [reconfirmUnavailableIds, setReconfirmUnavailableIds] = useState<string[]>([]);
   const restoredAncillaryQuote = useRef("");
 
@@ -144,6 +163,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     setInventoryDraft(quote.inventoryItems || []);
     setSelectedServiceIds(quote.quoteServices?.map(item => item.service?.id).filter(Boolean) as string[] || []);
     setSelectedAddOnIds(restoreAncillaryIds(quote, addOnCatalog.data?.addOns || fallbackAncillaryServices()));
+    setSelectedAddOnQuantities(snapshotAddOnQuantities(quote));
     setReconfirmUnavailableIds([]);
   }, [quote?.id, quote?.updatedAt]);
   useEffect(() => {
@@ -177,8 +197,19 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         storageOption: intake.storageOption || null,
         clientNotes: intake.clientNotes || null,
       };
-      const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedReviewVersion: quote?.quoteReviewVersion || 0, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, serviceIds: selectedServiceIds, addOnIds: selectedAddOnIds, reconfirmUnavailableIds }) });
+       const currentAddOnCatalog = addOnCatalog.data?.addOns || [];
+       const addOnQuantities = Object.fromEntries(selectedAddOnIds
+         .filter(id => currentAddOnCatalog.find((item: any) => item.id === id)?.pricingMode === "catalog")
+         .map(id => {
+           const serviceConfig = currentAddOnCatalog.find((item: any) => item.id === id);
+           const activeItemIds = new Set((serviceConfig?.items || []).filter((item: any) => item.active).map((item: any) => item.id));
+           const quantities = Object.fromEntries(Object.entries(selectedAddOnQuantities[id] || {})
+             .filter(([itemId, quantity]) => activeItemIds.has(itemId) && Number.isInteger(quantity) && quantity >= 1 && quantity <= 9999));
+           return [id, quantities] as const;
+         })
+         .filter(([, quantities]) => Object.keys(quantities).length > 0));
+       const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({ expectedReviewVersion: quote?.quoteReviewVersion || 0, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, serviceIds: selectedServiceIds, addOnIds: selectedAddOnIds, addOnQuantities, reconfirmUnavailableIds }) });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not save workspace");
       return response.json();
     },
@@ -285,6 +316,17 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     const snapshotItem = quote?.finalReview?.ancillarySelections?.find(item => item.id === id);
     return catalogItem ? catalogItem.active === false || catalogItem.unavailable === true : true;
   });
+  const invalidCatalogQuantitySelections = selectedAddOnIds.flatMap(serviceId => {
+    const catalogItem = (addOnCatalog.data?.addOns || []).find((item: any) => item.id === serviceId);
+    if (!catalogItem || catalogItem.pricingMode !== "catalog") return [];
+    const itemById = new Map<string, any>((catalogItem.items || []).map((item: any) => [item.id, item] as [string, any]));
+    return Object.entries(selectedAddOnQuantities[serviceId] || {})
+      .filter(([itemId, quantity]) => !itemById.get(itemId)?.active || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999)
+      .map(([itemId, quantity]) => ({
+        serviceId, itemId, quantity, name: itemById.get(itemId)?.name || itemId,
+        nameEs: itemById.get(itemId)?.nameEs || itemById.get(itemId)?.name || itemId,
+      }));
+  });
   const unconfirmedUnavailableIds = unavailableSelectedIds.filter(id => {
     const catalogItem = (addOnCatalog.data?.addOns || []).find((item: any) => item.id === id);
     const snapshotItem = quote?.finalReview?.ancillarySelections?.find(item => item.id === id);
@@ -292,6 +334,27 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   });
   const canReopenInventory = !hasSnapshotOffer && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as QuoteStage[]).includes(stage)
     && service.isSuccess && !service.data?.id;
+  const updateAddOnQuantity = (serviceId: string, itemId: string, raw: string) => {
+    const quantity = Math.min(9999, Math.max(0, Math.floor(Number(raw) || 0)));
+    setSelectedAddOnQuantities(current => {
+      const serviceQuantities = { ...(current[serviceId] || {}) };
+      if (quantity === 0) delete serviceQuantities[itemId];
+      else serviceQuantities[itemId] = quantity;
+      const next = { ...current };
+      if (Object.keys(serviceQuantities).length) next[serviceId] = serviceQuantities;
+      else delete next[serviceId];
+      return next;
+    });
+  };
+  const removeAddOnSelection = (id: string) => {
+    setSelectedAddOnIds(ids => ids.filter(value => value !== id));
+    setSelectedAddOnQuantities(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setReconfirmUnavailableIds(ids => ids.filter(value => value !== id));
+  };
   const openInventory = () => {
     if (canReopenInventory) setReopenInventoryOpen(true);
     else setInventoryOpen(true);
@@ -306,6 +369,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   } as any)[key]).map(([key]) => key);
    const originalAddOnIds = restoreAncillaryIds(quote || {}, addOnCatalog.data?.addOns || fallbackAncillaryServices()).sort();
   if (JSON.stringify([...selectedAddOnIds].sort()) !== JSON.stringify(originalAddOnIds)) changedFields.push("addOnIds");
+  const originalAddOnQuantities = snapshotAddOnQuantities(quote);
+  if (JSON.stringify(selectedAddOnQuantities) !== JSON.stringify(originalAddOnQuantities)) changedFields.push("addOnQuantities");
   const resetWorkspaceDraft = () => {
     if (!quote) return;
     setIntake({
@@ -319,6 +384,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     setInventoryDraft(quote.inventoryItems || []);
     setSelectedServiceIds(quote.quoteServices?.map(item => item.service?.id).filter(Boolean) as string[] || []);
       setSelectedAddOnIds(restoreAncillaryIds(quote, addOnCatalog.data?.addOns || fallbackAncillaryServices()));
+      setSelectedAddOnQuantities(snapshotAddOnQuantities(quote));
       setReconfirmUnavailableIds([]);
     setWorkspaceReason("");
   };
@@ -470,7 +536,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  {quote?.contactName || quote?.user?.fullName || t(lang, "Cliente sin nombre", "Unnamed customer")} · {quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || t(lang, "Sin teléfono", "No phone")}
                </p>
              </div>
-             <Button variant={editable ? "default" : "outline"} size="sm" onClick={() => setWorkspaceOpen(true)} aria-label={t(lang, "Abrir datos de intake", "Open intake details")}>
+             <Button variant={editable ? "default" : "outline"} size="sm" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(true); }} aria-label={t(lang, "Abrir datos de intake", "Open intake details")}>
                <Pencil className="mr-2 h-4 w-4" />{editable ? t(lang, "Editar intake", "Edit intake") : t(lang, "Ver intake bloqueado", "View locked intake")}
              </Button>
            </div>
@@ -592,17 +658,45 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                     const unavailableRetained = unavailable && selected;
                     const retainedSnapshot = quote?.finalReview?.ancillarySelections?.find(snapshot => snapshot.id === item.id);
                     const isReconfirmed = item.reconfirmed === true || retainedSnapshot?.reconfirmed === true;
-                    const isConfigSelectable = item.active !== false && item.unavailable !== true && (addOnCatalog.data?.ready || !!item.legacyFlag || selected);
+                    const isConfigSelectable = item.active !== false && item.unavailable !== true;
+                    const serviceQuantities = selectedAddOnQuantities[item.id] || {};
+                    const selectedQuantityTotal = Object.values(serviceQuantities).reduce((sum, quantity) => sum + quantity, 0);
+                    const serviceTotal = item.pricingMode === "catalog" ? configuredCatalogTotal(item, serviceQuantities) : null;
                     return <div key={item.id} className="border-t py-2">
                       <label className="flex items-start gap-2 text-sm">
                         <Checkbox disabled={!editable || (!isConfigSelectable && !selected)} checked={selected} onCheckedChange={checked => {
-                          setSelectedAddOnIds(ids => checked === true ? (isConfigSelectable ? [...new Set([...ids, item.id])] : ids) : ids.filter(id => id !== item.id));
-                          if (checked !== true) setReconfirmUnavailableIds(ids => ids.filter(id => id !== item.id));
+                          if (checked === true) {
+                            if (isConfigSelectable) setSelectedAddOnIds(ids => [...new Set([...ids, item.id])]);
+                          } else removeAddOnSelection(item.id);
                         }} />
                         <span className="flex-1">{lang === "es" ? item.nameEs || item.name : item.name}{unavailable && <Badge variant="outline" className="ml-2 text-[10px]">{t(lang, "No disponible", "Unavailable")}</Badge>}
-                          <span className="block text-xs text-muted-foreground">{item.pricingMode === "fixed" ? `${item.currency} ${item.fixedAmount}` : t(lang, "A solicitud · precio por confirmar", "By request · price to confirm")}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {item.pricingMode === "fixed" ? `${item.currency} ${item.fixedAmount}`
+                              : item.pricingMode === "percentage" ? `${item.percentageRate}% · ${t(lang, "del subtotal base", "of base subtotal")}`
+                                : item.pricingMode === "catalog" ? t(lang, "Catálogo por artículo", "Per-item catalog")
+                                  : t(lang, "Precio pendiente de configurar", "Price pending configuration")}
+                          </span>
                         </span>
                       </label>
+                      {selected && item.pricingMode === "catalog" && <div className="ml-6 mt-2 space-y-2 rounded-md bg-[#fbf9f6] p-2">
+                        {(item.items || []).filter((row: any) => row.active).map((row: any) => {
+                          const quantity = Math.min(9999, Math.max(0, serviceQuantities[row.id] || 0));
+                          const lineAmount = configuredCatalogItemAmount(item, row.id, quantity);
+                          return <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-2 gap-y-1 text-xs sm:grid-cols-[minmax(0,1fr)_5rem_auto]">
+                            <span className="min-w-0">{lang === "es" ? row.nameEs || row.name : row.name} · {row.unitPrice == null ? t(lang, "Precio pendiente de configurar", "Price pending configuration") : money(row.unitPrice, item.currency)}</span>
+                            <Input aria-label={`${t(lang, "Cantidad", "Quantity")}: ${lang === "es" ? row.nameEs || row.name : row.name}`} disabled={!editable} type="number" min="0" max="9999" step="1" className="h-8 w-20 bg-white" value={quantity} onChange={event => updateAddOnQuantity(item.id, row.id, event.target.value)} />
+                            <span className="col-span-2 text-right text-[#6d6075] sm:col-span-1">{lineAmount ? money(lineAmount, item.currency) : row.unitPrice == null && quantity > 0 ? t(lang, "Precio pendiente de configurar", "Price pending configuration") : "—"}</span>
+                          </div>;
+                        })}
+                        <p className="flex justify-between border-t pt-2 text-xs font-semibold text-[#4e2069]">
+                          <span>{t(lang, "Total seleccionado", "Selected total")} · {selectedQuantityTotal}</span>
+                          <span>{serviceTotal ? money(serviceTotal, item.currency) : selectedQuantityTotal ? t(lang, "Precio pendiente de configurar", "Price pending configuration") : "—"}</span>
+                        </p>
+                      </div>}
+                      {invalidCatalogQuantitySelections.filter(row => row.serviceId === item.id).map(row => <div key={row.itemId} role="alert" className="ml-6 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950">
+                        <span>{t(lang, "Artículo guardado no disponible", "Saved item unavailable")}: {lang === "es" ? row.nameEs : row.name} × {row.quantity}</span>
+                        <Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => updateAddOnQuantity(row.serviceId, row.itemId, "0")}>{t(lang, "Quitar cantidad", "Remove quantity")}</Button>
+                      </div>)}
                       {unavailableRetained && <label className="ml-6 mt-2 flex items-start gap-2 rounded bg-amber-50 p-2 text-xs text-amber-950">
                         <Checkbox disabled={!editable || isReconfirmed} checked={reconfirmUnavailableIds.includes(item.id) || isReconfirmed} onCheckedChange={checked => setReconfirmUnavailableIds(ids => checked === true ? [...new Set([...ids, item.id])] : ids.filter(id => id !== item.id))} />
                         <span>{isReconfirmed ? t(lang, "Servicio retenido reconfirmado.", "Retained service reconfirmed.") : t(lang, "Reconfirmar explícitamente el servicio inactivo ya retenido para esta revisión.", "Explicitly reconfirm this already-retained inactive service for this review.")}</span>
@@ -611,8 +705,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                   })}
                   {selectedAddOnIds.filter(id => !(addOnCatalog.data?.addOns || []).some((item: any) => item.id === id)).map(id => <div key={id} className="rounded border border-amber-200 bg-amber-50 p-2 text-sm">
                     <p>{(() => { const saved = quote?.finalReview?.ancillarySelections?.find(item => item.id === id); return saved ? (lang === "es" ? saved.nameEs || saved.name : saved.name) : id; })()} · {t(lang, "Configuración no disponible. Retira la selección o solicita que se restaure antes de guardarla.", "Configuration unavailable. Remove this selection or ask for its configuration to be restored before saving it.")}</p>
-                    <Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => setSelectedAddOnIds(ids => ids.filter(value => value !== id))}>{t(lang, "Quitar", "Remove")}</Button>
+                     <Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => removeAddOnSelection(id)}>{t(lang, "Quitar", "Remove")}</Button>
                   </div>)}
+                  {!!invalidCatalogQuantitySelections.length && <p role="alert" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">{t(lang, "Retira cada cantidad de artículo no disponible antes de guardar.", "Remove each unavailable item quantity before saving.")}</p>}
                   {!addOnCatalog.data?.addOns?.length && <p className="text-xs text-muted-foreground">{t(lang, "Sin servicios configurados.", "No services configured.")}</p>}
                 </>}
               </div>
@@ -621,7 +716,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {unconfirmedUnavailableIds.length > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">{t(lang, "Reconfirma cada servicio inactivo retenido o retíralo. Si falta su configuración, retira la selección o solicita restaurarla.", "Reconfirm each retained inactive service or remove it. If its configuration is missing, remove the selection or ask for it to be restored.")}</p>}
            <div><Label>{t(lang, "Motivo o contexto (opcional)", "Reason or context (optional)")}</Label><Textarea value={workspaceReason} onChange={e => setWorkspaceReason(e.target.value)} placeholder={t(lang, "Corrección confirmada con el cliente…", "Correction confirmed with customer…")} /></div>
            {reviewMutation.error && <p className="text-sm text-[#a52b3b]">{(reviewMutation.error as Error).message}</p>}
-            <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
+            <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
          </DialogContent>
        </Dialog>
        <Dialog open={inventoryOpen} onOpenChange={setInventoryOpen}>

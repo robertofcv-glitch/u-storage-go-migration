@@ -28,7 +28,7 @@ import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
-import { LEGACY_ADD_ONS, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
+import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -51,6 +51,7 @@ export interface QuoteFormData {
   needsUnpacking: boolean;
   needsBox: boolean;
   addOnIds?: string[];
+  addOnQuantities?: Record<string, Record<string, number>>;
   clientNotes?: string;
   contactName?: string;
   contactEmail?: string;
@@ -306,8 +307,19 @@ export function QuoteWizard({
     retryable?: boolean;
   } | null>(null);
   const [ancillaryState, setAncillaryState] = useState({ loading: true, error: false, missing: false });
+  const [ancillaryCatalog, setAncillaryCatalog] = useState<AncillaryService[]>([]);
+  const restorationAncillaryCatalog = useMemo(() => [...legacyAncillaryServices(), ...fallbackAncillaryServices()], []);
+  const [addOnQuantities, setAddOnQuantities] = useState<Record<string, Record<string, number>>>(() =>
+    initialDraftData?.addOnQuantities || Object.fromEntries((initialDraftData?.finalReview?.ancillarySelections || [])
+      .filter((item: any) => item.itemQuantities).map((item: any) => [item.id, item.itemQuantities])));
+  const normalizedAddOnQuantities = useMemo(() => Object.fromEntries(
+    Object.entries(addOnQuantities).map(([serviceId, items]) => [
+      serviceId,
+      Object.fromEntries(Object.entries(items).filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0)),
+    ]).filter(([, items]) => Object.keys(items as Record<string, number>).length > 0),
+  ), [addOnQuantities]);
   const [ancillaryLabels, setAncillaryLabels] = useState<Record<string, { name: string; nameEs: string }>>(() =>
-    Object.fromEntries([...LEGACY_ADD_ONS, ...(initialDraftData?.finalReview?.ancillarySelections || [])].map(item => [item.id, { name: item.name, nameEs: item.nameEs }])));
+    Object.fromEntries([...restorationAncillaryCatalog, ...(initialDraftData?.finalReview?.ancillarySelections || [])].map(item => [item.id, { name: item.name, nameEs: item.nameEs }])));
 
   useEffect(() => {
     if (!initialFromBranchId && !initialToBranchId) return;
@@ -598,7 +610,7 @@ export function QuoteWizard({
       needsPacking: Boolean(initialDraftData.needsPacking),
       needsUnpacking: Boolean(initialDraftData.needsUnpacking),
       needsBox: Boolean(initialDraftData.needsBox),
-      addOnIds: restoreAncillaryIds(initialDraftData, fallbackAncillaryServices()),
+      addOnIds: restoreAncillaryIds(initialDraftData, restorationAncillaryCatalog),
       clientNotes: initialDraftData.clientNotes || "",
       contactName: initialDraftData.contactName || initialContactName,
       contactEmail: initialDraftData.contactEmail || initialContactEmail,
@@ -606,6 +618,10 @@ export function QuoteWizard({
       name: initialDraftData.contactName || initialContactName,
       email: initialDraftData.contactEmail || initialContactEmail,
     });
+    setAddOnQuantities(initialDraftData.addOnQuantities || Object.fromEntries(
+      (initialDraftData.finalReview?.ancillarySelections || []).filter((item: any) => item.itemQuantities)
+        .map((item: any) => [item.id, item.itemQuantities]),
+    ));
     setInventoryItems((initialDraftData.inventoryItems || []).map((item: any) => ({
       id: item.id,
       name: item.name || item.itemName,
@@ -717,6 +733,7 @@ export function QuoteWizard({
           needsUnpacking: values.needsUnpacking || false,
           needsBox: values.needsBox || false,
           addOnIds: values.addOnIds || [],
+          addOnQuantities: normalizedAddOnQuantities,
           clientNotes: values.clientNotes || undefined,
           estimatedCost: estimatedCost ? estimatedCost.low : undefined,
           estimatedCostHigh: estimatedCost ? estimatedCost.high : undefined,
@@ -1123,6 +1140,17 @@ export function QuoteWizard({
       setStep(stepOrder.indexOf("services") + 1);
       return;
     }
+    const selectedCatalogServices = ancillaryCatalog.filter(item => values.addOnIds.includes(item.id) && item.pricingMode === "catalog");
+    const missingCatalogQuantity = selectedCatalogServices.find(item =>
+      !Object.values(addOnQuantities[item.id] || {}).some(quantity => Number.isInteger(quantity) && quantity >= 1),
+    );
+    if (missingCatalogQuantity) {
+      setShowStepWarning(isSpanish
+        ? "Selecciona al menos un artículo para cada servicio de catálogo."
+        : "Select at least one item for each catalog service.");
+      setStep(stepOrder.indexOf("services") + 1);
+      return;
+    }
     if (assistedMode && selectedBranches.to && (!storageContractStatus
       || (storageContractStatus === "existing" && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))))) {
       setShowStepWarning(isSpanish ? "Confirma la bodega del cliente y captura área y altura estimada positivas." : "Confirm the customer's unit and enter positive area and estimated height.");
@@ -1157,6 +1185,7 @@ export function QuoteWizard({
     if (skipAccountStep || submitBeforeAccess) {
       onSubmit({
         ...normalizedValues,
+        addOnQuantities: normalizedAddOnQuantities,
         ...eligibilitySelection,
         partialQuoteId: partialQuoteId || undefined,
         moveDate: normalizedValues.date,
@@ -1203,6 +1232,7 @@ export function QuoteWizard({
       };
       onSubmit({
         ...finalValues,
+        addOnQuantities: normalizedAddOnQuantities,
         reservationClaim: reservationContext?.claim,
         exchangeId: reservationContext?.exchangeId || reservationContext?.claim,
         reservationProvenance: reservationContext?.provenance,
@@ -2144,9 +2174,12 @@ export function QuoteWizard({
                       <AncillaryServicePicker
                         retainedLabels={ancillaryLabels}
                         ids={form.watch("addOnIds") || []}
+                        quantities={addOnQuantities}
+                        onQuantitiesChange={setAddOnQuantities}
                         isSpanish={isSpanish}
                         onAvailabilityChange={setAncillaryState}
                         onCatalogLoaded={(catalog) => {
+                          setAncillaryCatalog(catalog);
                           setAncillaryLabels(previous => ({ ...previous, ...Object.fromEntries(catalog.map(item => [item.id, { name: item.name, nameEs: item.nameEs }])) }));
                           const chosen = catalog.filter(item => (form.getValues("addOnIds") || []).includes(item.id));
                           form.setValue("needsInsurance", chosen.some(item => item.legacyFlag === "needsInsurance"));
@@ -2156,6 +2189,7 @@ export function QuoteWizard({
                         }}
                         onChange={(ids: string[], catalog: AncillaryService[]) => {
                           form.setValue("addOnIds", ids, { shouldDirty: true });
+                          setAddOnQuantities(current => Object.fromEntries(Object.entries(current).filter(([id]) => ids.includes(id))));
                           const chosen = catalog.filter(item => ids.includes(item.id));
                           form.setValue("needsInsurance", chosen.some(item => item.legacyFlag === "needsInsurance"), { shouldDirty: true });
                           form.setValue("needsBox", chosen.some(item => item.legacyFlag === "needsBox"), { shouldDirty: true });

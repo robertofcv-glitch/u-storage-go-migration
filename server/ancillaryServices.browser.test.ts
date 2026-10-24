@@ -34,6 +34,16 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       const items = fallbackAncillaryServices();
       items[0].legacyAliases = ["old-insurance"];
       items[1] = { ...items[1], pricingMode: "fixed", fixedAmount: "125.10" };
+      const catalogService = { ...items[0], id: "fixture-catalog", identity: "fixture-catalog", legacyFlag: null, legacyAliases: undefined,
+        name: "Packing materials", nameEs: "Materiales de empaque", pricingMode: "catalog" as const, fixedAmount: null,
+        items: [
+          { id: "soft-wrap", name: "Soft wrap", nameEs: "Envoltura suave", unitPrice: "15.25", active: true },
+          { id: "large-carton", name: "Large carton", nameEs: "Caja grande", unitPrice: "20.50", active: true },
+        ], itemQuantities: { "soft-wrap": 2, "large-carton": 3 } };
+      const percentageService = { ...items[0], id: "fixture-percentage", identity: "fixture-percentage", legacyFlag: null, legacyAliases: undefined,
+        name: "Handling rate", nameEs: "Tarifa de manejo", pricingMode: "percentage" as const, fixedAmount: null, percentageRate: "10" };
+      items.push(catalogService, percentageService);
+      let reviewSelection: any[] = items.slice(0, 2);
       let catalogError = false, adminCatalogError = false, ready = true, writes: any[] = [];
       let savedQuote: any = { id: "fixture", updatedAt: "2026-01-01", quoteReviewVersion: 0,
         commercialStage: "under_review", workflowMode: "dispatch", fromAddress: "Fixture origin",
@@ -56,7 +66,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
         }
         if (p.endsWith("/final-review")) return route.fulfill({ json: {
           quoteReviewVersion: 0, details: {}, contactOutcome: "", checklist: {}, missing: [], calculated: true, offers: [],
-          ancillary: { selected: items.slice(0, 2) },
+           ancillary: { selected: reviewSelection },
         } });
         if (p === "/api/admin/quotes/fixture") return route.fulfill({ json: savedQuote });
         if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: items, ready, canManageCatalog: lang === "en" } });
@@ -64,10 +74,11 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           if (route.request().method() === "PATCH") {
             const body = route.request().postDataJSON();
             writes.push(body);
-            savedQuote = { ...savedQuote, ...body.intake, updatedAt: "2026-01-02",
-              quoteReviewVersion: 1, quoteAddOns: [], finalReview: {
-                ancillarySelections: items.filter(item => body.addOnIds.includes(item.id)),
-              } };
+             savedQuote = { ...savedQuote, ...body.intake, addOnIds: body.addOnIds, updatedAt: `2026-01-0${Math.min(9, (savedQuote.quoteReviewVersion || 0) + 2)}`,
+               quoteReviewVersion: (savedQuote.quoteReviewVersion || 0) + 1, quoteAddOns: [], finalReview: {
+                 ancillarySelections: items.filter(item => body.addOnIds.includes(item.id)).map(item =>
+                   item.pricingMode === "catalog" ? { ...item, itemQuantities: body.addOnQuantities?.[item.id] || {} } : item),
+               } };
           }
           return route.fulfill({ json: { editable: true, quote: savedQuote } });
         }
@@ -88,7 +99,9 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await visit();
       assert.equal(await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).isChecked(), false);
       assert.ok(await page.getByText(/125[.,]10/).count());
-      assert.ok(await page.getByText(lang === "en" ? /Price confirmed during review/ : /Precio confirmado durante/).count());
+      assert.ok(await page.getByText(lang === "en" ? /Price pending configuration/ : /Precio pendiente de configurar/).count());
+      await page.getByText(lang === "en" ? "Disassembly and packing service" : "Servicio de desarmado y empaque").waitFor();
+      await page.getByText(lang === "en" ? "Arranging service" : "Servicio de Acomodo").waitFor();
       await visit("missing=1");
       await page.getByRole("button", { name: lang === "en" ? "Frozen old scope · Remove" : "Alcance anterior · Quitar" }).click();
       assert.equal(await page.getByTestId("selection").innerText(), "");
@@ -100,18 +113,29 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.getByRole("button", { name: lang === "en" ? "Retry" : "Reintentar", exact: true }).click();
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).waitFor();
       await visit("mode=settings");
-      await page.locator("#addon-identity").fill("fragile-care");
+       assert.equal(await page.locator("#addon-identity").count(), 0, "technical identity stays hidden");
       await page.locator("#addon-name-en").fill("Fragile care");
-      await page.locator("#addon-name-es").fill("Cuidado frágil");
+       await page.locator("#addon-pricing-mode").click();
+       await page.getByRole("option", { name: lang === "en" ? "Item catalog" : "Catálogo por artículo", exact: true }).waitFor();
+       await page.getByRole("option", { name: lang === "en" ? "Fixed price" : "Precio fijo", exact: true }).waitFor();
+       await page.getByRole("option", { name: lang === "en" ? "Percentage of base subtotal" : "Porcentaje del subtotal base", exact: true }).waitFor();
+       await page.getByRole("option", { name: lang === "en" ? "Pending · confirm during review" : "Pendiente · confirmar en revisión", exact: true }).waitFor();
+       await page.getByRole("option", { name: lang === "en" ? "Item catalog" : "Catálogo por artículo", exact: true }).click();
+       await page.getByRole("button", { name: lang === "en" ? "Add item" : "Agregar", exact: true }).click();
+       await page.getByPlaceholder("EN").last().fill("Soft wrap");
+       await page.getByPlaceholder("ES").last().fill("Envoltura suave");
+       await page.locator('input[inputmode="decimal"]').last().fill("25.50");
+       await page.locator("details > summary").click();
       await page.locator("#addon-description-en").fill("Reviewed handling");
       await page.locator("#addon-description-es").fill("Manejo revisado");
-      await page.getByRole("checkbox", { name: lang === "en" ? "Customer visible" : "Visible al cliente", exact: true }).uncheck();
       await page.getByRole("button", { name: lang === "en" ? "Create service" : "Crear servicio", exact: true }).click();
       await page.getByRole("status").filter({ hasText: lang === "en" ? "Configuration saved" : "Configuración guardada" }).waitFor();
-      assert.equal(writes.at(-1).customerVisible, false);
+       assert.match(writes.at(-1).identity, /^service-[a-f0-9]{8}$/);
+       assert.equal(writes.at(-1).customerVisible, true);
       assert.equal(writes.at(-1).fixedAmount, null);
+       assert.equal(writes.at(-1).pricingMode, "catalog");
+       assert.equal(writes.at(-1).items[0].unitPrice, "25.50");
       await page.getByRole("button").filter({ hasText: new RegExp(boxLabel) }).first().click();
-      assert.equal(await page.locator("#addon-identity").isDisabled(), true);
       await page.locator("#addon-sort-order").fill("12");
       await page.getByRole("button", { name: lang === "en" ? "Save full configuration" : "Guardar configuración completa", exact: true }).click();
       await page.getByRole("status").filter({ hasText: lang === "en" ? "Configuration saved" : "Configuración guardada" }).waitFor();
@@ -121,10 +145,21 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.locator("#addon-base-subtotal").fill("1000.01");
       const apply = page.getByRole("button", { name: lang === "en" ? "Apply to subtotal" : "Aplicar al subtotal", exact: true });
       assert.equal(await apply.isDisabled(), true, "request-only price is not silently zero");
-      await page.locator("#addon-amount-ancillary-insurance").fill("0.20");
-      assert.equal(await apply.isEnabled(), true);
-      await apply.click();
-      assert.ok(await page.locator("input").evaluateAll(inputs => inputs.some(input => input.value === "1125.31")));
+       assert.equal(await page.locator("#addon-amount-ancillary-insurance").count(), 0, "manual request-only price is retired");
+       await page.getByText(lang === "en" ? "Price pending configuration" : "Precio pendiente de configurar", { exact: true }).first().waitFor();
+       reviewSelection = [items[1], percentageService, catalogService];
+       await visit("mode=review");
+       await page.locator("#addon-base-subtotal").fill("1000.01");
+       const configuredApply = page.getByRole("button", { name: lang === "en" ? "Apply to subtotal" : "Aplicar al subtotal", exact: true });
+       assert.equal(await configuredApply.isEnabled(), true);
+       await page.getByText(lang === "en" ? /Soft wrap/ : /Envoltura suave/).waitFor();
+       await page.getByText(/30\.50/).waitFor();
+       await page.getByText(/61\.50/).waitFor();
+       await page.getByText(lang === "en" ? /10% of base subtotal/ : /10% del subtotal base/).waitFor();
+       await configuredApply.click();
+       assert.ok(await page.locator("input").evaluateAll(inputs => inputs.some(input => input.value === "1317.11")));
+        await page.locator("#addon-base-subtotal").fill("1001.01");
+        await page.getByTestId("ancillary-subtotal-not-applied").waitFor();
       adminCatalogError = true;
       await visit("mode=settings");
       await page.getByText(lang === "en" ? /This is not compatibility mode/ : /Esto no es modo de compatibilidad/).waitFor();
@@ -142,7 +177,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.getByText("ancillary_service_config.configuration", { exact: true }).waitFor();
       await visit();
       assert.equal(await page.getByText(/compatibility|compatibilidad|backend|ancillary_service_config/).count(), 0, "customers never see setup details");
-      const insurance = lang === "en" ? "Insurance" : "Seguro";
+       const insurance = lang === "en" ? "Additional insurance" : "Seguro adicional";
       await page.getByRole("checkbox", { name: new RegExp(insurance) }).check();
       await visit();
       assert.equal(await page.getByRole("checkbox", { name: new RegExp(insurance) }).isChecked(), true);
@@ -154,7 +189,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await summary.getByText(insurance, { exact: true }).waitFor();
       assert.equal(await summary.getByText(insurance, { exact: true }).count(), 1);
       assert.equal(await summary.getByText(/Storage|Almacenaje/).count(), 0);
-      assert.ok(await summary.getByText(lang === "en" ? /not free/ : /no gratuito/).count());
+       assert.ok(await summary.getByText(lang === "en" ? /Price pending configuration/ : /Precio pendiente de configurar/).count());
       // Actual review component: one control per extra, aliases deduplicated,
       // a background catalog check must not resurrect a removed legacy flag.
       await visit("mode=workspace");
@@ -185,6 +220,37 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await page.getByRole("dialog").getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.deepEqual(writes.at(-1).addOnIds, []);
+       await visit("mode=workspace");
+       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+       const quantityDialog = page.getByRole("dialog");
+       const catalogServiceChoice = quantityDialog.getByRole("checkbox", { name: /Packing materials|Materiales de empaque/ });
+       await catalogServiceChoice.check();
+       const softWrap = quantityDialog.getByRole("spinbutton", { name: /Soft wrap|Envoltura suave/ });
+       const carton = quantityDialog.getByRole("spinbutton", { name: /Large carton|Caja grande/ });
+       await softWrap.fill("2");
+       await carton.fill("3");
+       await quantityDialog.getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+       await quantityDialog.waitFor({ state: "hidden" });
+       assert.deepEqual(writes.at(-1).addOnIds, ["fixture-catalog"]);
+       assert.deepEqual(writes.at(-1).addOnQuantities, { "fixture-catalog": { "soft-wrap": 2, "large-carton": 3 } });
+       await visit("mode=workspace");
+       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+       const restoredDialog = page.getByRole("dialog");
+       assert.equal(await restoredDialog.getByRole("spinbutton", { name: /Soft wrap|Envoltura suave/ }).inputValue(), "2");
+       assert.equal(await restoredDialog.getByRole("spinbutton", { name: /Large carton|Caja grande/ }).inputValue(), "3");
+       await restoredDialog.getByRole("spinbutton", { name: /Soft wrap|Envoltura suave/ }).fill("4");
+       await restoredDialog.getByRole("spinbutton", { name: /Large carton|Caja grande/ }).fill("0");
+       await restoredDialog.getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+       await restoredDialog.waitFor({ state: "hidden" });
+       assert.deepEqual(writes.at(-1).addOnQuantities, { "fixture-catalog": { "soft-wrap": 4 } });
+       await visit("mode=workspace");
+       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+       const removeDialog = page.getByRole("dialog");
+       await removeDialog.getByRole("checkbox", { name: /Packing materials|Materiales de empaque/ }).uncheck();
+       await removeDialog.getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
+       await removeDialog.waitFor({ state: "hidden" });
+       assert.deepEqual(writes.at(-1).addOnIds, []);
+       assert.deepEqual(writes.at(-1).addOnQuantities, {});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
       assert.deepEqual(errors, []);
       await page.close();

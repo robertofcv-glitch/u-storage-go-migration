@@ -8,6 +8,7 @@ import { getStorageMoveContext, type StorageMoveContext } from '@shared/storageM
 import { db } from "./db";
 import { quoteOfferRevisions } from "@shared/schema";
 import { and, eq, isNotNull } from "drizzle-orm";
+import { ancillarySummarySelections, type AncillaryService } from "@shared/ancillaryServices";
 
 export async function assertLegacyPdfAvailable(quoteId: string) {
   const offer = await db.query.quoteOfferRevisions.findFirst({ where: and(
@@ -36,7 +37,7 @@ interface QuoteDataForPdf {
   quote: Quote;
   inventory: InventoryItem[];
   services: { name: string; nameEs: string; basePrice: string | null }[];
-  addOns: { name: string; nameEs: string; price: string | null }[];
+  addOns: AncillaryService[];
   user?: { fullName?: string | null; email?: string | null; phone?: string | null };
   moveContext: StorageMoveContext;
 }
@@ -60,7 +61,8 @@ export async function generateQuotePdf(quoteId: string, language: 'es' | 'en' = 
     quote,
     inventory,
     services: services.map(s => ({ name: s.name, nameEs: s.nameEs || s.name, basePrice: s.basePrice })),
-    addOns: addOns.map(a => ({ name: a.name, nameEs: a.nameEs || a.name, price: a.price })),
+    // Legacy sample prices are never quote charges. Use saved requested scope.
+    addOns: ancillarySummarySelections({ ...quote, quoteAddOns: addOns.map(a => ({ addOn: a })) }),
     user: user ? { fullName: user.fullName, email: user.email, phone: user.phone } : undefined,
     moveContext: getStorageMoveContext(quote),
   };
@@ -98,7 +100,7 @@ async function createPdfBuffer(data: QuoteDataForPdf, language: 'es' | 'en'): Pr
     addClientInfo(doc, quote, user, t);
     addLocationInfo(doc, quote, moveContext, t, language);
     addInventorySection(doc, inventory, t);
-    addServicesSection(doc, services, addOns, t);
+    addServicesSection(doc, services, addOns, t, language);
     addPricingSection(doc, quote, t);
     addFooter(doc, t);
 
@@ -396,7 +398,7 @@ function addInventorySection(doc: PDFKit.PDFDocument, inventory: InventoryItem[]
   doc.y = y + 20;
 }
 
-function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; nameEs: string; basePrice: string | null }[], addOns: { name: string; nameEs: string; price: string | null }[], t: Translations) {
+function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; nameEs: string; basePrice: string | null }[], addOns: AncillaryService[], t: Translations, language: "es" | "en") {
   if (services.length === 0 && addOns.length === 0) return;
   
   if (doc.y > 600) doc.addPage();
@@ -431,11 +433,27 @@ function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; n
     let y = addOnStartY + 20;
     doc.font('Helvetica').fontSize(10).fillColor(BRAND_COLORS.slateMist);
     
+    doc.y = y;
+    const es = language === "es";
+    const scopeLine = (value: string) => {
+      if (doc.y > 680) { doc.addPage(); doc.y = 50; }
+      doc.text(value, 55, doc.y, { width: 490 });
+      doc.moveDown(0.4);
+    };
     for (const addon of addOns) {
-      const priceStr = addon.price ? `$${parseFloat(addon.price).toLocaleString('es-MX')}` : '';
-      doc.text(`• ${addon.nameEs || addon.name} ${priceStr}`, 55, y);
-      y += 15;
+      const price = addon.pricingMode === "fixed" && addon.fixedAmount != null
+        ? `${addon.fixedAmount} ${addon.currency} · ${es ? "propuesto" : "proposed"}`
+        : addon.pricingMode === "percentage"
+          ? `${addon.percentageRate}% · ${es ? "subtotal base antes de impuestos y adicionales" : "base subtotal before taxes and extras"}`
+          : es ? "Precio pendiente de configurar" : "Price pending configuration";
+      scopeLine(`• ${es ? addon.nameEs || addon.name : addon.name} · ${price}`);
+      for (const [id, quantity] of Object.entries(addon.itemQuantities || {})) {
+        const item = addon.items?.find(i => i.id === id);
+        scopeLine(`  ${item ? es ? item.nameEs || item.name : item.name : id} × ${quantity}`);
+      }
     }
+    scopeLine(es ? "La estimación base excluye servicios adicionales; no es una oferta final." : "The base estimate excludes additional services; this is not a final offer.");
+    y = doc.y;
     
     doc.y = y + 20;
   }
