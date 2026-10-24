@@ -6,7 +6,9 @@ export async function dispatchRequest<T>(path: string, init?: RequestInit): Prom
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.message || "Dispatch operation failed");
+    const error = new Error(body.message || "Dispatch operation failed") as Error & { status: number };
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }

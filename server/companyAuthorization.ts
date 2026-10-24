@@ -48,6 +48,8 @@ export function requireCompanyPermission(permission: CompanyPermission) {
     try {
       const active = await resolveActiveCompany(req);
       if (!active) return res.status(403).json({ message: "An active company membership is required" });
+      if (req.method !== "GET" && req.body?.expectedCompanyId && req.body.expectedCompanyId !== active.company.id)
+        return res.status(409).json({ message: "Active company changed. Reopen this editor." });
       if (["suspended", "inactive"].includes(active.company.partnerStatus || "")) {
         return res.status(403).json({ message: "This company is not active" });
       }

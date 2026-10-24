@@ -12,17 +12,21 @@ import { recordCustomerDecision, rejectDispatchOffer, ServiceOperationError } fr
 import { QuoteLifecycleError } from "./services/quoteLifecycle";
 import { FinalOfferError } from "./services/finalOffers";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
+import { AvailabilityError, changeClosure, changeWindow, checkedRange, coversInterval, effectiveAvailability, saveOverrides, saveSchedule, schedulePreview, updateVehicle } from "./services/vehicleAvailability";
+import { schedulePatternSchema } from "@shared/vehicleAvailability";
+import { assignmentCrews } from "@shared/schema";
 import { PartnerParticipationError } from "./services/partnerParticipation";
-import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 
 const id = z.string().min(1);
 const windowFields = { startsAt: z.coerce.date(), endsAt: z.coerce.date() };
 const windowSchema = z.object(windowFields).refine(x => x.startsAt < x.endsAt, "startsAt must precede endsAt");
-const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min(1), registration: z.string().optional().nullable(), vehicleType: z.string().optional().nullable(), capacity: z.string().optional().nullable(), truckTypeId: id.optional().nullable(), isActive: z.boolean().optional() });
+const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min(1).max(160), make: z.string().trim().max(100).optional().nullable(), model: z.string().trim().max(100).optional().nullable(), registration: z.string().trim().max(80).optional().nullable(), vehicleType: z.string().optional().nullable(), capacity: z.string().optional().nullable(), truckTypeId: id.optional().nullable(), isActive: z.boolean().optional() });
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 function errors(res: any, e: any) {
-  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError || e instanceof PartnerParticipationError)
+  if (e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
+  if (e instanceof AvailabilityError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
+  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
     return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
   console.error("Dispatch API error", e); return res.status(500).json({ message: "Dispatch operation failed" });
 }
@@ -73,9 +77,9 @@ export function registerDispatchRouter() {
     try { const data = vehicleSchema.extend({ truckTypeId: id }).parse(req.body); const type = await db.query.truckTypes.findFirst({ where: and(eq(truckTypes.id, data.truckTypeId), eq(truckTypes.isActive, true)) }); if (!type) return res.status(400).json({ message: "An active canonical truck type is required" }); const [row] = await db.insert(partnerVehicles).values({ ...data, legacyCapacityNeedsReview: false }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); }
   });
   r.patch("/admin/dispatch/fleet/:id", ...admin, async (req, res) => {
-    try { const data = vehicleSchema.partial().omit({ moverProfileId: true }).parse(req.body); const [row] = await db.update(partnerVehicles).set({ ...data, updatedAt: new Date() }).where(eq(partnerVehicles.id, req.params.id)).returning(); if (!row) return res.status(404).json({ message: "Vehicle not found" }); res.json(row); } catch (e) { errors(res, e); }
+    try { const data = vehicleSchema.partial().omit({ moverProfileId: true }).parse(req.body); res.json(await updateVehicle(req.params.id, undefined, data)); } catch (e) { errors(res, e); }
   });
-  r.delete("/admin/dispatch/fleet/:id", ...admin, async (req, res) => { const [row] = await db.update(partnerVehicles).set({ isActive: false, updatedAt: new Date() }).where(eq(partnerVehicles.id, req.params.id)).returning(); if (!row) return res.status(404).json({ message: "Vehicle not found" }); res.json(row); });
+  r.delete("/admin/dispatch/fleet/:id", ...admin, async (req, res) => { try { res.json(await updateVehicle(req.params.id, undefined, { isActive: false })); } catch (e) { errors(res, e); } });
 
   r.get("/admin/dispatch/availability", ...admin, async (req, res) => {
     const q = id.safeParse(req.query.vehicleId);
@@ -83,30 +87,19 @@ export function registerDispatchRouter() {
     res.json(rows);
   });
   r.post("/admin/dispatch/availability", ...admin, async (req, res) => {
-    try { const body = z.object({ ...windowFields, vehicleId: id, label: z.string().optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); const [row] = await db.insert(vehicleAvailabilityWindows).values(body).returning(); res.status(201).json(row); } catch (e) { errors(res, e); }
+    try { const body = z.object({ ...windowFields, vehicleId: id, label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.status(201).json(await changeWindow({ vehicleId: body.vehicleId, data: body })); } catch (e) { errors(res, e); }
   });
   r.patch("/admin/dispatch/availability/:id", ...admin, async (req, res) => {
-    try { const data = z.object({ startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().optional(), label: z.string().optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); const [row] = await db.update(vehicleAvailabilityWindows).set({ ...data, updatedAt: new Date() }).where(eq(vehicleAvailabilityWindows.id, req.params.id)).returning(); if (!row) return res.status(404).json({ message: "Availability window not found" }); res.json(row); } catch (e) { errors(res, e); }
+    try { const data = z.object({ startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().optional(), label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.json(await changeWindow({ id: req.params.id, data })); } catch (e) { errors(res, e); }
   });
-  r.delete("/admin/dispatch/availability/:id", ...admin, async (req, res) => { const [row] = await db.delete(vehicleAvailabilityWindows).where(eq(vehicleAvailabilityWindows.id, req.params.id)).returning(); if (!row) return res.status(404).json({ message: "Availability window not found" }); res.json(row); });
+  r.delete("/admin/dispatch/availability/:id", ...admin, async (req, res) => { try { res.json(await changeWindow({ id: req.params.id, remove: true })); } catch (e) { errors(res, e); } });
   r.get("/admin/dispatch/availability/search", ...admin, async (req, res) => {
     try {
       const q = windowSchema.parse(req.query);
-      const rows = await db.select().from(vehicleAvailabilityWindows).where(and(
-        eq(vehicleAvailabilityWindows.isAvailable, true),
-        lte(vehicleAvailabilityWindows.startsAt, q.startsAt),
-        gte(vehicleAvailabilityWindows.endsAt, q.endsAt),
-        notExists(
-          db.select({ id: assignmentReservations.id })
-            .from(assignmentReservations)
-            .where(and(
-              eq(assignmentReservations.vehicleId, vehicleAvailabilityWindows.vehicleId),
-              inArray(assignmentReservations.status, [RESERVATION_STATUS.TENTATIVE, RESERVATION_STATUS.CONFIRMED]),
-              sql`${assignmentReservations.startsAt} < ${q.endsAt}`,
-              sql`${assignmentReservations.endsAt} > ${q.startsAt}`,
-            )),
-        ),
-      ));
+      const data = await effectiveAvailability(q.startsAt, q.endsAt);
+      const rows = data.vehicles.filter(row => coversInterval(row.intervals, q.startsAt, q.endsAt)).map(row => ({
+        id: `effective-${row.vehicle.id}`, vehicleId: row.vehicle.id, ...q, isAvailable: true,
+      }));
       res.json(rows);
     } catch (e) { errors(res, e); }
   });
@@ -214,10 +207,22 @@ export function registerDispatchRouter() {
     res.json(await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).orderBy(truckTypes.sortOrder));
   });
   r.post("/partner/dispatch/fleet", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = vehicleSchema.omit({ moverProfileId: true }).extend({ truckTypeId: id }).parse(req.body); const type = await db.query.truckTypes.findFirst({ where: and(eq(truckTypes.id, body.truckTypeId), eq(truckTypes.isActive, true)) }); if (!type) return res.status(400).json({ message: "An active canonical truck type is required" }); const [row] = await db.insert(partnerVehicles).values({ ...body, moverProfileId: p.id, legacyCapacityNeedsReview: false }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); } });
-  r.patch("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = vehicleSchema.omit({ moverProfileId: true }).partial().parse(req.body); const [row] = await db.update(partnerVehicles).set({ ...body, updatedAt: new Date() }).where(and(eq(partnerVehicles.id, req.params.id), eq(partnerVehicles.moverProfileId, p.id))).returning(); if (!row) return res.status(404).json({ message: "Vehicle not found" }); res.json(row); } catch (e) { errors(res, e); } });
-  r.delete("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { const p = await partnerForUser(req); const [row] = await db.update(partnerVehicles).set({ isActive: false, updatedAt: new Date() }).where(and(eq(partnerVehicles.id, req.params.id), eq(partnerVehicles.moverProfileId, p.id))).returning(); if (!row) return res.status(404).json({ message: "Vehicle not found" }); res.json(row); });
+  r.patch("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = vehicleSchema.omit({ moverProfileId: true }).partial().parse(req.body); res.json(await updateVehicle(req.params.id, p.id, body)); } catch (e) { errors(res, e); } });
+  r.delete("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); res.json(await updateVehicle(req.params.id, p.id, { isActive: false })); } catch (e) { errors(res, e); } });
+  r.get("/partner/dispatch/effective-availability", requireCompanyPermission("company:read"), async (req, res) => {
+    try { const p = await partnerForUser(req); const q = z.object({ from: z.coerce.date(), to: z.coerce.date() }).parse(req.query); res.json(await effectiveAvailability(q.from, q.to, p.id)); } catch (e) { errors(res, e); }
+  });
+  r.post("/partner/dispatch/fleet/:id/schedule/preview", requireCompanyPermission("availability:manage"), async (req, res) => {
+    try { const p = await partnerForUser(req); const q = z.object({ pattern: schedulePatternSchema, from: z.coerce.date(), to: z.coerce.date() }).parse(req.body); res.json(await schedulePreview(req.params.id, p.id, q.pattern, q.from, q.to)); } catch (e) { errors(res, e); }
+  });
+  r.put("/partner/dispatch/fleet/:id/schedule", requireCompanyPermission("availability:manage"), async (req, res) => {
+    try { const p = await partnerForUser(req); const q = z.object({ pattern: schedulePatternSchema, expectedRevision: z.number().int().nonnegative(), confirmed: z.literal(true) }).parse(req.body); res.json(await saveSchedule(req.params.id, p.id, q.pattern, q.expectedRevision)); } catch (e) { errors(res, e); }
+  });
+  r.post("/partner/dispatch/fleet/:id/overrides", requireCompanyPermission("availability:manage"), async (req, res) => {
+    try { const p = await partnerForUser(req); const q = z.object({ fromDate: z.string(), toDate: z.string(), blockIndex: z.number().int().min(0).max(2).nullable(), isAvailable: z.boolean(), expectedRevision: z.number().int().nonnegative(), confirmed: z.literal(true) }).parse(req.body); res.json(await saveOverrides(req.params.id, p.id, q)); } catch (e) { errors(res, e); }
+  });
   r.get("/partner/dispatch/availability", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: vehicleAvailabilityWindows, vehicle: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id)).where(eq(partnerVehicles.moverProfileId, p.id)); res.json(rows); });
-  r.post("/partner/dispatch/availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, vehicleId: id, label: z.string().optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); const vehicle = await db.query.partnerVehicles.findFirst({ where: and(eq(partnerVehicles.id, body.vehicleId), eq(partnerVehicles.moverProfileId, p.id)) }); if (!vehicle) return res.status(404).json({ message: "Vehicle not found" }); const [row] = await db.insert(vehicleAvailabilityWindows).values(body).returning(); res.status(201).json(row); } catch (e) { errors(res, e); } });
+  r.post("/partner/dispatch/availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, vehicleId: id, label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.status(201).json(await changeWindow({ vehicleId: body.vehicleId, companyId: p.id, data: body })); } catch (e) { errors(res, e); } });
   r.patch("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {
       const p = await partnerForUser(req);
@@ -228,51 +233,58 @@ export function registerDispatchRouter() {
         label: z.string().optional().nullable(),
         isAvailable: z.boolean().optional(),
       }).parse(req.body);
-      const [owned] = await db.select({ window: vehicleAvailabilityWindows })
-        .from(vehicleAvailabilityWindows)
-        .innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id))
-        .where(and(
-          eq(vehicleAvailabilityWindows.id, req.params.id),
-          eq(partnerVehicles.moverProfileId, p.id),
-        ));
-      if (!owned) return res.status(404).json({ message: "Availability window not found" });
-      const startsAt = body.startsAt || owned.window.startsAt;
-      const endsAt = body.endsAt || owned.window.endsAt;
-      windowSchema.parse({ startsAt, endsAt });
-      const [row] = await db.update(vehicleAvailabilityWindows)
-        .set({ ...body, updatedAt: new Date() })
-        .where(eq(vehicleAvailabilityWindows.id, req.params.id))
-        .returning();
-      res.json(row);
+      res.json(await changeWindow({ id: req.params.id, companyId: p.id, data: body }));
     } catch (e) { errors(res, e); }
   });
-  r.delete("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => { const p = await partnerForUser(req); const owned = await db.select({ id: vehicleAvailabilityWindows.id }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id)).where(and(eq(vehicleAvailabilityWindows.id, req.params.id), eq(partnerVehicles.moverProfileId, p.id))); if (!owned.length) return res.status(404).json({ message: "Availability window not found" }); await db.delete(vehicleAvailabilityWindows).where(eq(vehicleAvailabilityWindows.id, req.params.id)); res.json({ success: true }); });
+  r.delete("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); res.json(await changeWindow({ id: req.params.id, companyId: p.id, remove: true })); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/crews", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json(await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id))); });
   r.post("/partner/dispatch/crews", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = crewSchema.parse(req.body); const [row] = await db.insert(partnerCrews).values({ ...body, moverProfileId: p.id }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); } });
   r.patch("/partner/dispatch/crews/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = crewSchema.partial().parse(req.body); const [row] = await db.update(partnerCrews).set({ ...body, updatedAt: new Date() }).where(and(eq(partnerCrews.id, req.params.id), eq(partnerCrews.moverProfileId, p.id))).returning(); if (!row) return res.status(404).json({ message: "Crew not found" }); res.json(row); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/crew-availability", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json(await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(eq(partnerCrews.moverProfileId, p.id))); });
   r.post("/partner/dispatch/crew-availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, crewId: id, label: z.string().optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); const crew = await db.query.partnerCrews.findFirst({ where: and(eq(partnerCrews.id, body.crewId), eq(partnerCrews.moverProfileId, p.id)) }); if (!crew) return res.status(404).json({ message: "Crew not found" }); const [row] = await db.insert(crewAvailabilityWindows).values(body).returning(); res.status(201).json(row); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/calendar", requireCompanyPermission("company:read"), async (req, res) => {
+    try {
     const p = await partnerForUser(req); const from = req.query.from ? new Date(String(req.query.from)) : new Date(); const to = req.query.to ? new Date(String(req.query.to)) : new Date(from.getTime() + 14 * 86400000);
     if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) return res.status(400).json({ message: "Valid from/to calendar dates are required" });
-    res.json(await partnerResourceCalendar(p, from, to));
+    checkedRange(from, to);
+    const [crews, schedules, exceptions, assignments] = await Promise.all([
+      db.select({ window: crewAvailabilityWindows, resource: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(and(eq(partnerCrews.moverProfileId, p.id), lte(crewAvailabilityWindows.startsAt, to), gte(crewAvailabilityWindows.endsAt, from))),
+      db.select().from(partnerOperatingSchedules).where(eq(partnerOperatingSchedules.moverProfileId, p.id)),
+      db.select().from(partnerCalendarExceptions).where(and(eq(partnerCalendarExceptions.moverProfileId, p.id), lte(partnerCalendarExceptions.startsAt, to), gte(partnerCalendarExceptions.endsAt, from))),
+      db.select().from(dispatchAssignments).where(and(eq(dispatchAssignments.moverProfileId, p.id), lte(dispatchAssignments.startsAt, to), gte(dispatchAssignments.endsAt, from))),
+    ]);
+    const effective = await effectiveAvailability(from, to, p.id);
+    const assignmentIds = assignments.map(row => row.id);
+    const [vehicleLinks, crewLinks, services] = assignmentIds.length ? await Promise.all([
+      db.select().from(assignmentVehicles).where(inArray(assignmentVehicles.assignmentId, assignmentIds)),
+      db.select().from(assignmentCrews).where(inArray(assignmentCrews.assignmentId, assignmentIds)),
+      db.select({ id: operationalServices.id, assignmentId: operationalServices.assignmentId }).from(operationalServices).where(inArray(operationalServices.assignmentId, assignmentIds)),
+    ]) : [[], [], []];
+    res.json({ timezone: p.operatingTimezone || "America/Mexico_City", from, to,
+      vehicles: effective.vehicles.flatMap(row => row.intervals.map((interval, index) => ({ vehicle: row.vehicle, window: { ...interval, id: `effective-${row.vehicle.id}-${index}`, vehicleId: row.vehicle.id, isAvailable: true } }))),
+      effectiveVehicles: effective.vehicles, crews: projectCalendarResourceRows(crews, "crew"), schedules, exceptions,
+      assignments: assignments.map(row => ({ ...row, vehicleIds: vehicleLinks.filter(link => link.assignmentId === row.id).map(link => link.vehicleId),
+        crewIds: crewLinks.filter(link => link.assignmentId === row.id).map(link => link.crewId), serviceId: services.find(service => service.assignmentId === row.id)?.id || null })) });
+    } catch (e) { errors(res, e); }
   });
   r.put("/partner/dispatch/calendar/schedule", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {
       const p = await partnerForUser(req);
-      const body = z.object({ dayOfWeek: z.number().int().min(0).max(6), startsAt: z.string().regex(/^\d{2}:\d{2}$/), endsAt: z.string().regex(/^\d{2}:\d{2}$/), timezone: z.string().min(1), isActive: z.boolean().optional() }).parse(req.body);
-      if (body.startsAt >= body.endsAt) return res.status(400).json({ message: "Schedule start must precede end" });
-      const [row] = await db.insert(partnerOperatingSchedules).values({ ...body, moverProfileId: p.id }).returning();
-      res.status(201).json(row);
+      res.status(409).json({ message: "Company recurrence is retained as historical metadata only. Configure individual vehicles in Fleet → Availability." });
     } catch (e) { errors(res, e); }
   });
   r.post("/partner/dispatch/calendar/exceptions", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {
       const p = await partnerForUser(req);
-      const body = z.object({ startsAt: z.coerce.date(), endsAt: z.coerce.date(), kind: z.enum(["blackout", "available"]), label: z.string().optional().nullable(), timezone: z.string().min(1) }).refine(x => x.startsAt < x.endsAt, "startsAt must precede endsAt").parse(req.body);
-      const [row] = await db.insert(partnerCalendarExceptions).values({ ...body, moverProfileId: p.id }).returning();
-      res.status(201).json(row);
+      const body = z.object({ startsAt: z.coerce.date(), endsAt: z.coerce.date(), kind: z.literal("blackout"), label: z.string().max(200).optional().nullable(), timezone: z.string().min(1) }).refine(x => x.startsAt < x.endsAt, "startsAt must precede endsAt").parse(req.body);
+      res.status(201).json(await changeClosure(p.id, { data: body }));
     } catch (e) { errors(res, e); }
+  });
+  r.patch("/partner/dispatch/calendar/exceptions/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
+    try { const p = await partnerForUser(req); const body = z.object({ startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().optional(), label: z.string().max(200).optional().nullable() }).parse(req.body); res.json(await changeClosure(p.id, { id: req.params.id, data: body })); } catch (e) { errors(res, e); }
+  });
+  r.delete("/partner/dispatch/calendar/exceptions/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
+    try { const p = await partnerForUser(req); res.json(await changeClosure(p.id, { id: req.params.id, remove: true })); } catch (e) { errors(res, e); }
   });
   return r;
 }

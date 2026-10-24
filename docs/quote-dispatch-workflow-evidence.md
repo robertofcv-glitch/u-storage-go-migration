@@ -1,3 +1,17 @@
+# Vehicle availability integration
+
+Fleet and Operations calendar consume the same effective interval resolver as
+admin availability search and `proposeAssignment`. Vehicle scheduling is not a
+commercial confirmation or cancellation path. The existing paid-service handoff,
+canonical capacity checks, crew requirements and reservation identities are
+preserved. See `docs/vehicle-availability-contract.md` for precedence, migration,
+company isolation and concurrency boundaries. New checks live in
+`shared/vehicleAvailability.test.ts`, `server/services/vehicleAvailability.db.test.ts`,
+`server/services/vehicleAvailability.migration.test.ts`,
+`server/vehicleAvailability.integration.test.ts` and
+`server/vehicleAvailability.browser.test.ts`. Provider-controlled fixtures do not
+claim a real signed-in production session or authorize schema/outbound activation.
+
 # Quote and dispatch workflow repair evidence
 
 Verified 2026-10-08 in synthetic fixtures. This is not authorization to publish,

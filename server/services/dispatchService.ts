@@ -9,6 +9,8 @@ import { and, eq, inArray, lt, gt, lte, gte, sql } from "drizzle-orm";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { assertPartnerEligibility, lockPartnerParticipation } from "./partnerParticipation";
 
+import { coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
+
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
@@ -39,6 +41,9 @@ export async function proposeAssignment(input: {
     const paymentEvidence = await commercialEvidence(tx, quote);
     if (paymentEvidence.offer?.snapshot && quote.commercialStage !== "confirmed") throw new DispatchError("Verified payment confirmation is required before operational assignment", 409);
     if (!["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
+    // Shared with schedule, closure and deactivation mutations. Acquire before
+    // reading active/capacity evidence so a waiter cannot assign a stale vehicle.
+    await lockCompany(tx, input.moverProfileId);
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
       .where(inArray(partnerVehicles.id, input.vehicleIds));
@@ -95,13 +100,8 @@ export async function proposeAssignment(input: {
         lt(assignmentReservations.startsAt, input.endsAt), gt(assignmentReservations.endsAt, input.startsAt)))
       .limit(1);
     if (overlaps.length) throw new DispatchError("A selected vehicle is already reserved for this window");
-    const availability = await tx.select({ vehicleId: vehicleAvailabilityWindows.vehicleId })
-      .from(vehicleAvailabilityWindows)
-      .where(and(inArray(vehicleAvailabilityWindows.vehicleId, input.vehicleIds),
-        eq(vehicleAvailabilityWindows.isAvailable, true),
-        lte(vehicleAvailabilityWindows.startsAt, input.startsAt),
-        gte(vehicleAvailabilityWindows.endsAt, input.endsAt)));
-    if (new Set(availability.map(row => row.vehicleId)).size !== input.vehicleIds.length) {
+    const availability = await effectiveAvailability(input.startsAt, input.endsAt, input.moverProfileId, tx, input.vehicleIds);
+    if (availability.vehicles.length !== input.vehicleIds.length || availability.vehicles.some(row => !coversInterval(row.intervals, input.startsAt, input.endsAt))) {
       throw new DispatchError("Vehicles are not available for the complete window");
     }
     const [assignment] = await tx.insert(dispatchAssignments).values({

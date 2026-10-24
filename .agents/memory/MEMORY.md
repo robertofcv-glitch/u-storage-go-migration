@@ -42,3 +42,4 @@
 - [Partner document authority](partner-document-authority.md) — U-Storage defines required review documents; other documents are internal, not a partner-selected destination.
 - [Partner sourcing intent](partner-sourcing-intent.md) — direct allocation launches first; later bidding retains preliminary range, Commercial selection and fallback on the same partner identity.
 - [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.
+- [Vehicle scheduling intent](vehicle-scheduling-intent.md) — explicit partner opt-in; blocks do not promise service fit, and truck capacity never mandates a block count.

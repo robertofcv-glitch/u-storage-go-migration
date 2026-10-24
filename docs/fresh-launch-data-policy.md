@@ -60,6 +60,14 @@ owner or old user is kept to satisfy a constraint.
 
 ## Exclude history and operations
 
+Vehicle-specific recurring patterns, dated windows and identity details are
+operational data on `partner_vehicles`/`vehicle_availability_windows`, not reusable
+catalogue setup. `vehicle_schedule_events` is excluded with those resources.
+The additive vehicle scheduling migration assigns no opening pattern to any
+vehicle, does not infer make/model, and does not alter existing windows or
+reservation identities. It must be reviewed/applied through the approved
+release process; startup never applies it to customer or production data.
+
 `activity_logs`, `admin_access_requests`, `admin_permissions`,
 `assignment_crews`, `assignment_reservations`, `assignment_vehicles`,
 `companies`, `company_memberships`, `company_migration_markers`,

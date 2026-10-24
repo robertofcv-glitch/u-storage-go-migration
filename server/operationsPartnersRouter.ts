@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "./db";
 import { dispatchAssignments, operationalServices, quoteBids, quotes, moverProfiles, partnerVehicles, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, truckTypes } from "@shared/schema";
 import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
+import { effectiveAvailability } from "./services/vehicleAvailability";
 import { storage } from "./storage";
 import { getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
@@ -40,11 +41,12 @@ export function registerOperationsPartnersRouter() {
       case "availability": return res.json(await db.select({ window: vehicleAvailabilityWindows, vehicle: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(partnerVehicles.id, vehicleAvailabilityWindows.vehicleId)).where(eq(partnerVehicles.moverProfileId, p.id)));
       case "crews": return res.json(await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role, isActive: partnerCrews.isActive }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id)));
       case "crew-availability": return res.json(await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(partnerCrews.id, crewAvailabilityWindows.crewId)).where(eq(partnerCrews.moverProfileId, p.id)));
+      case "effective-availability":
       case "calendar": {
         const from = req.query.from ? new Date(String(req.query.from)) : new Date();
         const to = req.query.to ? new Date(String(req.query.to)) : new Date(from.getTime() + 14 * 86400000);
-        if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from >= to || to.getTime() - from.getTime() > 366 * 86400000) return res.status(400).json({ message: "Valid calendar range required (maximum one year)" });
-        return res.json(await partnerResourceCalendar(p, from, to));
+        if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from >= to || to.getTime() - from.getTime() > 62 * 86400000) return res.status(400).json({ message: "Valid calendar range required (maximum 62 days)" });
+        return res.json(req.params.resource === "effective-availability" ? await effectiveAvailability(from, to, p.id) : await partnerResourceCalendar(p, from, to));
       }
       default: return res.status(404).json({ message: "Resource not found" });
     }

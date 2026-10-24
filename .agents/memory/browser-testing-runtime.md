@@ -99,3 +99,15 @@ The resulting detached-element timeout obscured the actual response-shape error.
 fixtures for every newly mounted dependency and surface browser exceptions even
 when a later interaction times out. Keep these synthetic responses in tests,
 not as fallback data in the application.
+
+Rendered component fixtures must load the real stylesheet and match the
+application's CSS pipeline and minimum viewport contract.
+
+**Why:** A component fixture without CSS produced false zoom-overflow failures.
+Loading CSS then exposed a stale implicit PostCSS configuration, even though
+the application's explicit Vite/Tailwind build worked.
+
+**How to apply:** Use the same CSS entry and explicit plugin configuration as
+the app. Verify mobile and desktop zoom separately; do not model a viewport
+below an existing global minimum and attribute that unrelated constraint to
+the component being tested.

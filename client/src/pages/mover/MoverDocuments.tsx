@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -28,7 +28,8 @@ export default function MoverDocuments() {
   const client = useQueryClient();
   const canManage = can("company:manage");
   const [typeFilter, setTypeFilter] = useState("all");
-  const [targetFilter, setTargetFilter] = useState("company");
+  const [requestedVehicleId, setRequestedVehicleId] = useState(() => new URLSearchParams(window.location.search).get("vehicleId") || "");
+  const [targetFilter, setTargetFilter] = useState(() => new URLSearchParams(window.location.search).get("vehicleId") || "company");
   const documentScope = targetFilter === "company" ? "company" : "vehicle";
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -43,6 +44,18 @@ export default function MoverDocuments() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const scopeId = active?.company.id;
+  const permissionScope = `${scopeId || ""}:${active?.membership.id || ""}:${active?.membership.role || ""}:${[...(active?.permissions || [])].sort().join(",")}`;
+  const previousScope = useRef(permissionScope);
+  useEffect(() => {
+    if (previousScope.current !== permissionScope) {
+      setRequestedVehicleId(""); setTargetFilter("company"); setTypeFilter("all"); setStatusFilter("all"); setSearch("");
+      setUploadType(null); setUploadVehicle(""); setUploadCompanyId(""); setExpiry("");
+      setSharingSource(null); setSharingCompanyId(""); setReviewType(""); setReviewExpiry("");
+      const params = new URLSearchParams(window.location.search); params.delete("vehicleId");
+      window.history.replaceState({}, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+    }
+    previousScope.current = permissionScope;
+  }, [permissionScope]);
   const queryOptions = { enabled: !!active, retry: 1 };
   const types = useQuery<DocumentType[]>({
     queryKey: ["mover-document-types", scopeId],
@@ -152,6 +165,9 @@ export default function MoverDocuments() {
   };
   const historic = (doc: PartnerDocument) => doc.isCurrent === false;
   const changeDocumentScope = (value: string) => {
+    setRequestedVehicleId("");
+    const params = new URLSearchParams(window.location.search); params.delete("vehicleId");
+    window.history.replaceState({}, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     setTargetFilter(value === "company" ? "company" : "all");
     setTypeFilter("all");
     setStatusFilter("all");
@@ -166,6 +182,7 @@ export default function MoverDocuments() {
       {active && <Badge variant="outline" className="w-fit"><Building2 className="mr-1.5 h-3.5 w-3.5" />{active.company.companyName}</Badge>}
     </header>
 
+    {requestedVehicleId && targetFilter === requestedVehicleId && <div className="rounded-lg border p-3 text-sm"><span>{es ? `Filtrando documentos para ${vehicles.data?.find(v => v.id === requestedVehicleId)?.name || requestedVehicleId}.` : `Showing documents for ${vehicles.data?.find(v => v.id === requestedVehicleId)?.name || requestedVehicleId}.`}</span> <Button variant="link" onClick={() => { setRequestedVehicleId(""); setTargetFilter("all"); const params = new URLSearchParams(window.location.search); params.delete("vehicleId"); window.history.replaceState({}, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`); }}>{es ? "Mostrar todos" : "Show all"}</Button></div>}
     <Tabs value={documentScope} onValueChange={changeDocumentScope} className="space-y-6">
       <TabsList aria-label={es ? "Categoría de documentos" : "Document category"} className="grid h-auto w-full grid-cols-2 sm:w-fit">
         <TabsTrigger value="company" className="min-h-11 gap-2 whitespace-normal px-3 py-2 text-xs sm:text-sm"><Building2 className="h-4 w-4 shrink-0" /><span>{es ? "Documentos de empresa" : "Company documents"}</span></TabsTrigger>

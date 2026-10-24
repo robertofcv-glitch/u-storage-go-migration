@@ -639,6 +639,10 @@ export const partnerVehicles = pgTable("partner_vehicles", {
   moverProfileId: varchar("mover_profile_id").notNull().references(() => moverProfiles.id, { onDelete: 'cascade' }),
   name: text("name").notNull(),
   registration: text("registration"),
+  make: text("make"),
+  model: text("model"),
+  availabilityPattern: jsonb("availability_pattern").$type<import("./vehicleAvailability").VehiclePattern>(),
+  availabilityRevision: integer("availability_revision").notNull().default(0),
   vehicleType: text("vehicle_type"),
   capacity: text("capacity"),
   truckTypeId: varchar("truck_type_id").references(() => truckTypes.id, { onDelete: "restrict" }),
@@ -651,6 +655,15 @@ export const partnerVehicles = pgTable("partner_vehicles", {
   index("idx_partner_vehicles_partner").on(table.moverProfileId),
   index("idx_partner_vehicles_truck_type").on(table.truckTypeId),
 ]);
+
+export const vehicleScheduleEvents = pgTable("vehicle_schedule_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  vehicleId: varchar("vehicle_id").notNull().references(() => partnerVehicles.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  kind: text("kind").notNull(),
+  evidence: jsonb("evidence").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => [index("idx_vehicle_schedule_events_vehicle").on(table.vehicleId, table.revision)]);
 
 export const partnerCrews = pgTable("partner_crews", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
