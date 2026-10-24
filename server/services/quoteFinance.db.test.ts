@@ -5,7 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteFollowupAttempts, quoteFinanceEvents, quoteCancellations, quoteRefunds,
-  operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, serviceCollections, quoteStatusHistory } from "@shared/schema";
+  operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory } from "@shared/schema";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
 import { commercialEvidence, quoteCommand } from "./quoteLifecycle";
@@ -260,7 +260,8 @@ test("partner acceptance after quote-ledger confirmation cannot rewrite financia
   await f.verify(await f.receive());
   await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, expectedProposalVersion: 1 });
   const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
-  const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner" }).returning();
+  const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner", partnerStatus: "active" }).returning();
+  await db.insert(partnerParticipation).values({ moverProfileId: profile.id, enabled: true, directAllocation: true, bidding: false, reviewedBy: f.admin.id });
   const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: profile.id,
     status: "proposed", startsAt: f.start, endsAt: new Date(f.start.getTime() + 3600_000) }).returning();
   await respondToAssignment({ assignmentId: assignment.id, moverProfileId: profile.id, response: "accepted", actorId: f.operator.id });

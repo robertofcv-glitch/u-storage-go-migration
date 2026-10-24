@@ -67,6 +67,7 @@ const AdminUstorage = lazy(() => import("@/pages/admin/AdminUstorage"));
 const AdminWorkflowStatuses = lazy(() => import("@/pages/admin/AdminWorkflowStatuses"));
 const AdminUserDetails = lazy(() => import("@/pages/admin/AdminUserDetails"));
 const AdminMoverDetails = lazy(() => import("@/pages/admin/AdminMoverDetails"));
+const AdminPartners = lazy(() => import("@/pages/admin/AdminPartners"));
 const AdminAdminDetails = lazy(() => import("@/pages/admin/AdminAdminDetails"));
 const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
 const AdminActivity = lazy(() => import("@/pages/admin/AdminActivity"));
@@ -151,12 +152,14 @@ function Router() {
               <Route path="/admin/dashboard/workflow-statuses" component={AdminWorkflowStatuses} />
               <Route path="/admin/dashboard/usuarios" component={AdminUsuarios} />
               <Route path="/admin/dashboard/companies/:companyId" component={AdminCompanyDetails} />
+               <Route path="/admin/dashboard/partners" component={AdminPartners} />
+               <Route path="/admin/dashboard/partners/:partnerId" component={AdminPartners} />
               <Route path="/admin/dashboard/roles/new" component={AdminPlatformRoles} />
               <Route path="/admin/dashboard/roles/:roleId" component={AdminPlatformRoles} />
               <Route path="/admin/dashboard/roles" component={AdminPlatformRoles} />
               <Route path="/admin/dashboard/users"><Redirect to="/admin/dashboard/usuarios?tab=users" /></Route>
               <Route path="/admin/dashboard/users/:userId" component={AdminUserDetails} />
-              <Route path="/admin/dashboard/movers"><Redirect to="/admin/dashboard/usuarios?profile=mover" /></Route>
+               <Route path="/admin/dashboard/movers"><Redirect to="/admin/dashboard/partners" /></Route>
               <Route path="/admin/dashboard/movers/:moverId" component={AdminMoverDetails} />
               {/* Administrator lists now live in the Organization command center.
                   Keep this URL as a deep-link-compatible redirect. */}
@@ -245,8 +248,8 @@ function PartnerDashboardContent() {
     <Route path="/mover/dashboard/jobs" component={MoverJobs} />
     <Route path="/mover/dashboard/quotes" component={MoverQuotesPage} />
     <Route path="/mover/dashboard/fleet" component={MoverFleet} />
-    <Route path="/mover/dashboard/drivers" component={MoverDrivers} />
-    <Route path="/mover/dashboard/calendar" component={MoverCalendar} />
+    <Route path="/mover/dashboard/drivers"><MoverDrivers /></Route>
+    <Route path="/mover/dashboard/calendar"><MoverCalendar /></Route>
     <Route component={NotFound} />
   </Switch></DashboardSection></>;
 }

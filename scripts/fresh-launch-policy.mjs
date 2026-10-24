@@ -14,6 +14,7 @@ export const transformTables = [
   "platform_secrets",
 ];
 export const excludeTables = [
+  "partner_participation",
   "partner_document_events", "document_type_events",
   "platform_invitations",
   "toku_links", "toku_operations", "toku_events", "toku_transactions",

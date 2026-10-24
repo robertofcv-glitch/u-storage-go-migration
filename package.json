@@ -20,6 +20,7 @@
     "test:storage-area": "node scripts/test-storage-area-ui.mjs",
     "test": "node scripts/run-isolated-tests.mjs",
     "test:navigation": "node --import tsx --test server/dashboardNavigation.browser.test.ts server/dashboardCache.test.ts",
+    "test:partners": "node scripts/run-isolated-tests.mjs shared/partnerParticipation.test.ts server/operationsPartners.integration.test.ts server/services/dispatchService.integration.test.ts server/services/serviceOperations.db.test.ts server/services/quoteFinance.db.test.ts && NAV_PARTNERS_ONLY=1 node --import tsx --test server/dashboardNavigation.browser.test.ts",
     "check:brand": "node scripts/check-brand-foundation.mjs",
     "test:clerk-branding": "node scripts/test-clerk-branding.mjs",
     "check:brand-source": "node scripts/validate-brand-package.mjs",

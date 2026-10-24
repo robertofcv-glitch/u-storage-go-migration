@@ -69,6 +69,7 @@ import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
 import { registerTokuRouter } from "./tokuRouter";
 import { startTokuWorker } from "./services/toku/worker";
 import { registerCompanyRouter } from "./companyRouter";
+import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
 import { resolveActiveCompany, requireCompanyPermission } from "./companyAuthorization";
 import { toPartnerSafeQuote } from "./services/dispatchDtos";
 import {
@@ -318,6 +319,7 @@ export async function registerRoutes(
     catch { res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Service readiness could not be checked" }); }
   });
   app.use("/api", registerCompanyRouter());
+  app.use("/api", registerOperationsPartnersRouter());
   app.use("/api", registerAdminDeletionRouter());
   app.use("/api", registerStaffAccessRouter());
   app.use("/api", registerPlatformInvitationRouter());

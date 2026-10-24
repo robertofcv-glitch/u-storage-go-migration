@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Archive, Check, FileCheck2, FilePlus2, Loader2, Plus, Search, ShieldCheck, Sparkles } from "lucide-react";
@@ -22,7 +23,8 @@ export default function AdminPartnerDocuments() {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const client = useQueryClient();
-  const [tab, setTab] = useState<Tab>("catalogue");
+  const partnerId = new URLSearchParams(useSearch()).get("partner");
+  const [tab, setTab] = useState<Tab>(partnerId ? "reviews" : "catalogue");
   const [draft, setDraft] = useState<TypeDraft | null>(null);
   const [query, setQuery] = useState("");
   const [company, setCompany] = useState("all");
@@ -80,13 +82,13 @@ export default function AdminPartnerDocuments() {
     const name = es ? doc.documentType?.nameEs : doc.documentType?.nameEn;
     const searchText = `${doc.companyName || ""} ${doc.vehicleName || ""} ${doc.fileName} ${name || ""}`.toLowerCase();
     const expiryState = expiredState(doc.expiresOn);
-    return (company === "all" || doc.companyName === company)
+    return (!partnerId || doc.moverProfileId === partnerId) && (company === "all" || doc.companyName === company)
       && (vehicle === "all" || doc.vehicleName === vehicle)
       && (type === "all" || doc.documentTypeId === type)
       && (status === "all" || doc.status === status)
       && (expiry === "all" || (expiry === "expired" ? expiryState === "expired" : expiry === "expiring" ? expiryState === "expiring" : expiryState === "none"))
       && searchText.includes(query.toLowerCase());
-  }), [docs, company, vehicle, type, status, expiry, query, es]);
+  }), [docs, partnerId, company, vehicle, type, status, expiry, query, es]);
   const editType = (item: DocumentType) => setDraft({ ...item });
   const isLoading = tab === "catalogue" ? typesQuery.isLoading : docsQuery.isLoading;
   const isError = tab === "catalogue" ? typesQuery.isError : docsQuery.isError;

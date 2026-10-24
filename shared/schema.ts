@@ -257,6 +257,16 @@ export const moverProfiles = pgTable("mover_profiles", {
 });
 
 /** Capability granted to sales operators in addition to read-only quote access. */
+export const partnerParticipation = pgTable("partner_participation", {
+  moverProfileId: varchar("mover_profile_id").primaryKey().references(() => moverProfiles.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(false),
+  directAllocation: boolean("direct_allocation").notNull().default(false),
+  bidding: boolean("bidding").notNull().default(false),
+  version: integer("version").notNull().default(1),
+  reviewedBy: varchar("reviewed_by").notNull().references(() => users.id),
+  reviewedAt: timestamp("reviewed_at").notNull().defaultNow(),
+});
+
 export const PLATFORM_CAPABILITIES = {
   ASSISTED_QUOTES: "capability:quotes:assisted",
 } as const;

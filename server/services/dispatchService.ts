@@ -7,6 +7,7 @@ import {
 } from "@shared/schema";
 import { and, eq, inArray, lt, gt, lte, gte, sql } from "drizzle-orm";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
+import { assertPartnerEligibility, lockPartnerParticipation } from "./partnerParticipation";
 
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -27,6 +28,8 @@ export async function proposeAssignment(input: {
     throw new DispatchError("At least one distinct vehicle is required");
   }
   return db.transaction(async (tx) => {
+    await lockPartnerParticipation(tx, input.moverProfileId);
+    await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
     // Serialize all proposals for a quote, even when admins select disjoint fleets.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
@@ -171,7 +174,11 @@ export async function releaseAssignment(assignmentId: string, status: string = D
 export async function respondToAssignment(input: { assignmentId: string; moverProfileId: string; response: "accepted" | "declined"; note?: string; actorId: string; companyId?: string; membershipId?: string }) {
   return db.transaction(async tx => {
     const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
-    if (!pending) throw new DispatchError("Assignment is no longer awaiting a response", 409);
+    if (!pending || pending.moverProfileId !== input.moverProfileId || pending.status !== DISPATCH_ASSIGNMENT_STATUS.PROPOSED) throw new DispatchError("Assignment is no longer awaiting a response", 409);
+    if (input.response === "accepted") {
+      await lockPartnerParticipation(tx, input.moverProfileId);
+      await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
+    }
     // Use the same quote lock as collection updates and assignment proposals.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
     const [assignment] = await tx.update(dispatchAssignments).set({

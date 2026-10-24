@@ -772,7 +772,7 @@ export default function AdminMoverDetails() {
             <Separator />
             
             {/* Status History */}
-            <div>
+            <div id="status-history">
               <div className="flex items-center gap-2 mb-3">
                 <History className="h-4 w-4 text-muted-foreground" />
                 <span className="text-sm font-medium">

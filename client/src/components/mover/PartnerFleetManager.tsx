@@ -12,16 +12,19 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { dispatchRequest } from "./dispatchApi";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { formatDateTime, formatTime, wallClockToUTC, formatDateOnly } from "@shared/timezone";
+import { resourceRead, type OperationsResourceView } from "./operationsResourceView";
 
 type TruckType = { id: string; name: string; nameEs: string; capacityKg: number; capacityM3?: string | null; capacityM3Low?: string | null; capacityM3High?: string | null };
 type Vehicle = { id: string; name: string; registration?: string | null; vehicleType?: string | null; capacity?: string | null; truckTypeId?: string | null; legacyCapacityNeedsReview?: boolean; legacyCapacityNote?: string | null; truckType?: TruckType | null; isActive: boolean };
 type Window = { id: string; vehicleId: string; startsAt: string; endsAt: string; label?: string | null; isAvailable: boolean };
 
-export function PartnerFleetManager() {
+export function PartnerFleetManager({ operationsView }: { operationsView?: OperationsResourceView } = {}) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const qc = useQueryClient();
-  const { can, active } = usePartnerCompany();
+  const membership = usePartnerCompany();
+  const active = operationsView || membership.active;
+  const can = operationsView ? () => false : membership.can;
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
   const canMutate = can("fleet:manage");
   const canAvailability = can("availability:manage");
@@ -46,10 +49,10 @@ export function PartnerFleetManager() {
     morning: "Morning", afternoon: "Afternoon", remove: "Deactivate", activate: "Activate", delete: "Delete", loading: "Loading…",
     failed: "Could not load fleet.", retry: "Retry", vehicle: "Vehicle", available: "Available", unavailable: "Unavailable",
   }, [es]);
-  const vehicles = useQuery({ queryKey: ["partner-fleet", active?.company.id], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<Vehicle[]>("/api/partner/dispatch/fleet", { signal }) });
-  const truckTypes = useQuery({ queryKey: ["partner-truck-types"], queryFn: () => dispatchRequest<TruckType[]>("/api/partner/dispatch/truck-types") });
-  const windows = useQuery({ queryKey: ["partner-availability", active?.company.id], enabled: !!active, queryFn: async () => {
-    const rows = await dispatchRequest<Array<{ window: Window; vehicle: Vehicle }>>("/api/partner/dispatch/availability");
+  const vehicles = useQuery({ queryKey: [operationsView ? "/api/admin/operations/partners" : "partner-fleet", active?.company.id, operationsView?.scope, "fleet"], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<Vehicle[]>(resourceRead(operationsView, "fleet"), { signal }) });
+  const truckTypes = useQuery({ queryKey: [operationsView ? "/api/admin/operations/partners" : "partner-truck-types", operationsView?.company.id, operationsView?.scope, "truck-types"], queryFn: ({ signal }) => dispatchRequest<TruckType[]>(resourceRead(operationsView, "truck-types"), { signal }) });
+  const windows = useQuery({ queryKey: [operationsView ? "/api/admin/operations/partners" : "partner-availability", active?.company.id, operationsView?.scope, "availability"], enabled: !!active, queryFn: async ({ signal }) => {
+    const rows = await dispatchRequest<Array<{ window: Window; vehicle: Vehicle }>>(resourceRead(operationsView, "availability"), { signal });
     return rows.map((row) => ({ ...row.window, vehicle: row.vehicle }));
   }});
   const refresh = () => { qc.invalidateQueries({ queryKey: ["partner-fleet"] }); qc.invalidateQueries({ queryKey: ["partner-availability"] }); };

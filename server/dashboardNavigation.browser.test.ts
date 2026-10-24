@@ -13,6 +13,7 @@ import { checkAncillaryFinancePage } from "./testSupport/ancillaryFinanceAsserti
 import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { canSeeAdminLink } from "../shared/adminPageAccess";
 import { checkDashboardScroll } from "./dashboardScrollAssertions";
+import { operationsPartnerFixture, checkOperationsPartners } from "./testSupport/operationsPartnersBrowser";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -33,6 +34,7 @@ export function publishableKeyFromHost(){return "pk_test_c3ludGhldGljLmNsZXJrLmF
 const company = (id: string) => ({ company: { id, companyName: `Synthetic ${id}`, partnerStatus: "approved" },
   membership: { id, role: "owner", status: "active" }, permissions: ["*"] });
 const baseline = process.env.NAV_BASELINE === "1";
+const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
 
 test("production dashboard navigation fixture", { timeout: 300_000 }, async () => {
@@ -79,7 +81,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    for (const role of ["client", "mover", "admin", "restricted"] as const) {
+    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = partnersOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
       const counts: Record<string, number> = {};
       let activeCompany = "a";
@@ -87,6 +90,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
       let workspaceLayout = DEFAULT_ADMIN_WORKSPACE_LAYOUT;
       const catalogItems = fallbackAncillaryServices();
       const catalogWrites: any[] = [];
+      const partnersFixture = operationsPartnerFixture();
       let identityStatus = 200;
       let failedApi = "";
       let slowApi = "";
@@ -124,7 +128,9 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           return route.fulfill({ status, json: { code: "IDENTITY_BRIDGE_UNAVAILABLE", message: "Synthetic unavailable" } });
         }
         let data: unknown = {};
-        if (p === "/api/impersonate/current") data = { user: { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
+        const partnerResponse = partnersFixture.handle(p, route.request().method(), route.request().method() === "PUT" ? route.request().postDataJSON() : undefined);
+        if (partnerResponse !== undefined) data = partnerResponse;
+        else if (p === "/api/impersonate/current") data = { user: { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
         else if (p === "/api/partner/companies") data = { companies: [company("a"), company("b")], activeCompanyId: activeCompany };
         else if (p === "/api/partner/companies/active") { activeCompany = route.request().postDataJSON().companyId; data = { ok: true }; }
         else if (p === "/api/partner/company") data = { ...company(activeCompany), company: { ...company(activeCompany).company, description: "" } };
@@ -186,6 +192,12 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         if (message.type() === "error" && !message.text().startsWith("Failed to load resource")
           && !(expectedChunkFailure && /Failed to fetch dynamically imported module|Importing a module script failed/.test(message.text()))) errors.push(message.text());
       });
+      if (partnersOnly) {
+        await checkOperationsPartners(page, origin, partnersFixture);
+        assert.deepEqual(errors, [], "partner management application exceptions");
+        await context.close();
+        continue;
+      }
       const base = role === "mover" ? "/mover/dashboard" : role === "client" ? "/dashboard" : "/admin/dashboard";
       const entry = role === "restricted" ? base + "/quotes" : base;
       const start = performance.now();
@@ -334,6 +346,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           slowApi = "";
         }
         if (role === "admin") {
+          await checkOperationsPartners(page, origin, partnersFixture);
           await checkAncillaryFinancePage(page, origin, catalogItems, catalogWrites, counts, (permissions, layout) => {
             identityPermissions = permissions;
             workspaceLayout = layout;
@@ -359,7 +372,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           await page.getByRole("button", { name: /Descartar y salir|Discard and leave/ }).click();
           await page.waitForURL(url => url.pathname === base + "/usuarios");
           await page.locator("main").evaluate(el => { el.style.minHeight = ""; });
-          for (const [legacy, query] of [["users", "tab=users"], ["movers", "profile=mover"], ["admins", "profile=admin"]]) {
+          for (const [legacy, query] of [["users", "tab=users"], ["admins", "profile=admin"]]) {
             await page.goto(origin + base + "/" + legacy);
             await page.waitForURL(url => url.pathname === base + "/usuarios" && url.search.includes(query));
             await page.getByRole("tab", { name: /^(Usuarios|Users)$/ }).waitFor();

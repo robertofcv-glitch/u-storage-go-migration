@@ -28,6 +28,8 @@ const capability = (
 
 /** The route prefixes guarded by the server and their audit contract. */
 export const ADMIN_CAPABILITY_MATRIX = [
+  capability("/api/admin/operations/partners", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "update"], [], ["partner.participation_changed"]),
+  capability("/api/admin/quote-sourcing/partners", ADMIN_MODULE_PERMISSIONS.QUOTES, ["read"], [], []),
   capability("/api/admin/document-types", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "create", "update", "manage", "delete"], ["document_type.archive"], ["document_type.changed"]),
   capability("/api/admin/partner-documents", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["document.reviewed"]),
   capability("/api/admin/documents", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "update"], [], ["document.reviewed"]),

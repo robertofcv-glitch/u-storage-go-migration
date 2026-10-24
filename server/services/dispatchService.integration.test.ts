@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
+import { partnerParticipation } from "@shared/schema";
 import {
   assignmentReservations,
   dispatchAssignments,
@@ -70,6 +71,7 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
       companyName: `Dispatch test partner ${suffix}`,
       partnerStatus: "active",
     }).returning();
+    await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     const vehicles = await db.insert(partnerVehicles).values([
       { moverProfileId: partner.id, name: "Test van A" },
       { moverProfileId: partner.id, name: "Test van B" },
@@ -228,6 +230,7 @@ test("dispatch rejects insufficient canonical capacity and snapshots the selecte
     const [type] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);
     assert.ok(type, "seeded canonical truck type required");
     const [partner] = await db.insert(moverProfiles).values({ userId: mover.id, companyName: `Capacity partner ${suffix}`, partnerStatus: "active", onboardingComplete: true }).returning();
+    await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     partnerId = partner.id;
     const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Canonical truck", truckTypeId: type.id }).returning();
     const [quote] = await db.insert(quotes).values({
@@ -270,6 +273,7 @@ test("dispatch keeps crew resources separate and prevents cross-company or overl
       { userId: moverA.id, companyName: `Crew A ${suffix}`, partnerStatus: "active", onboardingComplete: true },
       { userId: moverB.id, companyName: `Crew B ${suffix}`, partnerStatus: "active", onboardingComplete: true },
     ]).returning();
+    await db.insert(partnerParticipation).values(partners.map(partner => ({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id })));
     partnerIds.push(...partners.map(p => p.id));
     const crews = await db.insert(partnerCrews).values([
       { moverProfileId: partners[0].id, name: "Crew A" },
@@ -314,6 +318,7 @@ test("concurrent proposals for one crew serialize even across different vehicles
     const [partner] = await db.insert(moverProfiles).values({
       userId: mover.id, companyName: `Crew race ${suffix}`, partnerStatus: "active", onboardingComplete: true,
     }).returning();
+    await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     partnerId = partner.id;
     const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Shared crew" }).returning();
     const [truckType] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);

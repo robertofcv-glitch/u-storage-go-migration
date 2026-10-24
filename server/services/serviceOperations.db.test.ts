@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
+import { partnerParticipation } from "@shared/schema";
 import {
   assignmentReservations,
   assignmentVehicles,
@@ -108,6 +109,7 @@ async function addDispatchResources(fixture: Fixture) {
     partnerStatus: "active",
     onboardingComplete: true,
   }).returning();
+  await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, bidding: false, reviewedBy: fixture.admin });
   const [vehicle] = await db.insert(partnerVehicles).values({
     moverProfileId: partner.id,
     name: `Service test van ${fixture.quote}`,

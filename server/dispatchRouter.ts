@@ -12,6 +12,8 @@ import { recordCustomerDecision, rejectDispatchOffer, ServiceOperationError } fr
 import { QuoteLifecycleError } from "./services/quoteLifecycle";
 import { FinalOfferError } from "./services/finalOffers";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
+import { PartnerParticipationError } from "./services/partnerParticipation";
+import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 
 const id = z.string().min(1);
 const windowFields = { startsAt: z.coerce.date(), endsAt: z.coerce.date() };
@@ -20,7 +22,7 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 function errors(res: any, e: any) {
-  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
+  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError || e instanceof PartnerParticipationError)
     return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
   console.error("Dispatch API error", e); return res.status(500).json({ message: "Dispatch operation failed" });
 }
@@ -253,14 +255,7 @@ export function registerDispatchRouter() {
   r.get("/partner/dispatch/calendar", requireCompanyPermission("company:read"), async (req, res) => {
     const p = await partnerForUser(req); const from = req.query.from ? new Date(String(req.query.from)) : new Date(); const to = req.query.to ? new Date(String(req.query.to)) : new Date(from.getTime() + 14 * 86400000);
     if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) return res.status(400).json({ message: "Valid from/to calendar dates are required" });
-    const [vehicles, crews, schedules, exceptions, assignments] = await Promise.all([
-      db.select({ window: vehicleAvailabilityWindows, resource: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id)).where(and(eq(partnerVehicles.moverProfileId, p.id), lte(vehicleAvailabilityWindows.startsAt, to), gte(vehicleAvailabilityWindows.endsAt, from))),
-      db.select({ window: crewAvailabilityWindows, resource: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(and(eq(partnerCrews.moverProfileId, p.id), lte(crewAvailabilityWindows.startsAt, to), gte(crewAvailabilityWindows.endsAt, from))),
-      db.select().from(partnerOperatingSchedules).where(eq(partnerOperatingSchedules.moverProfileId, p.id)),
-      db.select().from(partnerCalendarExceptions).where(and(eq(partnerCalendarExceptions.moverProfileId, p.id), lte(partnerCalendarExceptions.startsAt, to), gte(partnerCalendarExceptions.endsAt, from))),
-      db.select().from(dispatchAssignments).where(and(eq(dispatchAssignments.moverProfileId, p.id), lte(dispatchAssignments.startsAt, to), gte(dispatchAssignments.endsAt, from))),
-    ]);
-    res.json({ timezone: p.operatingTimezone || "America/Mexico_City", from, to, vehicles: projectCalendarResourceRows(vehicles, "vehicle"), crews: projectCalendarResourceRows(crews, "crew"), schedules, exceptions, assignments });
+    res.json(await partnerResourceCalendar(p, from, to));
   });
   r.put("/partner/dispatch/calendar/schedule", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {

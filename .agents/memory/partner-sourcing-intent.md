@@ -8,6 +8,15 @@ one partner identity eligible for either or both. Launch starts with internal
 fleet and first external partners through direct allocation. Later bidding does
 not replace allocation or introduce a separate service/reservation system.
 
+Unreviewed existing partners must remain setup-needed for new sourcing, not
+silently activated. Changing participation must preserve historical bids,
+accepted assignments and paid services for deliberate resolution. Internal
+fleet uses the normal partner account model; its internal designation is not
+automatic acceptance or permission to invent accounts or resources.
+
+**Why:** The owner explicitly scoped Operations partner management to reviewed
+participation on existing identities, without launch activation or backfill.
+
 **Why:** These are explicit owner requirements, not alternative journeys for
 engineering to choose between.
 

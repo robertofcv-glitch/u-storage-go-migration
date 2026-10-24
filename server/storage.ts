@@ -1,3 +1,4 @@
+import { withPartnerEligibility, lockPartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
 import {
   type User,
   type InsertUser,
@@ -1952,11 +1953,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createQuoteInvitation(invitation: InsertQuoteInvitation): Promise<QuoteInvitation> {
-    const [newInvitation] = await db
+    return withPartnerEligibility(invitation.moverProfileId, "bidding", async tx => {
+    const [newInvitation] = await tx
       .insert(quoteInvitations)
       .values(invitation)
       .returning();
     return newInvitation;
+    });
   }
 
   async updateQuoteInvitation(id: string, data: Partial<QuoteInvitation>): Promise<QuoteInvitation> {
@@ -2013,11 +2016,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createQuoteBid(bid: InsertQuoteBid): Promise<QuoteBid> {
-    const [newBid] = await db
+    return withPartnerEligibility(bid.moverProfileId, "bidding", async tx => {
+    const [newBid] = await tx
       .insert(quoteBids)
       .values(bid)
       .returning();
     return newBid;
+    });
   }
 
   async updateQuoteBid(id: string, data: Partial<QuoteBid>): Promise<QuoteBid> {
@@ -2060,14 +2065,15 @@ export class DatabaseStorage implements IStorage {
       .from(quoteBids)
       .where(eq(quoteBids.id, bidId));
     
-    if (!acceptedBid) throw new Error('Bid not found');
+    if (!acceptedBid || acceptedBid.quoteId !== quoteId) throw new Error('Bid not found for quote');
+    return withPartnerEligibility(acceptedBid.moverProfileId, "bidding", async tx => {
     
-    await db
+    await tx
       .update(quoteBids)
       .set({ status: 'accepted', updatedAt: new Date() })
       .where(eq(quoteBids.id, bidId));
     
-    await db
+    await tx
       .update(quoteBids)
       .set({ status: 'rejected', updatedAt: new Date() })
       .where(and(
@@ -2075,7 +2081,7 @@ export class DatabaseStorage implements IStorage {
         eq(quoteBids.status, 'submitted')
       ));
     
-    await db
+    await tx
       .update(quotes)
       .set({
         assignedMoverProfileId: acceptedBid.moverProfileId,
@@ -2084,23 +2090,30 @@ export class DatabaseStorage implements IStorage {
       })
       .where(eq(quotes.id, quoteId));
     
-    await db
+    await tx
       .update(quoteInvitations)
       .set({ status: 'accepted' })
       .where(and(
         eq(quoteInvitations.quoteId, quoteId),
         eq(quoteInvitations.moverProfileId, acceptedBid.moverProfileId)
       ));
+    });
   }
 
   // Bulk create invitations for multiple partners
   async createBulkQuoteInvitations(invitations: InsertQuoteInvitation[]): Promise<QuoteInvitation[]> {
     if (invitations.length === 0) return [];
-    const newInvitations = await db
+    return db.transaction(async tx => {
+    for (const id of [...new Set(invitations.map(row => row.moverProfileId))].sort()) {
+      await lockPartnerParticipation(tx, id);
+      await assertPartnerEligibility(id, "bidding", tx);
+    }
+    const newInvitations = await tx
       .insert(quoteInvitations)
       .values(invitations)
       .returning();
     return newInvitations;
+    });
   }
 
   // Get invitations with full quote details for partner dashboard
@@ -2175,7 +2188,10 @@ export class DatabaseStorage implements IStorage {
 
   // Client selects a bid
   async clientSelectBid(quoteId: string, bidId: string): Promise<Quote> {
-    const [updatedQuote] = await db
+    const bid = await this.getQuoteBid(bidId);
+    if (!bid || bid.quoteId !== quoteId) throw new Error("Bid not found for quote");
+    return withPartnerEligibility(bid.moverProfileId, "bidding", async tx => {
+    const [updatedQuote] = await tx
       .update(quotes)
       .set({
         selectedBidId: bidId,
@@ -2187,7 +2203,7 @@ export class DatabaseStorage implements IStorage {
       .returning();
     
     // Mark the bid as selected by user
-    await db
+    await tx
       .update(quoteBids)
       .set({
         userSelectedAt: new Date(),
@@ -2196,6 +2212,7 @@ export class DatabaseStorage implements IStorage {
       .where(eq(quoteBids.id, bidId));
     
     return updatedQuote;
+    });
   }
 
   // Admin gives final approval to finalize the partner
@@ -2217,9 +2234,11 @@ export class DatabaseStorage implements IStorage {
     if (!selectedBid) {
       throw new Error('Selected bid not found');
     }
+    if (selectedBid.quoteId !== quoteId) throw new Error("Bid not found for quote");
+    return withPartnerEligibility(selectedBid.moverProfileId, "bidding", async tx => {
     
     // Update the bid with final approval
-    await db
+    await tx
       .update(quoteBids)
       .set({
         status: 'accepted',
@@ -2227,10 +2246,10 @@ export class DatabaseStorage implements IStorage {
         finalApprovedBy: adminId,
         updatedAt: new Date(),
       })
-      .where(eq(quoteBids.id, quote.selectedBidId));
+      .where(eq(quoteBids.id, selectedBid.id));
     
     // Reject all other bids
-    await db
+    await tx
       .update(quoteBids)
       .set({ status: 'rejected', updatedAt: new Date() })
       .where(and(
@@ -2240,7 +2259,7 @@ export class DatabaseStorage implements IStorage {
       ));
     
     // Update the quote with finalized partner
-    const [updatedQuote] = await db
+    const [updatedQuote] = await tx
       .update(quotes)
       .set({
         partnerSelectionStatus: 'finalized',
@@ -2253,7 +2272,7 @@ export class DatabaseStorage implements IStorage {
       .returning();
     
     // Update invitations
-    await db
+    await tx
       .update(quoteInvitations)
       .set({ status: 'accepted' })
       .where(and(
@@ -2261,7 +2280,7 @@ export class DatabaseStorage implements IStorage {
         eq(quoteInvitations.moverProfileId, selectedBid.moverProfileId)
       ));
     
-    await db
+    await tx
       .update(quoteInvitations)
       .set({ status: 'rejected' })
       .where(and(
@@ -2270,6 +2289,7 @@ export class DatabaseStorage implements IStorage {
       ));
     
     return updatedQuote;
+    });
   }
 
   // Quote status history
