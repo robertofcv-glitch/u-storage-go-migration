@@ -293,7 +293,13 @@ export async function recalculateReviewedQuoteEstimate(input: {
       estimatedCost: totalCost.toFixed(2),
       estimatedCostHigh: highEstimate.toFixed(2),
       estimatedCurrency: pricing.currency || "MXN",
-      finalReview: { ...quote.finalReview, calculation: { fingerprint: reviewContext.pricingScopeFingerprint, actorId: input.actorId, at: now.toISOString() } },
+      finalReview: { ...quote.finalReview,
+        estimateHistory: {
+          original: quote.finalReview?.estimateHistory?.original || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },
+          previous: quote.finalReview?.estimateHistory?.previous || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },
+          staleChanges: [],
+        },
+        calculation: { fingerprint: reviewContext.pricingScopeFingerprint, actorId: input.actorId, at: now.toISOString() } },
       updatedAt: now,
     }).where(and(
       eq(quotes.id, quote.id),

@@ -15,6 +15,9 @@ import { quoteOfferPaymentWindows } from "@shared/schema";
 import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
 import { ancillaryReviewContext } from "./ancillaryServices";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
+import { preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange } from "@shared/reviewPreparation";
+import { readExistingStorageMetadata } from "./existingStorageMetadata";
+import { moneyMinor } from "@shared/quoteLifecycle";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -28,6 +31,7 @@ export async function lockFinalQuote(tx: any, id: string) {
   return q;
 }
 async function context(tx: any, q: any, frozen?: any) {
+  q = await readExistingStorageMetadata(q, tx);
   const ancillary = frozen ? { selected: frozen.ancillaryReview || [], ready: true, fingerprint: "" } : await ancillaryReviewContext(tx, q);
   const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)).orderBy(inventoryItems.id);
   const sv = await tx.select({ id: services.id, name: services.name, nameEs: services.nameEs })
@@ -35,12 +39,16 @@ async function context(tx: any, q: any, frozen?: any) {
   const ao = frozen?.addOns ?? await tx.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
     .from(quoteAddOns).innerJoin(addOns, eq(addOns.id, quoteAddOns.addOnId)).where(eq(quoteAddOns.quoteId, q.id)).orderBy(addOns.id);
   const details = q.finalReview?.details || { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
+  const modern = (frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) >= 2;
   const pick = (...keys: string[]) => Object.fromEntries(keys.map(k => [k, q[k]]));
   const groups = {
     inventory: inventory.map(({ id, quoteId, ...item }: any) => item),
-    route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"), originAccess: details.originAccess, destinationAccess: details.destinationAccess },
+    route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"),
+      ...(modern ? { ...pick("storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"),
+        endpointIdentities: q.finalReview?.endpointIdentities } : {}),
+      originAccess: details.originAccess, destinationAccess: details.destinationAccess },
     timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours },
-    contact: pick("contactName", "contactEmail", "contactPhone"),
+    contact: { ...pick("contactName", "contactEmail", "contactPhone"), ...(modern ? { contactOutcome: q.finalReview?.contactOutcome } : {}) },
     scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao,
       ...(ancillary.selected.length ? { ancillary: ancillary.selected } : {}) },
   };
@@ -82,7 +90,8 @@ export async function finalOfferRows(tx: any, quoteId: string) {
 }
 export const reviewEvidenceInput = z.object({
   expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
-  contactOutcome: z.string().trim().min(1).max(4000), validate: z.array(z.enum(REVIEW_KEYS)),
+  contactOutcome: z.string().trim().max(4000), validate: z.array(z.enum(REVIEW_KEYS)),
+  preparationDraft: preparationDraftSchema.optional(),
 }).strict();
 export async function saveFinalReview(quoteId: string, input: unknown, actorId: string) {
   const body = reviewEvidenceInput.parse(input);
@@ -91,10 +100,18 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     editable(q, body.expectedReviewVersion);
     const e = await commercialEvidence(tx, q);
     if (e.service) fail("Resolve the linked service before reviewing");
-    const finalReview = { ...q.finalReview, details: body.details, contactOutcome: body.contactOutcome };
+    const finalReview = { ...q.finalReview, fingerprintVersion: 2, details: body.details, contactOutcome: body.contactOutcome,
+      ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
+    const materialDetails = Object.keys(body.details).filter(key => body.details[key as keyof typeof body.details] !== q.finalReview?.details?.[key]);
+    if (materialDetails.length) {
+      const history = reviewEstimateHistory(q);
+      finalReview.estimateHistory = { original: history.original, previous: q.estimatedCost != null ? estimateRange(q) : history.previous,
+        staleChanges: [...new Set([...history.staleChanges, ...materialDetails.map(key => `review.${key}`)])] };
+    }
     const c = await context(tx, { ...q, finalReview });
     const checks = { ...finalReview.checks };
     for (const key of body.validate) {
+      if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
       if (c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
       if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
       checks[key] = { fingerprint: c.fingerprints[key], actorId, at: new Date().toISOString() };
@@ -123,6 +140,20 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
     const c = await context(tx, q);
+    if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
+      fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
+    if ((q.finalReview?.fingerprintVersion ?? 1) >= 2 && !b.pricingAgreement)
+      fail("Document the exact pricing agreement and its customer-contact evidence before preparing");
+    if (b.pricingAgreement) {
+      const { baseAmount, maneuverAdjustment, reason } = b.pricingAgreement;
+      const negative = maneuverAdjustment.startsWith("-");
+      const magnitude = moneyMinor(negative ? maneuverAdjustment.slice(1) : maneuverAdjustment)!;
+      const exactBase = moneyMinor(baseAmount)! + (negative ? -magnitude : magnitude);
+      if (exactBase < 0n || exactBase !== moneyMinor(b.baseSubtotal ?? b.subtotal))
+        fail("Base amount plus maneuver adjustment must equal the exact base subtotal, excluding add-ons");
+      if (!reason.trim() || !q.finalReview?.contactOutcome?.trim())
+        fail("Pricing agreement requires justification and documented customer contact");
+    }
     let breakdown;
     if (c.ancillary.selected.length) {
       if (b.currency !== q.estimatedCurrency)
@@ -132,14 +163,15 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       if (breakdown.subtotal !== (await import("@shared/quoteFinance")).decimalMoney((await import("@shared/quoteLifecycle")).moneyMinor(b.subtotal)!))
         fail("Proposed subtotal must equal base subtotal plus add-ons exactly once. Review taxes, fees and final total explicitly.");
     } else if (b.addOnAmounts && Object.keys(b.addOnAmounts).length) fail("No selected add-ons match the supplied amounts");
-    if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
-      fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
     await supersedeFinalOffers(tx, q);
     if (b.policyVersion !== COMMERCIAL_POLICY.version || !b.agreedServiceStart || !b.serviceTimezone)
       fail("Select the approved commercial policy and explicitly agreed service instant/timezone");
     try { new Intl.DateTimeFormat("en", { timeZone: b.serviceTimezone }).format(); }
     catch { fail("A valid IANA service timezone is required"); }
     const serviceStart = new Date(b.agreedServiceStart!);
+    const dayProblem = serviceDayProblem(q, serviceStart, b.serviceTimezone!);
+    if (dayProblem) fail(dayProblem);
+    if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
     const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
     if (b.deadline.getTime() <= Date.now() || b.deadline >= serviceStart) fail("Deadline must be after sending and before explicitly agreed service start");
     if (b.deadline.getTime() > expires) {
@@ -156,16 +188,19 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const quote = Object.fromEntries(["id", "quoteNumber", "contactName", "contactEmail", "contactPhone", "fromAddress", "toAddress",
       "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize",
       "storageOption", "serviceMode", "storageBranchName", "storageBranchAddress", "storageBranchSnapshot",
-      "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (q as any)[k]]));
+      "storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent",
+      "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (c.quote as any)[k]]));
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
+      ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       ...(b.deadline.getTime() > expires ? { deadlineOverride: { reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence, actorId } } : {}),
       ...(previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
         ? { renewalAuthorization: { actorId, reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence } } : {}),
-      paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion, fingerprints: c.fingerprints }));
+      paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion,
+      fingerprintVersion: q.finalReview?.fingerprintVersion || 1, fingerprints: c.fingerprints }));
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
       method: b.hostedUrl ? "hosted_link" : "authorized_existing", authorization: b.paymentAuthorization,
       instructions: b.paymentInstructions, hostedUrl: b.hostedUrl, linkVerification: b.linkVerification,

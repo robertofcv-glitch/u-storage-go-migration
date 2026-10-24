@@ -40,6 +40,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   let hasFinalOffer = false;
   let incomplete = false;
   let origin: Record<string, unknown> = {};
+  const workspacePatches: any[] = [];
+  let workspacePatchConflict = false;
   const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
   const quote = () => ({
     id: "workspace-fixture", quoteNumber: "QUOTE-FIXTURE", userId: customer.id,
@@ -87,8 +89,19 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       refunds: [], canVerify: false, canApprove: false,
       cancellation: stage === "cancelled" ? { status: "cancelled", reason: "Fixture cancellation", refundStatus: "pending", calculation: { paid: "10000", eligible: "4700", currency: "MXN" } } : null,
     } });
-    if (p.endsWith("/final-review")) return route.fulfill({ json: { details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" }, contactOutcome: "contact_confirmed", quoteReviewVersion: 0, checklist: {}, missing: ["pricing"], calculated: false, offers: [] } });
-    if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: !deny && stage === "under_review", lockReason: "Locked by stage" } });
+    if (p.endsWith("/final-review")) return route.fulfill({ json: { details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" }, contactOutcome: "contact_confirmed", quoteReviewVersion: quote().quoteReviewVersion, checklist: {}, missing: ["pricing"], calculated: false, offers: [] } });
+    if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { ready: true, addOns: [] } });
+    if (p.endsWith("/review-workspace")) {
+      if (route.request().method() === "PATCH") {
+        const body = route.request().postDataJSON();
+        workspacePatches.push(body);
+        if (workspacePatchConflict) return route.fulfill({ status: 409, json: { message: "Quote changed while the workspace was open" } });
+        origin = { ...origin, ...body.intake, inventoryItems: body.inventoryItems,
+          quoteReviewVersion: quote().quoteReviewVersion + 1, updatedAt: new Date().toISOString() };
+        return route.fulfill({ json: { quote: quote(), changes: ["contactName"] } });
+      }
+      return route.fulfill({ json: { editable: !deny && stage === "under_review", lockReason: "Locked by stage" } });
+    }
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [{ id: "file", fileName: "Fixture attachment.pdf", mimeType: "application/pdf", fileSize: 120, createdAt: "2026-01-01" }] } });
     if (p.endsWith("/history")) return route.fulfill({ json: { history: [{ id: "history", toStatus: stage, note: "Fixture historical note", createdAt: "2026-01-01" }] } });
     if (p.endsWith("/activity-log")) return route.fulfill({ json: { activityLog: [] } });
@@ -234,8 +247,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           }
           await tabs.getByRole("tab").nth(1).click();
            await checkStageTab(false);
-          await page.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
-          await page.getByText("Fixture origin access", { exact: true }).waitFor();
+          await page.getByTestId("card-canonical-lifecycle").getByText("Fixture attachment.pdf", { exact: true }).waitFor();
+          await page.getByTestId("card-canonical-lifecycle").getByText("Fixture origin access", { exact: true }).waitFor();
            await checkLifecycle(lang, stage);
            assert.equal(await page.getByTestId("card-canonical-lifecycle").getByTestId("quote-lifecycle-tracker").count(), 0);
            assert.ok(await page.getByTestId("card-key-details").evaluate(element =>
@@ -282,6 +295,40 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            }), "existing quote-header actions stay readable within the viewport");
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
         }
+     // Exercise the actual call editor, not just static tab navigation.
+     stage = "under_review";
+     origin = {};
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+     await page.getByTestId("review-call-sections").waitFor();
+     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     const callDialog = page.getByRole("dialog");
+     await callDialog.getByLabel("Customer name", { exact: true }).fill("Reviewed Customer Fixture");
+     await callDialog.getByRole("button", { name: "Save changes", exact: true }).click();
+     await callDialog.waitFor({ state: "hidden" });
+     await page.locator("#quote-workspace-stage").getByText("Reviewed Customer Fixture", { exact: true }).waitFor();
+     assert.equal(workspacePatches.at(-1).expectedReviewVersion, 0);
+     assert.equal(await page.getByText("Another revision changed the data.", { exact: false }).count(), 0, "own saves are not conflicts");
+     const callTabs = page.getByRole("tablist");
+     const outcome = page.getByLabel("Customer contact outcome", { exact: true });
+     await outcome.fill("No answer; follow up tomorrow");
+     await callTabs.getByRole("tab").nth(1).click();
+     await callTabs.getByRole("tab").nth(0).click();
+     assert.equal(await outcome.inputValue(), "No answer; follow up tomorrow", "tab changes retain unsaved call evidence");
+     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     assert.equal(await callDialog.getByLabel("Customer name", { exact: true }).inputValue(), "Reviewed Customer Fixture");
+     await callDialog.getByLabel("Customer name", { exact: true }).fill("Never silently overwrite");
+     workspacePatchConflict = true;
+     await callDialog.getByRole("button", { name: "Save changes", exact: true }).click();
+     await callDialog.getByText("Quote changed while the workspace was open", { exact: true }).waitFor();
+     assert.equal(await callDialog.getByLabel("Customer name", { exact: true }).inputValue(), "Never silently overwrite");
+     await callDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+     workspacePatchConflict = false;
+     await page.reload();
+     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     assert.equal(await callDialog.getByLabel("Customer name", { exact: true }).inputValue(), "Reviewed Customer Fixture", "saved intake survives reload");
+     await callDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+     origin = {};
      for (const width of [1440, 390]) {
        await page.setViewportSize({ width, height: 900 });
        for (const lang of ["en", "es"] as const) {

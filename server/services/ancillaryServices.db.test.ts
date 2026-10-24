@@ -215,6 +215,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const offerInput = {
       expectedReviewVersion: q.quoteReviewVersion, amount: "1175.28", currency: "MXN", subtotal: "1175.28",
       baseSubtotal: "1000.00", addOnAmounts: {}, taxes: "0", fees: "0",
+      pricingAgreement: { baseAmount: "1000.00", maneuverAdjustment: "0", reason: "Exact base confirmed with synthetic customer during review call" },
       exclusions: "No storage rental", terms: "Explicit reviewed scope and full payment terms",
       policyVersion: "approved-commercial-v1", paymentInstructions: "Use existing approved bank instructions",
       paymentAuthorization: "Finance approved the bank instructions for this synthetic offer",

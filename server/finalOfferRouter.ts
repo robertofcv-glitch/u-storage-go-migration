@@ -8,6 +8,7 @@ import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, sa
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations } from "@shared/schema";
+import { reviewEstimateHistory } from "@shared/reviewPreparation";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -21,7 +22,9 @@ export function registerFinalOfferRouter() {
       if (!q) return res.status(404).json({ message: "Quote not found" });
       const c = await finalReviewContext(db, q);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
-        ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated, offers: await finalOfferRows(db, q.id) });
+        ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated,
+        preparationDraft: q.finalReview?.preparationDraft || {},
+        estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id) });
     } catch (e) { errors(res, e); }
   });
   r.patch("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {

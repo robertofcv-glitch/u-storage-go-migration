@@ -31,7 +31,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       const page = await browser.newPage({ viewport: lang === "en" ? { width: 1280, height: 900 } : { width: 390, height: 844 }, hasTouch: lang === "es" });
       page.setDefaultTimeout(12000);
       const errors: string[] = [];
-      page.on("pageerror", e => errors.push(e.message));
+      page.on("pageerror", e => { errors.push(e.message); console.error("Synthetic ancillary browser:", e.message); });
       const items = fallbackAncillaryServices();
       items[0].legacyAliases = ["old-insurance"];
       items[1] = { ...items[1], pricingMode: "fixed", fixedAmount: "125.10" };
@@ -108,6 +108,11 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           quoteReviewVersion: 0, details: {}, contactOutcome: "", checklist: {}, missing: [], calculated: true, offers: [],
            ancillary: { selected: reviewSelection },
         } });
+        if (p.endsWith("/commercial")) return route.fulfill({ json: {
+          stage: "under_review", version: 0, ambiguous: false, ownerId: null, creatorId: null,
+          ownerAtSendId: null, ownerAtConfirmationId: null, audit: [], transitions: [],
+          safeguards: { currentSend: false, fullyPaid: false, hasFundsOrUncertainty: false },
+        } });
         if (p === "/api/admin/quotes/fixture") return route.fulfill({ json: savedQuote });
         if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: items, ready, canManageCatalog: lang === "en" } });
         if (p.endsWith("/review-workspace")) {
@@ -122,7 +127,6 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           }
           return route.fulfill({ json: { editable: true, quote: savedQuote } });
         }
-        if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review" } });
         if (p === "/api/services") return route.fulfill({ json: { services: [] } });
         if (p.startsWith("/api/admin/services")) return route.fulfill({ json: { services: [] } });
         if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });

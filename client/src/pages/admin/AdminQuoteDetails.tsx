@@ -945,6 +945,7 @@ export default function AdminQuoteDetails() {
         </nav>
 
         <AdminCommercialLifecycle
+          key={quote.id}
           quoteId={quote.id}
           quote={quote}
           lang={lang}

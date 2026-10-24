@@ -22,6 +22,13 @@ type FinalOffer = {
 type ReviewPayload = {
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
+  preparationDraft?: Record<string, string | boolean | null> | null;
+  estimateHistory?: {
+    original: { low: string; high: string; currency: string };
+    previous: { low: string; high: string; currency: string } | null;
+    current: { low: string; high: string; currency: string };
+    staleChanges: string[];
+  };
    ancillary?: { selected?: Array<{ id: string; identity: string; name: string; nameEs: string; pricingMode: "review" | "fixed" | "percentage" | "catalog"; currency: "MXN" | "USD"; fixedAmount: string | null; percentageRate?: string | null; items?: Array<{ id: string; name: string; nameEs: string; unitPrice: string | null; active: boolean }>; itemQuantities?: Record<string, number>; active?: boolean; unavailable?: boolean; reconfirmed?: boolean }>; fingerprint?: string };
 };
 
@@ -110,16 +117,70 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [serviceTimezone, setServiceTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [policyVersion, setPolicyVersion] = useState("approved-commercial-v1");
   const [termsConfirmed, setTermsConfirmed] = useState(false);
+  const [baseAmount, setBaseAmount] = useState("");
+  const [maneuverAdjustment, setManeuverAdjustment] = useState("");
+  const [maneuverReason, setManeuverReason] = useState("");
+  const [maneuverEvidence, setManeuverEvidence] = useState("");
   const [deactivateEvidence, setDeactivateEvidence] = useState("");
   const [actionError, setActionError] = useState("");
+  const [, setVersionEpoch] = useState(0);
   const initializedVersion = useRef<number | null>(null);
+  const savedVersion = useRef<number | null>(null);
+  const savedDetails = useRef<ReviewDetails>(blankDetails);
+  const savedContactOutcome = useRef("");
+  const savedPreparationDraft = useRef<Record<string, string | boolean>>({});
+  const preparationDraft = {
+    amount, currency, terms, exclusions, subtotal, baseSubtotal, taxes, fees, paymentInstructions,
+    paymentAuthorization, hostedUrl, linkVerification, deadline, deadlineOverrideReason,
+    deadlineOverrideEvidence, agreedServiceStart, serviceTimezone, policyVersion, termsConfirmed,
+    appliedAncillaryBase: appliedAncillaryBase ?? "", baseAmount, maneuverAdjustment,
+    pricingReason: `${maneuverReason.trim()}${maneuverEvidence.trim() ? ` | Contact evidence: ${maneuverEvidence.trim()}` : ""}`,
+  };
+  const preparationDirty = JSON.stringify(preparationDraft) !== JSON.stringify(savedPreparationDraft.current);
+  const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
+    || contactOutcome !== savedContactOutcome.current || validate.length > 0;
+  const versionConflict = !!review.data && savedVersion.current !== null && review.data.quoteReviewVersion !== savedVersion.current;
 
   useEffect(() => {
-    if (!review.data || initializedVersion.current === review.data.quoteReviewVersion) return;
+    if (!review.data) return;
+    if (initializedVersion.current !== null &&
+      (initializedVersion.current === review.data.quoteReviewVersion || preparationDirty || reviewChangesDirty)) return;
     initializedVersion.current = review.data.quoteReviewVersion;
+    savedVersion.current = review.data.quoteReviewVersion;
     setDetails({ ...blankDetails, ...review.data.details });
+    savedDetails.current = { ...blankDetails, ...review.data.details };
     setContactOutcome(review.data.contactOutcome || "");
-  }, [review.data]);
+    savedContactOutcome.current = review.data.contactOutcome || "";
+    const draft = review.data.preparationDraft || {};
+    const value = (key: string) => typeof draft[key] === "string" ? draft[key] as string : "";
+    setAmount(value("amount")); setCurrency(value("currency") || "MXN"); setTerms(value("terms"));
+    setExclusions(value("exclusions")); setSubtotal(value("subtotal")); setBaseSubtotal(value("baseSubtotal"));
+    setTaxes(value("taxes")); setFees(value("fees")); setPaymentInstructions(value("paymentInstructions"));
+    setPaymentAuthorization(value("paymentAuthorization")); setHostedUrl(value("hostedUrl")); setLinkVerification(value("linkVerification"));
+    setDeadline(value("deadline")); setDeadlineOverrideReason(value("deadlineOverrideReason"));
+    setDeadlineOverrideEvidence(value("deadlineOverrideEvidence")); setAgreedServiceStart(value("agreedServiceStart"));
+    setServiceTimezone(value("serviceTimezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+    setPolicyVersion(value("policyVersion") || "approved-commercial-v1");
+    setTermsConfirmed(draft.termsConfirmed === true);
+    setBaseAmount(value("baseAmount")); setManeuverAdjustment(value("maneuverAdjustment"));
+    const pricingReason = value("pricingReason");
+    const evidenceSeparator = " | Contact evidence: ";
+    const evidenceIndex = pricingReason.indexOf(evidenceSeparator);
+    setManeuverReason(evidenceIndex < 0 ? pricingReason : pricingReason.slice(0, evidenceIndex));
+    setManeuverEvidence(evidenceIndex < 0 ? "" : pricingReason.slice(evidenceIndex + evidenceSeparator.length));
+    setAppliedAncillaryBase(value("appliedAncillaryBase") || null);
+    savedPreparationDraft.current = {
+      amount: value("amount"), currency: value("currency") || "MXN", terms: value("terms"), exclusions: value("exclusions"),
+      subtotal: value("subtotal"), baseSubtotal: value("baseSubtotal"), taxes: value("taxes"), fees: value("fees"),
+      paymentInstructions: value("paymentInstructions"), paymentAuthorization: value("paymentAuthorization"),
+      hostedUrl: value("hostedUrl"), linkVerification: value("linkVerification"), deadline: value("deadline"),
+      deadlineOverrideReason: value("deadlineOverrideReason"), deadlineOverrideEvidence: value("deadlineOverrideEvidence"),
+      agreedServiceStart: value("agreedServiceStart"), serviceTimezone: value("serviceTimezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      policyVersion: value("policyVersion") || "approved-commercial-v1", termsConfirmed: draft.termsConfirmed === true,
+      appliedAncillaryBase: value("appliedAncillaryBase"), baseAmount: value("baseAmount"),
+      maneuverAdjustment: value("maneuverAdjustment"), pricingReason: value("pricingReason"),
+    };
+  }, [review.data, preparationDirty, reviewChangesDirty]);
 
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: reviewKey }),
@@ -132,22 +193,41 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const saveReview = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, details, contactOutcome, validate,
+      preparationDraft,
     }),
-    onSuccess: refresh,
+    onSuccess: async () => {
+      savedPreparationDraft.current = { ...preparationDraft };
+      savedDetails.current = { ...details };
+      savedContactOutcome.current = contactOutcome;
+      setValidate([]);
+      await refresh();
+      savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+      setVersionEpoch(epoch => epoch + 1);
+    },
     onError: error => setActionError((error as Error).message),
   });
   const recalculate = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, "POST", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
     }),
-    onSuccess: refresh,
+    onSuccess: async () => {
+      await refresh();
+      savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+      setVersionEpoch(epoch => epoch + 1);
+    },
     onError: error => setActionError((error as Error).message),
   });
   const createOffer = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, amount, currency, terms, exclusions,
-      subtotal, taxes, fees, paymentInstructions, ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
-       ...(ancillaryItems.length ? { baseSubtotal, addOnAmounts: {} } : {}),
+      subtotal, taxes, fees, paymentInstructions,
+      pricingAgreement: {
+        baseAmount: effectiveBaseAmount.toFixed(2),
+        maneuverAdjustment: maneuverAdjustment || "0",
+        reason: `${maneuverReason.trim()} | Contact evidence: ${maneuverEvidence.trim()}`,
+      },
+      ...(hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
+        ...(ancillaryItems.length ? { baseSubtotal: exactBaseSubtotal, addOnAmounts: {} } : {}),
       ...(!hostedUrl.trim() ? { paymentAuthorization } : {}),
       ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
       deadline: localDateTimeToIso(deadline, serviceTimezone), policyVersion,
@@ -192,17 +272,19 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const offers = data?.offers || [];
   const ancillaryItems = data?.ancillary?.selected || [];
   const hasAncillaryItems = ancillaryItems.length > 0;
+  const effectiveBaseAmount = Number(baseAmount || ((Number(maneuverAdjustment) || 0) === 0 ? baseSubtotal : "")) || 0;
+  const exactBaseSubtotal = (Math.round((effectiveBaseAmount + (Number(maneuverAdjustment) || 0)) * 100) / 100).toFixed(2);
   const quantitySelections = Object.fromEntries(ancillaryItems.map(item => [item.id,
     Object.fromEntries(Object.entries(item.itemQuantities || {}).filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0)),
   ]));
   const pricingBreakdown = (() => {
-    if (!hasAncillaryItems || !validDecimal(baseSubtotal)) return null;
-    try { return ancillaryBreakdown(ancillaryItems as any, currency, baseSubtotal, {}, quantitySelections); }
+    if (!hasAncillaryItems || !validDecimal(exactBaseSubtotal)) return null;
+    try { return ancillaryBreakdown(ancillaryItems as any, currency, exactBaseSubtotal, {}, quantitySelections); }
     catch { return null; }
   })();
   const proposedSubtotal = pricingBreakdown ? Number(pricingBreakdown.subtotal) : 0;
   const ancillaryPricingComplete = !hasAncillaryItems || !!pricingBreakdown;
-  const ancillarySubtotalCurrent = !hasAncillaryItems || (!!pricingBreakdown && appliedAncillaryBase === baseSubtotal && subtotal === pricingBreakdown.subtotal);
+  const ancillarySubtotalCurrent = !hasAncillaryItems || (!!pricingBreakdown && appliedAncillaryBase === exactBaseSubtotal && subtotal === pricingBreakdown.subtotal);
   const ancillaryCurrenciesMatch = ancillaryItems.every(item => item.currency === currency);
   const ancillaryUnavailableNeedsReconfirmation = ancillaryItems.some(item => (item.unavailable || item.active === false) && !item.reconfirmed);
   const currentOffer = [...offers].sort((left, right) => right.version - left.version).find(offer => !offer.supersededAt) || [...offers].sort((left, right) => right.version - left.version)[0];
@@ -221,13 +303,19 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const serviceTimezoneValid = (() => {
     try { new Intl.DateTimeFormat("en-US", { timeZone: serviceTimezone }).format(); return true; } catch { return false; }
   })();
-  const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches &&
+  const adjustmentValid = maneuverAdjustment === "" || /^-?\d{1,8}(\.\d{1,2})?$/.test(maneuverAdjustment);
+  const agreementEvidenceValid = maneuverReason.trim().length >= 10 && maneuverEvidence.trim().length >= 10;
+  const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
+  const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches && !preparationDirty && !reviewChangesDirty && !versionConflict &&
+    adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
     deadline && agreedServiceStart && serviceTimezoneValid && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
     (hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
-    (!hasAncillaryItems || (validDecimal(baseSubtotal) && Number(baseSubtotal) >= 0 && !!pricingBreakdown && ancillarySubtotalCurrent));
+    (hasAncillaryItems
+      ? (validDecimal(exactBaseSubtotal) && !!pricingBreakdown && ancillarySubtotalCurrent)
+      : (Math.abs((Number(subtotal) || 0) - Number(exactBaseSubtotal)) < 0.005));
   const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
   const previewPdf = (offer: FinalOffer, client = false) => {
     const url = client
@@ -255,21 +343,34 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
+      {!!data?.estimateHistory && <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
+        {[
+          [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory.original],
+          [tx(lang, "Estimación anterior", "Previous estimate"), data.estimateHistory.previous],
+          [tx(lang, "Estimación actual", "Current estimate"), data.estimateHistory.current],
+        ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : "—"}</p></div>)}
+        {!!data.estimateHistory.staleChanges.length && <p className="sm:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{tx(lang, "Cambios que requieren recalcular", "Changes requiring recalculation")}: {data.estimateHistory.staleChanges.join(", ")}</p>}
+      </section>}
       {actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}<button className="ml-2 underline" onClick={() => setActionError("")}>{tx(lang, "Cerrar", "Dismiss")}</button></div>}
+      {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <span>{tx(lang, "La revisión cambió en el servidor. Tus cambios locales se conservaron; recarga explícitamente para descartar y continuar con la versión vigente.", "The server review changed. Local edits are preserved; explicitly reload to discard them and continue with the current version.")}</span>
+        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Recargar y descartar cambios", "Reload and discard edits")}</Button>
+      </div>}
       <section className="space-y-3">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Confirmaciones operativas", "Operational confirmations")}</h3><p className="text-xs text-[#6d6075]">{accessTermsHint}</p></div>
         <div className="grid gap-3 md:grid-cols-2">
-          <div><Label>{tx(lang, "Acceso en origen", "Origin access")}</Label><Textarea disabled={!canPrepare} value={details.originAccess} onChange={event => updateDetails("originAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
-          <div><Label>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea disabled={!canPrepare} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
-          <div><Label>{tx(lang, "Horas acordadas", "Agreed hours")}</Label><Input disabled={!canPrepare} value={details.agreedHours} onChange={event => updateDetails("agreedHours", event.target.value)} placeholder={tx(lang, "Ej. 6 horas de servicio", "e.g. 6 service hours")} /></div>
-          <div><Label>{tx(lang, "Requisitos especiales", "Special requirements")}</Label><Textarea disabled={!canPrepare} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2} /></div>
-          <div className="md:col-span-2"><Label>{tx(lang, "Resultado de contacto con cliente", "Customer contact outcome")}</Label><Textarea disabled={!canPrepare} value={contactOutcome} onChange={event => setContactOutcome(event.target.value)} rows={2} placeholder={tx(lang, "Confirma quién validó los detalles y cuándo.", "Record who confirmed the details and when.")} /></div>
+          <div><Label>{tx(lang, "Acceso en origen", "Origin access")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.originAccess} onChange={event => updateDetails("originAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
+          <div><Label>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
+          <div><Label>{tx(lang, "Horas acordadas", "Agreed hours")}</Label><Input disabled={!canPrepare || versionConflict} value={details.agreedHours} onChange={event => updateDetails("agreedHours", event.target.value)} placeholder={tx(lang, "Ej. 6 horas de servicio", "e.g. 6 service hours")} /></div>
+          <div><Label>{tx(lang, "Requisitos especiales", "Special requirements")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2} /></div>
+          <div className="md:col-span-2"><Label htmlFor={`review-contact-outcome-${quoteId}`}>{tx(lang, "Resultado de contacto con cliente", "Customer contact outcome")}</Label><Textarea id={`review-contact-outcome-${quoteId}`} disabled={!canPrepare || versionConflict} value={contactOutcome} onChange={event => setContactOutcome(event.target.value)} rows={2} placeholder={tx(lang, "Confirma quién validó los detalles y cuándo.", "Record who confirmed the details and when.")} /></div>
         </div>
         {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#6d6075]">{tx(lang, "Marca solo los grupos revisados; el servidor validará cada grupo solicitado.", "Select only groups you reviewed; the server validates each requested group.")}</p>
-          <Button variant="outline" size="sm" disabled={!canPrepare || saveReview.isPending} onClick={() => saveReview.mutate()}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, "Guardar revisión", "Save review")}</Button>
+          <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate()}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión y preparación" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review and preparation" : "Changes saved")}</Button>
         </div>
+        <p role="status" className="text-xs text-[#6d6075]">{preparationDirty ? tx(lang, "Hay preparación sin guardar. La oferta no se habilita hasta guardar y confirmar que la revisión siga vigente.", "Preparation has unsaved changes. Offer creation stays locked until saved and the review remains current.") : tx(lang, "Revisión y preparación guardadas en el servidor.", "Review and preparation are saved on the server.")}</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {groups.map(group => {
             const checked = data?.checklist?.[group.key] || validate.includes(group.key);
@@ -284,7 +385,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
         <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula después de validar inventario y alcance.", "Recalculate after inventory and scope are validated.")}</p></div>
-        <Button variant="outline" disabled={!canPrepare || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
+         <Button variant="outline" disabled={!canPrepare || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
       </div>
        {!!ancillaryItems.length && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
          <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Servicios adicionales revisados", "Reviewed add-on services")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "La base de precio y las cantidades provienen de la configuración y selección guardadas. Los precios pendientes deben configurarse antes de emitir una oferta.", "Pricing basis and quantities come from the saved configuration and selection. Pending prices must be configured before an offer can be issued.")}</p></div>
@@ -315,22 +416,22 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
               </div>;
             })}
          </div>
-         <div className="max-w-xs"><Label htmlFor="addon-base-subtotal">{tx(lang, "Subtotal base, sin adicionales", "Base subtotal, excluding add-ons")} · {currency}</Label><Input id="addon-base-subtotal" inputMode="decimal" value={baseSubtotal} onChange={event => setBaseSubtotal(event.target.value)} placeholder="0.00" /></div>
-         {baseSubtotal !== "" && !validDecimal(baseSubtotal) && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Usa un importe no negativo con máximo dos decimales.", "Enter a non-negative amount with at most two decimals.")}</p>}
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Base exacta después del ajuste de maniobra", "Exact base after maneuver adjustment")}: <strong>{money(exactBaseSubtotal, currency)}</strong></p>
+          {baseAmount !== "" && !validDecimal(baseAmount) && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Usa un importe no negativo con máximo dos decimales.", "Enter a non-negative amount with at most two decimals.")}</p>}
          {!ancillaryCurrenciesMatch && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "La moneda de la oferta debe coincidir con la moneda de cada adicional seleccionado antes de calcular el subtotal.", "Offer currency must match each selected add-on currency before calculating the subtotal.")}</p>}
          {ancillaryUnavailableNeedsReconfirmation && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "Hay un servicio no disponible que aún no se ha reconfirmado explícitamente en la revisión del intake.", "A selected service is unavailable and has not been explicitly reconfirmed in intake review.")}</p>}
          {hasAncillaryItems && !pricingBreakdown && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "Precio pendiente de configurar. Completa la base de precio, agrega cantidades de catálogo y configura cada precio pendiente antes de emitir la oferta.", "Price pending configuration. Set the pricing basis, add catalog quantities, and configure every pending price before issuing the offer.")}</p>}
          {hasAncillaryItems && pricingBreakdown && !ancillarySubtotalCurrent && <p data-testid="ancillary-subtotal-not-applied" role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "El subtotal base cambió. Aplica el subtotal exacto actualizado antes de preparar la oferta.", "The base subtotal changed. Apply the updated exact subtotal before preparing the offer.")}</p>}
          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#f7f1f8] p-3 text-sm">
            <p className="text-[#514657]">{tx(lang, "Subtotal exacto según configuración", "Exact subtotal from configured pricing")} = <strong>{ancillaryPricingComplete ? money(pricingBreakdown!.subtotal, currency) : tx(lang, "Precio pendiente de configurar", "Price pending configuration")}</strong></p>
-            <Button type="button" variant="outline" disabled={!ancillaryCurrenciesMatch || !ancillaryPricingComplete} onClick={() => { setSubtotal(pricingBreakdown!.subtotal); setAppliedAncillaryBase(baseSubtotal); }}>{tx(lang, "Aplicar al subtotal", "Apply to subtotal")}</Button>
+            <Button type="button" variant="outline" disabled={!ancillaryCurrenciesMatch || !ancillaryPricingComplete} onClick={() => { setSubtotal(pricingBreakdown!.subtotal); setBaseSubtotal(exactBaseSubtotal); setAppliedAncillaryBase(exactBaseSubtotal); }}>{tx(lang, "Aplicar al subtotal", "Apply to subtotal")}</Button>
          </div>
          <p className="text-xs text-[#6d6075]">{tx(lang, "El subtotal existente no cambia hasta que pulses Aplicar al subtotal. Revisa después el total exacto.", "The existing subtotal does not change until you select Apply to subtotal. Then review the exact total.")}</p>
        </section>}
       <section className="space-y-3 rounded-xl border border-[#ff6c00]/30 bg-[#fff8f1] p-4">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Preparar oferta congelada", "Prepare frozen offer")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "El total debe coincidir exactamente con subtotal + impuestos + cargos. Términos y política quedan en la instantánea. La aceptación del cliente se documenta por separado; no se registra desde esta revisión administrativa.", "Total must exactly equal subtotal + taxes + fees. Terms and policy version are frozen into the snapshot. Customer acknowledgment is recorded separately through acceptance, not by this admin review.")}</p></div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div><Label>{tx(lang, "Total exacto", "Exact total")}</Label><Input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></div>
+          <div><Label htmlFor="final-offer-total">{tx(lang, "Total exacto", "Exact total")}</Label><Input id="final-offer-total" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></div>
           <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input value={currency} maxLength={3} onChange={event => setCurrency(event.target.value.toUpperCase())} /></div>
           <div><Label>{tx(lang, "Subtotal", "Subtotal")}</Label><Input inputMode="decimal" value={subtotal} onChange={event => setSubtotal(event.target.value)} /></div>
           <div><Label>{tx(lang, "Impuestos", "Taxes")}</Label><Input inputMode="decimal" value={taxes} onChange={event => setTaxes(event.target.value)} /></div>
@@ -343,6 +444,20 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           {!hostedUrl.trim() && <div className="sm:col-span-2"><Label>{tx(lang, "Autorización del método de pago existente", "Existing payment method authorization")}</Label><Input value={paymentAuthorization} onChange={event => setPaymentAuthorization(event.target.value)} placeholder={tx(lang, "Quién autorizó el método y cómo se verificaron las instrucciones", "Who authorized this method and how instructions were verified")} /></div>}
           {hostedUrl && <div className="sm:col-span-2"><Label>{tx(lang, "Verificación de liga", "Link verification evidence")}</Label><Input value={linkVerification} onChange={event => setLinkVerification(event.target.value)} /></div>}
         </div>
+        <div className="rounded-lg border border-[#e6c8a9] bg-white p-3">
+          <h4 className="text-sm font-semibold text-[#24152e]">{tx(lang, "Acuerdo exacto de precio y maniobra", "Exact price and maneuver agreement")}</h4>
+          <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "El ajuste se suma una sola vez al subtotal; los adicionales configurados permanecen calculados por separado. Registra el motivo y evidencia de conversación.", "Adjustment is applied once to the subtotal; configured ancillary charges remain calculated separately. Record the reason and customer-call evidence.")}</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div><Label htmlFor="addon-base-subtotal">{tx(lang, "Base acordada antes del ajuste", "Agreed base before adjustment")}</Label><Input id="addon-base-subtotal" inputMode="decimal" value={baseAmount} onChange={event => setBaseAmount(event.target.value)} placeholder={baseSubtotal || subtotal || "0.00"} /></div>
+            <div><Label>{tx(lang, "Ajuste de maniobra (+/−)", "Maneuver adjustment (+/−)")}</Label><Input inputMode="decimal" value={maneuverAdjustment} onChange={event => setManeuverAdjustment(event.target.value)} placeholder="0.00" /></div>
+            <div><Label>{tx(lang, "Motivo", "Reason")}</Label><Input value={maneuverReason} onChange={event => setManeuverReason(event.target.value)} /></div>
+            <div><Label>{tx(lang, "Evidencia de contacto", "Contact evidence")}</Label><Input value={maneuverEvidence} onChange={event => setManeuverEvidence(event.target.value)} /></div>
+          </div>
+          {!adjustmentValid && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{tx(lang, "Usa un ajuste decimal firmado con máximo dos decimales.", "Enter a signed decimal adjustment with at most two decimals.")}</p>}
+          {!agreementEvidenceValid && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{tx(lang, "El precio exacto requiere motivo y evidencia de contacto (mínimo 10 caracteres cada uno).", "Exact pricing requires a reason and contact evidence (at least 10 characters each).")}</p>}
+          <p className="mt-3 text-sm font-semibold">{tx(lang, "Base exacta con ajuste", "Exact base after adjustment")}: {money(exactBaseSubtotal, currency)} · {tx(lang, "Subtotal con adicionales", "Subtotal including ancillary")}: {money(subtotal, currency)} · {tx(lang, "Impuestos", "Taxes")}: {money(taxes, currency)} · {tx(lang, "Cargos", "Fees")}: {money(fees, currency)} · {tx(lang, "Total", "Total")}: {money(String(requiredTotal), currency)}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setBaseSubtotal(exactBaseSubtotal); if (!hasAncillaryItems) setSubtotal(exactBaseSubtotal); }}>{tx(lang, "Aplicar base exacta", "Apply exact base")}</Button>
+        </div>
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm font-semibold text-amber-950">{tx(lang, "Excepción autorizada de vencimiento · opcional", "Authorized deadline exception · optional")}</p>
           <p className="mt-1 text-xs text-amber-900">{tx(lang, "Solo para aprobación supervisora cuando el inicio del servicio sea inminente o el plazo deba cubrir el servicio. No es un reinicio ordinario del vencimiento; prepara una nueva oferta y requiere motivo y evidencia.", "Only for supervisor review when service starts imminently or the deadline must cover the service. This is not an ordinary expiry reset; it prepares a new offer and requires both reason and evidence.")}</p>
@@ -350,10 +465,10 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           {hasDeadlineOverride && !deadlineOverrideComplete && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{tx(lang, "Completa motivo y evidencia para solicitar esta excepción.", "Provide both a reason and evidence to request this exception.")}</p>}
         </div>
         {!serviceTimezoneValid && serviceTimezone && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Ingresa una zona horaria IANA válida.", "Enter a valid IANA timezone.")}</p>}
-        <div className="grid gap-3 md:grid-cols-2"><div><Label>{tx(lang, "Términos revisados expresamente", "Explicitly reviewed terms")}</Label><Textarea value={terms} onChange={event => setTerms(event.target.value)} rows={3} /></div><div><Label>{tx(lang, "Exclusiones", "Exclusions")}</Label><Textarea value={exclusions} onChange={event => setExclusions(event.target.value)} rows={3} /></div><div className="md:col-span-2"><Label>{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div></div>
+        <div className="grid gap-3 md:grid-cols-2"><div><Label htmlFor="final-offer-terms">{tx(lang, "Términos revisados expresamente", "Explicitly reviewed terms")}</Label><Textarea id="final-offer-terms" value={terms} onChange={event => setTerms(event.target.value)} rows={3} /></div><div><Label htmlFor="final-offer-exclusions">{tx(lang, "Exclusiones", "Exclusions")}</Label><Textarea id="final-offer-exclusions" value={exclusions} onChange={event => setExclusions(event.target.value)} rows={3} /></div><div className="md:col-span-2"><Label htmlFor="final-offer-payment-instructions">{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea id="final-offer-payment-instructions" value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div></div>
         <label className="flex items-start gap-2 text-sm text-[#514657]"><input className="mt-1" type="checkbox" checked={termsConfirmed} onChange={event => setTermsConfirmed(event.target.checked)} /><span>{tx(lang, "Confirmo que los términos y la versión de política se revisaron expresamente antes de congelar esta oferta.", "I confirm the terms and policy version were explicitly reviewed before freezing this offer.")}</span></label>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal + impuestos + cargos", "Subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>
+          <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal ajustado + impuestos + cargos", "Adjusted subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>
           <Button onClick={() => { setActionError(""); createOffer.mutate(); }} disabled={!canCreate || createOffer.isPending}>
             {createOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}{tx(lang, "Preparar oferta final", "Prepare final offer")}
           </Button>

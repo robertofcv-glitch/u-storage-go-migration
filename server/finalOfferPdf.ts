@@ -48,6 +48,9 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Fechas bloqueadas" : "Blocked dates", s.quote.blockedMoveDates?.join(", ") || "—");
     line(es ? "Tipo de servicio" : "Service type", s.quote.serviceMode);
     line(es ? "Bodega" : "Storage branch", s.quote.storageBranchName || s.quote.storageOption || "—");
+    if (s.quote.storageExistingAreaM2 != null || s.quote.storageExistingHeightM != null)
+      line(es ? "Bodega existente (área × altura estimada)" : "Existing unit (area × estimated height)",
+        `${s.quote.storageExistingAreaM2 ?? "—"} m² × ${s.quote.storageExistingHeightM ?? "—"} m`);
     line(es ? "Requisitos especiales" : "Special requirements", s.details.specialRequirements);
     line(es ? "Notas del cliente" : "Customer notes", s.quote.clientNotes || "—");
     doc.moveDown().text(es ? "Inventario y cantidades" : "Inventory and quantities").moveDown();
@@ -66,6 +69,11 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
             `${entry.unitPrice} ${item.currency} → ${entry.amount} ${item.currency}`);
       }
       line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${s.ancillaryBreakdown.addOnTotal} ${offer.currency}`);
+    }
+    if (s.pricingAgreement) {
+      line(es ? "Base comercial antes del ajuste" : "Commercial base before adjustment", `${s.pricingAgreement.baseAmount} ${offer.currency}`);
+      line(es ? "Ajuste acordado de maniobras" : "Agreed maneuver adjustment", `${s.pricingAgreement.maneuverAdjustment} ${offer.currency}`);
+      line(es ? "Justificación del ajuste" : "Adjustment reason", s.pricingAgreement.reason);
     }
     line(es ? "Requisitos incluidos" : "Included requirements", [
       s.quote.needsInsurance && (es ? "Seguro" : "Insurance"), s.quote.needsPacking && (es ? "Empaque" : "Packing"),

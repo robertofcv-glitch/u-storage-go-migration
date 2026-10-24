@@ -39,3 +39,4 @@
 - [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.
 - [Ancillary commercial boundary](ancillary-commercial-boundary.md) — Spanish-only authoring with automatic English; no sample-price approval; preserve exact IDs and sent offers.
 - [Partner sourcing intent](partner-sourcing-intent.md) — direct allocation launches first; later bidding retains preliminary range, Commercial selection and fallback on the same partner identity.
+- [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.

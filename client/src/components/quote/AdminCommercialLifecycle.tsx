@@ -16,6 +16,9 @@ import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
+import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
+import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
+import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
@@ -40,13 +43,14 @@ type Props = {
     preferredMoveDates?: string[]; blockedMoveDates?: string[];
     needsInsurance?: boolean | null; needsPacking?: boolean | null; needsUnpacking?: boolean | null; needsBox?: boolean | null;
     quoteAddOns?: Array<{ addOn?: { id?: string; nameEn?: string; nameEs?: string } }>;
-    finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; active?: boolean; legacyFlag?: string | null; reconfirmed?: boolean }> } | null;
+     finalReview?: { endpointIdentities?: { fromPlaceId?: string | null; toPlaceId?: string | null; fromBranchId?: string | null; toBranchId?: string | null }; ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; active?: boolean; legacyFlag?: string | null; reconfirmed?: boolean }> } | null;
     user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;
      requiredVehicleVolumeM3?: number | string | null; requiredVehicleWeightKg?: number | null;
      storageExistingAreaM2?: number | string | null; storageExistingHeightM?: number | string | null;
      storageContractStatus?: string | null; storageRentalIntent?: string | null; serviceMode?: string | null;
-     storageBranchId?: string | null; storageBranchBrand?: string | null; storageBranchName?: string | null;
+      storageBranchId?: string | null; storageBranchBrand?: string | null; storageBranchName?: string | null; storageMoveType?: string | null;
      storageBranchAddress?: string | null; storageBranchGooglePlaceId?: string | null; storageBranchSnapshot?: unknown;
+     fromPlaceId?: string | null; toPlaceId?: string | null; fromBranchId?: string | null; toBranchId?: string | null;
      storageSizeLabel?: string | null; storageSelectedUnitSnapshot?: Record<string, unknown> | null;
      storageReservationStatus?: string | null;
   };
@@ -60,6 +64,9 @@ type Props = {
   }>;
   activeTab?: "stage" | "details" | "activity" | "finance";
   onNavigate?: (tab: "stage" | "details" | "activity" | "finance") => void;
+};
+const emptyBranchDetails = {
+  storageExistingAreaM2: "", storageExistingHeightM: "", storageContractStatus: "", storageRentalIntent: "",
 };
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
@@ -106,6 +113,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [intake, setIntake] = useState(() => ({
     contactName: quote?.contactName || "", contactEmail: quote?.contactEmail || "", contactPhone: quote?.contactPhone || "",
     fromAddress: quote?.fromAddress || "", toAddress: quote?.toAddress || "", moveDate: quote?.moveDate?.slice(0, 10) || "",
+    fromPlaceId: quote?.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote?.finalReview?.endpointIdentities?.toPlaceId || "",
+    fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
+    toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
+    storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+    storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
     moveAvailabilityStart: quote?.moveAvailabilityStart || "", moveAvailabilityEnd: quote?.moveAvailabilityEnd || "",
     preferredMoveDates: quote?.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote?.blockedMoveDates?.join(", ") || "",
     homeSize: quote?.homeSize || "", storageOption: quote?.storageOption || "", clientNotes: quote?.clientNotes || "",
@@ -119,6 +131,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [selectedAddOnQuantities, setSelectedAddOnQuantities] = useState<Record<string, Record<string, number>>>(() => snapshotAddOnQuantities(quote));
   const [reconfirmUnavailableIds, setReconfirmUnavailableIds] = useState<string[]>([]);
   const restoredAncillaryQuote = useRef("");
+  const workspaceDirty = useRef(false);
+  const draftReviewVersion = useRef(quote?.quoteReviewVersion || 0);
+  const ownSavedVersion = useRef<number | null>(null);
+  const [workspaceConflict, setWorkspaceConflict] = useState(false);
+  const previousWorkspacePermission = useRef<boolean | undefined>(undefined);
 
   const service = useQuery({ queryKey: [`/api/admin/services?quoteId=${quoteId}`], queryFn: async () => {
     const response = await fetch(`/api/admin/services?quoteId=${quoteId}`, { credentials: "include" });
@@ -137,6 +154,27 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     return response.json() as Promise<{ editable: boolean; lockReason?: string | null }>;
   }});
   const serviceCatalog = useQuery({ queryKey: ["/api/services"], queryFn: async () => (await fetch("/api/services", { credentials: "include" })).json() });
+  const officialBranches = useQuery<{ branches: UStorageBranch[] }>({
+    queryKey: ["/api/ustorage/branches"],
+    queryFn: async () => {
+      const response = await fetch("/api/ustorage/branches", { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load official branches");
+      return response.json();
+    },
+  });
+  const selectedBranchId = intake.fromBranchId || intake.toBranchId;
+  const branchSizes = useQuery<{ availability?: { options?: Array<{ usableSizeM2?: unknown; heightM?: unknown; capacityM3?: unknown }> } }>({
+    queryKey: ["/api/ustorage/availability", selectedBranchId, quote?.requiredVehicleVolumeM3],
+    enabled: workspaceOpen && !!selectedBranchId,
+    queryFn: async () => {
+      const params = new URLSearchParams({ branchId: selectedBranchId });
+      if (quote?.requiredVehicleVolumeM3 != null) params.set("volumeM3", String(quote.requiredVehicleVolumeM3));
+      const response = await fetch(`/api/ustorage/availability?${params}`, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load branch sizes");
+      const result = await response.json();
+      return { availability: result };
+    },
+  });
   const addOnCatalog = useQuery({
     queryKey: [`/api/admin/quotes/${quoteId}/addon-catalog`],
     queryFn: async () => {
@@ -166,7 +204,13 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   });
   useEffect(() => {
     if (!quote) return;
-    setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
+    if (workspaceDirty.current && ownSavedVersion.current !== quote.quoteReviewVersion) {
+      if (draftReviewVersion.current !== (quote.quoteReviewVersion || 0)) setWorkspaceConflict(true);
+      return;
+    }
+    ownSavedVersion.current = null;
+    draftReviewVersion.current = quote.quoteReviewVersion || 0;
+     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "", fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""), toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""), storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM), storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
     setInventoryDraft(quote.inventoryItems || []);
     setSelectedServiceIds(quote.quoteServices?.map(item => item.service?.id).filter(Boolean) as string[] || []);
     setSelectedAddOnIds(restoreAncillaryIds(quote, addOnCatalog.data?.addOns || fallbackAncillaryServices()));
@@ -179,10 +223,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     const key = `${quoteId}:${quote.updatedAt}`;
     const restore = restoredAncillaryQuote.current !== key;
     restoredAncillaryQuote.current = key;
+    if (workspaceDirty.current) return;
     setSelectedAddOnIds(current => canonicalAncillaryIds(restore ? restoreAncillaryIds(quote, items) : current, items));
   }, [addOnCatalog.data, quote?.id, quote?.updatedAt]);
   const reviewMutation = useMutation({
     mutationFn: async () => {
+      if (workspaceConflict) throw new Error(t(lang, "La cotización cambió. Descarta los cambios para cargar la revisión vigente.", "The quote changed. Discard edits to load the current revision."));
       const savedInventory = inventoryDraft.map(({ id, quoteId: _quoteId, ...item }) => ({
         ...item,
         ...(id && !String(id).startsWith("draft-") ? { id } : {}),
@@ -196,6 +242,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         moveDate: intake.moveDate || null,
         moveAvailabilityStart: intake.moveAvailabilityStart || null,
         moveAvailabilityEnd: intake.moveAvailabilityEnd || null,
+        fromPlaceId: intake.fromPlaceId || null,
+        toPlaceId: intake.toPlaceId || null,
+        fromBranchId: intake.fromBranchId || null,
+        toBranchId: intake.toBranchId || null,
+        storageExistingAreaM2: intake.storageExistingAreaM2 || null,
+        storageExistingHeightM: intake.storageExistingHeightM || null,
+        storageContractStatus: intake.storageContractStatus || null,
+        storageRentalIntent: intake.storageRentalIntent || null,
         preferredMoveDates: intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean),
         blockedMoveDates: intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean),
         contactName: intake.contactName || null,
@@ -216,11 +270,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
          })
          .filter(([, quantities]) => Object.keys(quantities).length > 0));
        const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
-         body: JSON.stringify({ expectedReviewVersion: quote?.quoteReviewVersion || 0, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, serviceIds: selectedServiceIds, addOnIds: selectedAddOnIds, addOnQuantities, reconfirmUnavailableIds }) });
+         body: JSON.stringify({ expectedReviewVersion: draftReviewVersion.current, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, serviceIds: selectedServiceIds, addOnIds: selectedAddOnIds, addOnQuantities, reconfirmUnavailableIds }) });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not save workspace");
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      workspaceDirty.current = false;
+      ownSavedVersion.current = result.quote?.quoteReviewVersion ?? null;
+      setWorkspaceConflict(false);
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
@@ -354,22 +411,40 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     else setInventoryOpen(true);
   };
   const changedFields = Object.entries(intake).filter(([key, value]) => value !== ({
-    contactName: quote?.contactName || "", contactEmail: quote?.contactEmail || "", contactPhone: quote?.contactPhone || "",
-    fromAddress: quote?.fromAddress || "", toAddress: quote?.toAddress || "", moveDate: quote?.moveDate?.slice(0, 10) || "",
+     contactName: quote?.contactName || "", contactEmail: quote?.contactEmail || "", contactPhone: quote?.contactPhone || "",
+     fromAddress: quote?.fromAddress || "", toAddress: quote?.toAddress || "", moveDate: quote?.moveDate?.slice(0, 10) || "",
+     fromPlaceId: quote?.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote?.finalReview?.endpointIdentities?.toPlaceId || "",
+     fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
+     toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
+     storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+     storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
     moveAvailabilityStart: quote?.moveAvailabilityStart || "", moveAvailabilityEnd: quote?.moveAvailabilityEnd || "", homeSize: quote?.homeSize || "",
     preferredMoveDates: quote?.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote?.blockedMoveDates?.join(", ") || "",
     storageOption: quote?.storageOption || "", clientNotes: quote?.clientNotes || "", needsInsurance: !!quote?.needsInsurance, needsPacking: !!quote?.needsPacking,
     needsUnpacking: !!quote?.needsUnpacking, needsBox: !!quote?.needsBox,
   } as any)[key]).map(([key]) => key);
+  if (JSON.stringify(inventoryDraft.map(({ id: _id, quoteId: _quoteId, ...item }: any) => item)) !== JSON.stringify((quote?.inventoryItems || []).map(({ id: _id, quoteId: _quoteId, ...item }: any) => item))) changedFields.push("inventoryItems");
+  const originalServiceIds = quote?.quoteServices?.map(item => item.service?.id).filter(Boolean).sort() || [];
+  if (JSON.stringify([...selectedServiceIds].sort()) !== JSON.stringify(originalServiceIds)) changedFields.push("serviceIds");
    const originalAddOnIds = restoreAncillaryIds(quote || {}, addOnCatalog.data?.addOns || fallbackAncillaryServices()).sort();
   if (JSON.stringify([...selectedAddOnIds].sort()) !== JSON.stringify(originalAddOnIds)) changedFields.push("addOnIds");
   const originalAddOnQuantities = snapshotAddOnQuantities(quote);
   if (JSON.stringify(selectedAddOnQuantities) !== JSON.stringify(originalAddOnQuantities)) changedFields.push("addOnQuantities");
+  useEffect(() => { workspaceDirty.current = changedFields.length > 0; },
+    [intake, inventoryDraft, selectedServiceIds, selectedAddOnIds, selectedAddOnQuantities, reconfirmUnavailableIds]);
   const resetWorkspaceDraft = () => {
     if (!quote) return;
+    workspaceDirty.current = false;
+    draftReviewVersion.current = quote.quoteReviewVersion || 0;
+    setWorkspaceConflict(false);
     setIntake({
-      contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "",
-      fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "",
+       contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "",
+       fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "",
+       fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "",
+       fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""),
+       toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""),
+       storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+       storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "",
       moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "",
       preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "",
       homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "",
@@ -382,6 +457,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       setReconfirmUnavailableIds([]);
     setWorkspaceReason("");
   };
+  useEffect(() => {
+    if (previousWorkspacePermission.current !== undefined && previousWorkspacePermission.current !== workspace.data?.editable) {
+      resetWorkspaceDraft();
+      setWorkspaceOpen(false);
+      setInventoryOpen(false);
+    }
+    previousWorkspacePermission.current = workspace.data?.editable;
+  }, [workspace.data?.editable]);
   const commercialStage = commercial.data?.stage || "needs_review";
   const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
     draft: {
@@ -431,7 +514,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
 
   return (
     <>
-      {activeTab === "stage" && <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} className="space-y-4">
+      <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="space-y-4">
         <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -450,9 +533,28 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{paymentDeadline.toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div>
             </div>}
             {commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
-            {commercialStage === "under_review" && <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[#d9d0df] bg-white p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Validación de solicitud", "Request validation")}</p><p className="mt-1 text-sm">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p><p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p></div>
-              <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Precio de referencia", "Reference estimate")}</p><p className="mt-1 text-xl font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
+            {commercialStage === "under_review" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Llamada de revisión", "Customer review call")}</p>
+                  <p className="mt-1 font-semibold text-[#24152e]">{quote?.contactName || quote?.user?.fullName || "—"}</p>
+                  <p className="mt-1 text-sm text-[#514657]">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p>
+                  <p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p>
+                </div>
+                <div className="text-right"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Estimación guardada", "Saved estimate")}</p><p className="mt-1 text-lg font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
+              </div>
+              <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2" data-testid="review-call-sections">
+                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Ruta y accesos", "Route and access")}</h3><p className="mt-1 break-words">{quote?.fromAddress || "—"} → {quote?.toAddress || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "Documenta piso, elevador, estacionamiento y restricciones abajo.", "Document floor, elevator, parking and constraints below.")}</p></section>
+                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Inventario y bodega", "Inventory and storage")}</h3><p className="mt-1">{quote?.homeSize || "—"} · {quote?.inventoryItems?.reduce((n, item) => n + item.quantity, 0) || 0} {t(lang, "artículos", "items")}</p><p className="mt-1">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sin bodega", "No storage")}</p>{quote?.storageExistingAreaM2 != null && <p>{quote.storageExistingAreaM2} m² × {quote.storageExistingHeightM || "—"} m</p>}</section>
+                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Fechas y disponibilidad", "Timing and availability")}</h3><p className="mt-1">{quote?.moveAvailabilityStart || "—"} — {quote?.moveAvailabilityEnd || "—"}</p><p className="mt-1">{t(lang, "Día preliminar", "Preliminary day")}: {quote?.moveDate?.slice(0, 10) || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "El inicio final y su zona horaria se acuerdan en la preparación.", "Agree final start and timezone during preparation.")}</p></section>
+                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Servicios, notas y requisitos", "Services, notes and requirements")}</h3><p className="mt-1">{quote?.quoteServices?.map(item => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || t(lang, "Sin servicios base", "No base services")}</p><p className="mt-1 whitespace-pre-wrap break-words">{quote?.clientNotes || t(lang, "Sin notas guardadas", "No saved notes")}</p></section>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button onClick={() => setWorkspaceOpen(true)} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud y alcance", "Edit request and scope")}</Button>
+                <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Revisar inventario", "Review inventory")}</Button>
+                <Button variant="outline" onClick={() => onNavigate?.("details")}>{t(lang, "Ver datos guardados", "View saved details")}</Button>
+              </div>
+              {changedFields.length > 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{t(lang, "Cambios sin guardar", "Unsaved changes")}: {changedFields.join(", ")}. {t(lang, "La preparación queda bloqueada hasta guardar o cancelar.", "Preparation is blocked until you save or cancel.")}</p>}
+              <p className="mt-2 text-xs text-[#6d6075]">{t(lang, "Los cambios del intake se guardan juntos y pueden invalidar el cálculo. No se guarda nada hasta confirmar.", "Intake changes save together and may invalidate the calculation. Nothing is saved until you confirm.")}</p>
             </div>}
             {commercialStage === "confirmed" && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4">
               <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
@@ -472,9 +574,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </CardContent>
         </Card>
         <CommercialGuardControls quoteId={quoteId} lang={lang} />
-        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
+        {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending} linkedService={!!service.data?.id} />}
         {["sent", "confirmed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
-      </section>}
+      </section>
 
       {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
         <CardContent className="space-y-4 p-4 sm:p-5">
@@ -575,7 +678,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         </CardContent>
       </Card>}
       {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">
-        {offerAllowed && quote?.workflowMode === "dispatch" && <FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={offerAllowed} linkedService={!!service.data?.id} />}
+        {offerAllowed && quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]">{t(lang, "La preparación de la oferta y el registro de la conversación se mantienen en la etapa En revisión.", "Offer preparation and call notes stay in the Under review stage.")}<Button variant="link" className="ml-1 h-auto p-1" onClick={() => onNavigate?.("stage")}>{t(lang, "Abrir revisión", "Open review")}</Button></div>}
         <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />
         {!offerAllowed && quote?.workflowMode === "dispatch" && <details className="rounded-xl border p-4">
           <summary className="cursor-pointer font-semibold">{t(lang, "Ofertas anteriores, documentos y envío", "Offer history, documents and sending")}</summary>
@@ -587,18 +690,49 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
            <DialogHeader><DialogTitle>{t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle><DialogDescription>{t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>
            {!editable && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" />{workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
            <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
-            <div><Label>{t(lang, "Nombre del cliente", "Customer name")}</Label><Input value={intake.contactName} onChange={e => setIntake(v => ({ ...v, contactName: e.target.value }))} /></div>
+             <div><Label htmlFor="review-contact-name">{t(lang, "Nombre del cliente", "Customer name")}</Label><Input id="review-contact-name" value={intake.contactName} onChange={e => setIntake(v => ({ ...v, contactName: e.target.value }))} /></div>
             <div><Label>{t(lang, "Correo", "Email")}</Label><Input type="email" value={intake.contactEmail} onChange={e => setIntake(v => ({ ...v, contactEmail: e.target.value }))} /></div>
             <div className="sm:col-span-2"><Label>{t(lang, "Teléfono", "Phone")}</Label><Input type="tel" value={intake.contactPhone} onChange={e => setIntake(v => ({ ...v, contactPhone: e.target.value }))} /></div>
-             <div><Label>{t(lang, "Origen", "Origin")}</Label><Input value={intake.fromAddress} onChange={e => setIntake(v => ({ ...v, fromAddress: e.target.value }))} /></div>
-             <div><Label>{t(lang, "Destino", "Destination")}</Label><Input value={intake.toAddress} onChange={e => setIntake(v => ({ ...v, toAddress: e.target.value }))} /></div>
+             <div><Label>{t(lang, "Origen", "Origin")}</Label><AddressAutocomplete value={intake.fromAddress} allowBranchSelection
+               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) || null}
+               onChange={(value, placeId) => setIntake(v => ({ ...v, fromAddress: value, fromPlaceId: placeId || (value === v.fromAddress ? v.fromPlaceId : ""), fromBranchId: value === v.fromAddress ? v.fromBranchId : "", ...(value !== v.fromAddress ? emptyBranchDetails : {}) }))}
+               onClearSelection={() => setIntake(v => ({ ...v, fromBranchId: "", fromPlaceId: "", ...emptyBranchDetails }))}
+               onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.fromBranchId ? emptyBranchDetails : {}), fromAddress: branch.address, fromPlaceId: branch.googlePlaceId, fromBranchId: branch.id }))}
+               placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-origin" />
+               {intake.fromPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.fromPlaceId}</p>}</div>
+             <div><Label>{t(lang, "Destino", "Destination")}</Label><AddressAutocomplete value={intake.toAddress} allowBranchSelection
+               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.toBranchId) || null}
+               onChange={(value, placeId) => setIntake(v => ({ ...v, toAddress: value, toPlaceId: placeId || (value === v.toAddress ? v.toPlaceId : ""), toBranchId: value === v.toAddress ? v.toBranchId : "", ...(value !== v.toAddress ? emptyBranchDetails : {}) }))}
+               onClearSelection={() => setIntake(v => ({ ...v, toBranchId: "", toPlaceId: "", ...emptyBranchDetails }))}
+               onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.toBranchId ? emptyBranchDetails : {}), toAddress: branch.address, toPlaceId: branch.googlePlaceId, toBranchId: branch.id }))}
+               placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-destination" />
+               {intake.toPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.toPlaceId}</p>}</div>
              <div><Label>{t(lang, "Fecha de mudanza", "Move date")}</Label><Input type="date" value={intake.moveDate} onChange={e => setIntake(v => ({ ...v, moveDate: e.target.value }))} /></div>
              <div><Label>{t(lang, "Tamaño de vivienda", "Home size")}</Label><Input value={intake.homeSize} onChange={e => setIntake(v => ({ ...v, homeSize: e.target.value }))} /></div>
-             <div><Label>{t(lang, "Inicio de disponibilidad", "Availability start")}</Label><Input value={intake.moveAvailabilityStart} onChange={e => setIntake(v => ({ ...v, moveAvailabilityStart: e.target.value }))} /></div>
-             <div><Label>{t(lang, "Fin de disponibilidad", "Availability end")}</Label><Input value={intake.moveAvailabilityEnd} onChange={e => setIntake(v => ({ ...v, moveAvailabilityEnd: e.target.value }))} /></div>
-            <div><Label>{t(lang, "Fechas preferidas", "Preferred dates")}</Label><Input value={intake.preferredMoveDates} onChange={e => setIntake(v => ({ ...v, preferredMoveDates: e.target.value }))} placeholder="2026-09-27, 2026-09-28" /></div>
-            <div><Label>{t(lang, "Fechas no disponibles", "Blocked dates")}</Label><Input value={intake.blockedMoveDates} onChange={e => setIntake(v => ({ ...v, blockedMoveDates: e.target.value }))} placeholder="2026-09-29" /></div>
+             <div className="sm:col-span-2 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3">
+               <p className="mb-2 text-xs font-bold text-[#514657]">{t(lang, "Ventana, fechas preferidas y no disponibles", "Availability window, preferred and blocked dates")}</p>
+               <MoveDatePreferences availabilityStart={intake.moveAvailabilityStart} availabilityEnd={intake.moveAvailabilityEnd}
+                 preferredDates={intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean)} blockedDates={intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean)}
+                 onAvailabilityStartChange={value => setIntake(v => ({ ...v, moveAvailabilityStart: value }))} onAvailabilityEndChange={value => setIntake(v => ({ ...v, moveAvailabilityEnd: value }))}
+                 onPreferredDatesChange={value => setIntake(v => ({ ...v, preferredMoveDates: value.join(", ") }))} onBlockedDatesChange={value => setIntake(v => ({ ...v, blockedMoveDates: value.join(", ") }))}
+                 isSpanish={lang === "es"} primaryColor="#4e2069" />
+             </div>
              <div><Label>{t(lang, "Almacenaje", "Storage")}</Label><Input value={intake.storageOption} onChange={e => setIntake(v => ({ ...v, storageOption: e.target.value }))} /></div>
+             <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3 sm:grid-cols-2">
+               <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega existente · medidas confirmadas", "Existing storage · confirmed measurements")}</p>
+               <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><select className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
+                 <option value="">{t(lang, "Sin confirmar", "Not confirmed")}</option><option value="existing">{t(lang, "Ya tiene contrato", "Existing contract")}</option><option value="needs_unit">{t(lang, "Necesita una unidad", "Needs a unit")}</option>
+               </select></div>
+               {intake.storageContractStatus === "needs_unit" && <div className="sm:col-span-2"><Label>{t(lang, "Intención de renta", "Rental intent")}</Label><select className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageRentalIntent} onChange={e => setIntake(v => ({ ...v, storageRentalIntent: e.target.value }))}>
+                 <option value="">{t(lang, "Aún no acordada", "Not agreed")}</option><option value="no_reservation">{t(lang, "Sin reserva", "No reservation")}</option><option value="reserve">{t(lang, "Interés en reservar, sujeto a disponibilidad", "Interested in reserving, subject to availability")}</option>
+               </select><p className="mt-1 text-[11px] text-[#6d6075]">{t(lang, "Registrar interés no reserva una unidad ni confirma disponibilidad.", "Recording intent does not reserve a unit or confirm availability.")}</p></div>}
+               <div className="sm:col-span-2"><ExistingStorageAssessment isSpanish={lang === "es"} area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} volume={quote?.requiredVehicleVolumeM3 == null ? null : Number(quote.requiredVehicleVolumeM3)}
+                 options={branchSizes.data?.availability?.options || []} loading={branchSizes.isFetching}
+                 onChange={(area, height) => setIntake(v => ({ ...v, storageExistingAreaM2: area, storageExistingHeightM: height }))}
+                 onRetry={() => { void branchSizes.refetch(); }} /></div>
+               {branchSizes.isError && <p role="alert" className="sm:col-span-2 text-sm text-red-800">{t(lang, "No se pudieron consultar los tamaños de esta sucursal. Puedes capturar medidas manuales o reintentar.", "Could not check sizes for this branch. Enter manual measurements or retry.")}</p>}
+               <p className="sm:col-span-2 text-[11px] text-[#6d6075]">{t(lang, "Al cambiar domicilio se descarta la identidad anterior. Selecciona una identidad oficial desde el flujo de ubicación antes de guardar cambios de ruta.", "Changing an address clears its previous identity. Select a canonical location identity in the location workflow before saving route changes.")}</p>
+             </div>
              <div className="sm:col-span-2"><Label>{t(lang, "Notas del cliente", "Customer notes")}</Label><Textarea value={intake.clientNotes} onChange={e => setIntake(v => ({ ...v, clientNotes: e.target.value }))} /></div>
            </fieldset>
            <div className="grid gap-3 sm:grid-cols-2">
@@ -684,7 +818,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
             <DialogHeader><DialogTitle>{t(lang, "Inventario completo", "Full inventory")}</DialogTitle><DialogDescription>{editable ? t(lang, "Agrega, renombra, recategoriza, ajusta cantidades o elimina artículos. Guarda para invalidar el estimado anterior; después debes recalcular antes de preparar otra oferta.", "Add, rename, recategorize, adjust quantities, or remove items. Saving invalidates the old estimate; recalculate before preparing another offer.") : workspace.data?.lockReason || t(lang, "La etapa actual o un servicio operativo bloquean los cambios.", "The current stage or an operational service locks changes.")}</DialogDescription></DialogHeader>
            <InventoryEditor quoteId={quoteId} items={inventoryDraft.map((item: any) => ({ ...item, id: item.id || `${item.itemName}-${item.room || "room"}`, quoteId }))} isLocked={!editable} draftMode={editable} onDraftItemsChange={setInventoryDraft} defaultCollapsed={false} onRecalculate={() => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] })} />
-           <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setInventoryDraft(quote?.inventoryItems || []); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setInventoryDraft(quote?.inventoryItems || []); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
          </DialogContent>
        </Dialog>
        <Dialog open={reopenInventoryOpen} onOpenChange={setReopenInventoryOpen}>

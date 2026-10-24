@@ -21,6 +21,11 @@ export const finalOfferInput = z.object({
   amount: money, currency: z.string().regex(/^[A-Z]{3}$/),
   subtotal: money, taxes: money, fees: money,
   baseSubtotal: money.optional(),
+  pricingAgreement: z.object({
+    baseAmount: money,
+    maneuverAdjustment: z.string().regex(/^-?\d{1,8}(\.\d{1,2})?$/),
+    reason: z.string().trim().min(10).max(4000),
+  }).strict().optional(),
   addOnAmounts: z.record(money).optional(),
   terms: text, exclusions: text, policyVersion: text,
   paymentInstructions: text,

@@ -75,6 +75,7 @@ import {
   assertNoDerivedEligibilityFields,
   QuoteEligibilityError,
   type QuoteEndpointSelection,
+  resolveQuoteEligibility,
 } from "./services/quoteEligibilityService";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { quoteOperationsCsv } from "./services/quoteOperationsExport";
@@ -139,7 +140,8 @@ import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCol
 import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
-import { existingStorageMeasurementsReady } from "./services/existingStorageMetadata";
+import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
+import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { db, getAccountDatabase } from "./db";
 const getUserId = getActiveUserId;
 
@@ -5077,6 +5079,14 @@ export async function registerRoutes(
     contactPhone: z.string().max(80).nullable().optional(),
     fromAddress: z.string().min(1).max(1000).optional(),
     toAddress: z.string().min(1).max(1000).optional(),
+    fromBranchId: z.string().min(1).max(100).nullable().optional(),
+    toBranchId: z.string().min(1).max(100).nullable().optional(),
+    fromPlaceId: z.string().max(300).nullable().optional(),
+    toPlaceId: z.string().max(300).nullable().optional(),
+    storageExistingAreaM2: z.string().max(50).refine(v => Number.isFinite(Number(v)) && Number(v) > 0, "Area must be positive").nullable().optional(),
+    storageExistingHeightM: z.string().max(50).refine(v => Number.isFinite(Number(v)) && Number(v) > 0, "Height must be positive").nullable().optional(),
+    storageContractStatus: z.enum(storageContractStatuses).nullable().optional(),
+    storageRentalIntent: z.enum(storageRentalIntents).nullable().optional(),
     moveDate: z.coerce.date().nullable().optional(),
     moveAvailabilityStart: z.string().max(100).nullable().optional(),
     moveAvailabilityEnd: z.string().max(100).nullable().optional(),
@@ -5179,21 +5189,76 @@ export async function registerRoutes(
         const after: Record<string, unknown> = {};
         const changes: string[] = [];
         const patch: Record<string, unknown> = {};
-        const intake = body.intake || {};
+        const intake: Record<string, any> = { ...(body.intake || {}) };
+        const metadataQuote = await readExistingStorageMetadata(quote, tx);
+        const oldFromBranch = quote.storageMoveType === "out_of_storage" ? quote.storageBranchId : null;
+        const oldToBranch = quote.storageMoveType === "into_storage" ? quote.storageBranchId : null;
+        // A typed-over branch address ceases to be an official branch selection.
+        if (intake.fromAddress !== undefined && intake.fromAddress !== quote.fromAddress && intake.fromBranchId === undefined) intake.fromBranchId = null;
+        if (intake.toAddress !== undefined && intake.toAddress !== quote.toAddress && intake.toBranchId === undefined) intake.toBranchId = null;
+        const routeChanged = (intake.fromAddress !== undefined && intake.fromAddress !== quote.fromAddress)
+          || (intake.toAddress !== undefined && intake.toAddress !== quote.toAddress)
+          || (intake.fromBranchId !== undefined && intake.fromBranchId !== oldFromBranch)
+          || (intake.toBranchId !== undefined && intake.toBranchId !== oldToBranch);
+        if (routeChanged) {
+          if (quote.storageReservationStatus === "confirmed" || quote.storageReservationRefHash)
+            throw Object.assign(new Error("Reconcile the existing storage reservation before changing its route or branch"), { status: 409 });
+          const eligibility = await resolveQuoteEligibility(intake, quote, tx, true);
+          Object.assign(patch, eligibility);
+          // Old unit commitments never follow a different route. Explicitly submitted
+          // storage details describe the new branch; only omitted details are inherited
+          // from the old route and must be cleared.
+          Object.assign(patch, { storageSelectedUnitSnapshot: null, storageSelectedUnitCode: null, storageSizeLabel: null, storageSizeM2: null,
+            storageAvailabilityStatus: null, storageAvailabilityCheckedAt: null, storageBranchDistanceKm: null,
+            storageAccepted: null, storageAcceptedAt: null, storageReservationStatus: "not_started",
+            storageHandoffProvenance: null, storageRentalStart: null, storageVerifiedFields: [],
+            storageRedemptionRef: null, storageExchangeId: null });
+          for (const field of ["storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"])
+            if (intake[field] === undefined) intake[field] = null;
+          changes.push("route.identity");
+        }
+        const dateFields = ["moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"];
+        if (dateFields.some(key => intake[key] !== undefined)) {
+          const merged = { ...quote, ...intake };
+          if (merged.moveAvailabilityStart || merged.moveAvailabilityEnd || merged.preferredMoveDates?.length || merged.blockedMoveDates?.length) {
+            moveDatePreferencesSchema.parse({ availabilityStart: merged.moveAvailabilityStart,
+              availabilityEnd: merged.moveAvailabilityEnd, preferredDates: merged.preferredMoveDates || [], blockedDates: merged.blockedMoveDates || [] });
+          }
+        }
+        if (intake.moveDate !== undefined && intake.moveDate) {
+          const merged = { ...quote, ...intake };
+          const day = new Date(intake.moveDate).toISOString().slice(0, 10);
+          if (merged.blockedMoveDates?.includes(day) || (merged.moveAvailabilityStart && day < merged.moveAvailabilityStart)
+            || (merged.moveAvailabilityEnd && day > merged.moveAvailabilityEnd))
+            throw Object.assign(new Error("Preliminary service date must be available within the requested window"), { status: 400 });
+        }
+        const metadata: Record<string, any> = {};
+        const endpointIdentities = { ...quote.finalReview?.endpointIdentities,
+          fromBranchId: routeChanged ? (patch.storageMoveType === "out_of_storage" ? patch.storageBranchId : null) : oldFromBranch,
+          toBranchId: routeChanged ? (patch.storageMoveType === "into_storage" ? patch.storageBranchId : null) : oldToBranch };
         for (const key of Object.keys(intake) as Array<keyof typeof intake>) {
-          const previousValue = (quote as any)[key];
+          if (key === "fromBranchId" || key === "toBranchId") continue;
+          const isMeasurement = key === "storageExistingAreaM2" || key === "storageExistingHeightM";
+          const isPlace = key === "fromPlaceId" || key === "toPlaceId";
+          const previousValue = isMeasurement ? (metadataQuote as any)[key] : isPlace ? endpointIdentities[key] : (quote as any)[key];
           const nextValue = (intake as any)[key];
           const valuesMatch = quoteReviewValuesMatch(previousValue, nextValue);
           if (!valuesMatch) {
             before[`intake.${String(key)}`] = (quote as any)[key] ?? null;
             after[`intake.${String(key)}`] = (intake as any)[key] ?? null;
             changes.push(`intake.${String(key)}`);
-            patch[key as string] = (intake as any)[key];
+            if (isMeasurement) metadata[key] = nextValue;
+            else if (isPlace) endpointIdentities[key] = nextValue;
+            else if (!routeChanged || !["fromAddress", "toAddress"].includes(String(key))) patch[key as string] = nextValue;
           }
         }
+        // Don't retain a Google identity after changing a free-text address.
+        for (const side of ["from", "to"]) if (intake[`${side}Address`] !== undefined && intake[`${side}Address`] !== (quote as any)[`${side}Address`]
+          && intake[`${side}PlaceId`] === undefined) endpointIdentities[`${side}PlaceId`] = null;
         let pricingImpact = false;
-        const pricingIntake = ["fromAddress", "toAddress", "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption", "needsInsurance", "needsPacking", "needsUnpacking", "needsBox"];
-        pricingImpact = changes.some(key => pricingIntake.includes(key.replace("intake.", "")));
+        const pricingIntake = ["fromAddress", "toAddress", "fromPlaceId", "toPlaceId", "storageExistingAreaM2", "storageExistingHeightM",
+          "storageContractStatus", "storageRentalIntent", "clientNotes", "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption", "needsInsurance", "needsPacking", "needsUnpacking", "needsBox"];
+        pricingImpact = routeChanged || changes.some(key => pricingIntake.includes(key.replace("intake.", "")));
         if (body.inventoryItems !== undefined) {
           const current = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
           const currentById = new Map(current.map(item => [item.id, item]));
@@ -5256,6 +5321,15 @@ export async function registerRoutes(
           pricingImpact = true;
         }
         if (!changes.length) return { quote, changes, pricingImpact };
+        const reviewState = { ...(patch.finalReview as any || quote.finalReview), fingerprintVersion: 2, endpointIdentities };
+        if (pricingImpact) {
+          const history = reviewEstimateHistory(quote);
+          reviewState.estimateHistory = { original: history.original,
+            previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,
+            staleChanges: [...new Set([...history.staleChanges, ...changes])] };
+        }
+        patch.finalReview = reviewState;
+        await writeExistingStorageMetadata(quote.id, metadata, tx);
         if (pricingImpact) Object.assign(patch, { estimatedCost: null, estimatedCostHigh: null, suggestedPrice: null, requiredVehicleWeightKg: null, requiredVehicleVolumeM3: null, requiredCrewCount: null });
         const now = new Date();
         const [updated] = await tx.update(quotes)

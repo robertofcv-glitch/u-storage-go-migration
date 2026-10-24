@@ -281,6 +281,81 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       assert.equal((await request("/api/admin/addons/reorder", "POST", { services: [reorderBody.services[0], reorderBody.services[0]] })).status, 409);
       assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) }), before, "Ordering never rewrites existing quote snapshots");
     }
+    // Review calls retain official route identity and retire branch-specific measurements.
+    {
+      await pool.query(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8"));
+      const branches = await db.select().from(ustorageBranches);
+      assert.ok(branches.length >= 1, "isolated official branch fixture");
+      const [first] = branches;
+      const [second] = await db.insert(ustorageBranches).values({
+        externalId: "review-second-branch", googlePlaceId: "synthetic-review-second-place",
+        name: "Synthetic second branch", address: "Synthetic canonical second branch address",
+        lat: "19.4300000", lng: "-99.1400000", isActive: true, catalogStatus: "official",
+      }).returning();
+      const [reviewQuote] = await db.insert(quotes).values({
+        fromAddress: "Synthetic review origin", toAddress: first.address!, homeSize: "studio",
+        workflowMode: "dispatch", storageBranchId: first.id, storageBranchName: first.name,
+        storageMoveType: "into_storage", serviceMode: "branch_connected",
+        estimatedCost: "5000", estimatedCostHigh: "6500", estimatedCurrency: "MXN",
+        storageContractStatus: "existing", storageSizeM2: "12",
+        storageSelectedUnitSnapshot: { code: "stale-unit" }, storageSelectedUnitCode: "stale-unit", storageAvailabilityStatus: "available",
+      }).returning();
+      await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, reviewQuote.id));
+      await pool.query("UPDATE quotes SET storage_existing_area_m2=12, storage_existing_height_m=3 WHERE id=$1", [reviewQuote.id]);
+      const changed = await ok(await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: 0, intake: { toBranchId: second.id, toAddress: "Untrusted typed branch address" },
+      }));
+      assert.equal(changed.quote.toAddress, second.address, "canonical catalog address wins over submitted text");
+      assert.equal(changed.quote.storageBranchId, second.id);
+      assert.equal(changed.quote.storageSelectedUnitSnapshot, null);
+      assert.equal(changed.quote.storageSelectedUnitCode, null);
+      assert.equal(changed.quote.storageAvailabilityStatus, null);
+      assert.equal(changed.quote.storageSizeM2, null);
+      assert.equal(changed.quote.estimatedCost, null);
+      const measurements = await pool.query("SELECT storage_existing_area_m2, storage_existing_height_m FROM quotes WHERE id=$1", [reviewQuote.id]);
+      assert.deepEqual(measurements.rows[0], { storage_existing_area_m2: null, storage_existing_height_m: null });
+      const review = await ok(await request(`/api/admin/quotes/${reviewQuote.id}/final-review`));
+      assert.equal(review.estimateHistory.original.low, "5000.00");
+      assert.equal(review.estimateHistory.previous.high, "6500.00");
+      assert.ok(review.estimateHistory.staleChanges.includes("route.identity"));
+      assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: 0, intake: { contactName: "Concurrent overwrite" },
+      })).status, 409);
+      assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: changed.quote.quoteReviewVersion, intake: { storageExistingAreaM2: "-1" },
+      })).status, 400);
+      await ok(await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: changed.quote.quoteReviewVersion,
+        intake: { storageExistingAreaM2: "14.5", storageExistingHeightM: "2.8" },
+      }));
+      const current = (await db.query.quotes.findFirst({ where: eq(quotes.id, reviewQuote.id) }))!;
+      assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: current.quoteReviewVersion,
+        intake: { moveAvailabilityStart: "2030-02-30", moveAvailabilityEnd: "2030-03-01" },
+      })).status, 400, "impossible calendar days cannot be saved");
+      assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: current.quoteReviewVersion, intake: { fromBranchId: "nonexistent-fixture-branch" },
+      })).status, 422, "both-branch combinations are rejected before persistence");
+      const newBranchDetails = await ok(await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: current.quoteReviewVersion, intake: { toBranchId: first.id, toAddress: first.address,
+          storageExistingAreaM2: "18.25", storageExistingHeightM: "3.10",
+          storageContractStatus: "existing", storageRentalIntent: "no_reservation" },
+      }));
+      assert.equal(newBranchDetails.quote.storageBranchId, first.id);
+      const reloadedDetails = await ok(await request(`/api/admin/quotes/${reviewQuote.id}`));
+      assert.equal(Number(reloadedDetails.quote.storageExistingAreaM2), 18.25, "new-route measurements survive reload");
+      assert.equal(Number(reloadedDetails.quote.storageExistingHeightM), 3.10);
+      assert.equal(reloadedDetails.quote.storageContractStatus, "existing");
+      assert.equal(reloadedDetails.quote.storageRentalIntent, "no_reservation");
+      assert.equal(reloadedDetails.quote.storageSelectedUnitSnapshot, null);
+      assert.equal(reloadedDetails.quote.storageAvailabilityStatus, null);
+      await db.update(quotes).set({ storageReservationStatus: "confirmed" }).where(eq(quotes.id, reviewQuote.id));
+      assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {
+        expectedReviewVersion: newBranchDetails.quote.quoteReviewVersion, intake: { toBranchId: second.id },
+      })).status, 409, "an existing confirmed storage commitment must be reconciled, not silently discarded");
+      assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, reviewQuote.id) }))!.quoteReviewVersion,
+        newBranchDetails.quote.quoteReviewVersion, "invalid requests do not advance version");
+    }
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll();

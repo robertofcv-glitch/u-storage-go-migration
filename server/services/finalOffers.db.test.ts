@@ -49,6 +49,7 @@ async function ready(f: Awaited<ReturnType<typeof fixture>>) {
 function input(q: any, extra: any = {}) {
   return { expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00", currency: "MXN",
     subtotal: "1000.00", taxes: "160.00", fees: "0.00", exclusions: "No crane or storage rental",
+    pricingAgreement: { baseAmount: "1000.00", maneuverAdjustment: "0", reason: "Base and scope confirmed with the customer by telephone during review" },
     terms: "Reviewed full-payment terms. Customer acknowledgment required.", policyVersion: "approved-commercial-v1",
     agreedServiceStart: new Date(q.moveDate).toISOString(), serviceTimezone: "America/Mexico_City",
     paymentInstructions: "Use the previously authorized bank transfer instructions; include this quote version as reference.",
@@ -78,6 +79,63 @@ test("completeness is mandatory and only affected review groups become invalid",
   assert.equal(inventoryChanged.checklist.contact, false);
   assert.equal(inventoryChanged.checklist.timing, true);
   assert.equal(inventoryChanged.calculated, false);
+});
+
+test("review preparation survives reload, is versioned, and phone follow-up never acknowledges a customer revision", async () => {
+  const f = await fixture();
+  await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details,
+    contactOutcome: "", validate: [], preparationDraft: { amount: "1160", taxes: "160",
+      terms: "Work in progress", pricingReason: "Awaiting a return call", termsConfirmed: false } }, f.actor);
+  let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.finalReview?.preparationDraft.terms, "Work in progress");
+  assert.equal(q.finalReview?.preparationDraft.termsConfirmed, false);
+  assert.equal((await finalReviewContext(db, q)).checklist.contact, false);
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: 0, details,
+    contactOutcome: "Stale caller", validate: [] }, f.actor), /changed/);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    contactOutcome: "No answer; follow up tomorrow", validate: [] }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "under_review");
+  assert.equal(q.finalReview?.preparationDraft.terms, "Work in progress");
+  assert.equal(q.priceClientRespondedAt, null);
+  const decisions = await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id));
+  assert.equal(decisions.length, 0);
+});
+
+test("exact maneuver agreements must reconcile to the base once and retain taxes and fees", async () => {
+  const f = await fixture();
+  const q = await ready(f);
+  await assert.rejects(prepareFinalOffer(q.id, input(q, { pricingAgreement: undefined }), f.actor),
+    /Document the exact pricing agreement/);
+  await assert.rejects(prepareFinalOffer(q.id, input(q, {
+    pricingAgreement: { baseAmount: "900", maneuverAdjustment: "200", reason: "Customer confirmed stairs by phone" },
+  }), f.actor), /Base amount plus maneuver/);
+  const offer = await prepareFinalOffer(q.id, input(q, {
+    pricingAgreement: { baseAmount: "900", maneuverAdjustment: "100", reason: "Customer confirmed stairs by phone" },
+  }), f.actor);
+  assert.equal(offer.amount, "1160.00");
+  assert.equal(offer.snapshot?.subtotal, "1000.00");
+  assert.equal(offer.snapshot?.taxes, "160.00");
+  assert.equal(offer.snapshot?.fees, "0.00");
+  assert.equal(offer.snapshot?.pricingAgreement.maneuverAdjustment, "100");
+  assert.equal(offer.snapshot?.fingerprintVersion, 2);
+});
+
+test("a final service instant cannot bypass blocked dates or the customer's saved window", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const day = new Date(q.moveDate!).toISOString().slice(0, 10);
+  await db.update(quotes).set({ moveAvailabilityStart: day, moveAvailabilityEnd: day,
+    blockedMoveDates: [] }).where(eq(quotes.id, q.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  q = await ready({ ...f, q });
+  // The service-day guard must apply even when an instant differs from the preliminary date.
+  const date = new Date(q.moveDate!);
+  date.setUTCDate(date.getUTCDate() + 2);
+  await assert.rejects(prepareFinalOffer(q.id, input(q, { agreedServiceStart: date.toISOString() }), f.actor),
+    /outside/);
+  const { serviceDayProblem } = await import("@shared/reviewPreparation");
+  assert.match(serviceDayProblem(q, date, "America/Mexico_City")!, /outside/);
 });
 test("prepared snapshots contain exact total, scope, timing, expiry and quote-scoped usable payment request", async () => {
   const f = await fixture(); const q = await ready(f);
@@ -141,7 +199,7 @@ test("changed inventory cannot be sent; replacement supersedes stale PDFs and ch
   await assert.rejects(assertFinalOfferCurrent(db, q, o.id), /details changed/);
   // A stale prepared revision is not sent or charged; refresh affected validations.
   const c = await finalReviewContext(db, q);
-  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed eight units", validate: ["inventory"] }, f.actor);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed eight units", validate: ["inventory", "contact"] }, f.actor);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed eight units", validate: ["pricing"] }, f.actor);
