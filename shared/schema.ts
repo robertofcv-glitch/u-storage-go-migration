@@ -732,6 +732,22 @@ export const operationalServices = pgTable("operational_services", {
   index("idx_operational_services_date").on(sql`(${table.snapshot}->>'moveDate')`),
 ]);
 
+// One committed customer-confirmation intent per operational service. Suppressed
+// intents are historical evidence, not a backlog eligible after activation.
+export const serviceConfirmations = pgTable("service_confirmations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "restrict" }).unique(),
+  quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "restrict" }).unique(),
+  status: text("status").notNull().default("suppressed"),
+  payload: jsonb("payload").notNull(),
+  reservation: jsonb("reservation").notNull(),
+  providerId: text("provider_id"),
+  safeError: text("safe_error"),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const quoteOfferRevisions = pgTable("quote_offer_revisions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),

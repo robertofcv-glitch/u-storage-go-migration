@@ -58,6 +58,7 @@ try {
   // This additive outbox belongs only to the verified loopback rehearsal.
   // Never run it against the restored source or implicitly enable delivery.
   await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));
+  await verification.query(await readFile("migrations/0059_paid_service_handoff.sql", "utf8"));
   await verification.query(await readFile("migrations/admin_deletion_operations.sql", "utf8"));
   // Only this explicitly local, marker-verified rehearsal target may receive
   // reviewed business guards on restart. Never use the inherited/source URL.

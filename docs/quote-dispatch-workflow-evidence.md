@@ -1,3 +1,20 @@
+# Paid handoff verification
+
+Isolated coverage in `server/services/quoteFinance.db.test.ts` installs the
+reviewed handoff guards as well as the finance/final-offer guards. It verifies
+one service/intent under duplicate verification and manual recovery, frozen
+offer/version/scope/quantity and permitted-file retention, transaction rollback,
+no assignment, valid vehicle/crew promotion, released/missing/expired holds,
+competing reservations and insufficient capacity. Synthetic notification
+transports verify serialized claims, explicit rejection recovery, ambiguous
+acceptance and no replay after an outbound pause or mailbox-generation change.
+
+`server/paidHandoff.browser.test.ts` renders the actual quote and service
+components with synthetic browser-only responses, including payment evidence,
+pending Operations, suppressed/review/failed communication, safe retry and
+reciprocal quote/service navigation. It does not claim verification of real
+signed-in production sessions or real provider delivery.
+
 # Vehicle availability integration
 
 Fleet and Operations calendar consume the same effective interval resolver as

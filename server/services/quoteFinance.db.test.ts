@@ -5,24 +5,27 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteFollowupAttempts, quoteFinanceEvents, quoteCancellations, quoteRefunds,
-  operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory } from "@shared/schema";
+  operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory,
+  serviceConfirmations, serviceTimelineEvents, assignmentVehicles, assignmentCrews, crewAssignmentReservations, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, quoteIntakeAttachments } from "@shared/schema";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
-import { commercialEvidence, quoteCommand } from "./quoteLifecycle";
+import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor } from "./quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
 import { respondToAssignment } from "./dispatchService";
 import { getQuoteFunnel } from "./quoteFunnel";
 import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
 import { DefinitiveRejection } from "./durableDelivery";
+import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConfirmation, getPaidHandoff, confirmationMessage, recoverInterruptedServiceConfirmationClaims } from "./paidServiceConfirmation";
+import { handoffAcceptedQuote, ensureAcceptedServiceTx } from "./serviceOperations";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
 let serial = 0;
-async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number } = {}) {
+async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number } = {}) {
   const suffix = ++serial;
   const [admin, customer, operator] = await db.insert(users).values([
     { email: `finance-admin-${suffix}@example.test`, userType: "admin" },
@@ -34,7 +37,8 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: true }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
-    contactEmail: customer.email, utmSource: `finance-fixture-${suffix}`, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
+    contactEmail: customer.email, requiredVehicleWeightKg: options.weight,
+    utmSource: `finance-fixture-${suffix}`, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", priceProposalVersion: 1,
     priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id)).returning();
   const start = new Date(Date.now() + (options.serviceInHours || 240) * 3600_000);
@@ -42,8 +46,9 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   const deadline = new Date(Math.min(sentAt.getTime() + 48 * 3600_000, start.getTime() - 24 * 3600_000));
   const context = await finalReviewContext(db, q);
   const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", currency: "MXN",
-    sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { quote: { contactEmail: customer.email, contactPhone: "+525555555555" }, fingerprints: context.fingerprints,
-      paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31" },
+    sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { fingerprints: context.fingerprints,
+      paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31", ...options.snapshot,
+      quote: { contactEmail: customer.email, contactPhone: "+525555555555", ...(options.snapshot?.quote || {}) } },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, acceptedAt: sentAt,
     deliveryState: "accepted", sendKey: `synthetic-${suffix}`, pdfEs: "synthetic", pdfEn: "synthetic",
@@ -196,6 +201,12 @@ test("receipt upload and staff quote permission never verify money; full evidenc
   const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
   assert.equal(services.length, 1);
   assert.equal(services[0].assignmentId, null);
+  const intent = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.quoteId, q.id) });
+  assert.equal(intent?.status, "suppressed");
+  assert.deepEqual((intent?.reservation as any).issues, ["missing_assignment"]);
+  assert.equal((intent?.payload as any).offerRevisionId, f.offer.id);
+  await Promise.all([handoffAcceptedQuote(q.id, f.admin.id), f.verify(r)]);
+  assert.equal((await db.select().from(serviceConfirmations).where(eq(serviceConfirmations.quoteId, q.id))).length, 1);
   const history = await db.select().from(quoteStatusHistory).where(and(eq(quoteStatusHistory.quoteId, q.id), eq(quoteStatusHistory.toStatus, "confirmed")));
   assert.equal(history.length, 1);
   assert.equal((await commercialEvidence(db, q)).fullyPaid, true);
@@ -451,4 +462,185 @@ test("concurrent refunds reserve the same policy balance and cannot replay exter
   await assert.rejects(f.command({ ...outcome, refundId: second.id }), /already belongs/);
   const foreign = await fixture();
   await assert.rejects(foreign.command({ ...outcome, refundId: r.id }), /not found/);
+});
+
+test("paid handoff freezes the actual agreed offer, scope, quantities and ready customer files", async () => {
+  const inventory = [{ itemName: "Frozen cabinet", quantity: 2, notes: "Fragile" }];
+  const details = { originAccess: "Floor 3", destinationAccess: "Lift", agreedHours: "09:00", specialRequirements: "Crane" };
+  const ancillaryBreakdown = { lines: [{ id: "packing", nameEs: "Empaque", itemLines: [{ nameEs: "Caja", quantity: 7 }] }] };
+  const f = await fixture({ snapshot: { inventory, details, ancillaryBreakdown,
+    quote: { fromAddress: "Frozen origin", toAddress: "Frozen destination", storageSizeLabel: "12 m²", storageBranchName: "Frozen branch" } } });
+  const [file] = await db.insert(quoteIntakeAttachments).values({ quoteId: f.q.id, fileName: "access.pdf", mimeType: "application/pdf", fileSize: 100, fileData: "private" }).returning();
+  await db.insert(quoteIntakeAttachments).values({ quoteId: f.q.id, fileName: "blocked.pdf", mimeType: "application/pdf", fileSize: 100, status: "blocked" });
+  await f.verify(await f.receive());
+  const handoff = await getPaidHandoff(f.q.id);
+  const service = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, f.q.id) }))!;
+  const snapshot = service.snapshot as any;
+  assert.deepEqual(snapshot.inventory, inventory);
+  assert.deepEqual(snapshot.details, details);
+  assert.deepEqual(snapshot.ancillaryBreakdown, ancillaryBreakdown);
+  assert.equal(snapshot.addresses.from, "Frozen origin");
+  assert.equal(snapshot.storage.storageSizeLabel, "12 m²");
+  assert.equal(snapshot.commercialTerms.offerRevisionId, f.offer.id);
+  assert.equal(snapshot.commercialTerms.offerVersion, 1);
+  assert.deepEqual(snapshot.attachments, [{ id: file.id, fileName: "access.pdf", mimeType: "application/pdf", fileSize: 100 }]);
+  assert.equal(handoff.service?.id, service.id);
+  const text = confirmationMessage(handoff.confirmation!.payload, handoff.confirmation!.reservation as any).html;
+  assert.match(text, /Frozen origin/); assert.match(text, /America\/Mexico_City/); assert.match(text, /Caja: 7/);
+  await assert.rejects(db.update(operationalServices).set({ snapshot: { ...snapshot, commercialTerms: {} } })
+    .where(eq(operationalServices.id, service.id)), (e: any) => /immutable/.test(e.cause?.message || e.message));
+  await assert.rejects(db.update(serviceConfirmations).set({ status: "pending" })
+    .where(eq(serviceConfirmations.quoteId, f.q.id)), (e: any) => /not replay/.test(e.cause?.message || e.message));
+});
+
+test("handoff rollback commits neither confirmation intent nor service or commercial milestone", async () => {
+  const f = await fixture();
+  const r: any = await f.receive();
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + f.q.id}, 0))`);
+    await setAuditActor(tx, f.admin.id, "synthetic verified bank settlement");
+    await tx.update(quotePaymentReceipts).set({ status: "verified", verifiedBy: f.admin.id, verifiedAt: new Date() }).where(eq(quotePaymentReceipts.id, r.id));
+    const q = (await tx.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    await confirmQuoteFromLedger(tx, q, f.admin.id);
+    assert.ok(await tx.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.quoteId, q.id) }));
+    throw new Error("synthetic commit failure");
+  }), /synthetic commit failure/);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation, null);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  await f.verify(r);
+  assert.ok((await getPaidHandoff(f.q.id)).service);
+});
+
+async function heldFleet(f: Awaited<ReturnType<typeof fixture>>, mode: string) {
+  const [partner] = await db.insert(moverProfiles).values({ userId: f.admin.id, companyName: "Handoff fixture partner" }).returning();
+  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Handoff vehicle" }).returning();
+  const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Handoff crew" }).returning();
+  const startsAt = mode === "expired" ? new Date(Date.now() - 3 * 3600_000) : new Date(f.start.getTime() - 30 * 60_000);
+  const endsAt = mode === "expired" ? new Date(Date.now() - 3600_000) : new Date(f.start.getTime() + 3 * 3600_000);
+  const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: partner.id,
+    proposedBy: f.admin.id, startsAt, endsAt, status: mode === "proposed" ? "proposed" : "accepted", crewCountRequired: 1 }).returning();
+  await db.insert(assignmentVehicles).values({ assignmentId: assignment.id, vehicleId: vehicle.id });
+  await db.insert(assignmentCrews).values({ assignmentId: assignment.id, crewId: crew.id });
+  if (mode !== "missing_hold") await db.insert(assignmentReservations).values({ assignmentId: assignment.id, vehicleId: vehicle.id, startsAt, endsAt,
+    status: mode === "released" ? "released" : "tentative", releasedAt: mode === "released" ? new Date() : null });
+  if (mode !== "missing_crew") await db.insert(crewAssignmentReservations).values({ assignmentId: assignment.id, crewId: crew.id, startsAt, endsAt, status: "tentative" });
+  await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt, endsAt, isAvailable: true });
+  await db.insert(crewAvailabilityWindows).values({ crewId: crew.id, startsAt, endsAt, isAvailable: true });
+  if (mode === "conflict") {
+    const [other] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: partner.id, proposedBy: f.admin.id, startsAt, endsAt, status: "cancelled" }).returning();
+    // Conflicting hold is deliberately inconsistent historical evidence. It
+    // must be surfaced, not repaired/fabricated by a payment callback.
+    await db.insert(assignmentReservations).values({ assignmentId: other.id, vehicleId: vehicle.id, startsAt, endsAt, status: "confirmed" });
+  }
+  return { assignment, vehicle, crew };
+}
+for (const mode of ["valid", "released", "conflict", "capacity", "proposed", "expired", "missing_hold", "missing_crew"]) {
+  test(`paid handoff records ${mode} fleet outcome without losing payment or inventing reservations`, async () => {
+    const f = await fixture({ weight: mode === "capacity" ? 1000 : undefined });
+    const fleet = await heldFleet(f, mode);
+    await f.verify(await f.receive());
+    const handoff = await getPaidHandoff(f.q.id);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
+    assert.equal((handoff.confirmation?.reservation as any).status, mode === "valid" ? "confirmed" : "pending_operations");
+    const holds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, fleet.assignment.id));
+    const crews = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, fleet.assignment.id));
+    assert.equal(holds.length, mode === "missing_hold" ? 0 : 1);
+    if (holds[0]) assert.equal(holds[0].status, mode === "valid" ? "confirmed" : mode === "released" ? "released" : "tentative");
+    if (crews[0]) assert.equal(crews[0].status, mode === "valid" ? "confirmed" : "tentative", "promotion is all-or-none");
+    assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
+  });
+}
+
+const syntheticRelease = { ready: true, generation: 7, cutoff: "2020-01-01T00:00:00.000Z", environment: "synthetic" };
+async function pendingConfirmationFixture() {
+  const f = await fixture();
+  const receipt: any = await f.receive();
+  // Fixture construction uses the same ledger and handoff services, with an
+  // injected approved release instead of workspace credentials/network calls.
+  await db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + f.q.id}, 0))`);
+    await setAuditActor(tx, f.admin.id, "synthetic verified settlement");
+    await tx.update(quotePaymentReceipts).set({ status: "verified", verifiedBy: f.admin.id, verifiedAt: new Date() }).where(eq(quotePaymentReceipts.id, receipt.id));
+    const q = (await tx.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    const confirmed = await applyCommercialStage(tx, q, "confirmed", f.admin.id, "synthetic paid fixture");
+    const service = await ensureAcceptedServiceTx(tx, confirmed, f.admin.id);
+    await queueServiceConfirmation(tx, q, service, f.offer, { status: "pending_operations", issues: ["missing_assignment"] }, syntheticRelease);
+  });
+  return f;
+}
+test("committed customer confirmation claims serialize, reuse service and send one stable intent", async () => {
+  const f = await pendingConfirmationFixture();
+  let calls = 0;
+  const send = async (_to: string, _subject: string, html: string, intent: string) => {
+    calls++; assert.match(intent, /^service-confirmation:/); assert.match(html, /no garantiza vehículo/);
+    return { id: "synthetic-message", state: "accepted" };
+  };
+  await Promise.all([dispatchServiceConfirmation(f.q.id, send, async () => syntheticRelease),
+    dispatchServiceConfirmation(f.q.id, send, async () => syntheticRelease)]);
+  assert.equal(calls, 1);
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "provider_accepted");
+  await dispatchServiceConfirmation(f.q.id, send, async () => syntheticRelease);
+  assert.equal(calls, 1);
+});
+test("explicit rejection can retry exact identity; ambiguous outcomes and suppressed history cannot replay", async () => {
+  const f = await pendingConfirmationFixture();
+  let calls = 0;
+  await dispatchServiceConfirmation(f.q.id, async () => { calls++; throw new DefinitiveRejection(); }, async () => syntheticRelease);
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "failed");
+  // Persisted retry reuses payload/identity, then an unknown acceptance parks review.
+  await retryServiceConfirmation(f.q.id, async () => { calls++; throw new Error("network timeout"); }, async () => syntheticRelease);
+  const result = await getPaidHandoff(f.q.id);
+  assert.equal(result.confirmation?.status, "review");
+  await assert.rejects(retryServiceConfirmation(f.q.id), /Only an explicitly failed/);
+  await dispatchServiceConfirmation(f.q.id, async () => { calls++; return { id: "bad", state: "accepted" }; }, async () => syntheticRelease);
+  assert.equal(calls, 2);
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 1);
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
+  const held = await fixture(); await held.verify(await held.receive());
+  await dispatchServiceConfirmation(held.q.id, async () => { throw new Error("must never send historical suppressed"); }, async () => syntheticRelease);
+  assert.equal((await getPaidHandoff(held.q.id)).confirmation?.status, "suppressed");
+});
+test("a new mailbox generation or paused release cannot authorize queued historical confirmation", async () => {
+  for (const release of [{ ...syntheticRelease, generation: 8 }, { ...syntheticRelease, ready: false }]) {
+    const f = await pendingConfirmationFixture();
+    let calls = 0;
+    await dispatchServiceConfirmation(f.q.id, async () => { calls++; return { id: "bad", state: "accepted" }; }, async () => release);
+    assert.equal(calls, 0);
+    assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "suppressed");
+    await assert.rejects(retryServiceConfirmation(f.q.id), /Only an explicitly failed/);
+  }
+});
+
+test("accepted message with failed local persistence parks review and retains payment and service", async () => {
+  const f = await pendingConfirmationFixture();
+  await db.execute(sql`CREATE OR REPLACE FUNCTION synthetic_confirmation_write_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.status = 'provider_accepted' THEN RAISE EXCEPTION 'synthetic post-provider write failure'; END IF; RETURN NEW; END $$`);
+  await db.execute(sql`CREATE TRIGGER synthetic_confirmation_write_failure BEFORE UPDATE ON service_confirmations
+    FOR EACH ROW EXECUTE FUNCTION synthetic_confirmation_write_failure()`);
+  let calls = 0;
+  try {
+    await dispatchServiceConfirmation(f.q.id, async () => { calls++; return { id: "provider-accepted-message", state: "accepted" }; }, async () => syntheticRelease);
+    assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "review");
+    await assert.rejects(retryServiceConfirmation(f.q.id), /Only an explicitly failed/);
+    assert.equal(calls, 1);
+    assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
+    assert.ok((await getPaidHandoff(f.q.id)).service);
+  } finally {
+    await db.execute(sql`DROP TRIGGER synthetic_confirmation_write_failure ON service_confirmations`);
+    await db.execute(sql`DROP FUNCTION synthetic_confirmation_write_failure()`);
+  }
+});
+test("interrupted claims need review and cancellation before dispatch suppresses rather than sends", async () => {
+  const f = await pendingConfirmationFixture();
+  await db.update(serviceConfirmations).set({ status: "sending", updatedAt: new Date(Date.now() - 11 * 60_000) }).where(eq(serviceConfirmations.quoteId, f.q.id));
+  await recoverInterruptedServiceConfirmationClaims();
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "review");
+  await assert.rejects(retryServiceConfirmation(f.q.id), /Only an explicitly failed/);
+  const cancelled = await pendingConfirmationFixture();
+  await cancelled.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation", initiator: "customer", evidenceReference: "customer-request" });
+  let calls = 0;
+  await dispatchServiceConfirmation(cancelled.q.id, async () => { calls++; return { id: "must-not-send", state: "accepted" }; }, async () => syntheticRelease);
+  assert.equal(calls, 0);
+  assert.equal((await getPaidHandoff(cancelled.q.id)).confirmation?.status, "suppressed");
 });

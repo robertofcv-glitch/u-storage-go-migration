@@ -209,7 +209,10 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize",
       "storageOption", "serviceMode", "storageBranchName", "storageBranchAddress", "storageBranchSnapshot",
       "storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent",
-      "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"].map(k => [k, (c.quote as any)[k]]));
+      "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes",
+      "fromPlaceId", "toPlaceId", "fromBranchId", "toBranchId", "storageBranchId", "storageBranchBrand",
+      "storageMoveType", "storageSizeLabel", "storageSelectedUnitSnapshot", "storageReservationStatus",
+      "requiredVehicleWeightKg", "requiredVehicleVolumeM3", "requiredCrewCount"].map(k => [k, (c.quote as any)[k]]));
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,

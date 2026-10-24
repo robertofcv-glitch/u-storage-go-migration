@@ -18,6 +18,7 @@ import { getSentQuoteFollowup, sentFollowupCommand } from "./services/sentQuoteF
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
 import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
+import { getPaidHandoff, retryServiceConfirmation } from "./services/paidServiceConfirmation";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const id = z.string().min(1);
@@ -29,6 +30,13 @@ const errors = (res: any, error: any) => {
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  r.get("/admin/quotes/:quoteId/paid-handoff", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try { res.json(await getPaidHandoff(req.params.quoteId)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/paid-handoff/communication/retry", ...admin, async (req, res) => {
+    try { res.json(await retryServiceConfirmation(req.params.quoteId)); } catch (e) { errors(res, e); }
+  });
   r.get("/admin/quotes/:quoteId/intake-availability", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {

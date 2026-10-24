@@ -19,7 +19,7 @@ export async function lockVehicle(tx: Executor, vehicleId: string) {
   // Same namespace as dispatch proposal locks. Always company first, then sorted resources.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${vehicleId}, 0))`);
 }
-export async function effectiveAvailability(from: Date, to: Date, companyId?: string, tx: Executor = db, vehicleIds?: string[]) {
+export async function effectiveAvailability(from: Date, to: Date, companyId?: string, tx: Executor = db, vehicleIds?: string[], excludeAssignmentId?: string) {
   checkedRange(from, to);
   const fleet = await tx.select({ vehicle: partnerVehicles, company: moverProfiles }).from(partnerVehicles)
     .innerJoin(moverProfiles, eq(moverProfiles.id, partnerVehicles.moverProfileId))
@@ -35,7 +35,7 @@ export async function effectiveAvailability(from: Date, to: Date, companyId?: st
   ]);
   return { from, to, timezone: fleet[0].company.operatingTimezone || "America/Mexico_City", vehicles: fleet.map(({ vehicle, company }) => {
     const ownWindows = windows.filter(w => w.vehicleId === vehicle.id);
-    const ownReservations = reservations.filter(r => r.vehicleId === vehicle.id);
+    const ownReservations = reservations.filter(r => r.vehicleId === vehicle.id && r.assignmentId !== excludeAssignmentId);
     const timezone = company.operatingTimezone || "America/Mexico_City";
     return { vehicle, windows: ownWindows, reservations: ownReservations, intervals: resolveVehicleIntervals({
       active: vehicle.isActive, pattern: vehicle.availabilityPattern, timezone, from, to, windows: ownWindows,

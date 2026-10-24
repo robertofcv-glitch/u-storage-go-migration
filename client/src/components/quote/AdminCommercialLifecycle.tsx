@@ -20,7 +20,7 @@ import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
-import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
+import { COMMERCIAL_LABELS, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
 
@@ -96,6 +96,53 @@ async function call(url: string, body: unknown) {
   const response = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Request failed");
   return response.json();
+}
+
+type PaidHandoffData = {
+  service: { id: string; stage: string; assignmentId: string | null } | null;
+  confirmation: { id: string; status: string; providerId: string | null; safeError: string | null; reservation: { status: string; issues: string[]; assignmentId?: string | null }; currentReservation?: { status: string; issues?: string[]; assignmentId?: string | null } | null; payload: { offerRevisionId: string; offerVersion: number; amount: string | number; currency: string; serviceStart: string; timezone: string }; createdAt: string } | null;
+  receipts: Array<{ id: string; amount: string | number; currency: string; status: string; reference: string | null }>;
+};
+
+function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryError }: {
+  data: PaidHandoffData; lang: "es" | "en"; onService: (id: string) => void; onRetry: () => void; retrying: boolean; retryError?: string;
+}) {
+  const tr = (es: string, en: string) => t(lang, es, en);
+  const currency = (amount: string | number, code: string) => `${Number(amount).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} ${code}`;
+  const c = data.confirmation;
+  const liveReservation = c?.currentReservation;
+  const displayedReservation = liveReservation || c?.reservation;
+  return <section data-testid="paid-handoff-summary" className="rounded-xl border border-[#d9d0df] bg-white p-4" aria-label={tr("Entrega de venta a operaciones", "Sales-to-operations handoff")}>
+    {c?.payload?.serviceStart && <p className="mb-3 text-sm">{tr("Inicio acordado", "Agreed start")}: {new Date(c.payload.serviceStart).toLocaleString(lang === "es" ? "es-MX" : "en-US", { timeZone: c.payload.timezone || "UTC" })} · {c.payload.timezone || "UTC"} · {tr("Oferta", "Offer")} v{c.payload.offerVersion}</p>}
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tr("Entrega a Servicios", "Services handoff")}</p><h3 className="mt-1 font-semibold text-[#24152e]">{tr("Pago y comunicación con el cliente", "Payment & customer communication")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("La evidencia confirma la venta; no confirma la asignación de un mudancero.", "Payment evidence confirms the sale; it does not confirm a mover assignment.")}</p></div>
+      {data.service?.id ? <Button variant="outline" size="sm" onClick={() => onService(data.service!.id)}>{tr("Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Badge variant="outline">{tr("Servicio no vinculado", "Service not linked")}</Badge>}
+    </div>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Estado operativo", "Operational state")}</p>
+        {data.service ? <><p className="mt-1 font-semibold text-[#24152e]">{data.service.stage || tr("Etapa no disponible", "Stage unavailable")}</p><p className="mt-1 text-xs text-[#6d6075]">{data.service.assignmentId ? tr("Asignación registrada", "Assignment recorded") : tr("Sin asignación registrada", "No assignment recorded")}</p></> : <p className="mt-1 text-sm text-[#6d6075]">{tr("El pago no creó ni asignó por sí solo un equipo.", "Payment alone did not create or assign a crew.")}</p>}
+        {displayedReservation && <div className="mt-2 border-t border-[#e8e1e9] pt-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{liveReservation ? tr("Estado actual de la reserva", "Current reservation state") : tr("Estado de reserva registrado al confirmar", "Reservation state recorded at confirmation")}</p>
+          <p className="mt-1 text-sm">{tr("Reserva", "Reservation")}: <strong>{displayedReservation.status || "—"}</strong></p>
+          {(displayedReservation.issues?.length || ["pending", "failed", "review"].includes(displayedReservation.status)) ? <p className="mt-1 text-xs font-medium text-[#8e5a21]">{tr("Requiere seguimiento de operaciones; la reserva aún no equivale a una cuadrilla asignada.", "Operations follow-up is needed; the reservation does not mean a crew is assigned.")}</p> : null}
+          {displayedReservation.issues?.length ? <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-[#8e5a21]">{displayedReservation.issues.map((issue, i) => <li key={`current-${i}-${issue}`}>{issue}</li>)}</ul> : null}
+          {liveReservation && c?.reservation && <div className="mt-2 border-t border-[#e8e1e9] pt-2"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Resultado histórico al confirmar", "Historical confirmation outcome")}</p><p className="mt-1 text-sm">{tr("Reserva", "Reservation")}: <strong>{c.reservation.status || "—"}</strong></p>{c.reservation.issues?.length > 0 && <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-[#6d6075]">{c.reservation.issues.map((issue, i) => <li key={`audit-${i}-${issue}`}>{issue}</li>)}</ul>}</div>}
+        </div>}
+      </div>
+      <div className="rounded-lg border border-[#d9d0df] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Comunicación al cliente", "Customer communication")}</p>
+        {c ? <><div className="mt-1 flex flex-wrap items-center gap-2"><Badge variant="outline">{c.status.replaceAll("_", " ")}</Badge><span className="text-xs text-[#6d6075]">{c.createdAt ? new Date(c.createdAt).toLocaleDateString(lang === "es" ? "es-MX" : "en-US") : ""}</span></div>{c.safeError && <p className="mt-2 text-sm text-[#8e352c]">{c.safeError}</p>}
+          {c.status === "failed" && <Button className="mt-3" size="sm" onClick={onRetry} disabled={retrying}><RefreshCw className={`mr-2 h-4 w-4 ${retrying ? "animate-spin" : ""}`} />{retrying ? tr("Reintentando…", "Retrying…") : tr("Reintentar comunicación", "Retry communication")}</Button>}
+          {retryError && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{retryError}</p>}
+          {c.status === "pending" && <p className="mt-2 text-xs text-[#6d6075]">{tr("Comunicación pendiente; espera la actualización del proveedor.", "Communication is pending; wait for the provider update.")}</p>}
+          {c.status === "suppressed" && <p className="mt-2 text-xs text-[#6d6075]">{tr("Comunicación suprimida; no se enviará ni se puede reintentar desde aquí.", "Communication was suppressed; it cannot be sent or retried here.")}</p>}
+          {c.status === "failed" && <p className="mt-2 text-xs text-[#6d6075]">{tr("El intento falló. Solo este estado permite un reintento explícito.", "The attempt failed. Only this state allows an explicit retry.")}</p>}
+          {c.status === "review" && <p className="mt-2 text-xs text-[#6d6075]">{tr("En revisión; no se puede enviar ni reintentar desde aquí.", "Under review; it cannot be sent or retried here.")}</p>}
+        </> : <p className="mt-1 text-sm text-[#6d6075]">{tr("Aún no hay confirmación de comunicación.", "No communication confirmation is recorded yet.")}</p>}
+      </div>
+    </div>
+    <div className="mt-3 rounded-lg border border-[#d9d0df] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Comprobantes de pago verificados", "Verified payment receipts")}</p>
+      {data.receipts.length ? <div className="mt-2 divide-y divide-[#eee7ef]">{data.receipts.map(item => <div key={item.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span className="font-semibold">{currency(item.amount, item.currency)} <span className="font-normal text-[#6d6075]">· {item.status}</span></span><span className="text-[#6d6075]">{item.reference || "—"}</span></div>)}</div> : <p className="mt-1 text-sm text-[#6d6075]">{tr("Sin comprobantes devueltos en el resumen.", "No receipts returned in the summary.")}</p>}
+    </div>
+  </section>;
 }
 
 export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate }: Props) {
@@ -193,6 +240,25 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       return response.json();
     },
     enabled: !!quoteId,
+  });
+  const paidHandoff = useQuery<PaidHandoffData>({
+    queryKey: [`/api/admin/quotes/${quoteId}/paid-handoff`],
+    enabled: !!quoteId && (commercial.data?.stage === "confirmed" || hasCommercialConfirmation(quote || {})),
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/paid-handoff`, { credentials: "include" });
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load paid handoff");
+      return response.json();
+    },
+  });
+  const retryPaidHandoff = useMutation({
+    mutationFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/paid-handoff/communication/retry`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Retry failed");
+      return response.json();
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/paid-handoff`] }),
   });
   const reviewDetails = useQuery<{ details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string }; contactOutcome?: string }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
@@ -561,6 +627,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
               <p className="mt-1 text-sm text-[#355b43]">{t(lang, "La confirmación exige pago verificado del total cotizado en la moneda de la oferta. Revisa evidencia y saldos en Finanzas.", "Confirmation requires verified payment of the quoted total in the offer currency. Review evidence and balances in Finance.")}</p>
             </div>}
+            {paidHandoff.isFetching && <div className="space-y-2 rounded-xl border border-[#d9d0df] bg-white p-4"><div className="h-4 w-48 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full max-w-lg animate-pulse rounded bg-[#f3eef3]" /></div>}
+            {paidHandoff.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{t(lang, "No se pudo cargar el resumen de entrega a Servicios.", "The Services handoff summary could not be loaded.")}</span><Button variant="outline" size="sm" onClick={() => paidHandoff.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></div>}
+            {paidHandoff.data && <PaidHandoffSummary data={paidHandoff.data} lang={lang} onService={id => setLocation(`/admin/dashboard/services/${id}`)} onRetry={() => retryPaidHandoff.mutate()} retrying={retryPaidHandoff.isPending} retryError={retryPaidHandoff.isError ? (retryPaidHandoff.error as Error).message : undefined} />}
             {commercialStage === "cancelled" && <div className="rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#6f2631]"><b>{t(lang, "Obligaciones preservadas", "Obligations retained")}.</b> {t(lang, "La cancelación no elimina pagos ni ejecuta automáticamente un reembolso. Usa Finanzas para revisar política y evidencia.", "Cancellation does not erase payments or execute a refund automatically. Use Finance to review policy and evidence.")}</div>}
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
             {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}

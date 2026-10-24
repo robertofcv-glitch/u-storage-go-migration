@@ -7,7 +7,7 @@ import {
   operationalServices, quoteOfferRevisions, quoteCustomerDecisions, serviceCollections,
   serviceCollectionEvents, serviceChecklistItems, serviceTimelineEvents,
   serviceFeedbackRequests, quoteActivityLog, quoteStatusHistory, COLLECTION_STATUS, RESERVATION_STATUS, SERVICE_CHECKLIST_KEYS,
-  SERVICE_STAGE, ratings, inventoryItems,
+  SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations,
 } from "@shared/schema";
 import {
   canTransitionServiceStage,
@@ -40,6 +40,8 @@ const toSnapshot = (quote: any) => ({
   quoteId: quote.id, quoteNumber: quote.quoteNumber, customerId: quote.userId,
   companyId: quote.companyId, contact: { name: quote.contactName, email: quote.contactEmail, phone: quote.contactPhone },
   addresses: { from: quote.fromAddress, to: quote.toAddress }, moveDate: quote.moveDate,
+  endpointIdentities: { fromPlaceId: quote.fromPlaceId, toPlaceId: quote.toPlaceId,
+    fromBranchId: quote.fromBranchId, toBranchId: quote.toBranchId },
   preferredMoveDates: quote.preferredMoveDates, blockedMoveDates: quote.blockedMoveDates,
   homeSize: quote.homeSize, storageOption: quote.storageOption, clientNotes: quote.clientNotes,
   price: { amount: quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost, currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN" },
@@ -59,6 +61,7 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
   const existing = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   const assignment = await tx.query.dispatchAssignments.findFirst({
     where: and(eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["accepted", "proposed"])),
+    orderBy: [sql`case when ${dispatchAssignments.status} = 'accepted' then 0 else 1 end`, desc(dispatchAssignments.createdAt)],
   });
   if (existing) {
     if (assignment && !existing.assignmentId) {
@@ -73,16 +76,35 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
   const price = quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost;
   if (!price) throw new ServiceOperationError("An accepted quote must have a final price", 409);
   const [latestOffer] = await tx.select().from(quoteOfferRevisions)
-    .where(eq(quoteOfferRevisions.quoteId, quote.id))
+    .where(and(eq(quoteOfferRevisions.quoteId, quote.id), eq(quoteOfferRevisions.version, quote.priceProposalVersion)))
     .orderBy(desc(quoteOfferRevisions.version))
     .limit(1);
+  const frozen = latestOffer?.snapshot as any;
+  const customer = quote.userId ? await tx.query.users.findFirst({ where: eq(users.id, quote.userId) }) : null;
+  const files = await tx.select({ id: quoteIntakeAttachments.id, fileName: quoteIntakeAttachments.fileName,
+    mimeType: quoteIntakeAttachments.mimeType, fileSize: quoteIntakeAttachments.fileSize })
+    .from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.quoteId, quote.id), eq(quoteIntakeAttachments.status, "ready")));
+  const agreedQuote = { ...quote, ...(frozen?.quote || {}) };
+  const snapshot = {
+    ...toSnapshot(agreedQuote),
+    contact: { name: agreedQuote.contactName || customer?.fullName, email: agreedQuote.contactEmail || customer?.email, phone: agreedQuote.contactPhone || customer?.phone },
+    inventory: frozen?.inventory || await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id)),
+    details: frozen?.details || quote.finalReview?.details || {},
+    storage: Object.fromEntries(Object.entries(agreedQuote).filter(([key]) => key.startsWith("storage"))),
+    services: frozen?.services || [], addOns: frozen?.addOns || [],
+    ancillaryBreakdown: frozen?.ancillaryBreakdown || null, attachments: files,
+    serviceStart: frozen?.agreedServiceStart || null, timezone: frozen?.serviceTimezone || null,
+    ...(frozen ? { commercialTerms: { offerRevisionId: latestOffer.id, offerVersion: latestOffer.version,
+      amount: latestOffer.amount, currency: latestOffer.currency, snapshot: frozen },
+      price: { amount: latestOffer.amount, currency: latestOffer.currency } } : {}),
+  };
   const [service] = await tx.insert(operationalServices).values({
     quoteId: quote.id,
     assignmentId: assignment?.id || null,
     customerId: quote.userId,
     companyId: quote.companyId,
     stage: SERVICE_STAGE_V2.CONFIRMED,
-    snapshot: toSnapshot(quote),
+    snapshot,
   }).onConflictDoNothing({ target: operationalServices.quoteId }).returning();
   const row = service || await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   if (!row) throw new ServiceOperationError("Accepted quote booking could not be created", 500);
@@ -103,7 +125,7 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
   }))).onConflictDoNothing();
   await logTimeline(tx, row.id, actorId, "service.booking_created", {
     toStage: row.stage,
-    metadata: { quoteId: quote.id, commercialStage: QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT },
+    metadata: { quoteId: quote.id, commercialStage: quote.commercialStage, offerRevisionId: latestOffer?.id },
   });
   if (amount <= 0) await confirmCollectionTx(tx, row.id, actorId, COLLECTION_STATUS.WAIVED);
   return row;
@@ -118,7 +140,11 @@ export async function handoffAcceptedQuote(quoteId: string, actorId: string | nu
       throw new ServiceOperationError("The quote must be closed won after booking and payment before service handoff", 409);
     }
     const e = await commercialEvidence(tx, quote);
-    if (e.offer?.snapshot && !e.fullyPaid) throw new ServiceOperationError("Full verified payment and customer acknowledgment required", 409);
+    if (e.offer?.snapshot && (!e.fullyPaid || quote.commercialStage !== "confirmed")) throw new ServiceOperationError("Full verified payment and customer acknowledgment required", 409);
+    if (e.offer?.snapshot) {
+      await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system");
+      return tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
+    }
     return ensureAcceptedServiceTx(tx, quote, actorId);
   });
 }
@@ -475,7 +501,12 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
   if (previous !== status) await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: previous, toStatus: status, actorId });
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
   const quote = service ? await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) }) : null;
-  const fullyPaid = quote ? (await commercialEvidence(tx, quote)).fullyPaid : false;
+  const evidence = quote ? await commercialEvidence(tx, quote) : null;
+  const fullyPaid = evidence?.fullyPaid || false;
+  if (quote && evidence?.offer?.snapshot) {
+    if (fullyPaid) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system");
+    return updated;
+  }
   if (service && quote && fullyPaid) {
     await setAuditActor(tx, actorId, "verified_full_payment");
     if (service.assignmentId) {
@@ -619,6 +650,7 @@ export function startCollectionExpiryWorker(intervalMs = 60_000) {
     try {
       await (await import("./quoteFinance")).expireQuotePayments();
       await expireCollections(new Date(), "system");
+      await (await import("./paidServiceConfirmation")).processServiceConfirmations();
     } catch { console.error("Payment expiry scan failed; will retry without changing payment authority"); }
     finally { expiryWorkerRunning = false; }
   };
@@ -655,6 +687,12 @@ export async function getServiceDetail(serviceId: string) {
     ...(collection && ["pending", "awaiting_validation"].includes(collection.status) ? ["Payment pending"] : []),
     ...(paymentDeadline && new Date(paymentDeadline) < new Date() && !["verified", "waived", "deferred"].includes(collection?.status || "") ? ["Payment deadline expired"] : []),
   ];
+  const confirmation = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) });
+  if (confirmation) {
+    const reservation = await (await import("./paidServiceReservations")).currentPaidReservation(db, service);
+    if (reservation.status === "pending_operations") alerts.push("Paid sale: Operations must resolve resource assignment");
+    if (confirmation.status !== "provider_accepted") alerts.push(`Customer confirmation: ${confirmation.status}`);
+  }
   const queueFields = {
     quoteId: service.quoteId, quoteNumber: quote?.quoteNumber || (service.snapshot as any)?.quoteNumber || null,
     customerName: customer?.fullName || (service.snapshot as any)?.contact?.name || null,

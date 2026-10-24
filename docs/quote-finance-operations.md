@@ -1,3 +1,50 @@
+# Paid service handoff
+
+The current-offer ledger is the authority for paid commercial confirmation.
+Verified full settlement plus the exact-revision customer acknowledgment commits
+Confirmada, the existing unique `operational_services` identity, its agreed
+commercial snapshot, reservation outcome and one `service_confirmations` intent
+in one transaction. Redirects, declarations/uploads and partner acceptance do
+not establish payment. Duplicate verification and the authorized handoff recovery
+route reuse that identity; no historical service snapshot is overwritten.
+
+New service snapshots identify the complete frozen offer under
+`commercialTerms` (revision, version, amount, currency and original snapshot).
+Operational contact, route identities, storage, inventory, access, maneuvers,
+time/timezone, ancillary quantities and ready customer-file references accompany
+it. Files remain behind the existing authorized quote content endpoint.
+Later operational updates must retain the original `commercialTerms`.
+
+Reservation promotion reuses existing company/crew/vehicle lock namespaces,
+requires an accepted quote-owned assignment, live matching holds, an appropriate
+operating window, canonical capacity, available crews and conflict-free schedules.
+Any known inconsistency records `pending_operations`, without inventing a block,
+promoting only half the resources or discarding legitimate payment evidence.
+Post-payment partner acceptance uses the same validator. The confirmation-time
+outcome is retained separately from the current reservation state shown to staff.
+
+Customer communication is a committed outbox intent, dispatched by the existing
+payment-maintenance worker after commit through transactional support Gmail.
+Its identity is stable across retries. `provider_accepted` means provider
+acceptance, not proven inbox delivery. Explicit rejection can be retried by
+authorized quote staff (up to eight attempts); unknown acceptance, missing
+acceptance identifiers, interrupted claims and accepted/local-write-failed
+windows are `review`, never blindly retried. A failure does not reverse payment
+or recreate a service. Cancellation or reversal before dispatch suppresses the
+queued notice; the existing cancellation/refund ledger remains authoritative.
+
+Migration/dry-run, unavailable outbound release, historical sources and missing
+contact/time details produce durable `suppressed` intent, not a successful send.
+Dispatch rechecks the approved mailbox generation, environment, cutoff and policy;
+later credentials or a new binding cannot release historical intent. No new
+transport or WhatsApp template was activated. The message explicitly separates
+the paid sale from current vehicle/team assignment.
+
+Rollout requires reviewing the additive `0059_paid_service_handoff.sql` migration
+and its immutable-history guards. Only the verified disposable launch-preview
+database receives it automatically. Restored source and production remain
+unchanged; production schema/outbound activation requires separate approval.
+
 # Quote payment, expiry and closure operations
 
 Only newly reviewed offers with the approved snapshotted policy, an explicit

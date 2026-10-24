@@ -45,3 +45,4 @@
 - [Partner job experience](partner-job-experience.md) — confirmed assigned jobs mirror Servicios, with partner checks before and during the service.
 - [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.
 - [Vehicle scheduling intent](vehicle-scheduling-intent.md) — explicit partner opt-in; blocks do not promise service fit, and truck capacity never mandates a block count.
+- [Paid service handoff](paid-service-handoff-policy.md) — retain original fleet evidence separately from current assignment; later outbound activation cannot authorize historical confirmation.

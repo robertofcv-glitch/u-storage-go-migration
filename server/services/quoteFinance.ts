@@ -94,23 +94,26 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
 }
 export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
   const e = await commercialEvidence(tx, q);
-  if (q.commercialStage !== "sent" || !e.fullyPaid || !e.currentSend) return;
+  if (!["sent", "confirmed"].includes(q.commercialStage) || !e.fullyPaid || !e.currentSend) return;
   const window = await paymentWindow(tx, q.id, e.offer!.id);
   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
-  if (!window || new Date() >= window.expiresAt || cancellation) return;
-  const updated = await applyCommercialStage(tx, q, "confirmed", actorId, "verified_full_payment_and_acknowledgment");
-  await tx.update(quotes).set({ status: "confirmed",
+  if (!window || (q.commercialStage === "sent" && new Date() >= window.expiresAt) || cancellation) return;
+  const alreadyConfirmed = q.commercialStage === "confirmed";
+  const updated = alreadyConfirmed ? q : await applyCommercialStage(tx, q, "confirmed", actorId, "verified_full_payment_and_acknowledgment");
+  if (!alreadyConfirmed) await tx.update(quotes).set({ status: "confirmed",
     ...(!updated.commercialConfirmedAt ? { commercialConfirmedAt: new Date(), ownerAtConfirmationId: q.followUpOwnerId } : {}) }).where(eq(quotes.id, q.id));
   const { ensureAcceptedServiceTx } = await import("./serviceOperations");
   const service = await ensureAcceptedServiceTx(tx, { ...updated, commercialStage: "confirmed" }, actorId);
-  if (service.assignmentId) {
-    const a = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
-    if (a?.status === "accepted") {
-      await tx.update(assignmentReservations).set({ status: "confirmed" }).where(and(eq(assignmentReservations.assignmentId, a.id), eq(assignmentReservations.status, "tentative")));
-      await tx.update(crewAssignmentReservations).set({ status: "confirmed" }).where(and(eq(crewAssignmentReservations.assignmentId, a.id), eq(crewAssignmentReservations.status, "tentative")));
-    }
+  const { serviceConfirmations } = await import("@shared/schema");
+  const previous = await tx.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, service.id) });
+  if (!previous) {
+    const { promotePaidReservations } = await import("./paidServiceReservations");
+    const reservation = await promotePaidReservations(tx, q, service, e.offer);
+    await tx.insert(serviceTimelineEvents).values({ serviceId: service.id, type: "service.paid_handoff", actorId,
+      note: reservation.status, metadata: { ...reservation, offerRevisionId: e.offer!.id } });
+    await (await import("./paidServiceConfirmation")).queueServiceConfirmation(tx, q, service, e.offer!, reservation);
   }
-  await event(tx, q.id, "payment.confirmed", actorId, "full_verified_payment", service.id);
+  if (!alreadyConfirmed) await event(tx, q.id, "payment.confirmed", actorId, "full_verified_payment", service.id);
 }
 async function current(tx: any, q: any) {
   return tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, q.id), eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
@@ -203,7 +206,10 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       if (!r) fail("Receipt not found", 404);
       if (r.source === "toku_declaration" || /^toku[:_]/i.test(r.key) || /^toku[:_]/i.test(r.reference))
         fail("Toku settlement requires authenticated provider evidence; human override is disabled");
-      if (r.status === "verified") return r;
+      if (r.status === "verified") {
+        await confirmQuoteFromLedger(tx, q, actorId);
+        return r;
+      }
       const exception = await eligibleReceipt(tx, q, r, now);
       // Real duplicates, late and wrong-currency funds cannot be allocated by this command.
       const duplicate = await tx.select().from(quotePaymentReceipts).where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));

@@ -198,13 +198,22 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     const paymentConfirmed = (await commercialEvidence(tx, quote)).fullyPaid;
     await setAuditActor(tx, input.actorId, "partner_assignment_response");
     await tx.update(assignmentReservations).set({
-      status: input.response === "accepted" ? (paymentConfirmed ? RESERVATION_STATUS.CONFIRMED : RESERVATION_STATUS.TENTATIVE) : RESERVATION_STATUS.RELEASED,
+      status: input.response === "accepted" ? RESERVATION_STATUS.TENTATIVE : RESERVATION_STATUS.RELEASED,
       releasedAt: input.response === "declined" ? new Date() : null,
     }).where(and(eq(assignmentReservations.assignmentId, assignment.id), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
     await tx.update(crewAssignmentReservations).set({
-      status: input.response === "accepted" ? (paymentConfirmed ? RESERVATION_STATUS.CONFIRMED : RESERVATION_STATUS.TENTATIVE) : RESERVATION_STATUS.RELEASED,
+      status: input.response === "accepted" ? RESERVATION_STATUS.TENTATIVE : RESERVATION_STATUS.RELEASED,
       releasedAt: input.response === "declined" ? new Date() : null,
     }).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
+    if (input.response === "accepted" && paymentConfirmed && service) {
+      const { promotePaidReservations } = await import("./paidServiceReservations");
+      const evidence = await commercialEvidence(tx, quote);
+      const outcome = service.assignmentId === assignment.id
+        ? await promotePaidReservations(tx, quote, service, evidence.offer)
+        : { status: "pending_operations", issues: ["service_linked_to_other_assignment"], assignmentId: assignment.id };
+      await tx.insert(serviceTimelineEvents).values({ serviceId: service.id, type: "assignment.paid_validation",
+        actorId: input.actorId, note: outcome.status, metadata: outcome });
+    }
     if (input.response === "accepted") {
       await tx.update(quotes).set({
         assignedMoverProfileId: assignment.moverProfileId,

@@ -33,6 +33,7 @@ const read = (body: any): Service => {
   const service = body?.service || body?.data || body || {};
   const snapshot = typeof service.snapshot === "string" ? (() => { try { return JSON.parse(service.snapshot); } catch { return {}; } })() : (service.snapshot || {});
   return {
+    ...body,
     ...snapshot,
     ...service,
     quote: service.quote || body?.quote || snapshot.quote || snapshot.quoteSnapshot,
@@ -42,6 +43,15 @@ const read = (body: any): Service => {
     feedback: body?.feedback || service.feedback || snapshot.feedback,
   };
 };
+
+const displayValue = (value: unknown) => {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "object") return "";
+  return String(value);
+};
+const humanize = (value: string) => value.replace(/([A-Z])/g, " $1").replace(/[_-]+/g, " ").replace(/^./, char => char.toUpperCase());
 
 function ServiceStageActions({
   stage,
@@ -106,6 +116,18 @@ export default function AdminServiceDetails() {
   if (query.isError || !service) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="p-8 text-red-700">{lang === "es" ? "No se pudo cargar el servicio." : "Service could not be loaded."}</div></DashboardLayout>;
   const checklist = service.checklist || []; const collections = service.collections || (service.collection ? [service.collection] : []);
   const snapshot = service.snapshot || {};
+   const commercialTerms = snapshot.commercialTerms || {};
+   const agreedOffer = commercialTerms.snapshot || {};
+    const agreedQuote = agreedOffer.quote && typeof agreedOffer.quote === "object" ? agreedOffer.quote : {};
+   const agreedInventory = Array.isArray(agreedOffer.inventory) ? agreedOffer.inventory : agreedOffer.inventory?.items || [];
+   const agreedDetails = agreedOffer.details && typeof agreedOffer.details === "object" ? agreedOffer.details : {};
+    const frozenStorage = Object.fromEntries(Object.entries(agreedQuote).filter(([key, value]) => key.startsWith("storage") && value != null && typeof value !== "object"));
+    const handoffStorage = snapshot.storage && typeof snapshot.storage === "object" ? snapshot.storage : {};
+    const frozenContact = { contactName: agreedQuote.contactName, contactEmail: agreedQuote.contactEmail, contactPhone: agreedQuote.contactPhone };
+    const handoffContact = snapshot.contact && typeof snapshot.contact === "object" ? snapshot.contact : {};
+    const handoffAttachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+   const agreedAncillaries = Array.isArray(agreedOffer.ancillaryBreakdown) ? agreedOffer.ancillaryBreakdown : agreedOffer.ancillaryBreakdown?.lines || [];
+    const serviceQuoteId = String(service.quoteId || quote.id || "");
    const hasSnapshotOffer = !!(snapshot.paymentPolicy || snapshot.offerRevisionId || snapshot.offerId || snapshot.finalOffer || quote.paymentPolicy || quote.finalOffer || (quote.offers || []).some((offer: any) => !!offer?.snapshot));
   const addresses = snapshot.addresses || {};
   const price = snapshot.price || {};
@@ -119,6 +141,50 @@ export default function AdminServiceDetails() {
     <header className="flex flex-col gap-3 sm:flex-row sm:items-start"><div className="flex flex-1 items-start gap-3"><Button variant="ghost" size="icon" onClick={() => setLocation("/admin/dashboard/services")}><ArrowLeft className="h-5 w-5" /></Button><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{lang === "es" ? "Operaciones · Servicios" : "Operations · Services"}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{quote.quoteNumber || snapshot.quoteNumber || service.id}</p></div></div><div className="flex items-center gap-2 self-end sm:self-auto"><Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button><Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div></header>
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
      {service.quoteId && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
+     {commercialTerms.snapshot && <Card className="overflow-hidden border-[#b9a5be] bg-[#fffdfa]">
+       <CardHeader className="border-b border-[#e6dce8] bg-[#f7f1f8]">
+         <div className="flex flex-wrap items-start justify-between gap-3">
+           <div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{lang === "es" ? "Registro inmutable" : "Immutable record"}</p><CardTitle className="mt-1">{lang === "es" ? "Términos comerciales acordados" : "Agreed commercial terms"}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "Copia congelada al confirmar la venta; no representa la asignación ni el estado actual de la operación." : "Frozen copy from sale confirmation; it does not represent assignment or the current operational state."}</p></div>
+           <Badge variant="outline" className="border-[#b9a5be] bg-white">{lang === "es" ? "Solo lectura" : "Read only"}</Badge>
+         </div>
+       </CardHeader>
+       <CardContent className="space-y-5 p-4 sm:p-5">
+         {agreedOffer.agreedServiceStart && <p className="text-sm"><strong>{lang === "es" ? "Inicio acordado" : "Agreed start"}: </strong>{new Date(agreedOffer.agreedServiceStart).toLocaleString(lang === "es" ? "es-MX" : "en-US", { timeZone: agreedOffer.serviceTimezone || "UTC" })} · {agreedOffer.serviceTimezone || "UTC"}</p>}
+         <div className="grid gap-3 sm:grid-cols-3">
+           <div className="rounded-lg border bg-white p-3"><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Importe acordado" : "Agreed amount"}</p><p className="mt-1 text-lg font-semibold text-[#351d3d]">{commercialTerms.amount ?? "—"} {commercialTerms.currency || "MXN"}</p></div>
+           <div className="rounded-lg border bg-white p-3"><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Revisión de oferta" : "Offer revision"}</p><p className="mt-1 font-semibold">{commercialTerms.offerRevisionId || "—"}</p></div>
+           <div className="rounded-lg border bg-white p-3"><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Versión" : "Version"}</p><p className="mt-1 font-semibold">{commercialTerms.offerVersion ?? "—"}</p></div>
+         </div>
+         <div className="grid gap-4 lg:grid-cols-2">
+           <section className="rounded-lg border p-3">
+             <h3 className="font-semibold">{lang === "es" ? "Inventario incluido" : "Included inventory"}</h3>
+             {agreedInventory.length ? <ul className="mt-2 divide-y">{agreedInventory.map((item: any, index: number) => <li key={item.id || index} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span className="font-medium">{item.name || item.itemName || item.label || (lang === "es" ? "Artículo" : "Item")}</span><span className="text-muted-foreground">{item.quantity != null ? `${item.quantity} × ` : ""}{item.room || item.category || ""}</span>{item.notes && <p className="basis-full text-xs text-muted-foreground">{item.notes}</p>}</li>)}</ul> : <p className="mt-2 text-sm text-muted-foreground">{lang === "es" ? "Sin inventario detallado en la oferta." : "No itemized inventory in the offer."}</p>}
+           </section>
+           <section className="rounded-lg border p-3">
+             <h3 className="font-semibold">{lang === "es" ? "Servicios adicionales acordados" : "Agreed ancillary services"}</h3>
+             {agreedAncillaries.length ? <ul className="mt-2 divide-y">{agreedAncillaries.map((line: any, index: number) => <li key={line.id || index} className="flex justify-between gap-3 py-2 text-sm"><span>{line.name || line.label || line.serviceName || (lang === "es" ? "Servicio adicional" : "Ancillary service")}{line.quantity ? ` · ${line.quantity}` : ""}</span><span className="shrink-0 font-medium">{line.amount != null ? `${line.amount} ${line.currency || commercialTerms.currency || "MXN"}` : ""}</span></li>)}</ul> : <p className="mt-2 text-sm text-muted-foreground">{lang === "es" ? "Sin desglose adicional registrado." : "No ancillary breakdown recorded."}</p>}
+           </section>
+           <section className="rounded-lg border p-3">
+              <h3 className="font-semibold">{lang === "es" ? "Bodega en la oferta congelada" : "Frozen offer storage"}</h3>
+              {Object.keys(frozenStorage).length ? <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">{Object.entries(frozenStorage).map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{humanize(key)}</dt><dd className="text-sm font-medium">{displayValue(value)}</dd></div>)}</dl> : <p className="mt-2 text-sm text-muted-foreground">{lang === "es" ? "Sin datos de bodega en la oferta congelada." : "No storage details in the frozen offer."}</p>}
+              {Object.keys(handoffStorage).length > 0 && <div className="mt-3 border-t pt-3"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Capturado en la entrega operativa" : "Captured at operational handoff"}</p><dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">{Object.entries(handoffStorage).filter(([, value]) => value != null && typeof value !== "object").map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{humanize(key)}</dt><dd className="text-sm font-medium">{displayValue(value)}</dd></div>)}</dl></div>}
+           </section>
+           <section className="rounded-lg border p-3">
+              <h3 className="font-semibold">{lang === "es" ? "Contacto en la oferta congelada" : "Frozen offer contact"}</h3>
+              <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">{Object.entries(frozenContact).filter(([, value]) => value != null && typeof value !== "object").map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{humanize(key)}</dt><dd className="break-words text-sm font-medium">{displayValue(value)}</dd></div>)}</dl>
+              {!Object.values(frozenContact).some(value => value != null && value !== "") && <p className="mt-2 text-sm text-muted-foreground">{lang === "es" ? "Sin contacto incluido en la oferta congelada." : "No contact included in the frozen offer."}</p>}
+              {Object.keys(handoffContact).length > 0 && <div className="mt-3 border-t pt-3"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Capturado en la entrega operativa" : "Captured at operational handoff"}</p><dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">{Object.entries(handoffContact).filter(([, value]) => value != null && typeof value !== "object").map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{humanize(key)}</dt><dd className="break-words text-sm font-medium">{displayValue(value)}</dd></div>)}</dl></div>}
+           </section>
+         </div>
+         <section className="rounded-lg border p-3">
+            <h3 className="font-semibold">{lang === "es" ? "Detalles de la oferta y archivos capturados en la entrega" : "Offer details & handoff-captured files"}</h3>
+           <div className="mt-2 grid gap-4 sm:grid-cols-2">
+             <div><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Detalles" : "Details"}</p>{Object.entries(agreedDetails).filter(([, value]) => value != null && typeof value !== "object").length ? <dl className="mt-1 grid gap-2 sm:grid-cols-2">{Object.entries(agreedDetails).filter(([, value]) => value != null && typeof value !== "object").map(([key, value]) => <div key={key}><dt className="text-xs text-muted-foreground">{humanize(key)}</dt><dd className="whitespace-pre-wrap text-sm">{displayValue(value)}</dd></div>)}</dl> : <p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "Sin detalles adicionales." : "No additional details."}</p>}</div>
+              <div><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Archivos de la entrega (metadatos)" : "Handoff attachments (metadata)"}</p>{handoffAttachments.length ? <ul className="mt-1 space-y-2">{handoffAttachments.map((file: any, index: number) => <li key={file.id || index} className="rounded bg-muted/40 px-2 py-1.5 text-sm"><a className="font-medium text-[#4e2069] underline underline-offset-2" href={`/api/admin/quotes/${encodeURIComponent(serviceQuoteId)}/attachments/${encodeURIComponent(String(file.id))}/content`} target="_blank" rel="noreferrer">{file.fileName || (lang === "es" ? "Archivo adjunto" : "Attachment")}</a><p className="text-xs text-muted-foreground">{[file.mimeType, file.fileSize != null ? `${Math.round(file.fileSize / 1024)} KB` : null].filter(Boolean).join(" · ") || (lang === "es" ? "Metadatos disponibles" : "Metadata available")}</p></li>)}</ul> : <p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "Sin archivos capturados en la entrega." : "No attachments captured at handoff."}</p>}</div>
+           </div>
+         </section>
+       </CardContent>
+     </Card>}
     <Card className="overflow-hidden border-[#d9c4bd]">
       <CardHeader className="bg-[#fff8f2] pb-4"><CardTitle className="flex items-center gap-2"><Route className="h-5 w-5 text-[#b85631]" />{lang === "es" ? "Progreso del servicio" : "Service progress"}</CardTitle><p className="text-sm text-muted-foreground">{lang === "es" ? guidance.detailEs : guidance.detailEn}</p></CardHeader>
       <CardContent className="pt-6">
