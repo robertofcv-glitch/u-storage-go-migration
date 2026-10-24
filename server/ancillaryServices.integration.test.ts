@@ -61,6 +61,7 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.equal((await request("/api/admin/addons", "GET", undefined, "catalog")).status, 200);
     for (const [url, method] of [["/api/admin/addons", "GET"], ["/api/admin/addons", "POST"],
       ["/api/admin/addons/translate", "POST"],
+      ["/api/admin/addons/reorder", "POST"],
       ["/api/admin/addons/synthetic", "PATCH"], ["/api/admin/addons/synthetic", "DELETE"]]) {
       assert.equal((await request(url, method, method === "GET" ? undefined : {}, "payments")).status, 403);
     }
@@ -78,7 +79,7 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       }).returning();
       const draft = await ok(await request("/api/quotes/partial", "POST", {
         fromAddress: "Synthetic compatibility origin", toAddress: branch.address, toBranchId: branch.id,
-        homeSize: "medium", quoteSessionId: `qs_${crypto.randomUUID()}`, addOnIds: ["ancillary-insurance"],
+        homeSize: "medium", quoteSessionId: `qs_${crypto.randomUUID()}`, addOnIds: [],
       }));
       const id = draft.quote.id;
       await db.insert(quoteAddOns).values({ quoteId: id, addOnId: legacy.id });
@@ -96,14 +97,14 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, id) }))!;
       // The old link is not in finalReview. Removing it must still register as a scope edit.
       const removed = await ok(await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
-        expectedReviewVersion: q.quoteReviewVersion, addOnIds: ["ancillary-insurance"],
+        expectedReviewVersion: q.quoteReviewVersion, addOnIds: [],
       }));
       assert.ok(removed.quote.quoteReviewVersion > q.quoteReviewVersion);
-      assert.equal(removed.quote.needsInsurance, true);
+       assert.equal(removed.quote.needsInsurance, false);
       assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
       assert.ok(!(await ok(await request(`/api/admin/quotes/${id}/final-review`))).ancillary.selected.some((s: any) => s.id === legacy.id));
       const retiredSelection = await request(`/api/admin/quotes/${id}/review-workspace`, "PATCH", {
-        expectedReviewVersion: removed.quote.quoteReviewVersion, addOnIds: ["ancillary-insurance", legacy.id],
+        expectedReviewVersion: removed.quote.quoteReviewVersion, addOnIds: [legacy.id],
       });
       assert.equal(retiredSelection.status, 409, "removed historical choices cannot be re-added as new offerings");
       assert.equal((await db.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, id))).length, 0);
@@ -112,6 +113,20 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
     await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
     assert.equal((await ok(await request("/api/admin/addons/readiness"))).ready, true);
+    {
+      const catalog = (await ok(await request("/api/admin/addons"))).addOns;
+      assert.equal(catalog.filter((item: any) => !item.retired).length, 4);
+      assert.ok(catalog.filter((item: any) => !item.retired).every((item: any) => !item.active && !item.customerVisible),
+        "Unconfigured services stay inactive, including previously seeded records");
+      assert.equal((await ok(await request("/api/addons", "GET", undefined, ""))).addOns.length, 0);
+      for (const serviceId of ["ancillary-insurance", "ancillary-disassembly-packing"]) {
+        const { id, version, ...configuration } = catalog.find((item: any) => item.id === serviceId);
+        await ok(await request(`/api/admin/addons/${id}`, "PATCH", {
+          ...configuration, active: true, customerVisible: true,
+          pricingMode: "fixed", fixedAmount: "100.00", expectedVersion: version,
+        }));
+      }
+    }
     {
       const current = (await ok(await request("/api/admin/addons"))).addOns.find((item: any) => item.id === "ancillary-insurance");
       const body = { serviceId: current.id, expectedVersion: current.version, source: {
@@ -184,7 +199,7 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     const catalogService = (await ok(await request("/api/admin/addons", "POST", {
       ...body, identity: "route-catalog", customerVisible: true, pricingMode: "catalog", fixedAmount: null,
       items: [{ id: "small", name: "Small", nameEs: "Chica", unitPrice: "12.34", active: true },
-        { id: "large", name: "Large", nameEs: "Grande", unitPrice: null, active: true }],
+        { id: "large", name: "Large", nameEs: "Grande", unitPrice: "20.50", active: true }],
     }))).addOn;
     const chosen = { [catalogService.id]: { small: 3, large: 2 } };
     for (const partner of [undefined, "u-storage"]) {
@@ -214,6 +229,58 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.equal((await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
       expectedReviewVersion: q.quoteReviewVersion, addOnQuantities: chosen,
     })).status, 409, "quantity-only concurrent edits retain review version checks");
+    // Availability changes affect new options, not existing saved quotes.
+    {
+      let configured = (await ok(await request("/api/admin/addons", "POST", {
+        ...body, identity: "toggle-price-fixture", name: "Toggle price fixture", nameEs: "Prueba de disponibilidad",
+        active: true, customerVisible: true, pricingMode: "fixed", fixedAmount: "45.50",
+      }))).addOn;
+      await ok(await request(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", {
+        addOnIds: [configured.id], addOnQuantities: {},
+      }));
+      const before = await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) });
+      assert.equal(before!.finalReview!.ancillarySelections[0].id, configured.id);
+      const update = async (changes: Record<string, unknown>) => {
+        const { id: serviceId, version, ...configuration } = configured;
+        configured = (await ok(await request(`/api/admin/addons/${serviceId}`, "PATCH", {
+          ...configuration, ...changes, expectedVersion: version,
+        }))).addOn;
+      };
+      await update({ active: false, customerVisible: false });
+      assert.ok(!(await ok(await request("/api/addons", "GET", undefined, ""))).addOns.some((item: any) => item.id === configured.id));
+      assert.ok((await ok(await request("/api/admin/addons"))).addOns.some((item: any) => item.id === configured.id && !item.active));
+      await update({ active: true, customerVisible: true, pricingMode: "percentage", fixedAmount: null, percentageRate: "7.25" });
+      const restored = (await ok(await request("/api/addons", "GET", undefined, ""))).addOns.find((item: any) => item.id === configured.id);
+      assert.equal(restored.percentageRate, "7.25");
+      assert.equal(restored.active, true);
+      assert.equal(restored.customerVisible, true);
+      const { id: serviceId, version: currentVersion, ...pricedConfig } = configured;
+      const noPrice = { ...pricedConfig, pricingMode: "review", fixedAmount: null, percentageRate: null };
+      assert.equal((await request(`/api/admin/addons/${serviceId}`, "PATCH", {
+        ...noPrice, expectedVersion: currentVersion,
+      })).status, 400, "An active configured price cannot be removed without disabling the service");
+      await update({ active: false, customerVisible: false, pricingMode: "review", fixedAmount: null, percentageRate: null });
+      const { id: inactiveId, version: inactiveVersion, ...inactiveConfig } = configured;
+      assert.equal((await request(`/api/admin/addons/${inactiveId}`, "PATCH", {
+        ...inactiveConfig, active: true, customerVisible: true, expectedVersion: inactiveVersion,
+      })).status, 400, "Direct API callers also cannot activate an unpriced service");
+      assert.equal((await request("/api/admin/addons", "POST", {
+        ...noPrice, identity: "unpriced-activation-fixture",
+      })).status, 400, "Creation cannot bypass the activation price requirement");
+      assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) }), before);
+      const currentCatalog = (await ok(await request("/api/admin/addons"))).addOns.filter((item: any) => !item.retired);
+      const order = [...currentCatalog].reverse();
+      const reorderBody = { services: order.map((item: any) => ({ id: item.id, expectedVersion: item.version })) };
+      await ok(await request("/api/admin/addons/reorder", "POST", reorderBody, "catalog"));
+      assert.deepEqual((await ok(await request("/api/admin/addons"))).addOns.filter((item: any) => !item.retired).map((item: any) => item.id),
+        order.map((item: any) => item.id), "Admin order is persisted");
+      assert.deepEqual((await ok(await request("/api/addons", "GET", undefined, ""))).addOns.map((item: any) => item.id),
+        order.filter((item: any) => item.active && item.customerVisible).map((item: any) => item.id),
+        "Public quoting uses the same configured order");
+      assert.equal((await request("/api/admin/addons/reorder", "POST", reorderBody)).status, 409, "Stale reorders cannot overwrite another edit");
+      assert.equal((await request("/api/admin/addons/reorder", "POST", { services: [reorderBody.services[0], reorderBody.services[0]] })).status, 409);
+      assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, assisted.id) }), before, "Ordering never rewrites existing quote snapshots");
+    }
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll();

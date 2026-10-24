@@ -57,6 +57,25 @@ export const ancillaryConfigInput = z.object({
     c.addIssue({ code: "custom", path: ["items"], message: "At least one active item is required" });
 });
 export type AncillaryService = z.infer<typeof ancillaryConfigInput> & { id: string; version: number; itemQuantities?: Record<string, number> };
+/** A service can be newly activated only with usable, explicitly configured pricing. */
+export function hasAncillaryPrice(service: Pick<AncillaryService, "pricingMode" | "fixedAmount" | "percentageRate" | "items">): boolean {
+  const positiveMoney = (value: string | null | undefined) =>
+    typeof value === "string" && /^\d{1,8}(\.\d{1,2})?$/.test(value) && (moneyMinor(value) ?? 0n) > 0n;
+  if (service.pricingMode === "fixed") return positiveMoney(service.fixedAmount);
+  if (service.pricingMode === "percentage") return typeof service.percentageRate === "string" &&
+    /^\d{1,3}(\.\d{1,4})?$/.test(service.percentageRate) &&
+    Number(service.percentageRate) > 0 && Number(service.percentageRate) <= 100;
+  if (service.pricingMode === "catalog") {
+    const activeItems = (service.items || []).filter(item => item.active);
+    return activeItems.length > 0 && activeItems.every(item => positiveMoney(item.unitPrice));
+  }
+  return false;
+}
+
+/** New or edited availability cannot bypass the price requirement. */
+export function needsAncillaryActivationPrice(service: AncillaryService | Omit<AncillaryService, "id" | "version">, previous?: AncillaryService): boolean {
+  return service.active && service.customerVisible && !hasAncillaryPrice(service);
+}
 export const fallbackAncillaryServices = (): AncillaryService[] => BASELINE_ADD_ONS.map((s, sortOrder) => ({
   ...s, description: "", descriptionEs: "",
   active: true, customerVisible: true, sortOrder, pricingMode: "review", currency: "MXN", fixedAmount: null, version: 0,

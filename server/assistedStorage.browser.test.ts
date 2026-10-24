@@ -34,7 +34,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
   ];
   try {
     for (const language of ["es", "en"]) {
-      const page = await browser.newPage();
+      const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
       page.setDefaultTimeout(20000);
       let assisted = true;
       let moveType = "into_storage";
@@ -145,9 +145,23 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await page.getByTestId("existing-storage-size-0").click();
       assert.equal(await area.inputValue(), "5.946");
       assert.equal(await height.inputValue(), "2.4");
-      assert.match(await page.getByTestId("existing-storage-fit").innerText(), /12 m³/);
+      const resultPanel = page.getByTestId("existing-storage-result");
+      const recommendationPanel = page.getByTestId("existing-storage-recommendation");
+      await resultPanel.getByRole("heading", { name: language === "es" ? "Resultado" : "Result", exact: true }).waitFor();
+      await recommendationPanel.getByRole("heading", { name: language === "es" ? "Recomendación para la conversación" : "Conversation guidance", exact: true }).waitFor();
+      assert.match(await resultPanel.innerText(), /12 m³/);
+      assert.match(await resultPanel.innerText(), /14\.27 m³/);
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /no garantiza/ : /does not guarantee/);
       await area.fill("1");
       await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /posiblemente insuficiente/ : /may be insufficient/).waitFor();
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /Puedes continuar con la cotización/ : /You can continue with the moving quote/);
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /sin reservar otra bodega por defecto/ : /without defaulting to a new unit reservation/);
+      const resultBox = await resultPanel.boundingBox(), recommendationBox = await recommendationPanel.boundingBox();
+      assert.ok(resultBox && recommendationBox);
+      if (language === "es") assert.ok(recommendationBox.y > resultBox.y, "Result and guidance stack on mobile");
+      else assert.ok(recommendationBox.x > resultBox.x, "Result and guidance sit side by side on desktop");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+      await resultPanel.locator("..").screenshot({ path: `/tmp/existing-storage-panels-${language}.png` });
       await area.fill("7.123");
       await height.fill("3.1");
       await page.waitForFunction(() => document.querySelector("#existing-storage-area")?.getAttribute("aria-invalid") === "false");
@@ -196,6 +210,8 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       volume = null;
       await next.click();
       await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /no disponible/ : /unavailable/).waitFor();
+      assert.match(await resultPanel.innerText(), language === "es" ? /No disponible/ : /Unavailable/);
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /medidas faltantes/ : /missing area or height measurements/);
       available = false;
       await page.getByRole("button", { name: language === "es" ? "Actualizar tamaños de la sucursal" : "Refresh branch sizes" }).click();
       await page.getByText(language === "es" ? /No hay tamaños verificables/ : /No verifiable sizes/).waitFor();

@@ -16,7 +16,9 @@ test("assisted storage measurements: real authenticated routes, persistence, val
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_assisted_storage_session_secret";
   // Exercise the reviewed migration itself; ORM export does not install CHECKs.
-  await db.execute(sql.raw(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8")));
+  const measurementMigration = await readFile("migrations/0023_assisted_existing_storage.sql", "utf8");
+  await db.execute(sql.raw(measurementMigration));
+  await db.execute(sql.raw(measurementMigration));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   mock.method(clerkClient.sessions, "getSession", async () => ({ status: "active", userId: "fixture-root" }));
   mock.method(clerkClient.users, "getUser", async () => ({
@@ -48,6 +50,30 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     await expectOk(await request("/api/impersonate/current"));
     const [branch] = await db.select().from(ustorageBranches);
     assert.ok(branch);
+    const selectedUnit = { code: "synthetic-selected-unit", usableSizeM2: 5.946, heightM: 2.4, capacityM3: 14.2704 };
+    const customerSelection = await expectOk(await request("/api/quotes/partial", "POST", {
+      fromAddress: "Synthetic customer origin", toAddress: branch.address, toBranchId: branch.id,
+      homeSize: "medium", quoteSessionId: `qs_${crypto.randomUUID()}`,
+      storageContractStatus: "needs_unit", storageRentalIntent: "reserve",
+      storageSizeM2: selectedUnit.usableSizeM2, storageSizeLabel: "Selected 5.946 m²", storageSelectedUnitCode: selectedUnit.code,
+      storageSelectedUnitSnapshot: selectedUnit,
+    }));
+    const customerQuote = await storage.getQuote(customerSelection.quote.id);
+    assert.ok(customerQuote);
+    assert.equal(Number(customerQuote.storageSizeM2), 5.95, "The legacy summary area is saved on initial creation");
+    assert.equal(customerQuote.storageSelectedUnitCode, selectedUnit.code);
+    assert.equal(customerQuote.storageSizeLabel, "Selected 5.946 m²");
+    assert.deepEqual(customerQuote.storageSelectedUnitSnapshot, selectedUnit, "Selected height and capacity survive reload");
+    assert.equal((customerQuote.storageSelectedUnitSnapshot as any).usableSizeM2, 5.946, "The actual selected unit retains full precision");
+    assert.equal(customerQuote.storageExistingAreaM2, null, "A selected rental is not silently reclassified as a measured existing unit");
+    await expectOk(await request("/api/quotes/partial", "POST", {
+      id: customerQuote.id, quoteSessionId: customerQuote.quoteSessionId, homeSize: "large",
+      fromAddress: customerQuote.fromAddress, toAddress: customerQuote.toAddress,
+      fromBranchId: null, toBranchId: branch.id,
+    }));
+    const afterUnrelatedSave = await storage.getQuote(customerQuote.id);
+    assert.equal(Number(afterUnrelatedSave?.storageSizeM2), 5.95, "Later autosaves do not clear the customer's size");
+    assert.deepEqual(afterUnrelatedSave?.storageSelectedUnitSnapshot, selectedUnit);
     const prefix = "/api/admin/assisted-quotes/drafts";
     const created = await expectOk(await request(prefix, "POST", { customerName: "Synthetic storage customer", customerPhone: "5551234567", confirmNewLead: true }));
     const id = created.quote.id;
@@ -78,6 +104,11 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     const resumed = await expectOk(await request(`${endpoint}/resume`, "POST"));
     assert.equal(Number(resumed.quote.storageExistingAreaM2), 5.946);
     assert.equal(Number(resumed.quote.storageExistingHeightM), 2.4);
+    await db.execute(sql.raw(measurementMigration));
+    const afterMigrationRetry = await storage.getQuote(id);
+    assert.equal(Number(afterMigrationRetry?.storageExistingAreaM2), 5.946, "Rollout retries preserve staff-recorded measurements");
+    assert.equal(Number(afterMigrationRetry?.storageExistingHeightM), 2.4);
+    assert.deepEqual((await storage.getQuote(customerQuote.id))?.storageSelectedUnitSnapshot, selectedUnit);
     assert.equal(Number(resumed.quote.storageSizeM2), 20);
     assert.equal(resumed.quote.storageRentalIntent, "no_reservation");
     assert.equal(resumed.quote.storageSelectedUnitSnapshot, null);

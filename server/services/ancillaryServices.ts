@@ -5,6 +5,7 @@ import { db } from "../db";
 import { addOns, quoteAddOns, ancillaryServiceConfig, activityLogs } from "@shared/schema";
 import { ancillaryConfigInput, fallbackAncillaryServices, legacyAncillaryServices, selectedAncillaryIds, LEGACY_ADD_ONS, BASELINE_ADD_ONS, addOnQuantitiesInput, type AncillaryService } from "@shared/ancillaryServices";
 import { canonical } from "@shared/finalOffer";
+import { hasAncillaryPrice, needsAncillaryActivationPrice } from "@shared/ancillaryServices";
 
 const error = (message: string, status = 409) => Object.assign(new Error(message), { status, code: "ADD_ON_CONFIGURATION" });
 export async function ancillaryReady(tx: any = db) {
@@ -64,7 +65,39 @@ export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: Ancillar
     description: a.description, descriptionEs: a.descriptionEs || "", active: false, retired: true,
     customerVisible: false, sortOrder: 10000, pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null, version: 0,
   });
-  return { ready, addOns: [...configured.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)) };
+  // Unconfigured services stay in the admin catalog, but cannot be offered in
+  // new quotes. This is a read projection: old records and snapshots are intact.
+  const services = [...configured.values()].map(service => hasAncillaryPrice(service) ? service :
+    { ...service, active: false, customerVisible: false });
+  return { ready, addOns: services.sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)) };
+}
+export async function reorderAncillaryConfigurations(input: unknown, actorId: string) {
+  const { services } = z.object({ services: z.array(z.object({
+    id: z.string().min(1).max(100), expectedVersion: z.number().int().nonnegative(),
+  }).strict()).min(1).max(1000) }).strict().parse(input);
+  return db.transaction(async tx => {
+    await lockAncillaryCatalog(tx, true);
+    if (!await ancillaryReady(tx)) throw error("Catalog setup is incomplete", 503);
+    const current = (await ancillaryCatalog(tx)).addOns.filter(service => !service.retired);
+    const requested = new Set(services.map(service => service.id));
+    if (requested.size !== services.length || current.length !== services.length ||
+        current.some(service => !requested.has(service.id)))
+      throw error("El catálogo cambió. Recarga antes de ordenar.");
+    for (const service of services)
+      if (current.find(item => item.id === service.id)?.version !== service.expectedVersion)
+        throw error("El catálogo cambió. Recarga antes de ordenar.");
+    for (const [index, service] of services.entries()) {
+      if (current.find(item => item.id === service.id)!.sortOrder === index + 1) continue;
+      await tx.execute(sql`update ancillary_service_config
+        set configuration=jsonb_set(configuration, '{sortOrder}', ${JSON.stringify(index + 1)}::jsonb),
+          version=version+1, updated_by=${actorId}, updated_at=now()
+        where id=${service.id}`);
+    }
+    await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: "settings.ancillary_reordered",
+      entityType: "add_on", entityId: "catalog",
+      details: { before: current.map(service => service.id), after: services.map(service => service.id) } });
+    return ancillaryCatalog(tx);
+  });
 }
 export async function saveAncillaryConfiguration(id: string | null, input: unknown, actorId: string) {
   const raw = z.object({ expectedVersion: z.number().int().nonnegative().optional() }).passthrough().parse(input);
@@ -77,6 +110,8 @@ export async function saveAncillaryConfiguration(id: string | null, input: unkno
     const old = id ? catalog.addOns.find(a => a.id === id) : null;
     if (id && !old) throw error("Add-on not found", 404);
     if (old && expectedVersion !== old.version) throw error("Catalog changed; reload before saving");
+    if (needsAncillaryActivationPrice(config, old || undefined))
+      throw error("Configura un precio válido antes de activar el servicio. Para quitar su precio, desactívalo primero.", 400);
     if (old && old.identity !== config.identity) throw error("Stable identity cannot be changed");
     if (old?.retired && (config.active || config.customerVisible || !config.retired))
       throw error("Historical offerings cannot be reactivated; create a new service");

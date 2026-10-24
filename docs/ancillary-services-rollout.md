@@ -24,10 +24,11 @@ Price/order-only edits do not call a translation provider. Translation failures
 keep the Spanish draft and prevent partial saves; they never copy Spanish into
 English as a pretend translation. No translation rewrites historical snapshots.
 
-No rates are approved by this change. Baseline services display **Precio pendiente
-de configurar**, never zero/free or legacy seeded charges. Boxes have Chica,
-Mediana, and Grande names, without prices. Requests can be captured while pricing
-is pending. A **new** priced offer requires authorized configuration of:
+No rates are approved by this change. Unconfigured services remain in the admin
+catalog but are inactive and excluded from new quote options. Pricing type is
+blank until selected; there is no selectable "Pending" pricing type. Boxes have
+Chica, Mediana, and Grande names, without prices. Activation requires authorized
+configuration of:
 
 - Fixed: positive approved decimal amount, one service charge, no quantity prompt.
 - Percentage: approved rate greater than 0 and at most 100%, up to four decimals.
@@ -36,7 +37,17 @@ is pending. A **new** priced offer requires authorized configuration of:
 - Item catalog: stable item IDs, positive decimal unit prices or pending/null
   prices, and bounded whole quantities (1–9999 for each chosen item). A draft may
   have no items yet; submission requires at least one available chosen item.
-  Pending item prices do not prevent capturing quantities, but block new offers.
+  Pending item prices prevent activation and new selection of the service.
+
+Every active item must have a positive configured price before the service can
+be activated. Incomplete legacy settings are projected as inactive without
+rewriting historical records or quote snapshots. A separate Add service action
+creates an inactive entry; existing entries open in edit mode with Save changes.
+The admin count matches the displayed list and excludes hidden historical rows.
+Drag handles support mouse, touch and keyboard sorting and atomically save
+catalog order (Settings permission, audited, version-checked). Failed saves
+restore the previous visible order without discarding unsaved service edits.
+New quote pickers use that same order. Existing quotes/offers retain their snapshots.
 
 All charge arithmetic is server-side integer minor-unit arithmetic. Percentage
 rounding is half-up to currency cents. Currency must match the quote. Client
@@ -72,8 +83,8 @@ scope, not active defaults. They cannot reappear through fallback or startup
 seeding. Reviewed exact-ID alias tooling remains available for compatibility,
 but never use it to map packing/unpacking to the expanded services.
 
-With optional setup absent, intake still offers the four unpriced baseline
-requests. Existing sidecar configurations remain readable during an incomplete
+With optional setup absent, the four baseline services remain readable to staff
+but are inactive in intake. Existing sidecar configurations remain readable during an incomplete
 transition. Finance writes remain blocked until readiness succeeds. Database
 failures are explicit errors, not a fake empty or fallback catalog.
 
@@ -172,8 +183,8 @@ Database fixtures explicitly apply reviewed SQL only to disposable targets.
 After building, run `npm run test:staging` to check the actual compiled publishing
 artifact. Its disposable, marker-verified database exercises missing optional
 setup, the old 0025-only catalog, custom labels/prices, and explicit fixture-only
-0026 activation. Each state must expose the same four baseline working services,
-hide legacy working choices, and leave saved legacy rows/configuration unchanged
+0026 activation. Each state must exclude unconfigured and historical choices,
+respect configured order, and leave saved legacy rows/configuration unchanged
 by reads. Admin catalog routes must still reject anonymous access.
 This does not activate configuration or approve prices on preview or production;
 those remain subject to the target-specific procedure above.

@@ -12,6 +12,14 @@ metadata schema. With both columns installed, values are read and written
 explicitly in the quote transaction, preserving the migration's constraints.
 New fields do not reuse suggested or selected rental-unit measurements.
 
+For the isolated launch preview, inspect readiness with
+`node scripts/activate-preview-storage-measurements.mjs`. The explicit `--apply`
+option verifies the loopback target's dataset marker, creates a private database
+backup, installs only the two measurement columns and positive-value checks,
+and verifies existing quote records are unchanged. It never uses the inherited
+database URL or changes source/production. Migration retries are idempotent.
+This preview repair does not authorize a production schema rollout.
+
 The optional columns intentionally are not part of the base ORM quote table.
 Do not use a broad schema push/diff to delete existing optional columns: retain
 the reviewed migration as their schema authority. No database/schema changes

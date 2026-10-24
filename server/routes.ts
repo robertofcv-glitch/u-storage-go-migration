@@ -6,6 +6,7 @@ import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { ancillaryReadiness } from "./services/ancillaryReadiness";
 import { spanishAncillaryContent, translateAncillaryContent } from "./services/ancillaryTranslation";
+import { reorderAncillaryConfigurations } from "./services/ancillaryServices";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
@@ -2396,6 +2397,9 @@ export async function registerRoutes(
         partner, utmSource, utmMedium, utmCampaign, utmTerm, utmContent, landingPage, referrerUrl,
          quoteSessionId, exchangeId
       } = req.body;
+      const parsedStorageSizeM2 = Number.parseFloat(storageSizeM2);
+      const persistedStorageSizeM2 = Number.isFinite(parsedStorageSizeM2) && parsedStorageSizeM2 > 0 && parsedStorageSizeM2 < 1000
+        ? parsedStorageSizeM2.toString() : null;
       const claim = typeof exchangeId === "string" ? reservationClaims.get(exchangeId) : undefined;
       const validClaim = claim && claim.expiresAt > Date.now() && claim.quoteSessionId === quoteSessionId ? claim : undefined;
       const manualReservationJourney = partner === "u-storage" && utmCampaign === "reserva-confirmada";
@@ -2511,8 +2515,7 @@ export async function registerRoutes(
           updateData.storageSizeLabel = typeof storageSizeLabel === 'string' ? storageSizeLabel.slice(0, 100) : null;
         }
         if (storageSizeM2 !== undefined) {
-          const s = parseFloat(storageSizeM2);
-          updateData.storageSizeM2 = Number.isFinite(s) && s > 0 && s < 1000 ? s.toString() : null;
+          updateData.storageSizeM2 = persistedStorageSizeM2;
         }
         if (storageAccepted !== undefined) {
           updateData.storageAccepted = typeof storageAccepted === 'boolean' ? storageAccepted : null;
@@ -2821,6 +2824,8 @@ export async function registerRoutes(
           contactName: contactName || null,
           contactEmail: contactEmail || null,
           contactPhone: contactPhone || null,
+          storageSizeLabel: typeof storageSizeLabel === "string" ? storageSizeLabel.slice(0, 100) : null,
+          storageSizeM2: persistedStorageSizeM2,
           storageContractStatus: storageEnumOrNull(storageContractStatus, storageContractStatuses),
           storageRentalIntent: storageEnumOrNull(storageRentalIntent, storageRentalIntents),
           storageAvailabilityStatus: storageEnumOrNull(storageAvailabilityStatus, storageAvailabilityStatuses),
@@ -5986,6 +5991,15 @@ export async function registerRoutes(
   // Create add-on (admin)
   // Uses the existing addons/Settings permission guard. Translation cannot write
   // configuration, approve pricing, change identities or alter saved quotes.
+  app.post("/api/admin/addons/reorder", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      return res.json(await reorderAncillaryConfigurations(req.body, getCallerUserId(req)!));
+    } catch (error: any) {
+      return res.status(error.status || (error instanceof z.ZodError ? 400 : 500)).json({
+        message: error.status || error instanceof z.ZodError ? error.message : "No se pudo guardar el orden del catálogo.",
+      });
+    }
+  });
   app.post("/api/admin/addons/translate", requireAdmin, async (req: Request, res: Response) => {
     const parsed = z.object({
       serviceId: z.string().min(1).max(100).nullable(),

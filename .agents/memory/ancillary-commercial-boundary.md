@@ -4,12 +4,14 @@ description: Spanish-only authoring, prices, legacy identities and frozen quote 
 ---
 
 The four starting services are Seguro adicional, Cajas, Servicio de desarmado y
-empaque, and Servicio de Acomodo. Pending requests remain capturable but new
-offers require authorized catalog pricing, not a manually entered review amount.
+empaque, and Servicio de Acomodo. Unconfigured services must remain inactive
+and unavailable for new quote selection until their pricing details are set.
 Historical review-priced evidence remains readable.
 
 **Why:** The owner requested this simplified starting list without approving
-actual prices; seeded examples are not commercial authorization.
+actual prices; seeded examples are not commercial authorization. The owner later
+explicitly required incomplete services to stay inactive, superseding the
+previous allowance for capturing new unpriced requests.
 
 **How to apply:** Never promote legacy price values or infer mappings from
 translated labels. Preview exact-ID aliases separately; deduplicate flag and
@@ -58,6 +60,12 @@ activation.
 **How to apply:** Check actual readiness and complete setup only on the approved
 target; never hide a real setup failure or mark it ready merely to remove a
 warning. Activation of the isolated preview does not approve production changes.
+Do not display a healthy setup banner or manual setup/recheck controls in normal
+catalog management. Only show a clear actionable error when an actual failure
+blocks use.
+
+**Why:** The owner explicitly said "the catalog should work period" after
+questioning the purpose of the permanent setup status and recheck button.
 
 Catalog names, descriptions and item details must be authored only in Spanish;
 the owner does not want to maintain separate Spanish and English versions.
@@ -70,3 +78,32 @@ existing English when Spanish text is unchanged; generate English automatically
 for changed text, without translating identities or financial configuration.
 The website language toggle selects the saved translation; its static UI
 dictionary alone cannot translate arbitrary catalog descriptions.
+Do not explain automatic translation in the catalog header.
+
+**Why:** The owner removed that explanation as irrelevant.
+
+Service editing must expose a reversible availability toggle for quote options
+and a pricing-type dropdown with the corresponding configuration fields.
+
+**Why:** The owner explicitly requested activation/deactivation in quotes and
+configuration of each service's pricing type.
+
+**How to apply:** Keep disabled non-historical services reachable in the main
+admin catalog so they can be re-enabled. Availability changes apply on Save and
+affect new selection only; never reactivate retired legacy offerings or delete
+saved quote/offer history.
+Existing services open in edit mode with "Guardar cambios"; only "Agregar
+servicio" starts creation. Counts match displayed services, excluding hidden
+historical records. Leave unselected pricing types blank; never offer a
+"Pendiente" pricing option.
+
+**Why:** The owner explicitly requested these editing, count and pricing rules.
+
+Saved service order must determine new quote-option order. Support direct
+reordering without changing prices or historical quote/offer snapshots.
+
+**Why:** The owner explicitly requested reordering that carries into quoting,
+then requested a much friendlier drag-and-drop interaction instead of arrows.
+The catalog status badge must read "Activo" or "No Activo" in Spanish.
+
+**Why:** The owner explicitly requested these labels instead of "En cotizaciones".

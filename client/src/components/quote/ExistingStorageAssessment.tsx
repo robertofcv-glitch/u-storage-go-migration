@@ -53,12 +53,43 @@ export function ExistingStorageAssessment({ isSpanish: es, area, height, volume,
     <p className="text-sm">{es
       ? "Supuesto: capacidad = área × altura estimada, sin descontar pasillos ni huecos. Verifica altura útil, forma, accesos, apilado y espacio ya ocupado con el cliente. No garantiza que los objetos quepan."
       : "Assumption: capacity = area × estimated height, with no allowance for aisles or gaps. Check usable height, shape, access, stacking and already occupied space with the customer. Physical fit is not guaranteed."}</p>
-    <p role="status" data-testid="existing-storage-fit" className={`text-sm font-medium ${result.status === "insufficient" ? "text-amber-800" : ""}`}>
-      {result.status === "unknown"
-        ? (es ? "Estimación de espacio no disponible: falta área, altura o volumen actual del inventario. No se considera inventario vacío." : "Space estimate unavailable: area, height or current inventory volume is missing. Inventory is not assumed empty.")
-        : `${es ? "Inventario estimado" : "Estimated inventory"}: ${formatter.format(result.inventoryM3!)} m³ / ${es ? "capacidad estimada" : "estimated capacity"}: ${formatter.format(result.capacityM3!)} m³. ${result.status === "insufficient"
-          ? (es ? "Espacio posiblemente insuficiente. Confirma alternativas con el cliente; puedes continuar la cotización sin reservar otra bodega." : "Space may be insufficient. Discuss alternatives with the customer; you can continue the moving quote without reserving another unit.")
-          : (es ? "El volumen estimado está dentro de la capacidad estimada; confirma el acomodo físico." : "Estimated volume is within estimated capacity; confirm the physical layout.")}`}
-    </p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <section data-testid="existing-storage-result" className="rounded-md border border-[#4E2069]/20 bg-white/70 p-3">
+        <h4 className="text-sm font-semibold">{es ? "Resultado" : "Result"}</h4>
+        <dl className="mt-2 space-y-2 text-sm">
+          <div className="flex items-baseline justify-between gap-3">
+            <dt>{es ? "Inventario estimado" : "Estimated inventory"}</dt>
+            <dd className="font-semibold tabular-nums">{result.inventoryM3 !== null ? `${formatter.format(result.inventoryM3)} m³` : (es ? "No disponible" : "Unavailable")}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt>{es ? "Capacidad estimada" : "Estimated capacity"}</dt>
+            <dd className="font-semibold tabular-nums">{result.capacityM3 !== null ? `${formatter.format(result.capacityM3)} m³` : (es ? "No disponible" : "Unavailable")}</dd>
+          </div>
+        </dl>
+        <p role="status" data-testid="existing-storage-fit" className={`mt-3 border-t border-[#4E2069]/15 pt-2 text-sm font-medium ${result.status === "insufficient" ? "text-amber-800" : ""}`}>
+          {result.status === "unknown"
+            ? (es ? "Estimación no disponible. No se asume inventario vacío ni que la bodega tenga capacidad suficiente." : "Estimate unavailable. Inventory is not assumed empty, and sufficient unit capacity is not assumed.")
+            : result.status === "insufficient"
+              ? (es ? "Espacio posiblemente insuficiente: el volumen estimado supera la capacidad estimada." : "Estimated volume exceeds estimated capacity; space may be insufficient.")
+              : (es ? "El volumen estimado está dentro de la capacidad estimada; esto no confirma el acomodo físico." : "Estimated volume is within estimated capacity; this does not confirm physical fit.")}
+        </p>
+      </section>
+      <section data-testid="existing-storage-recommendation" className="rounded-md border border-[#4E2069]/20 bg-white/70 p-3">
+        <h4 className="text-sm font-semibold">{es ? "Recomendación para la conversación" : "Conversation guidance"}</h4>
+        <p className="mt-2 text-sm leading-relaxed">
+          {result.status === "unknown"
+            ? (es
+              ? "Solicita las medidas faltantes de área o altura y confirma el volumen del inventario con el cliente antes de valorar el espacio."
+              : "Ask the customer for the missing area or height measurements and confirm their inventory volume before assessing the space.")
+            : result.status === "insufficient"
+              ? (es
+                ? "Explora alternativas con el cliente, sin reservar otra bodega por defecto. Puedes continuar con la cotización de la mudanza."
+                : "Discuss alternatives with the customer without defaulting to a new unit reservation. You can continue with the moving quote.")
+              : (es
+                ? "Verifica con el cliente la distribución física, altura útil, accesos, posibilidad de apilar y espacio ya ocupado. La estimación no garantiza que todo quepa."
+                : "Verify the physical layout, usable height, access, stacking options and already occupied space with the customer. This estimate does not guarantee everything will fit.")}
+        </p>
+      </section>
+    </div>
   </div>;
 }

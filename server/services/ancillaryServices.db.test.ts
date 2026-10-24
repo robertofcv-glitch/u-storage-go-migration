@@ -37,9 +37,10 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     const diagnostics = await ancillaryReadiness(db);
     assert.equal(diagnostics.ready, false);
     assert.ok(diagnostics.missingRequirements.includes("canonical configuration: ancillary-insurance"));
-    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: ["ancillary-disassembly-packing"] }));
+    await assert.rejects(db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: ["ancillary-disassembly-packing"] })), /Inactive/);
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [] }));
     assert.equal(patch.needsPacking, false);
-    assert.equal(patch.finalReview.ancillarySelections[0].pricingMode, "review");
+    assert.deepEqual(patch.finalReview.ancillarySelections, []);
     await assert.rejects(saveAncillaryConfiguration(null, configBody(fallbackAncillaryServices()[0]), actor), /rollout|legacy identities/);
   });
   await t.test("reviewed migration retries preserve old sample prices and configured prices", async () => {
@@ -56,21 +57,21 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.equal(legacy.fixedAmount, null);
     assert.equal(legacy.customerVisible, false);
     assert.equal((await db.query.addOns.findFirst({ where: eq(addOns.id, sample.id) }))!.price, "50.00");
-    fixed = await update("ancillary-boxes", { pricingMode: "fixed", fixedAmount: "125.10" });
-    await update("ancillary-insurance", { pricingMode: "fixed", fixedAmount: "0.20" });
+    fixed = await update("ancillary-boxes", { pricingMode: "fixed", fixedAmount: "125.10", active: true, customerVisible: true });
+    await update("ancillary-insurance", { pricingMode: "fixed", fixedAmount: "0.20", active: true, customerVisible: true });
     await pool.query(migration);
     assert.equal((await get(fixed.id)).fixedAmount, "125.10");
     staff = await saveAncillaryConfiguration(null, {
       identity: "staff-special", name: "Staff scope", nameEs: "Alcance interno", description: "Staff only",
       descriptionEs: "Solo personal", active: true, customerVisible: false, sortOrder: 8,
-      pricingMode: "review", currency: "MXN", fixedAmount: null, legacyFlag: null,
+      pricingMode: "fixed", currency: "MXN", fixedAmount: "49.98", legacyFlag: null,
     }, actor);
     const transition = await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8");
     const before = await db.select().from(ancillaryServiceConfig);
     await pool.query(transition);
     assert.deepEqual(await db.select().from(ancillaryServiceConfig), before, "transition retry does not reset prices, names, visibility, versions or custom services");
     assert.deepEqual((await ancillaryCatalog()).addOns.filter(s => s.active && s.customerVisible).map(s => s.nameEs),
-      ["Seguro adicional", "Cajas", "Servicio de desarmado y empaque", "Servicio de Acomodo"]);
+       ["Seguro adicional", "Cajas"]);
     await assert.rejects(update("ancillary-packing", { active: true }), /Historical/);
   });
   await t.test("versioned catalog edits serialize and reject stale writers", async () => {

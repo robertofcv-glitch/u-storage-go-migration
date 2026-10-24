@@ -8,6 +8,8 @@ meters and estimated height in meters, rather than asking for cubic meters.
 
 **Why:** The user explicitly requested selectable scraped sizes with manual area
 and height entry because those are the measurements salespeople can provide.
+The user requires the rented bodega's size to be recorded whether the client
+selected it or the commercial team entered it; a temporary UI estimate is not enough.
 
 **How to apply:** Keep customer-provided existing-unit measurements distinct from
 suggested/new rental units. Describe returned scraped sizes as partial listings,
