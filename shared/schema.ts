@@ -903,6 +903,21 @@ export const serviceTimelineEvents = pgTable("service_timeline_events", {
   index("idx_service_timeline_service_created").on(table.serviceId, table.createdAt),
 ]);
 
+// Private, normalized service evidence; never company/personnel documents.
+export const partnerServiceEvidence = pgTable("partner_service_evidence", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "cascade" }),
+  assignmentId: varchar("assignment_id").notNull().references(() => dispatchAssignments.id),
+  companyId: varchar("company_id").notNull().references(() => moverProfiles.id),
+  actorId: varchar("actor_id").notNull().references(() => users.id),
+  requestKey: text("request_key").notNull(),
+  requestDigest: text("request_digest").notNull(),
+  revision: text("revision").notNull(),
+  fileName: text("file_name").notNull(),
+  contentBase64: text("content_base64").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [uniqueIndex("uq_partner_service_evidence_request").on(t.serviceId, t.assignmentId, t.actorId, t.requestKey)]);
+
 export const serviceFeedbackRequests = pgTable("service_feedback_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "cascade" }).unique(),

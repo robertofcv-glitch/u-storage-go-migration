@@ -4,6 +4,7 @@ import { db } from "./db";
 import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission, isAssistedQuotesRole } from "@shared/platformAdmin";
+import { partnerProfileAccessRevoked } from "@shared/partnerAccess";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -97,7 +98,7 @@ export const requireMover = async (req: Request, res: Response, next: NextFuncti
     if (roles.some(r => r.isActive && ["mover", "admin"].includes(r.role))) return next();
     // Joining a partner does not provision a business or a second platform
     // profile. Explicit profile revocation remains authoritative.
-    if (roles.some(r => r.role === "mover" && !r.isActive)) return res.status(403).json({ message: "Partner profile access was revoked" });
+    if (partnerProfileAccessRevoked(roles)) return res.status(403).json({ message: "Partner profile access was revoked" });
     const { getCompanyMemberships } = await import("./companyAuthorization");
     if ((await getCompanyMemberships(userId)).length) return next();
     return res.status(403).json({ message: "Active partner membership required" });

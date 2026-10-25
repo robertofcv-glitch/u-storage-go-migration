@@ -2,10 +2,13 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { LayoutDashboard, FileText, Car, Building2, Truck, Users, FileCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { PartnerAssignments } from "@/components/mover/PartnerAssignments";
+import { PartnerJobsWorkspace } from "@/components/mover/PartnerJobsWorkspace";
+import { useRoute } from "wouter";
 
 export default function MoverJobs() {
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language === 'es';
+  const [, detailParams] = useRoute("/mover/dashboard/jobs/:serviceId");
 
   const sidebarLinks = [
     { href: "/mover/dashboard", label: t('dashboard.mover.nav.overview'), icon: LayoutDashboard },
@@ -25,7 +28,10 @@ export default function MoverJobs() {
           <p className="text-muted-foreground">{isSpanish ? "Decisiones de despacho, sin ambigüedad." : "Dispatch decisions, without ambiguity."}</p>
         </div>
 
-        <PartnerAssignments />
+        {detailParams?.serviceId ? <PartnerJobsWorkspace serviceId={detailParams.serviceId} /> : <>
+          <PartnerJobsWorkspace />
+          <PartnerAssignments pendingOnly />
+        </>}
       </div>
     </DashboardLayout>
   );

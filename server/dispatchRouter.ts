@@ -213,8 +213,34 @@ export function registerDispatchRouter() {
     } catch (e) { errors(res, e); }
   });
 
-  r.get("/partner/dispatch/assignments", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json(await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.moverProfileId, p.id)).orderBy(desc(dispatchAssignments.createdAt))); });
-  r.get("/partner/dispatch/assignments/:id", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); const [row] = await db.select({ assignment: dispatchAssignments, quote: quotes }).from(dispatchAssignments).innerJoin(quotes, eq(dispatchAssignments.quoteId, quotes.id)).where(and(eq(dispatchAssignments.id, req.params.id), eq(dispatchAssignments.moverProfileId, p.id))); if (!row) return res.status(404).json({ message: "Assignment not found" }); const vehicles = await db.select({ vehicle: partnerVehicles, reservation: assignmentReservations }).from(assignmentVehicles).innerJoin(partnerVehicles, eq(assignmentVehicles.vehicleId, partnerVehicles.id)).leftJoin(assignmentReservations, and(eq(assignmentReservations.assignmentId, row.assignment.id), eq(assignmentReservations.vehicleId, partnerVehicles.id))).where(eq(assignmentVehicles.assignmentId, row.assignment.id)); res.json({ ...row.assignment, quote: toPartnerSafeQuote(row.quote), vehicles }); });
+  const currentPartnerAssignment = (companyId: string) => and(
+    eq(dispatchAssignments.moverProfileId, companyId), inArray(dispatchAssignments.status, ["proposed", "accepted"]),
+    notExists(db.select({ id: operationalServices.id }).from(operationalServices).where(and(
+      eq(operationalServices.quoteId, dispatchAssignments.quoteId),
+      sql`${operationalServices.assignmentId} is distinct from ${dispatchAssignments.id}`,
+      eq(dispatchAssignments.status, "accepted"),
+    ))),
+  );
+  r.get("/partner/dispatch/assignments", requireCompanyPermission("company:read"), async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const p = await partnerForUser(req);
+    res.json(await db.select({ id: dispatchAssignments.id, status: dispatchAssignments.status,
+      startsAt: dispatchAssignments.startsAt, endsAt: dispatchAssignments.endsAt }).from(dispatchAssignments)
+      .where(currentPartnerAssignment(p.id)).orderBy(desc(dispatchAssignments.createdAt)));
+  });
+  r.get("/partner/dispatch/assignments/:id", requireCompanyPermission("company:read"), async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const p = await partnerForUser(req);
+    const [row] = await db.select({ assignment: dispatchAssignments, quote: quotes }).from(dispatchAssignments)
+      .innerJoin(quotes, eq(dispatchAssignments.quoteId, quotes.id))
+      .where(and(eq(dispatchAssignments.id, req.params.id), currentPartnerAssignment(p.id)));
+    if (!row) return res.status(404).json({ message: "Assignment not found" });
+    const vehicles = await db.select({ vehicle: { id: partnerVehicles.id, name: partnerVehicles.name } })
+      .from(assignmentVehicles).innerJoin(partnerVehicles, eq(assignmentVehicles.vehicleId, partnerVehicles.id))
+      .where(and(eq(assignmentVehicles.assignmentId, row.assignment.id), eq(partnerVehicles.moverProfileId, p.id)));
+    res.json({ id: row.assignment.id, status: row.assignment.status, startsAt: row.assignment.startsAt,
+      endsAt: row.assignment.endsAt, quote: toPartnerSafeQuote(row.quote), vehicles });
+  });
   r.post("/partner/dispatch/assignments/:id/respond", requireCompanyPermission("dispatch:manage"), async (req: any, res) => { try { const p = await partnerForUser(req); const body = z.object({ response: z.enum(["accepted", "declined"]), note: z.string().max(2000).optional() }).parse(req.body); const result = await respondToAssignment({ assignmentId: req.params.id, moverProfileId: p.id, actorId: getActiveUserId(req)!, companyId: req.company.id, membershipId: req.companyMembership.id, ...body } as any); res.json(result); } catch (e) { errors(res, e); } });
 
   // Partners may manage only their own fleet and windows.

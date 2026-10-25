@@ -24,8 +24,6 @@ export function toPartnerSafeQuote(quote: any) {
       description: s.description, descriptionEs: s.descriptionEs, legacyFlag: s.legacyFlag,
     })) },
     workflowStatus: quote.workflowStatus,
-    priceProposalAmount: quote.priceProposalAmount,
-    priceProposalCurrency: quote.priceProposalCurrency,
     // Every partner handoff carries one canonical, persisted move context.
     // Branch details are sourced only from the quote snapshot, never catalog data.
     moveContext,

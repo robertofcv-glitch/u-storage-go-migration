@@ -39,7 +39,7 @@ export const excludeTables = [
   "quote_status_history", "quotes", "rating_ai_tags", "rating_comments", "rating_requests",
   "ratings", "saved_addresses", "service_activity_log", "service_checklist_items",
   "service_collection_events", "service_collections", "service_feedback_requests", "service_confirmations",
-  "service_timeline_events", "sessions", "stripe_profiles", "user_roles", "users",
+  "service_timeline_events", "partner_service_evidence", "sessions", "stripe_profiles", "user_roles", "users",
   "vehicle_availability_windows", "whatsapp_conversations", "whatsapp_messages",
   "delivery_operations", "crm_release_approvals", "whatsapp_status_receipts", "worker_runs",
   "auth_identities", "initial_admin_claims",

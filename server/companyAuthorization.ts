@@ -1,9 +1,9 @@
 import type { Request, Response, NextFunction } from "express";
 import { and, asc, eq, or } from "drizzle-orm";
 import { db } from "./db";
-import { moverProfiles, partnerCompanyMemberships, companies, users, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
+import { moverProfiles, partnerCompanyMemberships, companies, users, userRoles, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
 import { getActiveUserId } from "./authMiddleware";
-import { partnerPermissionsForRole, type PartnerPermission } from "@shared/partnerAccess";
+import { partnerPermissionsForRole, partnerProfileAccessRevoked, type PartnerPermission } from "@shared/partnerAccess";
 
 export type CompanyPermission = PartnerPermission;
 
@@ -11,7 +11,14 @@ export function permissionsForRole(role: string): CompanyPermission[] {
   return partnerPermissionsForRole(role);
 }
 
+export async function hasRevokedPartnerProfile(userId: string, executor: Pick<typeof db, "select"> = db, lock = false) {
+  const query = executor.select().from(userRoles).where(eq(userRoles.userId, userId));
+  const roles = lock ? await query.for("share") : await query;
+  return partnerProfileAccessRevoked(roles);
+}
+
 export async function getCompanyMemberships(userId: string) {
+  if (await hasRevokedPartnerProfile(userId)) return [];
   return db.select({ company: moverProfiles, membership: partnerCompanyMemberships })
     .from(partnerCompanyMemberships)
     .innerJoin(moverProfiles, eq(partnerCompanyMemberships.companyId, moverProfiles.id))

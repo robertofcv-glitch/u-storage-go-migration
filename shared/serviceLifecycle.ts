@@ -51,6 +51,8 @@ export type ServiceCommandContract = {
 export function serviceLifecycleForRecord(record: { stage?: string | null; finishedAt?: unknown; completedAt?: unknown }) {
   const raw = record.stage || "";
   const mapping: Record<string, ServiceLifecycleStage> = {
+    preparing: "preparing", ready_for_service: "ready_for_service",
+    service_performed: "service_performed", closed: "closed",
     confirmed: "confirmed", planning: "confirmed", awaiting_collection: "confirmed",
     scheduled: "preparing", team_assigned: "preparing", pre_service: "preparing", ready: "preparing",
     en_route: "en_route", in_progress: "in_progress",

@@ -7,7 +7,7 @@ import { canAccessAdminPage } from "@shared/adminPageAccess";
 import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { roleDashboard } from "@/lib/authRedirect";
-import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
+import { partnerLanding, partnerPathAllowed, partnerProfileAccessRevoked } from "@shared/partnerAccess";
 
 interface UserWithRoles {
   id: string;
@@ -114,6 +114,9 @@ function PartnerMoverAccess({ children }: { children: React.ReactNode }) {
     return <div className="flex min-h-[60vh] items-center justify-center"><div role="status" className="h-8 w-8 animate-pulse rounded-full bg-[#eadfea]" /></div>;
   }
   if (!identity.isSignedIn || identity.error || !user) return <Redirect to="/sign-in" />;
+  if (partnerProfileAccessRevoked([...(user.roles || []), ...(user.platformRoles || []).map(role => ({ role, isActive: true }))])) {
+    return <div role="alert" className="p-8">Partner access was revoked / El acceso de socio fue revocado.</div>;
+  }
   if (company.error) return <div role="alert" className="p-8">{location.startsWith("/mover/dashboard") ? "Could not verify partner access. Please try again." : "Partner access could not be verified."}<button type="button" className="ml-3 underline" onClick={() => company.refetch()}>Retry</button></div>;
   if (company.active && (directPartner || company.active.membership.status === "active")) {
     const role = company.active.membership.role;

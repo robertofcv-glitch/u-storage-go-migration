@@ -4,7 +4,7 @@ import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { getActiveUserId, requireAuth } from "./authMiddleware";
-import { requireCompanyPermission, resolveActiveCompany } from "./companyAuthorization";
+import { requireCompanyPermission, resolveActiveCompany, hasRevokedPartnerProfile } from "./companyAuthorization";
 import { activityLogs, authIdentities, companies, companyMemberships, partnerCompanyMemberships,
   moverProfiles, partnerCrews, users, dispatchAssignments, assignmentCrews, crewAssignmentReservations, operationalServices } from "@shared/schema";
 import { lockCompany } from "./services/vehicleAvailability";
@@ -33,6 +33,8 @@ async function lock(tx: any, companyId: string) {
 }
 async function owner(tx: any, req: any) {
   await lock(tx, req.company.id);
+  if (await hasRevokedPartnerProfile(getActiveUserId(req)!, tx, true))
+    throw new TeamError("Partner profile access was revoked / El acceso de socio fue revocado", 403);
   const [membership] = await tx.select().from(partnerCompanyMemberships).where(and(
     eq(partnerCompanyMemberships.id, req.companyMembership.id), eq(partnerCompanyMemberships.userId, getActiveUserId(req)!),
     eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.role, "owner"), eq(partnerCompanyMemberships.status, "active")));
@@ -155,6 +157,8 @@ export function registerPartnerTeamRouter() {
     if (!invitation) throw new TeamError("Invitation is no longer valid / La invitación ya no es válida", 410);
     const membership = await db.transaction(async tx => {
       await lock(tx, invitation.companyId);
+      if (await hasRevokedPartnerProfile(getActiveUserId(req)!, tx, true))
+        throw new TeamError("Partner profile access was revoked / El acceso de socio fue revocado", 403);
       const [row] = await tx.select().from(partnerCompanyMemberships).where(and(
         eq(partnerCompanyMemberships.id, invitation.id), eq(partnerCompanyMemberships.invitationTokenHash, hash), eq(partnerCompanyMemberships.status, "invited"))).for("update");
       if (!row || !row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) throw new TeamError("Invitation expired or cancelled / Invitación vencida o cancelada", 410);

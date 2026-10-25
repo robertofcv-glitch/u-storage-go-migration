@@ -267,6 +267,7 @@ function PartnerDashboardContent() {
     <Route path="/mover/dashboard/profile" component={MoverProfile} />
     <Route path="/mover/dashboard/company" component={MoverCompany} />
     <Route path="/mover/dashboard/documents" component={MoverDocuments} />
+     <Route path="/mover/dashboard/jobs/:serviceId" component={MoverJobs} />
     <Route path="/mover/dashboard/jobs" component={MoverJobs} />
     <Route path="/mover/dashboard/quotes" component={MoverQuotesPage} />
     <Route path="/mover/dashboard/fleet" component={MoverFleet} />

@@ -15,6 +15,13 @@ const matrix: Record<string, readonly PartnerPermission[]> = {
   viewer: ["company:read"],
 };
 export const partnerPermissionsForRole = (role: string): PartnerPermission[] => [...(matrix[role] || [])];
+/** Membership-only accounts are valid, but an explicitly revoked platform
+ * partner profile is not resurrected by company membership. Match requireMover's
+ * existing active mover/admin compatibility exception. */
+export function partnerProfileAccessRevoked(roles: readonly { role: string; isActive?: boolean | null }[]) {
+  return !roles.some(role => role.isActive !== false && role.isActive !== null && ["mover", "admin"].includes(role.role))
+    && roles.some(role => role.role === "mover" && (role.isActive === false || role.isActive === null));
+}
 export const partnerCan = (role: string, permission: string) => (matrix[role] || []).includes(permission as PartnerPermission);
 export const partnerLanding = (role: string) => role === "operative" ? "/mover/dashboard/my-jobs" : "/mover/dashboard";
 export function partnerPathAllowed(role: string, path: string) {
