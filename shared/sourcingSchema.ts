@@ -5,6 +5,7 @@ import { pgTable, varchar, text, integer, boolean, timestamp, jsonb, uniqueIndex
 export const sourcingLaunch = pgTable("sourcing_launch", {
   id: text("id").primaryKey(),
   directEnabled: boolean("direct_enabled").notNull().default(false),
+  biddingEnabled: boolean("bidding_enabled").notNull().default(false),
   reviewedBy: varchar("reviewed_by"),
   evidenceReference: text("evidence_reference"),
 });
@@ -14,6 +15,8 @@ export const sourcingCommitments = pgTable("sourcing_commitments", {
   quoteId: varchar("quote_id").notNull(),
   moverProfileId: varchar("mover_profile_id").notNull(),
   method: text("method").notNull().default("direct"),
+  roundId: varchar("round_id"),
+  bidId: varchar("bid_id"),
   version: integer("version").notNull(),
   current: boolean("current").notNull().default(true),
   status: text("status").notNull().default("pending"),
@@ -54,3 +57,25 @@ export const sourcingCommands = pgTable("sourcing_commands", {
   result: jsonb("result").$type<Record<string, any>>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex("sourcing_command_key").on(t.quoteId, t.key)]);
+
+/** Immutable disclosure packet; mutable lifecycle is serialized by the quote lock. */
+export const sourcingRounds = pgTable("sourcing_rounds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(),
+  current: boolean("current").notNull().default(true),
+  status: text("status").notNull().default("open"),
+  reviewVersion: integer("review_version").notNull(),
+  jobHash: text("job_hash").notNull(),
+  packet: jsonb("packet").$type<Record<string, any>>().notNull(),
+  deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+  timezone: text("timezone").notNull(),
+  openedBy: varchar("opened_by").notNull(),
+  openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  selectedBidId: varchar("selected_bid_id"),
+  selectedBy: varchar("selected_by"),
+  selectedAt: timestamp("selected_at", { withTimezone: true }),
+  fallbackReason: text("fallback_reason"),
+}, t => [
+  uniqueIndex("sourcing_round_current").on(t.quoteId).where(sql`${t.current}`),
+]);

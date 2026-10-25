@@ -13,6 +13,15 @@ export const SOURCING_LABELS: Record<string, { es: string; en: string }> = {
   missing_selection: { es: "Selecciona un socio elegible", en: "Select an eligible partner" },
   job_changed: { es: "El trabajo cambió; revisa la propuesta", en: "Job changed; review the proposal" },
   partner_ineligible: { es: "Operaciones debe revisar la elegibilidad del socio", en: "Operations must review partner eligibility" },
+  awaiting_bids: { es: "Esperando propuestas", en: "Awaiting bids" },
+  bid_changed: { es: "La propuesta cambió o venció; requiere revisión", en: "Bid changed or expired; review required" },
+  submitted: { es: "Presentada", en: "Submitted" },
+  withdrawn: { es: "Retirada", en: "Withdrawn" },
+  queued: { es: "En cola", en: "Queued" },
+  suppressed: { es: "Suprimido (sin envío)", en: "Suppressed (not sent)" },
+  sending: { es: "Enviando", en: "Sending" },
+  review: { es: "Resultado incierto; revisar", en: "Ambiguous outcome; review" },
+  failed: { es: "Fallido", en: "Failed" },
 };
 export function sourcingLabel(value: string, lang: "es" | "en") {
   return SOURCING_LABELS[value]?.[lang] || value;

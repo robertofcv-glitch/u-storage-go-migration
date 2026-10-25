@@ -9,8 +9,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
+import { PartnerBidInvitations } from "./PartnerBidInvitations";
 
 type DirectProposal = {
+  method?: string;
   id: string; quoteId: string; moverProfileId: string; status: string; version: number; current?: boolean;
   expectedVersion: number; expectedReviewVersion: number; expectedCommercialVersion: number;
   packet?: { quote?: Record<string, any>; inventory?: Array<{ itemName: string; quantity: number }>; services?: unknown[]; addOns?: unknown[]; details?: Record<string, unknown>; ancillarySelections?: unknown[]; preliminaryRange?: { low?: string; high?: string; currency?: string } };
@@ -21,6 +23,9 @@ type Command = { key: string; body: Record<string, unknown>; choice: "accepted" 
 const keyForCommand = () => crypto.randomUUID();
 
 export function PartnerDirectProposals() {
+  return <div className="space-y-6"><PartnerBidInvitations /><PartnerSourcingCommitments /></div>;
+}
+function PartnerSourcingCommitments() {
   const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const { active, can } = usePartnerCompany();
@@ -68,9 +73,9 @@ export function PartnerDirectProposals() {
   const actionable = (proposals.data?.proposals || []).filter(item => item.status === "pending" && item.current !== false);
   const history = (proposals.data?.proposals || []).filter(item => item.status !== "pending" || item.current === false);
 
-  return <section className="space-y-4" aria-label={t("Propuestas directas de mudanza", "Direct mover proposals")} data-testid="partner-direct-proposals">
+  return <section className="space-y-4" aria-label={t("Propuestas de compromiso de mudanza", "Mover commitment proposals")} data-testid="partner-direct-proposals">
     <header className="flex flex-wrap items-start justify-between gap-3 border-l-4 border-[#ff6c00] pl-4">
-      <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{t("Despacho · ofertas directas", "Dispatch · direct proposals")}</p>
+      <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{t("Despacho · aceptación de términos", "Dispatch · terms acceptance")}</p>
         <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{t("Propuestas para tu empresa", "Proposals for your company")}</h2>
         <p className="mt-1 max-w-3xl text-sm text-[#6d6075]">{t("Tu respuesta es evidencia a nivel de socio. No reserva recursos ni crea pago, reserva o asignación. No se envía correo.", "Your response is partner-level evidence. It does not reserve resources or create payment, booking, or assignment. No email is sent.")}</p>
       </div>
@@ -103,6 +108,7 @@ function ProposalCard({ proposal, lang, locale, canRespond, command, note, busy,
   const serviceLabels = [...(proposal.packet?.services || []), ...(proposal.packet?.addOns || []), ...(proposal.packet?.ancillarySelections || [])]
     .map((item: any) => typeof item === "string" ? item : item.name || item.serviceName || item.addOnName || item.id || item.serviceId || item.addOnId).filter(Boolean);
   return <Card className="overflow-hidden border-[#d9d0df] bg-white shadow-sm" data-testid={`card-direct-proposal-${proposal.id}`}><CardContent className={`space-y-4 ${compact ? "p-3" : "p-4 sm:p-5"}`}>
+    <p className="text-xs font-semibold">{proposal.method === "bidding" ? t("Selección de licitación · aceptar términos", "Bidding selection · accept terms") : t("Propuesta directa · aceptar términos", "Direct proposal · accept terms")}</p>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{proposal.status === "pending" ? <Clock3 className="mr-1 h-3 w-3" /> : proposal.status === "accepted" ? <Check className="mr-1 h-3 w-3" /> : <X className="mr-1 h-3 w-3" />}{proposal.status}</Badge><span className="text-xs text-[#6d6075]">#{q.quoteNumber || proposal.quoteId}</span></div>
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm font-medium"><MapPin className="h-4 w-4 shrink-0 text-[#4e2069]" />{q.fromAddress || "—"}<ArrowRight className="h-4 w-4 shrink-0" />{q.toAddress || "—"}</p></div><Badge variant="secondary">v{proposal.version}</Badge></div>
     <div className="grid gap-3 sm:grid-cols-2">

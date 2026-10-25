@@ -53,6 +53,8 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         validityEvidence: "Explicit synthetic validity", issue: null });
       await page.route("**/api/**", async route => {
         const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (p.endsWith("/sourcing/bidding")) return route.fulfill({ json: p.startsWith("/api/partner")
+          ? { invitations: [] } : { enabled: false, rounds: [] } });
         if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [
           { id: "partner-a", companyName: "Internal fleet", isInternal: true, operatingTimezone: "America/Mexico_City" },
           { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun" }] } });

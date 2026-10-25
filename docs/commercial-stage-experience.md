@@ -600,6 +600,19 @@ documentation task.
 | U1 | ES/EN, 320/390px, large desktop, keyboard, 200–400% zoom | Summary above reachable tabs, natural scrolling/reading order, focus/announcements/errors accessible, no clipped primary actions |
 | U2 | Switch tabs/quotes during dirty forms or pending mutation; cross-session stage update | No accidental save/claim; context reset and unsaved warning; existing freshness/verification contracts applied, no stale action after refresh |
 
+### Bidding and allocation fallback
+
+The In review sourcing workspace now offers explicit reviewed bidding alongside
+direct allocation. It shows the frozen preliminary range/job, invitees, deadline,
+responses/nonresponders and post-close comparisons. Opening/closing/selecting
+never invokes final customer sending. Winner selection creates a pending shared
+commitment; after explicit partner acceptance Commercial independently reviews
+the final customer amount, binds payment and sends the exact offer revision.
+Recorded no-bid/other-reason fallback retires the round before normal direct
+selection. Sent, uncertain, paid or accepted obligations require controlled
+resolution, not ordinary fallback. Full behavioral and rollout boundaries:
+`docs/bidding-allocation-evidence.md`.
+
 ## 10. Release gates and verification boundary
 
 1. **Documentation gate (this task):** reconcile current source, specify screens/

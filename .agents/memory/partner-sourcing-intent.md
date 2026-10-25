@@ -28,3 +28,14 @@ internal acceptance authority and proposal/hold durations remain unapproved;
 never infer automatic acceptance or a price-conversion formula. Consult the
 reviewable sourcing contract and latest commercial outcome contract before
 implementation; documentation is not activation.
+
+Historical bidding must stay readable without inventing reviewed range or job
+evidence from mutable quote fields. Keep legacy mutation paths read-only rather
+than translating an old single suggested amount into new bidding terms.
+
+**Why:** Legacy invitations do not establish both reviewed preliminary endpoints
+or the immutable job/range revision needed to authorize a new sourcing result.
+
+**How to apply:** Start new rounds only from an explicit current review. Preserve
+old records for deliberate resolution; enabling bidding never upgrades or sends
+historical records.

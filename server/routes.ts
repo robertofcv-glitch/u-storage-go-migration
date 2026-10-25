@@ -344,6 +344,15 @@ export async function registerRoutes(
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
   app.use("/api", registerSourcingRouter());
+  // Historical adapters cannot mutate rounds, skip review, award early or emit
+  // legacy customer/partner messages. Reads remain available without backfill.
+  app.use("/api", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    if (/^\/admin\/(?:quotes\/[^/]+\/(?:open-bidding|close-bidding|invitations|invite-partners|bidding-deadline|final-approval)|bids\/|invitations\/)/.test(req.path) ||
+      /^\/mover\/(?:invitations\/|quotes\/[^/]+\/bids|bids\/)/.test(req.path))
+      return res.status(409).json({ message: "Historical bidding is read-only; use reviewed sourcing rounds." });
+    next();
+  });
   app.use("/api", registerPartnerJobsRouter());
   app.use("/api", registerServiceOperationsRouter());
   app.use("/api", registerTokuRouter());
@@ -5481,7 +5490,7 @@ export async function registerRoutes(
     try {
       const { moverProfileId } = req.params;
       if (moverProfileId !== (req as any).company.id) return res.status(403).json({ message: "Access denied" });
-      const invitations = (await storage.getMoverInvitationsWithDetails(moverProfileId)).map((invitation) => ({ ...invitation, quote: { ...toPartnerSafeQuote(invitation.quote), inventoryItems: invitation.quote.inventoryItems } }));
+      const invitations = (await storage.getMoverInvitationsWithDetails(moverProfileId)).filter(i => !i.roundId).map((invitation) => ({ ...invitation, quote: { ...toPartnerSafeQuote(invitation.quote), inventoryItems: invitation.quote.inventoryItems } }));
       res.json({ invitations });
     } catch (error: any) {
       res.status(500).json({ message: error.message });

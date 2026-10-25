@@ -50,6 +50,10 @@ args = "ancillary-services"
 task = "workflow.run"
 args = "direct-allocation"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "sourcing-bidding"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -91,6 +95,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "node scripts/run-isolated-tests.mjs server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/services/dispatchService.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "sourcing-bidding"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

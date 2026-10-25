@@ -2,6 +2,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { LayoutDashboard, FileText, Car, Building2, Truck, Users, Loader2, FileCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MoverQuotes } from "@/components/mover/MoverQuotes";
+import { PartnerDirectProposals } from "@/components/mover/PartnerDirectProposals";
 import { usePartnerDetails } from "@/hooks/usePartnerDetails";
 import { Button } from "@/components/ui/button";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
@@ -29,7 +30,7 @@ export default function MoverQuotesPage() {
       <div className="flex flex-col gap-4 lg:gap-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--usg-ink)]">{t('dashboard.mover.nav.quotes')}</h1>
-          <p className="text-muted-foreground">{isSpanish ? "Las nuevas asignaciones llegan por despacho directo. Las ofertas históricas permanecen aquí." : "New work arrives through direct dispatch. Legacy bids remain here for reference."}</p>
+          <p className="text-muted-foreground">{isSpanish ? "Propuestas directas e invitaciones a licitar en la misma cuenta. Las ofertas históricas son de consulta." : "Direct proposals and bid invitations in the same account. Historical offers are read-only."}</p>
         </div>
 
         {error ? <div role="alert"><p>{isSpanish ? "No pudimos cargar la empresa." : "Could not load company."}</p><Button onClick={() => void refetch()}>{isSpanish ? "Reintentar" : "Try again"}</Button></div> : isLoading ? (
@@ -37,7 +38,7 @@ export default function MoverQuotesPage() {
             <Loader2 className="h-8 w-8 animate-spin text-[var(--usg-orange)]" />
           </div>
         ) : profileData?.id ? (
-          <MoverQuotes moverProfileId={profileData.id} />
+          <><PartnerDirectProposals key={profileData.id} /><MoverQuotes moverProfileId={profileData.id} /></>
         ) : (
           <div className="flex items-center justify-center h-64 text-slate-400 border-2 border-dashed rounded-lg">
             {t('dashboard.mover.profile.noProfile')}

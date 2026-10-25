@@ -9,20 +9,23 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { QuoteBiddingPanel } from "./QuoteBiddingPanel";
 
 type Lang = "es" | "en";
 type Commitment = {
+  method?: string;
   id: string; quoteId: string; moverProfileId: string; status: string; version: number;
   packet?: { partner?: { companyName?: string }; quote?: Record<string, any>; inventory?: Array<{ itemName: string; quantity: number }>; services?: unknown[]; addOns?: unknown[]; details?: Record<string, unknown>; ancillarySelections?: unknown[]; preliminaryRange?: { low?: string; high?: string; currency?: string; preliminary?: boolean } };
   terms?: string; compensation?: string; currency?: string; startsAt?: string; endsAt?: string; timezone?: string;
   validUntil?: string; validityEvidence?: string; responseNote?: string; respondedAt?: string; respondedBy?: string;
 };
 type Summary = {
+  activeRoundId?: string | null;
   enabled: boolean; required: boolean; version: number; reviewVersion: number; commercialVersion: number;
   editable: boolean; current: Commitment | null; issue: string | null; holdsEnabled: false;
   resourceReadiness: string; state: string; history: Commitment[];
 };
-type Partner = { id: string; companyName: string; isInternal: boolean; operatingTimezone?: string | null };
+type Partner = { id: string; companyName: string; isInternal: boolean; operatingTimezone?: string | null; eligibleDirectAllocation?: boolean };
 const text = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const localStamp = (value?: string, timezone?: string, locale = "en-US") => {
   if (!value) return "—";
@@ -67,7 +70,8 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing/partners`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partners");
-      return response.json() as Promise<{ partners: Partner[] }>;
+      const data = await response.json();
+      return { partners: data.partners.filter((p: Partner) => p.eligibleDirectAllocation !== false) } as { partners: Partner[] };
     },
   });
   const selectedPartner = partners.data?.partners.find(partner => partner.id === partnerId);
@@ -107,10 +111,12 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     },
   });
   const canSelect = !summary.isError && editable && summary.data?.editable && summary.data.enabled && summary.data.holdsEnabled === false &&
-    summary.data.current?.status !== "accepted";
+    !summary.data.activeRoundId && summary.data.current?.status !== "accepted";
   const formReady = !!partnerId && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
     !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim();
-  const panelTitle = tr("Asignación directa", "Direct partner allocation");
+  const panelTitle = summary.data?.current?.method === "bidding"
+    ? tr("Aceptación del socio seleccionado", "Selected partner acceptance")
+    : tr("Asignación directa", "Direct partner allocation");
   const issueLabel = (issue?: string | null) => issue ? sourcingLabel(issue, lang) : "";
   const packet = summary.data?.current?.packet;
   const history = summary.data?.history || [];
@@ -154,6 +160,7 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   const packetAddOns = (packet?.addOns || []).map((item: any) => item.name || item.addOnName || item.addOnId || item.id).filter(Boolean);
 
   return <section className="space-y-4" aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
+    <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
     <header className="flex flex-wrap items-start justify-between gap-3 border-l-4 border-[#ff6c00] pl-4">
       <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{tr("Despacho · selección de socio", "Dispatch · partner selection")}</p>
         <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{panelTitle}</h2>

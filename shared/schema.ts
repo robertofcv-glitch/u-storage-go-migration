@@ -563,6 +563,8 @@ export const guestQuoteSubmissions = pgTable("guest_quote_submissions", {
 });
 export const quoteInvitations = pgTable("quote_invitations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  roundId: varchar("round_id"),
+  deliveryEvidence: jsonb("delivery_evidence").$type<Record<string, any>>(),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id),
   moverProfileId: varchar("mover_profile_id").notNull().references(() => moverProfiles.id),
   invitedBy: varchar("invited_by").references(() => users.id), // Admin who invited
@@ -580,7 +582,7 @@ export const quoteInvitations = pgTable("quote_invitations", {
   respondedAt: timestamp("responded_at"),
   declineReason: text("decline_reason"), // If partner declines
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, t => [uniqueIndex("sourcing_round_invitee").on(t.roundId, t.moverProfileId).where(sql`${t.roundId} IS NOT NULL`)]);
 
 export const DISPATCH_STATUS = {
   SOLICITED: 'solicited',
@@ -998,6 +1000,8 @@ export const crewAssignmentReservations = pgTable("crew_assignment_reservations"
 }, (table) => [index("idx_crew_reservations_crew_time").on(table.crewId, table.startsAt, table.endsAt)]);
 export const quoteBids = pgTable("quote_bids", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  roundId: varchar("round_id"),
+  bidTerms: jsonb("bid_terms").$type<Record<string, any>>(),
   invitationId: varchar("invitation_id").notNull().references(() => quoteInvitations.id),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id),
   moverProfileId: varchar("mover_profile_id").notNull().references(() => moverProfiles.id),
@@ -1037,7 +1041,7 @@ export const quoteBids = pgTable("quote_bids", {
   finalApprovedBy: varchar("final_approved_by").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, t => [uniqueIndex("sourcing_round_bid").on(t.roundId, t.moverProfileId).where(sql`${t.roundId} IS NOT NULL`)]);
 
 // Quote status history - audit trail
 export const quoteStatusHistory = pgTable("quote_status_history", {

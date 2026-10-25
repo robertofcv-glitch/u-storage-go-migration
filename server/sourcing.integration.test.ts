@@ -213,7 +213,7 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const request = (path: string, actor: string, body?: any, company = f.partner.id) =>
     fetch(`http://127.0.0.1:${address.port}/api${path}`, { method: body ? "POST" : "GET",
-      headers: { "content-type": "application/json", "x-actor": actor, "x-company": company },
+      headers: { "content-type": "application/json", "x-actor": actor, "x-company": company, origin: `http://127.0.0.1:${address.port}` },
       ...(body ? { body: JSON.stringify(body) } : {}) });
   try {
     assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "owner")).status, 403);

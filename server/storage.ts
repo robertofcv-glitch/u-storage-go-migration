@@ -189,6 +189,9 @@ type QuoteStep4DecisionInput = Pick<Quote,
 type QuoteCreateInput = InsertQuote & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
   Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">>;
 type QuoteUpdateInput = Partial<Quote> & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & QuoteEndpointSelection;
+function legacyBiddingReadOnly(): void {
+  throw Object.assign(new Error("Historical bidding is read-only. Use the reviewed, versioned sourcing round commands."), { status: 409 });
+}
 
 const tableSchemas: Record<string, any> = {
   users,
@@ -1885,6 +1888,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuoteWorkflow(id: string, data: Partial<Quote>, actorId?: string, note?: string): Promise<Quote> {
+    if (["biddingOpensAt", "biddingClosesAt", "biddingStatus", "selectedBidId", "assignedMoverProfileId"].some(k => (data as any)[k] !== undefined) ||
+      ["bidding_open", "bidding", "selection"].includes(data.workflowStatus || "")) legacyBiddingReadOnly();
     return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
     await tx.execute(sql`select set_config('app.quote_actor', ${actorId || ""}, true), set_config('app.quote_reason', ${note || ""}, true)`);
@@ -1955,6 +1960,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createQuoteInvitation(invitation: InsertQuoteInvitation): Promise<QuoteInvitation> {
+    legacyBiddingReadOnly();
     return withPartnerEligibility(invitation.moverProfileId, "bidding", async tx => {
     const [newInvitation] = await tx
       .insert(quoteInvitations)
@@ -1965,6 +1971,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuoteInvitation(id: string, data: Partial<QuoteInvitation>): Promise<QuoteInvitation> {
+    legacyBiddingReadOnly();
     const [invitation] = await db
       .update(quoteInvitations)
       .set(data)
@@ -2018,6 +2025,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createQuoteBid(bid: InsertQuoteBid): Promise<QuoteBid> {
+    legacyBiddingReadOnly();
     return withPartnerEligibility(bid.moverProfileId, "bidding", async tx => {
     const [newBid] = await tx
       .insert(quoteBids)
@@ -2028,6 +2036,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuoteBid(id: string, data: Partial<QuoteBid>): Promise<QuoteBid> {
+    legacyBiddingReadOnly();
     const [bid] = await db
       .update(quoteBids)
       .set({ ...data, updatedAt: new Date() })
@@ -2062,6 +2071,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async acceptBid(bidId: string, quoteId: string): Promise<void> {
+    legacyBiddingReadOnly();
     const [acceptedBid] = await db
       .select()
       .from(quoteBids)
@@ -2104,6 +2114,7 @@ export class DatabaseStorage implements IStorage {
 
   // Bulk create invitations for multiple partners
   async createBulkQuoteInvitations(invitations: InsertQuoteInvitation[]): Promise<QuoteInvitation[]> {
+    legacyBiddingReadOnly();
     if (invitations.length === 0) return [];
     return db.transaction(async tx => {
     for (const id of [...new Set(invitations.map(row => row.moverProfileId))].sort()) {
@@ -2174,6 +2185,7 @@ export class DatabaseStorage implements IStorage {
 
   // Admin reviews a bid (approve or reject)
   async adminReviewBid(bidId: string, status: 'approved' | 'rejected', adminId: string, note?: string): Promise<QuoteBid> {
+    legacyBiddingReadOnly();
     const [bid] = await db
       .update(quoteBids)
       .set({
@@ -2190,6 +2202,7 @@ export class DatabaseStorage implements IStorage {
 
   // Client selects a bid
   async clientSelectBid(quoteId: string, bidId: string): Promise<Quote> {
+    legacyBiddingReadOnly();
     const bid = await this.getQuoteBid(bidId);
     if (!bid || bid.quoteId !== quoteId) throw new Error("Bid not found for quote");
     return withPartnerEligibility(bid.moverProfileId, "bidding", async tx => {
@@ -2219,6 +2232,7 @@ export class DatabaseStorage implements IStorage {
 
   // Admin gives final approval to finalize the partner
   async adminFinalApproval(quoteId: string, adminId: string): Promise<Quote> {
+    legacyBiddingReadOnly();
     const [quote] = await db
       .select()
       .from(quotes)
@@ -2963,6 +2977,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async insertTableRow(tableName: string, data: Record<string, any>): Promise<any> {
+    if (["quote_bids", "quote_invitations"].includes(tableName)) legacyBiddingReadOnly();
     if (tableName === "mover_profiles" && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const table = tableSchemas[tableName];
     const metadata = getTableMetadata(tableName);
@@ -2984,6 +2999,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateTableRow(tableName: string, id: string, data: Record<string, any>): Promise<any> {
+    if (["quote_bids", "quote_invitations"].includes(tableName)) legacyBiddingReadOnly();
     if (tableName === "mover_profiles" && Object.prototype.hasOwnProperty.call(data, "companyName") && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const table = tableSchemas[tableName];
     const metadata = getTableMetadata(tableName);

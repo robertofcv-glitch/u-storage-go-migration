@@ -14,8 +14,9 @@ export class SourcingError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 const fail = (message: string): never => { throw new SourcingError(message); };
-const hash = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
-const commandFields = {
+export const sourcingHash = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
+const hash = sourcingHash;
+export const commandFields = {
   key: z.string().min(8).max(160),
   expectedVersion: z.number().int().nonnegative(),
   expectedReviewVersion: z.number().int().nonnegative(),
@@ -45,7 +46,7 @@ export async function directLaunchEnabled(tx: any = db) {
   const row = await tx.query.sourcingLaunch.findFirst({ where: eq(sourcingLaunch.id, "direct") });
   return row?.directEnabled === true && !!row.reviewedBy && !!row.evidenceReference;
 }
-async function lockedQuote(tx: any, quoteId: string) {
+export async function lockedQuote(tx: any, quoteId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId}, 0))`);
   const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!q) throw new SourcingError("Quote not found", 404);
@@ -73,30 +74,34 @@ export async function sourcingJob(tx: any, q: any) {
       id: a.id, identity: a.identity, name: a.name, nameEs: a.nameEs, itemQuantities: a.itemQuantities,
     })),
     preliminaryRange: { low: q.estimatedCost, high: q.estimatedCostHigh, currency: q.estimatedCurrency, preliminary: true,
-      calculation: q.finalReview?.calculation ? { fingerprint: q.finalReview.calculation.fingerprint, calculatedAt: q.finalReview.calculation.calculatedAt } : null },
+      calculation: q.finalReview?.calculation ? { fingerprint: q.finalReview.calculation.fingerprint, calculatedAt: q.finalReview.calculation.at } : null },
   }));
 }
 export async function currentSourcing(tx: any, quoteId: string) {
   return tx.query.sourcingCommitments.findFirst({ where: and(eq(sourcingCommitments.quoteId, quoteId), eq(sourcingCommitments.current, true)) });
 }
-async function replay(tx: any, q: any, key: string, payloadHash: string) {
+export async function replay(tx: any, q: any, key: string, payloadHash: string) {
   const receipt = await tx.query.sourcingCommands.findFirst({ where: and(eq(sourcingCommands.quoteId, q.id), eq(sourcingCommands.key, key)) });
   if (receipt && receipt.payloadHash !== payloadHash) fail("Command key already used for different sourcing terms");
   return receipt?.result;
 }
-function versions(q: any, b: any) {
+export function versions(q: any, b: any) {
   if (q.sourcingVersion !== b.expectedVersion || q.quoteReviewVersion !== b.expectedReviewVersion ||
     q.commercialVersion !== b.expectedCommercialVersion) fail("Quote or sourcing changed. Reload and compare before continuing.");
 }
-async function protect(tx: any, q: any) {
+export async function protect(tx: any, q: any) {
   const evidence = await commercialEvidence(tx, q);
-  if (evidence.hasFundsOrUncertainty || q.commercialConfirmedAt || ["sent", "confirmed", "completed", "cancelled"].includes(q.commercialStage))
+  const { quoteFinalOfferStates } = await import("@shared/schema");
+  const sending = await tx.query.quoteFinalOfferStates.findFirst({ where: and(eq(quoteFinalOfferStates.quoteId, q.id),
+    inArray(quoteFinalOfferStates.deliveryState, ["sending", "review", "accepted"])) });
+  if (sending) fail("Resolve sent or unresolved customer delivery before changing sourcing");
+  if (evidence.hasSentCommitment || evidence.hasFundsOrUncertainty || q.commercialConfirmedAt || ["sent", "confirmed", "completed", "cancelled"].includes(q.commercialStage))
     fail("Sent or paid obligations require controlled Commercial / Operations resolution");
   if (await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }) ||
     await tx.query.dispatchAssignments.findFirst({ where: and(eq(dispatchAssignments.quoteId, q.id), inArray(dispatchAssignments.status, ["proposed", "accepted"])) }))
     fail("Existing operational work requires Operations resolution");
 }
-async function record(tx: any, q: any, kind: string, b: any, actorId: string, payloadHash: string, result: any, companyId?: string, membershipId?: string) {
+export async function record(tx: any, q: any, kind: string, b: any, actorId: string, payloadHash: string, result: any, companyId?: string, membershipId?: string) {
   await setAuditActor(tx, actorId, "sourcing." + kind);
   await tx.update(quotes).set({ sourcingRequired: true, sourcingVersion: q.sourcingVersion + 1 }).where(eq(quotes.id, q.id));
   const serialized = JSON.parse(JSON.stringify(result));
@@ -116,6 +121,9 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
       normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW) fail("Submit and open this dispatch quote in Review first");
     await protect(tx, q);
+    const { sourcingRounds } = await import("@shared/schema");
+    if (await tx.query.sourcingRounds.findFirst({ where: and(eq(sourcingRounds.quoteId, q.id), eq(sourcingRounds.current, true)) }))
+      fail("Use the recorded bidding-to-direct fallback before direct selection");
     const old = await currentSourcing(tx, q.id);
     if (old?.status === "accepted") fail("Accepted partner terms require explicit Operations resolution; ordinary replacement is unavailable");
     if (b.startsAt >= b.endsAt || b.startsAt <= new Date() || b.validUntil <= new Date())
@@ -167,7 +175,11 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     await protect(tx, q);
     if (b.response === "accepted") {
       await lockPartnerParticipation(tx, companyId);
-      await assertPartnerEligibility(companyId, "directAllocation", tx);
+      await assertPartnerEligibility(companyId, c.method === "bidding" ? "bidding" : "directAllocation", tx);
+      if (c.method === "bidding") {
+        const { selectedBidIssue } = await import("./sourcingBidding");
+        if (await selectedBidIssue(tx, q, c)) fail("Selected bid changed or expired; Commercial must resolve it");
+      }
     }
     const [result] = await tx.update(sourcingCommitments).set({ status: b.response, respondedBy: actorId,
       membershipId, responseNote: b.note || null, respondedAt: new Date() }).where(eq(sourcingCommitments.id, c.id)).returning();
@@ -191,7 +203,11 @@ export async function sourcingIssue(tx: any, q: any, c: any) {
   if (c.validUntil <= new Date()) return "expired";
   if (["declined", "cancelled"].includes(c.status)) return c.status;
   if (c.reviewVersion !== q.quoteReviewVersion || c.jobHash !== hash(await sourcingJob(tx, q))) return "job_changed";
-  try { await assertPartnerEligibility(c.moverProfileId, "directAllocation", tx); } catch { return "partner_ineligible"; }
+  try { await assertPartnerEligibility(c.moverProfileId, c.method === "bidding" ? "bidding" : "directAllocation", tx); } catch { return "partner_ineligible"; }
+  if (c.method === "bidding") {
+    const { selectedBidIssue } = await import("./sourcingBidding");
+    if (await selectedBidIssue(tx, q, c)) return "bid_changed";
+  }
   return null;
 }
 /** Gate only new/cohort sourcing. Sent offers retain their immutable financial authority. */
@@ -207,6 +223,9 @@ export async function sourcingSummary(quoteId: string) {
   const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!q) throw new SourcingError("Quote not found", 404);
   const current = await currentSourcing(db, quoteId);
+  const { currentRound } = await import("./sourcingBidding");
+  const round = await currentRound(db, quoteId);
+  const roundState = round ? round.status === "open" && round.deadline > new Date() ? "awaiting_bids" : "needs_action" : null;
   const issue = await sourcingIssue(db, q, current);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
@@ -214,8 +233,8 @@ export async function sourcingSummary(quoteId: string) {
   return { enabled: await directLaunchEnabled(), required: q.sourcingRequired, version: q.sourcingVersion,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
     editable: q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,
-    current: current || null, issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
+    current: current || null, activeRoundId: round?.id || null, issue: !current && round ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
     service: service ? { id: service.id, assignmentId: service.assignmentId, stage: service.stage } : null,
-    state: secured ? "secured" : !current ? "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
+    state: secured ? "secured" : !current ? roundState || "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
     history: await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, quoteId)).orderBy(desc(sourcingCommitments.version)) };
 }

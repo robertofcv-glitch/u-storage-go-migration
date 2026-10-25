@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, pool } from "../db";
-import { quoteFinalOfferStates, tokuLinks, tokuOperations } from "@shared/schema";
+import { quoteFinalOfferStates, tokuLinks, tokuOperations, sourcingCommitments } from "@shared/schema";
 import { minor } from "@shared/toku";
 import { FinalOfferError, assertFinalOfferCurrent, lockFinalQuote } from "./finalOffers";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
@@ -86,6 +86,11 @@ export async function offerPayment(quoteId: string, offerId: string, actorId: st
 }
 
 export async function paymentReadiness(tx: any, o: any, s: any) {
+  if (o.snapshot?.sourcingCommitmentId && !outgoingOffer(o, s).paymentRequest?.hostedUrl) {
+    const source = await tx.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, o.snapshot.sourcingCommitmentId) });
+    if (source?.method === "bidding" && !["toku_pending", "toku_bound"].includes(o.paymentRequest?.method))
+      return { state: "payment_link_required", ready: false };
+  }
   if (!["toku_pending", "toku_bound"].includes(o.paymentRequest?.method))
     return o.paymentRequest?.hostedUrl && process.env.MIGRATION_MODE === "true" ?
       { state: "simulation_blocked", ready: false } : { state: "existing", ready: true };

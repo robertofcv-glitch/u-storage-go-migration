@@ -14,7 +14,7 @@ export const transformTables = [
   "platform_secrets",
 ];
 export const excludeTables = [
-  "sourcing_launch", "sourcing_commitments", "sourcing_commands",
+  "sourcing_launch", "sourcing_commitments", "sourcing_commands", "sourcing_rounds",
   "personnel_allocations", "personnel_events",
   "partner_participation",
   "vehicle_schedule_events",

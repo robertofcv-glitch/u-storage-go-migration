@@ -7,10 +7,14 @@ import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformP
 import { requireCompanyPermission } from "./companyAuthorization";
 import { listOperationsPartners, PartnerParticipationError } from "./services/partnerParticipation";
 import { SourcingError, selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue } from "./services/quoteSourcing";
+import { biddingPreview, biddingSummary, openRound, closeRound, respondBid, selectBid, fallbackToDirect,
+  partnerBidInvitations, sendBidInvitation, parkBidInvitation } from "./services/sourcingBidding";
+import { privateHeaders, tokuCsrf } from "./tokuRouter";
 
 export function registerSourcingRouter() {
   const r = Router();
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
+  r.use(["/admin/quotes/:quoteId/sourcing", "/partner/sourcing"], privateHeaders, tokuCsrf);
   const errors = (res: any, e: any) => {
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
     if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
@@ -23,8 +27,9 @@ export function registerSourcingRouter() {
   });
   r.get("/admin/quotes/:quoteId/sourcing/partners", ...admin, async (_req, res) => {
     try {
-      res.json({ partners: (await listOperationsPartners()).filter(p => p.eligibleDirectAllocation)
-        .map(({ id, companyName, isInternal, operatingTimezone }) => ({ id, companyName, isInternal, operatingTimezone })) });
+      res.json({ partners: (await listOperationsPartners()).filter(p => p.eligibleDirectAllocation || p.eligibleBidding)
+        .map(({ id, companyName, isInternal, operatingTimezone, eligibleDirectAllocation, eligibleBidding }) =>
+          ({ id, companyName, isInternal, operatingTimezone, eligibleDirectAllocation, eligibleBidding })) });
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/sourcing/select", ...admin, async (req, res) => {
@@ -32,6 +37,30 @@ export function registerSourcingRouter() {
   });
   r.post("/admin/quotes/:quoteId/sourcing/cancel", ...admin, async (req, res) => {
     try { res.json(await cancelDirect(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/sourcing/bidding/preview", ...admin, async (req, res) => {
+    try { res.json(await biddingPreview(req.params.quoteId)); } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/sourcing/bidding", ...admin, async (req, res) => {
+    try { res.json(await biddingSummary(req.params.quoteId)); } catch (e) { errors(res, e); }
+  });
+  for (const [name, action] of Object.entries({ open: openRound, close: closeRound, select: selectBid, fallback: fallbackToDirect })) {
+    r.post(`/admin/quotes/:quoteId/sourcing/bidding/${name}`, ...admin, async (req, res) => {
+      try { res.json(await action(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+    });
+  }
+  r.post("/admin/quotes/:quoteId/sourcing/bidding/invitations/:id/send", ...admin, async (req, res) => {
+    try { res.json(await sendBidInvitation(req.params.quoteId, req.params.id, undefined, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/sourcing/bidding/invitations/:id/review", ...admin, async (req, res) => {
+    try { res.json(await parkBidInvitation(req.params.quoteId, req.params.id, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.get("/partner/sourcing/bidding", requireCompanyPermission("dispatch:manage"), async (req: any, res) => {
+    try { res.json(await partnerBidInvitations(req.company.id)); } catch (e) { errors(res, e); }
+  });
+  r.post("/partner/sourcing/bidding/:quoteId/respond", requireCompanyPermission("dispatch:manage"), async (req: any, res) => {
+    try { res.json(await respondBid(req.params.quoteId, req.body, getActiveUserId(req)!, req.company.id, req.companyMembership.id)); }
+    catch (e) { errors(res, e); }
   });
   r.get("/partner/sourcing/proposals", requireCompanyPermission("company:read"), async (req: any, res) => {
     res.set("Cache-Control", "no-store");

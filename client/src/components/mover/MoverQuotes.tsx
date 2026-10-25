@@ -473,16 +473,6 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                             <div className="text-xl font-bold">
                               ${Number(bid.amount).toLocaleString()} MXN
                             </div>
-                            {bid.status === 'submitted' && (
-                              <Button 
-                                variant="outline" 
-                                size="sm"
-                                onClick={() => withdrawBidMutation.mutate(bid.id)}
-                                disabled={withdrawBidMutation.isPending}
-                              >
-                                {t('quotes.mover.withdrawBid')}
-                              </Button>
-                            )}
                           </div>
                         </div>
                       </CardContent>
@@ -630,25 +620,9 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
 
                 <Separator />
 
-                {['invited', 'viewed'].includes(selectedInvitation.status) && (
-                  <div className="flex gap-2">
-                    <Button 
-                      className="flex-1 bg-[#EF7521] hover:bg-[#EF7521]/90"
-                      onClick={handleOpenBidDialog}
-                    >
-                      <Gavel className="h-4 w-4 mr-2" />
-                      {t('quotes.mover.submitBid')}
-                    </Button>
-                    <Button 
-                      variant="outline"
-                      onClick={() => declineInvitationMutation.mutate(selectedInvitation.id)}
-                      disabled={declineInvitationMutation.isPending}
-                    >
-                      <XCircle className="h-4 w-4 mr-2" />
-                      {t('quotes.mover.decline')}
-                    </Button>
-                  </div>
-                )}
+                <p className="text-sm text-muted-foreground">{i18n.language === "es"
+                  ? "Historial de solo lectura. Las nuevas invitaciones y propuestas están en el área de asignación y licitación."
+                  : "Read-only history. New invitations and proposals are in the allocation and bidding area."}</p>
 
                 {selectedInvitation.status === 'bid_submitted' && (
                   <div className="bg-green-50 p-4 rounded-lg text-center">

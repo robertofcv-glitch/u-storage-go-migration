@@ -36,12 +36,12 @@ export async function proposeAssignment(input: {
     // Match sourcing/finance lock order: quote, participation, company, resources.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     await lockPartnerParticipation(tx, input.moverProfileId);
-    await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
     // Serialize all proposals for a quote, even when admins select disjoint fleets.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
     const sourcing = quote.sourcingRequired ? await currentSourcing(tx, quote.id) : null;
+     await assertPartnerEligibility(input.moverProfileId, sourcing?.method === "bidding" ? "bidding" : "directAllocation", tx);
     if (quote.sourcingRequired && (!sourcing || sourcing.status !== "accepted" ||
       sourcing.moverProfileId !== input.moverProfileId || await sourcingIssue(tx, quote, sourcing) ||
       +sourcing.startsAt !== +input.startsAt || +sourcing.endsAt !== +input.endsAt))
@@ -187,7 +187,8 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
     if (input.response === "accepted") {
       await lockPartnerParticipation(tx, input.moverProfileId);
-      await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
+       const source = await currentSourcing(tx, pending.quoteId);
+       await assertPartnerEligibility(input.moverProfileId, source?.method === "bidding" ? "bidding" : "directAllocation", tx);
     }
     // Use the same quote lock as collection updates and assignment proposals.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);

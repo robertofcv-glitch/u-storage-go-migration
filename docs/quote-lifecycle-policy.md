@@ -492,3 +492,13 @@ deadline/refund/closure policy and preview its effects, but it affects no quote
 until super-admin approval/effectivity. Existing accepted offers retain original
 values. A later assigned refund approver can act only within an explicit grant,
 not merely because their name was added to a draft settings form.
+
+### Bidding compatibility
+
+New bidding rounds are sourcing activity, not customer offer delivery or sales
+confirmation. Historical bid records are not remapped or replayed. See
+`docs/bidding-allocation-evidence.md` for the separately disabled rollout,
+reviewed low–high invitation packet, deadline-authoritative selection and reasoned
+direct fallback. Partner bid amounts never become customer prices or assumed
+payouts. Exact-revision final-offer sending and verified-payment/acknowledgment
+requirements remain unchanged.
