@@ -1,3 +1,10 @@
+# Direct pre-sale allocation
+
+See [direct-allocation-evidence.md](direct-allocation-evidence.md) for the
+independently disabled launch control, reviewed eligibility, immutable proposal
+responses, explicit validity, no-holds boundary, exact-offer gates and linkage
+to this existing paid handoff. The sourcing cohort never replaces paid assignment.
+
 # Paid handoff verification
 
 Isolated coverage in `server/services/quoteFinance.db.test.ts` installs the

@@ -1,0 +1,232 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import express from "express";
+import { and, eq, sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { users, userRoles, adminPermissions, companies, moverProfiles, partnerCompanyMemberships,
+  partnerParticipation, quotes, sourcingLaunch, sourcingCommitments, sourcingCommands,
+  dispatchAssignments, assignmentReservations, crewAssignmentReservations, operationalServices,
+  inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows } from "@shared/schema";
+import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles } from "@shared/schema";
+import { registerSourcingRouter } from "./sourcingRouter";
+import { selectDirect, respondDirect, cancelDirect, sourcingSummary, requireSourcingForOffer } from "./services/quoteSourcing";
+import { prepareFinalOffer, assertFinalOfferCurrent, finalReviewContext } from "./services/finalOffers";
+import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
+import { financeCommand } from "./services/quoteFinance";
+import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
+
+before(async () => {
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
+});
+after(() => pool.end());
+
+async function fixture(internal = false) {
+  const suffix = randomUUID();
+  const [admin, owner, outsider, viewer] = await db.insert(users).values(["admin", "owner", "outsider", "viewer"]
+    .map(name => ({ email: `${name}-${suffix}@example.test`, isActive: true }))).returning();
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" },
+    ...[owner, outsider, viewer].map(u => ({ userId: u.id, role: "mover" }))]);
+  await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true, canManageQuotes: true });
+  const [partner, other] = await db.insert(moverProfiles).values([
+    { userId: owner.id, companyName: internal ? "Internal fleet" : "External Mover", isInternal: internal,
+      partnerStatus: "active", onboardingComplete: true },
+    { userId: outsider.id, companyName: "Other Mover", partnerStatus: "active", onboardingComplete: true },
+  ]).returning();
+  await db.insert(companies).values([partner, other].map(p => ({ id: p.id, name: p.companyName,
+    ownerUserId: p.userId, moverProfileId: p.id, classification: "partner" })));
+  const members = await db.insert(partnerCompanyMemberships).values([
+    { companyId: partner.id, userId: owner.id, role: "owner", status: "active" },
+    { companyId: other.id, userId: outsider.id, role: "owner", status: "active" },
+    { companyId: partner.id, userId: viewer.id, role: "viewer", status: "active" },
+  ]).returning();
+  await db.insert(partnerParticipation).values([partner, other].map(p => ({ moverProfileId: p.id,
+    enabled: true, directAllocation: true, reviewedBy: admin.id })));
+  let [q] = await db.insert(quotes).values({ userId: viewer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+    homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
+    contactEmail: "private-customer@example.test", adminNotes: "secret staff note",
+    commercialStage: "under_review", workflowStatus: "under_review", estimatedCost: "1000", estimatedCostHigh: "1500",
+    estimatedCurrency: "MXN", requiredCrewCount: 0, sourcingRequired: true }).returning();
+  [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, q.id)).returning();
+  await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Synthetic sofa", quantity: 1 });
+  await db.insert(sourcingLaunch).values({ id: "direct", directEnabled: true, reviewedBy: admin.id, evidenceReference: "synthetic release only" })
+    .onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, reviewedBy: admin.id, evidenceReference: "synthetic release only" } });
+  const startsAt = new Date(Date.now() + 10 * 86400_000);
+  startsAt.setUTCHours(15, 0, 0, 0); // 09:00–12:00 in the explicitly accepted Mexico City zone.
+  const body = { key: randomUUID(), expectedVersion: 0, expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
+    moverProfileId: partner.id, reason: "Manual Commercial selection", terms: "Reviewed partner terms, not customer price",
+    compensation: "800.00", currency: "MXN", startsAt,
+    endsAt: new Date(startsAt.getTime() + 3 * 3600_000), timezone: "America/Mexico_City",
+    validUntil: new Date(Date.now() + 11 * 86400_000), validityEvidence: "Explicit synthetic agreed validity; no default" };
+  const select = async (changes: any = {}) => {
+    const live = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    return selectDirect(q.id, { ...body, expectedCommercialVersion: live.commercialVersion, ...changes }, admin.id);
+  };
+  const response = (c: any, changes: any = {}) => ({
+    key: randomUUID(), expectedVersion: 1, expectedReviewVersion: 0, expectedCommercialVersion: q.commercialVersion + (changes.expectedVersion || 1),
+    expectedCompanyId: partner.id, commitmentId: c.id, response: "accepted", ...changes,
+  });
+  return { admin, owner, outsider, viewer, partner, other, q, members, body, select, response };
+}
+
+test("internal and external use exact authorized acceptance, with no bookings, holds or customer send", async () => {
+  for (const internal of [true, false]) {
+    const f = await fixture(internal), c = await f.select();
+    assert.equal(c.status, "pending", "internal fleet is not auto-accepted");
+    assert.equal(c.packet.preliminaryRange.low, "1000.00");
+    assert.equal(c.packet.inventory[0].itemName, "Synthetic sofa");
+    for (const key of ["contactEmail", "contactPhone", "adminNotes", "priceProposalAmount"]) assert.equal(key in c.packet.quote, false);
+    const input = f.response(c);
+    const accepted = await respondDirect(f.q.id, input, f.owner.id, f.partner.id, f.members[0].id);
+    assert.equal(accepted.respondedBy, f.owner.id); assert.equal(accepted.membershipId, f.members[0].id);
+    assert.deepEqual(await respondDirect(f.q.id, input, f.owner.id, f.partner.id, f.members[0].id), accepted);
+    assert.equal((await sourcingSummary(f.q.id)).resourceReadiness, "not_reserved");
+    for (const table of [dispatchAssignments, assignmentReservations, crewAssignmentReservations, operationalServices])
+      assert.equal((await db.select().from(table)).length, 0);
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    assert.equal(q.commercialStage, "under_review"); assert.equal(q.commercialSentAt, null);
+    assert.equal(q.assignedMoverProfileId, null); assert.equal(q.finalPrice, null);
+    assert.equal((await requireSourcingForOffer(db, q))!.id, c.id);
+    await assert.rejects(() => cancelDirect(q.id, { ...f.response(c), response: undefined }, f.admin.id));
+    await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 2 }), /Accepted partner terms/);
+  }
+});
+
+test("competing selections, exact retries, immutable terms and append-only responses", async () => {
+  const f = await fixture();
+  const results = await Promise.allSettled([f.select(), f.select({ key: randomUUID(), moverProfileId: f.other.id })]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal((await db.select().from(sourcingCommitments).where(and(eq(sourcingCommitments.quoteId, f.q.id), eq(sourcingCommitments.current, true)))).length, 1);
+  const c = (results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+  if (c.moverProfileId === f.partner.id) {
+    assert.deepEqual(await selectDirect(f.q.id, f.body, f.admin.id), c);
+    await assert.rejects(() => selectDirect(f.q.id, { ...f.body, compensation: "999" }, f.admin.id), /key already used/);
+  }
+  await assert.rejects(() => db.update(sourcingCommitments).set({ terms: "rewritten" }).where(eq(sourcingCommitments.id, c.id)));
+  await assert.rejects(() => db.delete(sourcingCommands).where(eq(sourcingCommands.quoteId, f.q.id)));
+  await assert.rejects(() => db.update(quotes).set({ sourcingRequired: false }).where(eq(quotes.id, f.q.id)));
+});
+
+test("decline, safe cancellation and expired proposal never leave holds; changed job and launch fail closed", async () => {
+  const f = await fixture(), c = await f.select();
+  await respondDirect(f.q.id, f.response(c, { response: "declined", note: "Unavailable" }), f.owner.id, f.partner.id, f.members[0].id);
+  const replacement = await f.select({ key: randomUUID(), expectedVersion: 2 });
+  assert.equal((await sourcingSummary(f.q.id)).history.length, 2);
+  const cancel = { key: randomUUID(), expectedVersion: 3, expectedReviewVersion: 0, expectedCommercialVersion: f.q.commercialVersion + 3,
+    commitmentId: replacement.id, reason: "Replace unaccepted proposal" };
+  const cancelled = await cancelDirect(f.q.id, cancel, f.admin.id);
+  assert.deepEqual(await cancelDirect(f.q.id, cancel, f.admin.id), cancelled);
+  const fresh = await f.select({ key: randomUUID(), expectedVersion: 4, validUntil: new Date(Date.now() + 300) });
+  await new Promise(resolve => setTimeout(resolve, 350));
+  await assert.rejects(() => respondDirect(f.q.id, f.response(fresh, { expectedVersion: 5 }), f.owner.id, f.partner.id, f.members[0].id), /expired/);
+  assert.equal((await sourcingSummary(f.q.id)).issue, "expired");
+  assert.equal((await db.select().from(assignmentReservations)).length, 0);
+  assert.equal((await sourcingSummary(f.q.id)).holdsEnabled, false);
+  const newer = await f.select({ key: randomUUID(), expectedVersion: 5 });
+  await db.update(inventoryItems).set({ quantity: 2 }).where(eq(inventoryItems.quoteId, f.q.id));
+  await assert.rejects(() => respondDirect(f.q.id, f.response(newer, { expectedVersion: 6 }), f.owner.id, f.partner.id, f.members[0].id), /job changed/);
+  await db.update(sourcingLaunch).set({ directEnabled: false }).where(eq(sourcingLaunch.id, "direct"));
+  await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 6 }), /disabled/);
+});
+
+test("final-offer gate requires selected accepted source; sent finance identity is not erased by supply failure", async () => {
+  const f = await fixture();
+  await assert.rejects(() => requireSourcingForOffer(db, f.q), /missing_selection/);
+  // Gate is in the real preparation command, before customer artifacts/providers.
+  await assert.rejects(() => prepareFinalOffer(f.q.id, {
+    expectedReviewVersion: 0, amount: "1000", currency: "MXN", subtotal: "1000", taxes: "0", fees: "0",
+    exclusions: "Synthetic", terms: "Synthetic", policyVersion: "approved-commercial-v1",
+    agreedServiceStart: f.body.startsAt.toISOString(), serviceTimezone: f.body.timezone,
+    paymentInstructions: "Synthetic", paymentAuthorization: "Synthetic authorization only", deadline: new Date(Date.now() + 86400_000),
+  }, f.admin.id), /missing_selection/);
+  const c = await f.select();
+  let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await assert.rejects(() => requireSourcingForOffer(db, q), /partner_acceptance_pending/);
+  await respondDirect(q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await assert.rejects(() => requireSourcingForOffer(db, q, "different-commitment"), /another selection/);
+  // Establish exact sent/acknowledged immutable finance fixture. No real send.
+  await db.update(quotes).set({ priceProposalVersion: 1, priceProposalAmount: "1000", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const ctx = await finalReviewContext(db, q);
+  const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1,
+    amount: "1000", currency: "MXN", sentBy: f.admin.id, deadline: new Date(Date.now() + 86400_000),
+    snapshot: { sourcingCommitmentId: c.id, fingerprints: ctx.fingerprints, paymentPolicy: COMMERCIAL_POLICY,
+      agreedServiceStart: f.body.startsAt.toISOString(), serviceTimezone: f.body.timezone,
+      quote: { contactEmail: "private-customer@example.test" } },
+    paymentRequest: { amount: "1000", currency: "MXN", instructions: "Synthetic only" } }).returning();
+  await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, sendKey: `synthetic-${q.id}`,
+    pdfEs: "synthetic", pdfEn: "synthetic", deliveryState: "accepted", acceptedAt: new Date(),
+    providerEvidence: { offerRevisionId: offer.id, recipient: "private-customer@example.test" } });
+  await db.insert(quoteCustomerDecisions).values(["offer_sent", "accepted"].map(decision => ({
+    quoteId: q.id, offerRevisionId: offer.id, decision, actorId: decision === "accepted" ? f.viewer.id : f.admin.id,
+  })));
+  await db.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: offer.id,
+    sentAt: new Date(), expiresAt: offer.deadline!, serviceStart: f.body.startsAt, timezone: f.body.timezone, policy: COMMERCIAL_POLICY });
+  await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceClientResponse: "accepted" }).where(eq(quotes.id, q.id));
+  // Partner participation can change after sending, without invalidating verified money.
+  await db.update(partnerParticipation).set({ enabled: false }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await assertFinalOfferCurrent(db, q, offer.id);
+  const receiptInput = { action: "receipt", key: randomUUID(), offerRevisionId: offer.id,
+    amount: "1000", currency: "MXN", reference: randomUUID(), evidenceReference: "Synthetic settlement",
+    effectiveAt: new Date().toISOString(), transactionFee: "0", feeEvidence: "Synthetic no fee" };
+  const receipt = await financeCommand(q.id, receiptInput, f.admin.id);
+  await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified", evidenceReference: "Synthetic bank evidence" }, f.admin.id);
+  await financeCommand(q.id, receiptInput, f.admin.id);
+  await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified", evidenceReference: "Synthetic bank evidence" }, f.admin.id);
+  const service = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
+  assert.equal(service.length, 1); assert.equal(service[0].assignmentId, null);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(q.commercialStage, "confirmed");
+  assert.equal((await sourcingSummary(q.id)).issue, "partner_ineligible");
+  await assert.rejects(() => proposeAssignment({ quoteId: q.id, moverProfileId: f.partner.id,
+    vehicleIds: ["not-invented"], startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id }));
+  await db.update(partnerParticipation).set({ enabled: true }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: f.partner.id, name: "Declared unit only" }).returning();
+  await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: f.body.startsAt, endsAt: f.body.endsAt, isAvailable: true });
+  const allocation = { quoteId: q.id, moverProfileId: f.partner.id, vehicleIds: [vehicle.id],
+    startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id };
+  const assignment = await proposeAssignment(allocation);
+  assert.equal(assignment.sourcingCommitmentId, c.id);
+  await assert.rejects(() => proposeAssignment(allocation), /active assignment/);
+  const accepted = await respondToAssignment({ assignmentId: assignment.id, moverProfileId: f.partner.id,
+    response: "accepted", actorId: f.owner.id, companyId: f.partner.id, membershipId: f.members[0].id });
+  assert.equal(accepted.status, "accepted");
+  assert.equal((await db.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id))).length, 1);
+  const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
+  assert.equal(linked.id, service[0].id); assert.equal(linked.assignmentId, assignment.id);
+  assert.equal((await sourcingSummary(q.id)).resourceReadiness, "pending_operations", "vehicle only does not invent personnel or claim secured");
+});
+
+test("API scopes reads/responses to company, rejects viewer/outsider and revoked membership", async () => {
+  const f = await fixture(true), c = await f.select();
+  const actors: any = { admin: f.admin.id, owner: f.owner.id, outsider: f.outsider.id, viewer: f.viewer.id };
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => { req.clerkLocalUserId = actors[req.header("x-actor") || ""];
+    req.session = { activePartnerCompanyId: req.header("x-company") || f.partner.id }; next(); });
+  app.use("/api", registerSourcingRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const request = (path: string, actor: string, body?: any, company = f.partner.id) =>
+    fetch(`http://127.0.0.1:${address.port}/api${path}`, { method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", "x-actor": actor, "x-company": company },
+      ...(body ? { body: JSON.stringify(body) } : {}) });
+  try {
+    assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "owner")).status, 403);
+    assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "missing")).status, 401);
+    assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "admin")).status, 200);
+    const other = await (await request("/partner/sourcing/proposals", "outsider", undefined, f.other.id)).json();
+    assert.equal(other.proposals.length, 0);
+    assert.equal((await request(`/partner/sourcing/proposals/${c.id}/respond`, "outsider",
+      f.response(c, { expectedCompanyId: f.other.id }), f.other.id)).status, 404);
+    assert.equal((await request(`/partner/sourcing/proposals/${c.id}/respond`, "viewer", f.response(c))).status, 403);
+    const result = await request(`/partner/sourcing/proposals/${c.id}/respond`, "owner", f.response(c));
+    assert.equal(result.status, 200, await result.clone().text());
+    await db.update(partnerCompanyMemberships).set({ status: "revoked" }).where(eq(partnerCompanyMemberships.id, f.members[0].id));
+    assert.equal((await request("/partner/sourcing/proposals", "owner")).status, 403);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});

@@ -1088,6 +1088,8 @@ export class DatabaseStorage implements IStorage {
         ? { serviceMode: "general_point_to_point" }
         : await resolveQuoteEligibility(quote, undefined, tx, true);
       if (!eligibility.serviceMode) throw new Error("Canonical service mode required");
+      const { directLaunchEnabled } = await import("./services/quoteSourcing");
+      const sourcingRequired = (persistableQuote.workflowMode || "dispatch") === "dispatch" && await directLaunchEnabled(tx);
       const [newQuote] = await tx.insert(quotes).values({
         ...persistableQuote,
         ...ancillary,
@@ -1095,6 +1097,8 @@ export class DatabaseStorage implements IStorage {
         serviceMode: eligibility.serviceMode,
         companyId,
         workflowMode: persistableQuote.workflowMode || "dispatch",
+        sourcingRequired,
+        sourcingVersion: 0,
         quoteNumber,
       }).returning();
       await captureQuoteProspect(tx, newQuote);
@@ -1116,6 +1120,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuote(id: string, data: QuoteUpdateInput): Promise<Quote> {
+    if (["sourcingRequired", "sourcingVersion"].some(key => Object.prototype.hasOwnProperty.call(data, key)))
+      throw Object.assign(new Error("Sourcing fields require versioned sourcing commands"), { status: 409 });
     assertNoDerivedEligibilityFields(data);
     const { base, metadata } = splitExistingStorageMetadata(data);
     const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableData } = base;

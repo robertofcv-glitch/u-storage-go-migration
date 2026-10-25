@@ -16,7 +16,8 @@ type FleetRow = { vehicle: Vehicle; partner: { id: string; companyName: string; 
 type SafePerson = { id: string; name: string; role?: string | null; identityKind?: string; isActive: boolean };
 type RosterEntry = { crewId: string; vehicleId: string | null; source: "manual" | "regular" | "temporary" };
 type Assignment = { id: string; moverProfileId: string; startsAt: string; endsAt: string; status: string; updatedAt: string; crewCountRequired?: number; requiredCount?: number; personnel?: RosterEntry[]; staffingStatus?: "pending" | "staffed"; responseNote?: string | null; partner: { companyName: string; operatingTimezone?: string | null } | null; vehicles: Array<{ vehicle: Vehicle; reservation?: { status: string } | null }> };
-type DispatchDetail = { quote: { workflowMode: string; workflowStatus: string; requiredCrewCount?: number; priceProposalAmount?: string | null; priceProposalVersion?: number; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null }; assignments: Assignment[] };
+type DispatchDetail = { quote: { sourcingRequired?: boolean; workflowMode: string; workflowStatus: string; requiredCrewCount?: number; priceProposalAmount?: string | null; priceProposalVersion?: number; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null }; assignments: Assignment[] };
+type SourcingWindow = { current: { id: string; status: string; moverProfileId: string; startsAt: string; endsAt: string; timezone: string; validUntil: string } | null; issue: string | null };
 type PersonnelPreview = { roster: RosterEntry[]; personnel: SafePerson[]; staffingStatus: "pending" | "staffed"; conflicts: string[] };
 
 const copy = {
@@ -51,7 +52,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
   const t = copy[lang];
   const qc = useQueryClient();
   const { toast } = useToast();
-  const [date, setDate] = useState("");
+  const [requestedDate, setDate] = useState("");
   const [period, setPeriod] = useState<"morning" | "afternoon">("morning");
   const [search, setSearch] = useState("");
   const [partnerId, setPartnerId] = useState<string | null>(null);
@@ -67,6 +68,17 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
   quoteIdRef.current = quoteId;
 
   const detail = useQuery<DispatchDetail>({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`], queryFn: () => api(`/api/admin/dispatch/quotes/${quoteId}/detail`) });
+  const sourcingRequired = detail.data?.quote.sourcingRequired === true;
+  const sourcing = useQuery<SourcingWindow>({
+    queryKey: ["/api/admin/quotes", quoteId, "sourcing"], enabled: sourcingRequired,
+    queryFn: ({ signal }) => api(`/api/admin/quotes/${quoteId}/sourcing`, { signal }),
+  });
+  const acceptedSource = sourcingRequired && !sourcing.isError && !sourcing.data?.issue &&
+    sourcing.data?.current?.status === "accepted" && new Date(sourcing.data.current.validUntil).getTime() > Date.now()
+    ? sourcing.data.current : null;
+  // The source date is display-only here; sourced searches always use its exact
+  // instants below, never convert the accepted interval into a half-day slot.
+  const date = sourcingRequired ? acceptedSource?.startsAt.slice(0, 10) || "" : requestedDate;
   const fleet = useQuery<FleetRow[]>({ queryKey: ["/api/admin/dispatch/fleet"], queryFn: () => api("/api/admin/dispatch/fleet") });
   const assignments = (detail.data?.assignments || []).map(assignment => ({ ...assignment, requiredCount: assignment.crewCountRequired }));
   const editingAssignment = assignments.find(assignment => assignment.id === editingRosterId);
@@ -76,11 +88,21 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
     if (editingAssignment?.crewCountRequired === 0 && replacementCrewIds.length === 0) setReplacementCrewIds([EMPTY_ROSTER_SENTINEL]);
   }, [editingAssignment?.id, editingAssignment?.crewCountRequired, replacementCrewIds.length]);
   const selectedFleetRow = (fleet.data || []).find(row => row.vehicle.moverProfileId === partnerId);
-  const rangeTimezone = selectedFleetRow?.partner?.operatingTimezone || "America/Mexico_City";
-  const range = date ? isoRange(date, period, rangeTimezone) : null;
+  const rangeTimezone = acceptedSource?.timezone || selectedFleetRow?.partner?.operatingTimezone || "America/Mexico_City";
+  const range = sourcingRequired ? acceptedSource ? { startsAt: acceptedSource.startsAt, endsAt: acceptedSource.endsAt } : null
+    : date ? isoRange(date, period, rangeTimezone) : null;
+  useEffect(() => {
+    setPartnerId(null); setSelected([]); setSelectedCrewIds([]); setPreviewResult(null);
+  }, [sourcingRequired, acceptedSource?.id, acceptedSource?.startsAt, acceptedSource?.endsAt]);
   // Group equal zones to avoid one request per unit/company. Before selecting
   // a partner, every unit must be searched in its own local period.
   const searchWindows = useMemo(() => {
+    if (sourcingRequired) {
+      if (!acceptedSource) return [];
+      return [{ timezone: acceptedSource.timezone, startsAt: acceptedSource.startsAt, endsAt: acceptedSource.endsAt,
+        vehicleIds: (fleet.data || []).filter(row => row.vehicle.isActive &&
+          row.vehicle.moverProfileId === acceptedSource.moverProfileId).map(row => row.vehicle.id) }];
+    }
     if (!date) return [];
     const groups = new Map<string, string[]>();
     for (const row of fleet.data || []) {
@@ -92,7 +114,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
     return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([timezone, vehicleIds]) => ({
       timezone, vehicleIds, ...isoRange(date, period, timezone),
     }));
-  }, [date, period, fleet.data]);
+  }, [date, period, fleet.data, sourcingRequired, acceptedSource]);
   const availability = useQuery<Window[]>({
     queryKey: ["/api/admin/dispatch/availability/search", searchWindows],
     enabled: searchWindows.length > 0,
@@ -176,7 +198,14 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
       <Card className="border-[#eadfd5]">
         <CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><CalendarDays className="h-4 w-4 text-[#ef7521]" />{t.plan}</CardTitle><CardDescription>{t.window} — ISO boundaries are sent to the dispatch service.</CardDescription></CardHeader>
         <CardContent className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2"><div><Label htmlFor="dispatch-date">{lang === "es" ? "Fecha" : "Date"}</Label><Input id="dispatch-date" data-testid="dispatch-date-input" type="date" value={date} onChange={e => { setDate(e.target.value); setSelected([]); setPartnerId(null); setPreviewResult(null); setSelectedCrewIds([]); }} className="mt-1" /></div><div><Label htmlFor="dispatch-period">{t.window}</Label><select id="dispatch-period" data-testid="dispatch-period-select" value={period} onChange={e => { setPeriod(e.target.value as "morning" | "afternoon"); setSelected([]); setPreviewResult(null); setSelectedCrewIds([]); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="morning">{t.morning}</option><option value="afternoon">{t.afternoon}</option></select></div></div>
+          {sourcingRequired ? <div className="rounded-lg border border-[#d9c8e4] bg-[#faf6fc] p-3 text-sm" data-testid="dispatch-sourcing-window">
+            <p className="font-semibold">{lang === "es" ? "Ventana aceptada del Mover" : "Accepted Mover window"}</p>
+            <p>{lang === "es" ? "La búsqueda de vehículos, la plantilla y la asignación usarán exactamente esta ventana y este Mover. No hay recursos reservados por la selección comercial." : "Vehicle search, roster preview and assignment use this exact window and Mover. Commercial selection has not reserved resources."}</p>
+            {!acceptedSource && <p role="alert" className="mt-2 text-amber-900">{sourcing.isLoading
+              ? (lang === "es" ? "Verificando propuesta…" : "Verifying proposal…")
+              : (lang === "es" ? "No se puede planificar: revisa la aceptación y vigencia del Mover con Comercial / Operaciones." : "Planning is unavailable: review Mover acceptance and validity with Commercial / Operations.")}</p>}
+            {sourcing.isError && <Button variant="outline" onClick={() => sourcing.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button>}
+          </div> : <div className="grid gap-3 sm:grid-cols-2"><div><Label htmlFor="dispatch-date">{lang === "es" ? "Fecha" : "Date"}</Label><Input id="dispatch-date" data-testid="dispatch-date-input" type="date" value={date} onChange={e => { setDate(e.target.value); setSelected([]); setPartnerId(null); setPreviewResult(null); setSelectedCrewIds([]); }} className="mt-1" /></div><div><Label htmlFor="dispatch-period">{t.window}</Label><select id="dispatch-period" data-testid="dispatch-period-select" value={period} onChange={e => { setPeriod(e.target.value as "morning" | "afternoon"); setSelected([]); setPreviewResult(null); setSelectedCrewIds([]); }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="morning">{t.morning}</option><option value="afternoon">{t.afternoon}</option></select></div></div>}
           <div className="rounded-lg bg-[#faf6f1] p-3 text-xs text-[#6e625b]"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{range ? `${new Intl.DateTimeFormat(lang === "es" ? "es-MX" : "en-US", { timeZone: rangeTimezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(range.startsAt))} → ${new Intl.DateTimeFormat(lang === "es" ? "es-MX" : "en-US", { timeZone: rangeTimezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(range.endsAt))} · ${rangeTimezone}` : (lang === "es" ? "Elige una fecha para buscar inventario." : "Choose a date to search inventory.")}</div>
            {!customerAccepted && <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><LockKeyhole className="h-4 w-4" />{t.acceptanceRequired}</div>}
            {customerAccepted && planning && <div className="flex items-center gap-2 rounded-lg border border-[#d6eadb] bg-[#f1faf3] p-3 text-sm text-[#245c35]"><ShieldCheck className="h-4 w-4" />{t.locked}</div>}

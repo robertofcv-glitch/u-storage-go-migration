@@ -12,6 +12,7 @@ import { assertPartnerEligibility, lockPartnerParticipation } from "./partnerPar
 import { coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
 import { validateRoster, PersonnelError } from "./personnel";
 import { rosterKey, type RosterEntry } from "@shared/personnel";
+import { currentSourcing, sourcingIssue } from "./quoteSourcing";
 
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -32,12 +33,22 @@ export async function proposeAssignment(input: {
     throw new DispatchError("At least one distinct vehicle is required");
   }
   return db.transaction(async (tx) => {
+    // Match sourcing/finance lock order: quote, participation, company, resources.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     await lockPartnerParticipation(tx, input.moverProfileId);
     await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
     // Serialize all proposals for a quote, even when admins select disjoint fleets.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
+    const sourcing = quote.sourcingRequired ? await currentSourcing(tx, quote.id) : null;
+    if (quote.sourcingRequired && (!sourcing || sourcing.status !== "accepted" ||
+      sourcing.moverProfileId !== input.moverProfileId || await sourcingIssue(tx, quote, sourcing) ||
+      +sourcing.startsAt !== +input.startsAt || +sourcing.endsAt !== +input.endsAt))
+      throw new DispatchError("Resolve the selected sourcing commitment and exact service window through Operations", 409);
+    const activeAssignment = await tx.query.dispatchAssignments.findFirst({ where: and(
+      eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["proposed", "accepted"])) });
+    if (activeAssignment) throw new DispatchError("An active assignment already exists; use the authorized replacement flow", 409);
     if (quote.workflowMode !== "dispatch") throw new DispatchError("Quote belongs to the legacy bidding workflow", 409);
     if (quote.priceClientResponse !== "accepted" && quote.commercialStage !== "confirmed") throw new DispatchError("Client price acceptance is required before dispatch", 409);
     const paymentEvidence = await commercialEvidence(tx, quote);
@@ -103,6 +114,7 @@ export async function proposeAssignment(input: {
     }
     const [assignment] = await tx.insert(dispatchAssignments).values({
       quoteId: input.quoteId, moverProfileId: input.moverProfileId,
+      sourcingCommitmentId: sourcing?.id || null,
       startsAt: input.startsAt, endsAt: input.endsAt, proposedBy: input.actorId,
       status: DISPATCH_ASSIGNMENT_STATUS.PROPOSED,
       crewCountRequired: quote.requiredCrewCount,
@@ -172,6 +184,7 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
   return db.transaction(async tx => {
     const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
     if (!pending || pending.moverProfileId !== input.moverProfileId || pending.status !== DISPATCH_ASSIGNMENT_STATUS.PROPOSED) throw new DispatchError("Assignment is no longer awaiting a response", 409);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
     if (input.response === "accepted") {
       await lockPartnerParticipation(tx, input.moverProfileId);
       await assertPartnerEligibility(input.moverProfileId, "directAllocation", tx);
@@ -185,6 +198,12 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     if (!assignment) throw new DispatchError("Assignment is no longer awaiting a response", 409);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
+    if (input.response === "accepted" && quote.sourcingRequired) {
+      const sourcing = await currentSourcing(tx, quote.id);
+      if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
+        sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing))
+        throw new DispatchError("Sourcing expired or changed; Operations must resolve the commitment", 409);
+    }
     if (quote.workflowMode !== "dispatch" ||
         !["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED, DISPATCH_STATUS.ASSIGNMENT_PENDING_PARTNER].includes(quote.workflowStatus as any) ||
         quote.priceClientResponse !== "accepted") {

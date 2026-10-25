@@ -14,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
+import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
@@ -657,6 +658,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         <CommercialGuardControls quoteId={quoteId} lang={lang} />
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending} linkedService={!!service.data?.id} />}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <QuoteSourcingPanel key={`stage:${quoteId}`} quoteId={quoteId} lang={lang} />}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
@@ -675,6 +677,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               ]).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{value || t(lang, "No documentado", "Not documented")}</dd></div>)}
             </dl>}
           </section>}
+          {quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4"><QuoteSourcingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} /></div>}
            <div className="flex flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
              <div className="min-w-0">
                <p className="text-sm font-bold text-[#24152e]">{t(lang, "Espacio de revisión", "Reviewer workspace")}</p>

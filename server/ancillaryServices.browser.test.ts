@@ -115,6 +115,12 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           ownerAtSendId: null, ownerAtConfirmationId: null, audit: [], transitions: [],
           safeguards: { currentSend: false, fullyPaid: false, hasFundsOrUncertainty: false },
         } });
+        if (p === "/api/admin/quotes/fixture/sourcing/partners") return route.fulfill({ json: { partners: [] } });
+        if (p === "/api/admin/quotes/fixture/sourcing") return route.fulfill({ json: {
+          enabled: false, required: false, version: 0, reviewVersion: 0, commercialVersion: 0,
+          editable: false, current: null, issue: null, holdsEnabled: false,
+          resourceReadiness: "not_reserved", state: "not_started", history: [],
+        } });
         if (p === "/api/admin/quotes/fixture") return route.fulfill({ json: savedQuote });
         if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: items, ready, canManageCatalog: lang === "en" } });
         if (p.endsWith("/review-workspace")) {

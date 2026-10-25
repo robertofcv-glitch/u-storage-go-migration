@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import express from "express";
+import { chromium } from "playwright";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+test("rendered ES/EN direct proposal selection, response, expiry, errors and read-only company scope", { timeout: 180000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "sourcing-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  // Synthetic fixture-only company context; application authentication is untouched.
+  const fixtureContext = {
+    name: "synthetic-sourcing-company", enforce: "pre" as const,
+    resolveId(source: string) {
+      if (source === "@/contexts/PartnerCompanyContext" || source.endsWith("/contexts/PartnerCompanyContext"))
+        return "\0synthetic-sourcing-company";
+    },
+    load(id: string) {
+      if (id !== "\0synthetic-sourcing-company") return;
+      return `export function usePartnerCompany() { const p = new URLSearchParams(location.search); return {
+        active:{company:{id:p.get("company")||"partner-a"}}, can:()=>p.get("readonly")!=="1" }; }`;
+    },
+  };
+  const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [fixtureContext, react(), tailwindcss()],
+    css: { postcss: { plugins: [] } }, resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
+  app.get("/__sourcing", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/sourcingBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  try {
+    for (const lang of ["en", "es"]) {
+      const page = await browser.newPage({ viewport: lang === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+      page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(45000);
+      const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
+      let current: any = null, failed = false, operation: any = null;
+      const writes: any[] = [];
+      const packet = { quote: { quoteNumber: "SYNTHETIC-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination" },
+        inventory: [{ itemName: "Synthetic sofa", quantity: 2 }], preliminaryRange: { low: "1000", high: "1500", currency: "MXN" },
+        details: { originAccess: "Synthetic access" }, ancillarySelections: [] };
+      const proposal = () => ({ id: "commitment-a", quoteId: "synthetic", moverProfileId: "partner-a", status: "pending",
+        current: true, version: 1, expectedVersion: 1, expectedReviewVersion: 0, expectedCommercialVersion: 0,
+        packet, terms: "Synthetic agreed terms", compensation: "800", currency: "MXN", timezone: "America/Mexico_City",
+        startsAt: "2035-02-01T15:00:00.000Z", endsAt: "2035-02-01T18:00:00.000Z", validUntil: "2035-02-02T18:00:00Z",
+        validityEvidence: "Explicit synthetic validity", issue: null });
+      await page.route("**/api/**", async route => {
+        const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [
+          { id: "partner-a", companyName: "Internal fleet", isInternal: true, operatingTimezone: "America/Mexico_City" },
+          { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun" }] } });
+        if (p.endsWith("/sourcing/select")) {
+          const body = request.postDataJSON(); writes.push(body);
+          current = { ...proposal(), ...body, id: "commitment-a", version: 1, status: "pending" };
+          return route.fulfill({ json: current });
+        }
+        if (p.endsWith("/sourcing")) return route.fulfill(failed ? { status: 503, json: { message: "Could not verify sourcing" } }
+          : { json: { enabled: true, required: true, version: current ? 1 : 0, reviewVersion: 0, commercialVersion: 0,
+            editable: true, current, issue: current?.issue || null, holdsEnabled: false, resourceReadiness: "not_reserved",
+            state: current ? "direct_pending" : "not_started", history: current ? [current] : [] } });
+        if (p === "/api/partner/sourcing/proposals") {
+          const company = request.headers()["x-partner-company"];
+          assert.ok(company);
+          return route.fulfill({ json: { proposals: company === "partner-b" ? [] : [current || proposal()] } });
+        }
+        if (p.endsWith("/respond")) {
+          const body = request.postDataJSON(); writes.push(body);
+          assert.equal(request.headers()["x-partner-company"], body.expectedCompanyId);
+          current = { ...(current || proposal()), status: body.response, responseNote: body.note, respondedBy: "synthetic-owner", respondedAt: "2030-01-01T12:00:00Z" };
+          return route.fulfill({ json: current });
+        }
+        if (p === "/api/admin/dispatch/quotes/synthetic/detail") return route.fulfill({ json: {
+          quote: { sourcingRequired: true, workflowStatus: "confirmed", priceClientResponse: "accepted", requiredCrewCount: 1 },
+          assignments: operation ? [operation] : [],
+        } });
+        if (p === "/api/admin/dispatch/fleet") return route.fulfill({ json: ["a", "b"].map(id => ({
+          vehicle: { id: `unit-${id}`, name: `Synthetic unit ${id}`, moverProfileId: `partner-${id}`, isActive: true },
+          // Deliberately differs from the accepted proposal's zone.
+          partner: { id: `partner-${id}`, companyName: `Mover ${id}`, operatingTimezone: "America/Cancun" },
+        })) });
+        if (p === "/api/admin/dispatch/availability/search") {
+          assert.equal(url.searchParams.get("startsAt"), current.startsAt);
+          assert.equal(url.searchParams.get("endsAt"), current.endsAt);
+          return route.fulfill({ json: ["a", "b"].map(id => ({ id, vehicleId: `unit-${id}`, isAvailable: true })) });
+        }
+        if (p === "/api/admin/dispatch/personnel") return route.fulfill({ json: [{ id: "person-a", name: "Named individual", isActive: true }] });
+        if (p === "/api/admin/dispatch/personnel/preview") {
+          const body = request.postDataJSON(); writes.push({ kind: "roster", ...body });
+          assert.equal(body.startsAt, current.startsAt); assert.equal(body.endsAt, current.endsAt);
+          assert.equal(body.moverProfileId, "partner-a");
+          return route.fulfill({ json: { roster: [{ crewId: "person-a", vehicleId: "unit-a", source: "regular" }],
+            personnel: [{ id: "person-a", name: "Named individual", isActive: true }], staffingStatus: "staffed", conflicts: [] } });
+        }
+        if (p === "/api/admin/dispatch/quotes/synthetic/assignments") {
+          const body = request.postDataJSON(); writes.push({ kind: "assignment", ...body });
+          assert.equal(body.startsAt, current.startsAt); assert.equal(body.endsAt, current.endsAt);
+          assert.equal(body.moverProfileId, current.moverProfileId);
+          operation = { ...body, id: "operational-assignment", status: "proposed", personnel: body.expectedRoster,
+            staffingStatus: "staffed", crewCountRequired: 1, vehicles: [], partner: { companyName: "Mover a" } };
+          return route.fulfill({ status: 201, json: operation });
+        }
+        return route.fulfill({ json: {} });
+      });
+      const root = `http://127.0.0.1:${address.port}/__sourcing?lang=${lang}`;
+      await page.goto(root);
+      const panel = page.getByTestId("quote-sourcing-synthetic");
+      await panel.waitFor();
+      // Labels are tested in both translations, including keyboard-usable form fields.
+      await panel.locator("select").selectOption("partner-a");
+      const labels = lang === "es" ? {
+        reason: "Motivo de selección", terms: "Términos acordados", compensation: "Compensación explícita al socio",
+        start: "Inicio propuesto", end: "Fin propuesto", valid: "Vigencia explícita hasta", evidence: "Evidencia documentada de vigencia",
+      } : { reason: "Selection reason", terms: "Agreed terms", compensation: "Explicit partner compensation",
+        start: "Proposed start", end: "Proposed end", valid: "Explicitly valid until", evidence: "Documented validity evidence" };
+      // Use stable input IDs, asserting localized text separately below.
+      const ids = await panel.locator("input,textarea").evaluateAll(nodes => nodes.map(n => ({ id: n.id, type: (n as HTMLInputElement).type })));
+      assert.ok(ids.length >= 9);
+      await panel.locator("#reason-synthetic").fill("Synthetic operator reason");
+      await panel.locator("#terms-synthetic").fill("Synthetic terms only");
+      await panel.locator("#comp-synthetic").fill("800.00");
+      await panel.locator("#start-synthetic").fill("2035-02-01T09:00");
+      await panel.locator("#end-synthetic").fill("2035-02-01T12:00");
+      await panel.locator("#valid-synthetic").fill("2035-02-02T12:00");
+      await panel.locator("#valid-evidence-synthetic").fill("Explicit agreed validity");
+      await panel.getByRole("button", { name: lang === "es" ? "Registrar selección y enviar propuesta" : "Record selection and send proposal", exact: true }).click();
+      await page.getByText("Synthetic origin", { exact: false }).first().waitFor();
+      assert.equal(writes[0].startsAt, "2035-02-01T15:00:00.000Z");
+      assert.equal(writes[0].compensation, "800.00");
+      assert.ok(await panel.getByText(lang === "es" ? "No reservados" : "Not reserved", { exact: true }).count());
+      await page.goto(root + "&mode=partner");
+      await page.getByTestId("partner-direct-proposals").waitFor();
+      await page.getByRole("button", { name: lang === "es" ? "Aceptar términos" : "Accept terms", exact: true }).click();
+      await page.locator("summary").filter({ hasText: lang === "es" ? "Historial de propuestas directas" : "Direct proposal history" }).click();
+      await page.getByText(lang === "es" ? "Tu evidencia de respuesta" : "Your response evidence", { exact: true }).waitFor();
+      assert.equal(writes.at(-1).expectedCompanyId, "partner-a");
+      // Paid, acknowledged quote: Operations consumes the accepted 09:00–12:00
+      // window, not its legacy half-day presets or fleet operating timezone.
+      await page.goto(root + "&mode=operations");
+      await page.getByTestId("dispatch-sourcing-window").waitFor();
+      assert.equal(await page.getByTestId("dispatch-period-select").count(), 0);
+      await page.getByText(/09:00|9:00/).filter({ hasText: "America/Mexico_City" }).waitFor();
+      await page.getByTestId("dispatch-vehicle-unit-a").click();
+      assert.equal(await page.getByTestId("dispatch-vehicle-unit-b").count(), 0);
+      await page.getByRole("button", { name: lang === "es" ? "Previsualizar plantilla" : "Preview roster", exact: true }).click();
+      await page.getByText("Named individual", { exact: true }).waitFor();
+      await page.getByTestId("dispatch-propose-assignment").click();
+      await page.getByTestId("dispatch-cancel-operational-assignment").waitFor();
+      assert.equal(writes.at(-1).kind, "assignment");
+      assert.deepEqual(writes.at(-1).vehicleIds, ["unit-a"]);
+      assert.equal(writes.at(-1).startsAt, "2035-02-01T15:00:00.000Z");
+      assert.equal(writes.at(-1).endsAt, "2035-02-01T18:00:00.000Z");
+      current = { ...proposal(), issue: "expired" };
+      await page.goto(root + "&mode=operations");
+      await page.getByTestId("dispatch-sourcing-window").getByRole("alert").waitFor();
+      assert.equal(await page.getByTestId("dispatch-vehicle-unit-a").count(), 0);
+      assert.equal(await page.getByTestId("dispatch-propose-assignment").isEnabled(), false);
+      await page.goto(root + "&mode=partner");
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Aceptar términos" : "Accept terms", exact: true }).isEnabled(), false);
+      current = proposal();
+      await page.goto(root + "&mode=partner&readonly=1");
+      await page.getByTestId("card-direct-proposal-commitment-a").waitFor();
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Aceptar términos" : "Accept terms", exact: true }).count(), 0);
+      await page.goto(root + "&mode=partner&company=partner-b");
+      await page.getByText(lang === "es" ? "No hay propuestas directas pendientes." : "No direct proposals are awaiting a response.", { exact: true }).waitFor();
+      assert.equal(await page.getByText("Synthetic sofa").count(), 0);
+      failed = true;
+      await page.goto(root);
+      await page.getByRole("alert").filter({ hasText: "Could not verify sourcing" }).waitFor();
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -68,6 +68,7 @@ import {
 import { syncOfficialBranchCatalog, getStorageRecommendation, validateStorageProximity } from "./services/ustorageBranchService";
 import { OFFICIAL_BRANCH_CATALOG_VERSION } from "./data/officialBranchCatalog";
 import { registerDispatchRouter } from "./dispatchRouter";
+import { registerSourcingRouter } from "./sourcingRouter";
 import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
 import { registerPartnerJobsRouter } from "./partnerJobsRouter";
 import { registerTokuRouter } from "./tokuRouter";
@@ -341,6 +342,7 @@ export async function registerRoutes(
   });
   // New dispatch workflow APIs are isolated from legacy bidding routes.
   app.use("/api", registerDispatchRouter());
+  app.use("/api", registerSourcingRouter());
   app.use("/api", registerPartnerJobsRouter());
   app.use("/api", registerServiceOperationsRouter());
   app.use("/api", registerTokuRouter());

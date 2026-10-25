@@ -13,6 +13,7 @@ export * from "./tokuSchema";
 export * from "./assistedDraftClosureSchema";
 export * from "./ancillaryServiceSchema";
 export * from "./clientProspectSchema";
+export * from "./sourcingSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(
@@ -468,6 +469,8 @@ export const quotes = pgTable("quotes", {
   workflowMode: text("workflow_mode"), // dispatch | bidding | null (legacy)
   workflowVersion: integer("workflow_version").default(1).notNull(),
   quoteReviewVersion: integer("quote_review_version").default(0).notNull(),
+  sourcingRequired: boolean("sourcing_required").default(false).notNull(),
+  sourcingVersion: integer("sourcing_version").default(0).notNull(),
   finalReview: jsonb("final_review").$type<Record<string, any>>(),
   biddingStatus: text("bidding_status").default('pending'), // Bidding lifecycle: pending, open, closed, assigned, discarded
   estimatedCost: decimal("estimated_cost", { precision: 10, scale: 2 }), // Low estimate from Clara
@@ -730,6 +733,7 @@ export const vehicleAvailabilityWindows = pgTable("vehicle_availability_windows"
 export const dispatchAssignments = pgTable("dispatch_assignments", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: 'cascade' }),
+  sourcingCommitmentId: varchar("sourcing_commitment_id"),
   moverProfileId: varchar("mover_profile_id").notNull().references(() => moverProfiles.id),
   startsAt: timestamp("starts_at").notNull(),
   endsAt: timestamp("ends_at").notNull(),
@@ -747,6 +751,8 @@ export const dispatchAssignments = pgTable("dispatch_assignments", {
 }, (table) => [
   index("idx_dispatch_assignments_quote").on(table.quoteId),
   index("idx_dispatch_assignments_partner_status").on(table.moverProfileId, table.status),
+  uniqueIndex("sourcing_one_active_assignment").on(table.quoteId)
+    .where(sql`${table.sourcingCommitmentId} IS NOT NULL AND ${table.status} IN ('proposed','accepted')`),
 ]);
 
 // Operational handoff. Quotes remain the commercial source record; this

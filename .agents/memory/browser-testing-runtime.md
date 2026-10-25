@@ -5,6 +5,16 @@ description: Testing callback and local Chromium availability can differ in this
 
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 
+For isolated Vite component fixtures, module interception must account for
+both import aliases and their expanded absolute paths.
+
+**Why:** Vite's alias resolution can run before a fixture's pre-resolution hook;
+matching only the written import silently loads the real authenticated provider
+instead of the synthetic company scope.
+
+**How to apply:** Match the alias-expanded identity too, and verify the scoped
+component renders before trusting interaction assertions.
+
 **Why:** The runtime rejected the testing subagent kind, and Playwright's default headless-shell and full-browser cache paths were both absent. A system Chromium executable was available instead.
 
 **How to apply:** If the specialized tester is unavailable, use local Playwright with an executable path obtained from `command -v chromium`. Keep production-backup data untouched by intercepting browser-only persistence requests.

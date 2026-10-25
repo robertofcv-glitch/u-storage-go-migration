@@ -5,6 +5,7 @@ import {
 } from "@shared/schema";
 import { lockCompany, effectiveAvailability, coversInterval, AvailabilityError } from "./vehicleAvailability";
 import { validateRoster } from "./personnel";
+import { currentSourcing, sourcingIssue } from "./quoteSourcing";
 
 export type ReservationOutcome = { status: "confirmed" | "pending_operations"; issues: string[]; assignmentId?: string };
 
@@ -15,6 +16,14 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
   const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
   const issues: string[] = [];
   if (!assignment || assignment.quoteId !== service.quoteId) return { status: "pending_operations", issues: ["unrelated_assignment"] };
+  const { quotes } = await import("@shared/schema");
+  const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
+  if (quote?.sourcingRequired) {
+    const sourcing = await currentSourcing(tx, quote.id);
+    if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
+      sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing))
+      issues.push("sourcing_requires_operations_review");
+  }
   if (assignment.status !== "accepted") issues.push("partner_acceptance_pending");
   const vehicles = await tx.select().from(assignmentReservations).where(and(eq(assignmentReservations.assignmentId, assignment.id), inArray(assignmentReservations.status, ["tentative", "confirmed"])));
   const crews = await tx.select().from(crewAssignmentReservations).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), inArray(crewAssignmentReservations.status, ["tentative", "confirmed"])));
@@ -37,6 +46,14 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   if (!assignment || assignment.quoteId !== quote.id)
     return { status: "pending_operations", issues: ["unrelated_assignment"] };
   const result = (status: ReservationOutcome["status"]): ReservationOutcome => ({ status, issues, assignmentId: assignment.id });
+  if (quote.sourcingRequired) {
+    const sourcing = await currentSourcing(tx, quote.id);
+    if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
+      sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing)) {
+      issues.push("sourcing_requires_operations_review");
+      return result("pending_operations");
+    }
+  }
   if (assignment.status !== "accepted") { issues.push("partner_acceptance_pending"); return result("pending_operations"); }
   await lockCompany(tx, assignment.moverProfileId);
   const vehicleLinks = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id));

@@ -46,6 +46,10 @@ args = "typecheck"
 task = "workflow.run"
 args = "ancillary-services"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "direct-allocation"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -76,6 +80,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts server/services/ancillaryServices.db.test.ts server/ancillaryServices.integration.test.ts server/ancillaryServices.browser.test.ts server/ancillaryCapture.browser.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "direct-allocation"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/services/dispatchService.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

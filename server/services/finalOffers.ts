@@ -20,6 +20,7 @@ import { readExistingStorageMetadata } from "./existingStorageMetadata";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
 import { mailboxStatus } from "./supportMailboxControl";
+import { requireSourcingForOffer, SourcingError } from "./quoteSourcing";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -152,6 +153,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
   return db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
+    let sourcing;
+    try { sourcing = await requireSourcingForOffer(tx, q); }
+    catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
     const preparationHash = hash(b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
@@ -189,6 +193,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     try { new Intl.DateTimeFormat("en", { timeZone: b.serviceTimezone }).format(); }
     catch { fail("A valid IANA service timezone is required"); }
     const serviceStart = new Date(b.agreedServiceStart!);
+    if (sourcing && (serviceStart < sourcing.startsAt || serviceStart >= sourcing.endsAt))
+      fail("Agreed customer service start must fall within the selected partner's proposed window");
     const dayProblem = serviceDayProblem(q, serviceStart, b.serviceTimezone!);
     if (dayProblem) fail(dayProblem);
     if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
@@ -214,6 +220,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "storageMoveType", "storageSizeLabel", "storageSelectedUnitSnapshot", "storageReservationStatus",
       "requiredVehicleWeightKg", "requiredVehicleVolumeM3", "requiredCrewCount"].map(k => [k, (c.quote as any)[k]]));
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
+      // Internal linkage only. Partner compensation is never copied to customer price/PDF.
+      ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
@@ -246,6 +254,12 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
   const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
   const window = await tx.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.offerRevisionId, offerId) });
+  if (!s?.acceptedAt) {
+    if (q.sourcingRequired && !o?.snapshot?.sourcingCommitmentId)
+      fail("This prepared offer predates partner selection. Prepare a new reviewed revision.");
+    try { await requireSourcingForOffer(tx, q, (o?.snapshot as any)?.sourcingCommitmentId); }
+    catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
+  }
   if (s?.acceptedAt && (!window || window.expiresAt <= new Date() ||
       !["application_only", "external_unverified"].includes(window.deactivationStatus) ||
       await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })))

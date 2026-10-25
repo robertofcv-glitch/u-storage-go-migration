@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
+import { PartnerDirectProposals } from "@/components/mover/PartnerDirectProposals";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import type { StorageMoveQuoteLike } from "@shared/storageMoveContext";
@@ -56,9 +57,9 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
     },
     onError: (e: Error) => toast.error(e.message),
   });
-  if (assignments.isLoading) return <div aria-label={t("Cargando solicitudes", "Loading requests")} className="h-32 animate-pulse rounded-xl bg-muted" />;
-  if (assignments.isError) return <Card><CardContent className="py-8 text-center"><p role="alert">{t("No se pudieron cargar las solicitudes.", "Requests could not be loaded.")}</p><Button variant="outline" onClick={() => assignments.refetch()}>{t("Reintentar", "Retry")}</Button></CardContent></Card>;
-  return <section className="space-y-4 border-t pt-6" aria-label={t("Solicitudes de asignación", "Assignment requests")}>
+  if (assignments.isLoading) return <div className="space-y-6"><PartnerDirectProposals /><div aria-label={t("Cargando solicitudes", "Loading requests")} className="h-32 animate-pulse rounded-xl bg-muted" /></div>;
+  if (assignments.isError) return <div className="space-y-6"><PartnerDirectProposals /><Card><CardContent className="py-8 text-center"><p role="alert">{t("No se pudieron cargar las solicitudes.", "Requests could not be loaded.")}</p><Button variant="outline" onClick={() => assignments.refetch()}>{t("Reintentar", "Retry")}</Button></CardContent></Card></div>;
+  return <div className="space-y-6"><PartnerDirectProposals /><section className="space-y-4 border-t pt-6" aria-label={t("Solicitudes de asignación", "Assignment requests")}>
     <header><h2 className="text-xl font-semibold">{t("Solicitudes de asignación", "Assignment requests")} <Badge variant="secondary">{assignments.data?.length || 0}</Badge></h2>
       <p className="text-sm text-muted-foreground">{t("Aceptar una propuesta no confirma el servicio ni autoriza la salida.", "Accepting a proposal does not confirm the service or authorize departure.")}{!canRespond && t(" Acceso de solo lectura.", " Read-only access.")}</p></header>
     {assignments.data?.length ? assignments.data.map(a => {
@@ -80,5 +81,5 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
       <Textarea aria-label={t("Motivo opcional", "Optional reason")} placeholder={t("Motivo opcional", "Optional reason")} maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} data-testid="textarea-decline-reason" />
       <DialogFooter><Button variant="outline" onClick={() => setDeclineId(null)}>{t("Cancelar", "Cancel")}</Button><Button variant="destructive" disabled={respond.isPending} onClick={() => declineId && respond.mutate({ id: declineId, response: "declined", note: reason || undefined })}>{t("Rechazar", "Decline")}</Button></DialogFooter>
     </DialogContent></Dialog>
-  </section>;
+  </section></div>;
 }
