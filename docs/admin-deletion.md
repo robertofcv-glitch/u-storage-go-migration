@@ -3,6 +3,74 @@
 The owner requested permanent deletion of production test quotes, users and
 companies. No production record is deleted as part of implementing this feature.
 
+## Historical unnamed companies
+
+- A null, empty or whitespace-only company name is displayed as
+  **Empresa sin nombre / Unnamed company (`company ID`)**. Its exact, server-owned
+  confirmation is **`DELETE COMPANY <company ID>`**. Different unnamed companies
+  have different phrases; `DELETE`, an empty phrase or a generic unnamed label
+  is never accepted.
+- Named companies use their trimmed name for display and **`DELETE <name>`**.
+  Trimming is display/confirmation only: deletion preview never rewrites stored
+  names. Even a surrounding-whitespace change still invalidates the signed
+  preview because the fingerprint contains the raw record.
+- Apply rebuilds the same server plan and compares the exact confirmation.
+  Authorization, impersonation denial, dependencies, reason, audit retention,
+  locks and token expiry remain unchanged. No rename is required to delete an
+  otherwise eligible historical unnamed record.
+- Ownership, membership, root-company and compatibility-profile dependency
+  labels use the same nonblank identity. Existing name/email enrichment and
+  dialog wrapping work can extend these displays without changing confirmation
+  authority.
+
+### Name-write audit and isolated evidence
+
+Client creation and canonical admin creation/update already reject blank names.
+The compatibility company create/update routes, both Mover profile PATCH routes,
+admin Mover edit, legacy partner registration/creation, and the database browser's
+Mover row writes now reject explicit non-string/blank names server-side.
+Storage entry points also reject blank authored Mover names. A partial update
+which omits the name remains allowed, including for existing malformed records.
+There is no historical-data backfill or database constraint migration.
+
+Checks performed against disposable synthetic databases:
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/adminDeletion.integration.test.ts \
+  server/adminDeletionRelationships.integration.test.ts \
+  server/adminDeletion.browser.test.ts \
+  server/adminDeletionRouted.browser.test.ts \
+  server/companyNames.integration.test.ts \
+  server/companyNameValidation.test.ts \
+  server/companyAuthorization.test.ts
+npm run check
+```
+
+The deletion API suite covers nullable historical names (temporarily permitted
+only in its isolated schema), empty, spaces-only, normal and padded names;
+distinct unnamed targets; exact/wrong/mismatched confirmations; stale snapshots;
+dependency blockers; unauthorized/impersonated callers; retained member
+accounts and completed audit records. The rendered dialog suite covers the same
+name categories in English and Spanish, on desktop and phone, with wrong
+confirmation disabled and eligible confirmation submitted exactly. Existing
+deletion suites continue to exercise protected records, expiry, provider
+recovery and routed dependency navigation.
+
+The company-write API/database tests cover canonical and compatibility company
+routes and storage, while the lightweight middleware test covers name guards
+and database-browser dispatch. An existing onboarding test fixture was given
+the active Mover role required by the real router; no authorization rule was
+relaxed.
+
+All seven test files and the type check passed. The application restarted with
+deletion schema readiness reported. The anonymous preview capture showed the
+sign-in page: real signed-in UI/session verification was **not** performed.
+Rendered dialogs were verified with isolated synthetic sessions and API
+responses, not production accounts. Production repair still awaits an approved
+rollout and a user-run guarded deletion. No production record, schema,
+configuration, publication or outbound setting was changed.
+
 ## Operator flow
 
 - Quotes: **Cotizaciones** at `/admin/dashboard/quotes`: the explicitly labeled

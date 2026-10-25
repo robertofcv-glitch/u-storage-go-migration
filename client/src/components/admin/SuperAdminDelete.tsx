@@ -74,7 +74,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
       const data = await readJson<DeletionPreview>(response);
       if (data.kind !== kind || data.id !== id || !Array.isArray(data.blockers) ||
         !Array.isArray(data.linkedQuotes) || !Array.isArray(data.linkedCompanies) ||
-        !Array.isArray(data.affected) || typeof data.confirmationText !== "string" ||
+         !Array.isArray(data.affected) || typeof data.confirmationText !== "string" || !data.confirmationText.trim() ||
         typeof data.canDelete !== "boolean" || typeof data.previewToken !== "string" ||
         typeof data.retainedAudit !== "boolean") throw new Error("invalid-preview");
       return data;
@@ -225,7 +225,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               ? "No se confirmó la eliminación. El resultado puede requerir revisión, incluso de la cuenta de acceso. Actualiza la vista previa antes de volver a confirmar."
               : "Deletion was not confirmed. The outcome may require review, including the sign-in account. Refresh the preview before confirming again."}</p>}
             <div className="rounded-md border bg-muted/30 p-3">
-              <p className="font-medium">{preview.data.label || id}</p>
+               <p className="font-medium break-words">{preview.data.label || id}</p>
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>
             </div>
             <p className="text-sm">{es
@@ -295,8 +295,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
 
             <div className="space-y-2">
               <Label htmlFor={`delete-confirm-${kind}-${id}`}>{es
-                ? <>Escribe <span className="font-mono">{preview.data.confirmationText}</span> para confirmar</>
-                : <>Type <span className="font-mono">{preview.data.confirmationText}</span> to confirm</>}</Label>
+                ? <>Escribe <span className="font-mono break-words">{preview.data.confirmationText}</span> para confirmar</>
+                : <>Type <span className="font-mono break-words">{preview.data.confirmationText}</span> to confirm</>}</Label>
               <Input id={`delete-confirm-${kind}-${id}`} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" disabled={!preview.data.canDelete} />
             </div>
             <div className="space-y-2">

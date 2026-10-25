@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
-import { activityLogs, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users } from "@shared/schema";
+import { activityLogs, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users, userRoles } from "@shared/schema";
 import { permissionsForRole, resolveActiveCompany, requireCompanyPermission } from "./companyAuthorization";
 import { storage } from "./storage";
 import { registerCompanyRouter } from "./companyRouter";
@@ -94,6 +94,8 @@ test("partner company PATCH persists onboarding readiness and unlocks operations
   let server: any;
   try {
     await db.insert(users).values({ id: userId, email: `company-patch-${userId}@example.test`, userType: "mover" });
+    // The real partner router requires an active Mover role, not userType alone.
+    await db.insert(userRoles).values({ userId, role: "mover", isActive: true });
     await db.insert(moverProfiles).values({ id: companyId, userId, companyName: "Patch socio", partnerStatus: "active", onboardingComplete: false });
     await db.insert(companies).values({ id: companyId, name: "Patch socio", classification: "partner", moverProfileId: companyId, ownerUserId: userId });
     await db.insert(partnerCompanyMemberships).values({ companyId, userId, role: "owner", status: "active", acceptedAt: new Date() });

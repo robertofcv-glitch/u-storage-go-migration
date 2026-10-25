@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import type { DeletionPreview } from "@shared/adminDeletion";
+import { companyDeletionIdentity } from "./adminDeletion/companyIdentity";
 
 test("real deletion dialogs identify linked quotes, require confirmation, and fail closed in both languages and phone layouts", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "admin-deletion-browser-"));
@@ -25,6 +26,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
     headless: true, args: ["--no-sandbox"] });
   let authorized = true, failCapability = false, conflict = false;
+  let companyCase: { name: string | null; blocked?: boolean } | undefined;
   const deletes: any[] = [], errors: string[] = [];
   const context = await browser.newContext();
   await context.route("**/__fixture/provider-session", route => route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "deletion-fixture" } }));
@@ -49,6 +51,12 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       retainedAudit: true, removesSignInAccount: kind === "users", recovery: false,
       confirmationText: "DELETE TEST-QUOTE-001", previewToken: "synthetic-preview-token",
     };
+    if (kind === "companies" && companyCase) {
+      Object.assign(preview, companyDeletionIdentity(id, companyCase.name), {
+        canDelete: !companyCase.blocked, blockers: companyCase.blocked ? [{ code: "LINKED_QUOTES", count: 1 }] : [],
+        linkedQuotes: companyCase.blocked ? preview.linkedQuotes : [],
+      });
+    }
     return route.fulfill({ json: preview });
   });
   const page = await context.newPage();
@@ -88,6 +96,35 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
     await page.getByText("No se pudo eliminar. Actualiza la vista previa antes de intentarlo de nuevo.", { exact: true }).waitFor();
     assert.equal(deletes.length, 3, "DELETE is never automatically retried");
     assert.equal(await dialog.isVisible(), true);
+    conflict = false;
+    for (const lang of ["en", "es"]) {
+      for (const name of [null, "", "     ", "Named Company", "  Padded Company  "]) {
+        companyCase = { name };
+        await page.goto(`${base}?lang=${lang}`);
+        await page.locator('[data-delete-kind="companies"] button').click();
+        const companyDialog = page.getByRole("dialog");
+        const expected = companyDeletionIdentity("synthetic-companies", name);
+        await companyDialog.getByText(expected.label, { exact: true }).waitFor();
+        await companyDialog.getByText(/(Record ID|Identificador): synthetic-companies/).waitFor();
+        await companyDialog.locator("textarea").fill("Synthetic company cleanup");
+        for (const wrong of ["DELETE", "DELETE COMPANY", "DELETE COMPANY another-company"]) {
+          await companyDialog.locator("input").fill(wrong);
+          assert.equal(await confirmButton.isDisabled(), true);
+        }
+        await companyDialog.locator("input").fill(expected.confirmationText);
+        assert.equal(await confirmButton.isEnabled(), true);
+        await confirmButton.click();
+        await companyDialog.waitFor({ state: "hidden" });
+        assert.equal(deletes.at(-1).confirmation, expected.confirmationText);
+      }
+    }
+    companyCase = { name: "     ", blocked: true };
+    await page.reload();
+    await page.locator('[data-delete-kind="companies"] button').click();
+    await page.getByRole("dialog").getByText(companyDeletionIdentity("synthetic-companies", null).label, { exact: true }).waitFor();
+    assert.equal(await confirmButton.isDisabled(), true);
+    assert.equal(await page.getByRole("dialog").locator("input").isDisabled(), true);
+    companyCase = undefined;
     authorized = false;
     const ordinaryResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));
     await page.reload();

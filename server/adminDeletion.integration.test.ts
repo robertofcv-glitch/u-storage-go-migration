@@ -72,6 +72,65 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
     await db.execute(sql`UPDATE users SET is_active=false WHERE id='inactive-sa'`);
     await initializeAdminDeletion();
 
+    await t.test("malformed historical company names have exact ID-specific confirmations and all existing guards", async () => {
+      // The current schema forbids NULL. Model older nullable installations only
+      // inside this disposable database, then restore the constraint.
+      await db.execute(sql`ALTER TABLE companies ALTER COLUMN name DROP NOT NULL`);
+      const fixtures = [
+        { id: "unnamed-null", name: null }, { id: "unnamed-empty", name: "" },
+        { id: "unnamed-spaces", name: "     " }, { id: "named-normal", name: "Named Company" },
+        { id: "named-padded", name: "  Padded Company  " },
+      ];
+      const phrases = new Set<string>();
+      for (const fixture of fixtures) {
+        await db.execute(sql`INSERT INTO companies(id,name,owner_user_id) VALUES(${fixture.id},${fixture.name},'target')`);
+        const p = await preview("companies", fixture.id);
+        const name = fixture.name?.trim();
+        assert.equal(p.confirmationText, name ? `DELETE ${name}` : `DELETE COMPANY ${fixture.id}`);
+        assert.equal(p.label, name || `Empresa sin nombre / Unnamed company (${fixture.id})`);
+        assert.ok(!phrases.has(p.confirmationText));
+        phrases.add(p.confirmationText);
+        assert.equal(p.canDelete, true);
+        assert.equal((await db.execute(sql`SELECT name FROM companies WHERE id=${fixture.id}`)).rows[0].name, fixture.name);
+        const owner = await preview("users", "target");
+        assert.equal(owner.linkedCompanies.find(c => c.id === fixture.id)?.name, p.label);
+        assert.ok(owner.dependencies?.find(d => d.key === "ownership")?.records.some(r => r.label === p.label));
+        assert.ok(p.dependencies?.some(d => d.records.some(r => r.id === fixture.id && r.label === p.label)));
+        for (const confirmation of ["DELETE", "DELETE COMPANY", "DELETE     ", "DELETE COMPANY another-company", "DELETE null", "DELETE undefined"]) {
+          assert.equal((await remove(p, "sa", { confirmation })).body.code, "CONFIRMATION_MISMATCH");
+        }
+        for (const actor of ["ordinary-admin", "client", "inactive-sa"]) assert.equal((await remove(p, actor)).status, 403);
+        assert.equal((await request(`/admin/deletions/companies/${p.id}`, "sa", "DELETE", {
+          previewToken: p.previewToken, confirmation: p.confirmationText, reason: "Synthetic cleanup",
+        }, true)).status, 403);
+        assert.equal((await remove(p, "sa", { reason: " " })).status, 400);
+        // A change invisible to display normalization still invalidates the snapshot.
+        await db.execute(sql`UPDATE companies SET name=${`${fixture.name || ""} `} WHERE id=${fixture.id}`);
+        assert.equal((await remove(p)).body.code, "REFRESH_PREVIEW");
+        const fresh = await preview("companies", fixture.id);
+        await newQuote(`blocked-${fixture.id}`, null, fixture.id);
+        assert.equal((await remove(fresh)).body.code, "REFRESH_PREVIEW");
+        const blocked = await preview("companies", fixture.id);
+        assert.equal(blocked.canDelete, false);
+        assert.equal((await remove(blocked)).body.code, "DELETION_BLOCKED");
+        assert.equal((await remove(await preview("quotes", `blocked-${fixture.id}`))).status, 200);
+        const eligible = await preview("companies", fixture.id);
+        assert.equal((await remove(eligible, "sa", { previewToken: p.previewToken })).body.code, "REFRESH_PREVIEW");
+        assert.equal((await remove(eligible)).status, 200);
+        assert.equal((await db.execute(sql`SELECT count(*) n FROM companies WHERE id=${fixture.id}`)).rows[0].n, "0");
+        assert.equal((await db.execute(sql`SELECT count(*) n FROM users WHERE id='target'`)).rows[0].n, "1");
+        assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE target_id=${fixture.id}`)).rows[0].state, "completed");
+      }
+      await db.execute(sql`ALTER TABLE companies ALTER COLUMN name SET NOT NULL`);
+      await db.execute(sql`INSERT INTO companies(id,name) VALUES('unnamed-a',''),('unnamed-b','   ')`);
+      const a = await preview("companies", "unnamed-a"), b = await preview("companies", "unnamed-b");
+      assert.notEqual(a.confirmationText, b.confirmationText);
+      assert.equal((await remove(b, "sa", { confirmation: a.confirmationText })).body.code, "CONFIRMATION_MISMATCH");
+      assert.equal((await remove(b, "sa", { previewToken: a.previewToken })).body.code, "REFRESH_PREVIEW");
+      assert.equal((await remove(a)).status, 200);
+      assert.equal((await remove(b)).status, 200);
+    });
+
     await t.test("only active, non-impersonating superadmins can inspect or execute deletion", async () => {
       assert.equal((await request("/admin/deletion-capabilities", "")).status, 401);
       for (const actor of ["ordinary-admin", "client", "inactive-sa"]) {

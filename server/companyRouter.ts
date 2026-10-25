@@ -11,6 +11,7 @@ import { applyRelationship, previewRelationship, RelationshipReviewError } from 
 import { getPlatformAdminAccess, isAdminImpersonating } from "./authMiddleware";
 import { prospectAdminMetadata } from "./services/clientProspects";
 import { registerPartnerTeamRouter } from "./partnerTeamRouter";
+import { validateCompanyName } from "./companyNameValidation";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -666,7 +667,7 @@ export function registerCompanyRouter() {
     res.json({ activeCompanyId: companyId });
   });
   r.get("/partner/company", requirePermission("company:read"), (req: any, res) => res.json({ company: safeCompany(req.company), membership: membershipView(req.companyMembership), permissions: req.companyPermissions }));
-  r.patch("/partner/company", requirePermission("company:manage"), async (req: any, res) => {
+  r.patch("/partner/company", requirePermission("company:manage"), validateCompanyName("companyName"), async (req: any, res) => {
     const allowed = ["companyName","businessEmail","contactPhone","contactWhatsApp","website","description","taxId","insuranceInfo","serviceAreas","moveTypes","vehicleTypes","fleetSize","crewSize","yearsInBusiness","operatingHours","operatingTimezone","serviceCapabilities","travelBufferMinutes","turnaroundBufferMinutes","onboardingComplete","onboardingReadiness"];
     const data: any = {}; for (const k of allowed) if (req.body[k] !== undefined) data[k] = req.body[k]; data.updatedAt = new Date();
     if (data.operatingTimezone !== undefined && (typeof data.operatingTimezone !== "string" || data.operatingTimezone.length < 1 || data.operatingTimezone.length > 100)) return res.status(400).json({ message: "Invalid operating timezone" });
@@ -748,7 +749,7 @@ export function registerCompanyRouter() {
     const rows = await db.select({ membership: partnerCompanyMemberships, user: users }).from(partnerCompanyMemberships).leftJoin(users, eq(partnerCompanyMemberships.userId, users.id)).where(eq(partnerCompanyMemberships.companyId, req.params.companyId));
     res.json(rows.map(x => ({ membership: membershipView(x.membership), user: x.user ? { id: x.user.id, email: x.user.email, fullName: x.user.fullName } : null })));
   });
-  r.post("/admin/partner/companies", ...admin, async (req: any, res) => {
+  r.post("/admin/partner/companies", ...admin, validateCompanyName("companyName", true), async (req: any, res) => {
     const { companyName, initialOwnerUserId, isInternal = false } = req.body || {};
     if (!companyName || !initialOwnerUserId) return res.status(400).json({ message: "companyName and initialOwnerUserId are required" });
     const owner = await db.query.users.findFirst({ where: eq(users.id, initialOwnerUserId) }); if (!owner) return res.status(400).json({ message: "Owner user not found" });
@@ -766,7 +767,7 @@ export function registerCompanyRouter() {
     await log(req, "admin.company.created", company.id, { initialOwnerUserId, isInternal: company.isInternal });
     res.status(201).json(company);
   });
-  r.patch("/admin/partner/companies/:companyId", ...admin, async (req: any, res) => {
+  r.patch("/admin/partner/companies/:companyId", ...admin, validateCompanyName("companyName"), async (req: any, res) => {
     const allowed = ["companyName", "businessEmail", "contactPhone", "contactWhatsApp", "website", "description", "taxId", "insuranceInfo", "serviceAreas", "moveTypes", "vehicleTypes", "fleetSize", "crewSize", "yearsInBusiness", "operatingHours", "verified", "partnerStatus", "partnerStatusNote", "onboardingComplete", "isInternal"];
     const data: any = { updatedAt: new Date() };
     for (const key of allowed) if (req.body[key] !== undefined) data[key] = req.body[key];

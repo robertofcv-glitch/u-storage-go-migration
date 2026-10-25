@@ -1,6 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { enforcePartnerSurface } from "./partnerTeamRouter";
@@ -970,7 +971,7 @@ export async function registerRoutes(
     try {
       const { fullName, email, password, profile } = req.body;
 
-      if (!email || !password || !fullName || !profile?.companyName) {
+      if (!email || !password || !fullName || !validCompanyName(profile?.companyName)) {
         return res.status(400).json({ 
           message: "Full name, email, password, and company name are required" 
         });
@@ -1546,7 +1547,7 @@ export async function registerRoutes(
   }
 
   // Update mover profile - requires authentication and ownership verification
-  app.patch("/api/mover/profile/:userId", requireCompanyPermission("company:manage"), async (req: Request, res: Response) => {
+  app.patch("/api/mover/profile/:userId", requireCompanyPermission("company:manage"), validateCompanyName("companyName"), async (req: Request, res: Response) => {
     try {
       const [profile] = await db.update(moverProfiles).set({ ...stripAdminOnlyMoverFields(req.body), updatedAt: new Date() }).where(eq(moverProfiles.id, (req as any).company.id)).returning();
       res.json({ profile });
@@ -1556,7 +1557,7 @@ export async function registerRoutes(
   });
 
   // Update current user's mover profile (no userId param needed)
-  app.patch("/api/mover/profile", requireCompanyPermission("company:manage"), async (req: Request, res: Response) => {
+  app.patch("/api/mover/profile", requireCompanyPermission("company:manage"), validateCompanyName("companyName"), async (req: Request, res: Response) => {
     try {
       const [profile] = await db.update(moverProfiles).set({ ...stripAdminOnlyMoverFields(req.body), updatedAt: new Date() }).where(eq(moverProfiles.id, (req as any).company.id)).returning();
       res.json({ profile });
@@ -1661,7 +1662,7 @@ export async function registerRoutes(
   });
 
   // Update mover/partner details (admin)
-  app.patch("/api/admin/movers/:moverId", isAuthenticated, requireAdmin, requireAdminPermission('canManageMovers'), async (req: Request, res: Response) => {
+  app.patch("/api/admin/movers/:moverId", isAuthenticated, requireAdmin, requireAdminPermission('canManageMovers'), validateCompanyName("companyName"), async (req: Request, res: Response) => {
     try {
       const { moverId } = req.params;
       const profile = await storage.getMoverProfileById(moverId);
@@ -4390,7 +4391,7 @@ export async function registerRoutes(
     try {
       const { fullName, email, phone, companyName, businessEmail, contactPhone, taxId, fleetSize, crewSize } = req.body;
 
-      if (!email || !companyName) {
+      if (!email || !validCompanyName(companyName)) {
         return res.status(400).json({ message: "Email and company name are required" });
       }
 
@@ -11214,7 +11215,7 @@ ${customRules}
   });
 
   // Create new row
-  app.post("/api/admin/db/tables/:tableName/rows", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.post("/api/admin/db/tables/:tableName/rows", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), validateCompanyTableName, async (req: Request, res: Response) => {
     try {
       const { tableName } = req.params;
       const data = req.body;
@@ -11253,7 +11254,7 @@ ${customRules}
   });
 
   // Update row
-  app.patch("/api/admin/db/tables/:tableName/rows/:id", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.patch("/api/admin/db/tables/:tableName/rows/:id", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), validateCompanyTableName, async (req: Request, res: Response) => {
     try {
       const { tableName, id } = req.params;
       const data = req.body;

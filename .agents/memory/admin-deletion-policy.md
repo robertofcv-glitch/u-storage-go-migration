@@ -16,3 +16,14 @@ dependencies. Deleting a company is not permission to delete its member
 accounts. Deleting a user includes the mapped sign-in identity, not an email
 search for other accounts. This feature is not approval to purge existing
 production data during development or erase protected financial/audit history.
+
+A missing or blank company name is not evidence that the company is disposable,
+and repairing deletion must not require renaming it first.
+
+**Why:** A read-only production check confirmed a historical whitespace-only
+company name. The approved scope is a focused confirmation repair, not production
+renaming, cleanup or a relaxation of dependency restrictions.
+
+**How to apply:** Keep historical malformed records operable through the normal
+guarded workflow; reject newly authored blank names without bulk rewriting old
+data or blocking unrelated partial updates.

@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
 import { DeletionError, ident, tableSql, referenceAction, financialQuoteTables } from "./policy";
 import { bilingual, describeRelationship, relationshipReason, quoteReference } from "./relationships";
+import { companyDeletionIdentity } from "./companyIdentity";
 
 export type Edge = {
   child_schema: string; child_table: string; child_column: string;
@@ -187,7 +188,7 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     if (columns.has("companies.owner_user_id")) {
       const { rows } = await client.query(`SELECT id,name FROM companies WHERE owner_user_id=$1
         OR mover_profile_id IN (SELECT id FROM mover_profiles WHERE user_id=$1) ORDER BY name,id`, [id]);
-      linkedCompanies = rows.map(row => ({ id: row.id, name: row.name,
+      linkedCompanies = rows.map(row => ({ id: row.id, name: companyDeletionIdentity(row.id, row.name).label,
         href: `/admin/dashboard/companies/${encodeURIComponent(row.id)}` }));
       if (rows.length) blockers.unshift({ code: "OWNED_COMPANIES", count: rows.length });
       if (rows.length) dependencies.push({
@@ -257,18 +258,18 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       label: bilingual("Empresas de las membresías", "Membership businesses"),
       reason: bilingual("Se quitan las membresías permitidas de esta persona, no sus empresas ni las cuentas de otros miembros. La propiedad sigue siendo un bloqueo independiente.",
         "This person's permitted memberships are removed, not their businesses or other members' accounts. Ownership remains a separate blocker."),
-      records: rows.map(row => ({ id: row.id, label: row.name, href: `/admin/dashboard/companies/${encodeURIComponent(row.id)}` })),
+      records: rows.map(row => ({ id: row.id, label: companyDeletionIdentity(row.id, row.name).label, href: `/admin/dashboard/companies/${encodeURIComponent(row.id)}` })),
     });
   }
   const subjects = kind === "users" && columns.has("auth_identities.subject")
     ? (await client.query("SELECT subject FROM auth_identities WHERE user_id=$1 ORDER BY subject", [id])).rows.map(row => row.subject as string)
     : [];
   const label = kind === "quotes" ? root.quote_number || root.id
-    : kind === "companies" ? root.name : root.email || root.full_name || root.id;
+    : kind === "companies" ? companyDeletionIdentity(root.id, root.name).label : root.email || root.full_name || root.id;
   const preview: Omit<DeletionPreview, "previewToken"> = {
     kind, id, label, canDelete: !blockers.length, blockers, linkedQuotes, linkedCompanies, affected,
     retainedAudit: true, removesSignInAccount: subjects.length > 0, recovery,
-    confirmationText: `DELETE ${label}`,
+    confirmationText: kind === "companies" ? companyDeletionIdentity(root.id, root.name).confirmationText : `DELETE ${label}`,
     dependencies: [...dependencies, {
       key: "retained-audit", disposition: "retain",
       label: bilingual("Auditoría e historial protegido", "Audit and protected history"),

@@ -1,3 +1,4 @@
+import { validCompanyName } from "./companyNameValidation";
 import { withPartnerEligibility, lockPartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
 import {
   type User,
@@ -800,6 +801,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createMoverProfile(profile: InsertMoverProfile): Promise<MoverProfile> {
+    if (!validCompanyName(profile.companyName)) throw new Error("A nonblank company name is required");
     return db.transaction(async tx => {
       const [moverProfile] = await tx.insert(moverProfiles).values(profile).returning();
       await tx.insert(companies).values({
@@ -933,6 +935,7 @@ export class DatabaseStorage implements IStorage {
     userId: string,
     data: Partial<MoverProfile>
   ): Promise<MoverProfile> {
+    if (data.companyName !== undefined && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const [profile] = await db
       .update(moverProfiles)
       .set(data)
@@ -945,6 +948,7 @@ export class DatabaseStorage implements IStorage {
     id: string,
     data: Partial<MoverProfile>
   ): Promise<MoverProfile> {
+    if (data.companyName !== undefined && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const [profile] = await db
       .update(moverProfiles)
       .set(data)
@@ -2949,6 +2953,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async insertTableRow(tableName: string, data: Record<string, any>): Promise<any> {
+    if (tableName === "mover_profiles" && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const table = tableSchemas[tableName];
     const metadata = getTableMetadata(tableName);
     if (!table || !metadata || !metadata.permissions.create) {
@@ -2969,6 +2974,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateTableRow(tableName: string, id: string, data: Record<string, any>): Promise<any> {
+    if (tableName === "mover_profiles" && Object.prototype.hasOwnProperty.call(data, "companyName") && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const table = tableSchemas[tableName];
     const metadata = getTableMetadata(tableName);
     if (!table || !metadata || !metadata.permissions.update) {

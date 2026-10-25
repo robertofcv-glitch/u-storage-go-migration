@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { DeletionDependency } from "@shared/adminDeletion";
 import { ident, tableSql } from "./policy";
+import { companyDeletionIdentity } from "./companyIdentity";
 
 const labels: Record<string, [string, string]> = {
   users: ["Cuenta de usuario", "User account"], companies: ["Empresa", "Business"],
@@ -162,13 +163,13 @@ export async function describeRelationship(client: PoolClient, schema: string, t
     }
     if (companyId || profileId) {
       const { rows: [company] } = await client.query(`SELECT id,name FROM companies WHERE ${companyId ? "id" : "mover_profile_id"}=$1`, [companyId || profileId]);
-      business = company?.name || companyId || profileId;
+      business = company ? companyDeletionIdentity(company.id, company.name).label : companyId || profileId;
       // A compatibility profile without a canonical business needs mapping
       // review, not a guessed company URL (or a link back to its owner).
       href = company ? `/admin/dashboard/companies/${encodeURIComponent(company.id)}` : undefined;
       if (!company && profileId) {
         const { rows: [profile] } = await client.query("SELECT company_name FROM mover_profiles WHERE id=$1", [profileId]);
-        business = profile?.company_name || profileId;
+        business = companyDeletionIdentity(profileId, profile?.company_name).label;
         dependency.reason = bilingual(`${relationship.es} Revisa la identidad canónica antes de continuar; no se encontró su empresa.`,
           `${relationship.en} Review the canonical identity before continuing; its business mapping was not found.`);
       }
@@ -179,9 +180,12 @@ export async function describeRelationship(client: PoolClient, schema: string, t
       if (q) { quote = q.quote_number || q.id; href = `/admin/dashboard/quotes/${encodeURIComponent(q.id)}`; }
     }
     dependency.records.push({ id: String(row.id || personId || profileId || companyId),
-      label: [row.name || row.full_name || row.company_name || row.file_name || row.label || row.email || row.invited_email,
+      label: [table === "companies" || table === "mover_profiles"
+        ? companyDeletionIdentity(row.id, table === "companies" ? row.name : row.company_name).label
+        : [row.name, row.full_name, row.company_name, row.file_name, row.label, row.email, row.invited_email]
+          .find(value => typeof value === "string" && value.trim()),
         person, business, resource, quote, row.role, row.status, row.action]
-        .filter(Boolean).join(" · ") || String(row.id || personId || profileId || companyId), href });
+        .filter(value => value != null && String(value).trim()).join(" · ") || String(row.id || personId || profileId || companyId), href });
   }
   dependency.records.sort((a, b) => a.id.localeCompare(b.id) || a.label.localeCompare(b.label));
   return dependency;
