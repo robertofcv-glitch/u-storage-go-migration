@@ -296,6 +296,7 @@ export function QuoteWizard({
     toBranchId: string | null;
   }>({ fromBranchId: null, toBranchId: null });
   const [selectedBranches, setSelectedBranches] = useState<{ from: UStorageBranch | null; to: UStorageBranch | null }>({ from: null, to: null });
+  const [originPlaceId, setOriginPlaceId] = useState<string>();
   const [fromLocation, setFromLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [toLocation, setToLocation] = useState<{ lat: number; lng: number } | null>(null);
   const { policy: servicePolicy, state: policyState, retry: retryPolicy } = useStorageServicePolicy();
@@ -1496,6 +1497,7 @@ export function QuoteWizard({
                                 disabled={Boolean(selectedBranches.from)}
                                 onChange={(v, placeId) => {
                                   field.onChange(v);
+                                  setOriginPlaceId(placeId);
                                   if (!placeId) setFromLocation(null);
                                   setAddressValidationError(null);
                                 }}
@@ -1618,6 +1620,8 @@ export function QuoteWizard({
                     )}
 
                     <MoveDatePreferences
+                      originAddress={form.watch("fromAddress")}
+                      originPlaceId={selectedBranches.from?.googlePlaceId || originPlaceId}
                       availabilityStart={form.watch("availabilityStart")}
                       availabilityEnd={form.watch("availabilityEnd")}
                       preferredDates={form.watch("preferredDates")}

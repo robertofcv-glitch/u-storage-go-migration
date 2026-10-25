@@ -7164,7 +7164,8 @@ ONLY return valid JSON, no explanations.`;
   app.get("/api/scheduling/cities", async (_req: Request, res: Response) => {
     try {
       const { cities, countries } = await import("@shared/schema");
-      const rows = await db.select({ id: cities.id, name: cities.name, timezone: cities.timezone })
+      const rows = await db.select({ id: cities.id, name: cities.name, nameEs: cities.nameEs,
+        state: cities.state, stateCode: cities.stateCode, countryCode: countries.code, timezone: cities.timezone })
         .from(cities).innerJoin(countries, eq(cities.countryId, countries.id))
         .where(and(eq(cities.isActive, true), eq(countries.isActive, true)));
       res.json(rows);

@@ -38,6 +38,7 @@ const baseline = process.env.NAV_BASELINE === "1";
 const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
 const moversOnly = process.env.NAV_MOVERS_ONLY === "1";
 const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
+const scrollOnly = process.env.NAV_SCROLL_ONLY === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
 
 test("production dashboard navigation fixture", { timeout: 300_000 }, async () => {
@@ -233,6 +234,14 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
       await page.locator("aside nav").waitFor();
       await page.waitForTimeout(300);
       const coldMs = performance.now() - start;
+      if (scrollOnly) {
+        await checkDashboardScroll(page, role);
+        await checkMobile(page);
+        assert.deepEqual(errors, [], `${role} scroll application exceptions`);
+        results.push({ role, fixedHeaderScrolling: "passed", mobileNavigation: "passed" });
+        await context.close();
+        continue;
+      }
       await page.evaluate(() => {
         (window as any).__shell = document.querySelector("header");
         (window as any).__sidebar = document.querySelector("aside nav");

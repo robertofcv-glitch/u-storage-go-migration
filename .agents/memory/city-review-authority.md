@@ -1,18 +1,27 @@
 ---
 name: City review authority
-description: Why configured-city selection is explicit and historical timezone evidence must remain frozen.
+description: Automatic origin calendars, reviewed appointment cities, and immutable timezone evidence.
 ---
 
-Use an explicit, reviewed configured-city selection when an address has no
-authoritative relationship to a configured city. Do not silently substitute
-fuzzy city-name matching or a geolocation lookup.
+Moving-availability calendars should infer the origin city from entered pickup
+addresses or selected branches, without asking customers for a separate city.
 
-**Why:** Quote addresses do not establish a trustworthy configured-city identity,
-and the approved scope excludes inferred historical mappings or a new API.
+**Why:** The user explicitly said the origin-city field troubles customers
+unnecessarily and should be inferred from the addresses/destinations.
 
-**How to apply:** City-local appointments need active, valid configured zones.
-Calendar-day requests are not agreed appointments. Preserve frozen zones and
-instants when today's configuration changes; review ambiguous historical evidence.
+**How to apply:** Resolve reliable origin evidence against active configured
+cities with valid zones. Do not substitute the destination, browser timezone,
+fuzzy matches or ambiguous cities. Changing addresses must retire stale origin
+evidence without rewriting selected calendar-day strings.
+
+Keep reviewed configured-city authority for contractual appointments and
+historical mappings. Calendar inference is not approval to rewrite commitments.
+
+**Why:** Requested availability days are not agreed appointments, and historical
+addresses alone do not authorize a new configured-city identity.
+
+**How to apply:** Preserve frozen zones and instants when configuration changes;
+review ambiguous historical evidence separately.
 
 Do not fabricate a delivery appointment from duration, ETA, resource interval end
 or free-text agreed hours.

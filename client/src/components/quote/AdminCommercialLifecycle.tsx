@@ -811,7 +811,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              <div><Label>{t(lang, "Tamaño de vivienda", "Home size")}</Label><Input value={intake.homeSize} onChange={e => setIntake(v => ({ ...v, homeSize: e.target.value }))} /></div>
              <div className="sm:col-span-2 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3">
                <p className="mb-2 text-xs font-bold text-[#514657]">{t(lang, "Ventana, fechas preferidas y no disponibles", "Availability window, preferred and blocked dates")}</p>
-               <MoveDatePreferences availabilityStart={intake.moveAvailabilityStart} availabilityEnd={intake.moveAvailabilityEnd}
+               <MoveDatePreferences originAddress={intake.fromAddress} originPlaceId={intake.fromPlaceId}
+                 availabilityStart={intake.moveAvailabilityStart} availabilityEnd={intake.moveAvailabilityEnd}
                  preferredDates={intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean)} blockedDates={intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean)}
                  onAvailabilityStartChange={value => setIntake(v => ({ ...v, moveAvailabilityStart: value }))} onAvailabilityEndChange={value => setIntake(v => ({ ...v, moveAvailabilityEnd: value }))}
                  onPreferredDatesChange={value => setIntake(v => ({ ...v, preferredMoveDates: value.join(", ") }))} onBlockedDatesChange={value => setIntake(v => ({ ...v, blockedMoveDates: value.join(", ") }))}

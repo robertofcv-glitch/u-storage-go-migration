@@ -98,6 +98,9 @@ test("final review saves and rehydrates the server preparation draft without loc
             ] });
             return route.fulfill({ json: { quoteReviewVersion: 4, details: {}, checklist: {}, offers: [], calculated: false, preparationDraft: draft } });
           });
+          await viewer.route("**/api/places/details/calendar-origin", route => route.fulfill({ json: {
+            addressComponents: { locality: "Tijuana", country_short: "MX" },
+          } }));
           const screen = await viewer.newPage();
           await screen.clock.install({ time: new Date("2030-07-16T06:30:00Z") });
           await screen.goto(`${base}?timezoneContract=1&lang=${lang}`);
@@ -112,11 +115,27 @@ test("final review saves and rehydrates the server preparation draft without loc
           await screen.getByRole("button", { name: "Serialize appointment", exact: true }).click();
           assert.deepEqual(JSON.parse(await screen.getByTestId("serialized-appointment").innerText()), { instant: "2030-07-16T06:45:00.000Z", day: "2030-07-15" });
           // Tokyo is already on the 16th. Tijuana is still on the 15th.
-          await screen.getByRole("combobox", { name: lang === "es" ? "Ciudad de origen para el calendario" : "Origin city for this calendar" }).selectOption("origin");
+          assert.equal(await screen.getByRole("combobox", { name: lang === "es" ? "Ciudad de origen para el calendario" : "Origin city for this calendar" }).count(), 0);
           await screen.getByTestId("button-move-availability-calendar").click();
           await screen.locator(".move-booking-calendar").waitFor();
           assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-15");
           assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-15");
+          await screen.keyboard.press("Escape");
+          await screen.getByLabel("Calendar pickup address").fill("Calle Primera 100, Cancún, Quintana Roo, México");
+          await screen.getByTestId("button-move-availability-calendar").click();
+          assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-16");
+          await screen.keyboard.press("Escape");
+          await screen.getByLabel("Calendar pickup address").fill("Calle sin ciudad");
+          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), true);
+          assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-15", "address inference never rewrites saved calendar days");
+          await screen.getByLabel("Calendar pickup address").fill("Sucursal Centro");
+          await screen.getByLabel("Calendar pickup place ID").fill("calendar-origin");
+          await screen.clock.runFor(250);
+          await screen.getByTestId("button-move-availability-calendar").click();
+          assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-15", "selected branch/place details determine the origin even without a city in its label");
+          await screen.getByLabel("Calendar pickup address").fill("");
+          await screen.locator(".move-booking-calendar").waitFor({ state: "hidden" });
+          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), true, "old place details cannot survive a cleared origin");
         } finally { await viewer.close(); }
       }
     }

@@ -4,6 +4,7 @@ import { CalendarDays, Star, Ban, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { dayInZone } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
+import { inferOriginCity, type SchedulingCity } from "@shared/inferOriginCity";
 import type { DateRange } from "react-day-picker";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -12,6 +13,8 @@ import { cn } from "@/lib/utils";
 import "./move-date-calendar.css";
 
 interface MoveDatePreferencesProps {
+  originAddress: string;
+  originPlaceId?: string;
   availabilityStart: string;
   availabilityEnd: string;
   preferredDates: string[];
@@ -28,6 +31,8 @@ interface MoveDatePreferencesProps {
 const toIsoDate = (date: Date) => format(date, "yyyy-MM-dd");
 
 export function MoveDatePreferences({
+  originAddress,
+  originPlaceId,
   availabilityStart,
   availabilityEnd,
   preferredDates,
@@ -40,8 +45,9 @@ export function MoveDatePreferences({
   primaryColor,
   error,
 }: MoveDatePreferencesProps) {
-  const [cityId, setCityId] = useState("");
-  const [cities, setCities] = useState<Array<{ id: string; name: string; timezone: string | null }> | null>(null);
+  const [cities, setCities] = useState<SchedulingCity[] | null>(null);
+  const [placeDetails, setPlaceDetails] = useState<{ key: string; components: Record<string, string> } | null>(null);
+  const originKey = JSON.stringify([originAddress, originPlaceId]);
   const [cityError, setCityError] = useState(false);
   const [cityAttempt, setCityAttempt] = useState(0);
   useEffect(() => {
@@ -55,8 +61,25 @@ export function MoveDatePreferences({
     }).catch(() => { if (!controller.signal.aborted) setCityError(true); });
     return () => controller.abort();
   }, [cityAttempt]);
-  const selectedCity = cities?.find(city => city.id === cityId);
+  useEffect(() => {
+    if (!originPlaceId || !originAddress.trim()) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/places/details/${encodeURIComponent(originPlaceId)}`, { signal: controller.signal })
+        .then(async response => {
+          if (!response.ok) throw new Error("place_details_unavailable");
+          const details = await response.json();
+          if (!controller.signal.aborted && details.addressComponents) {
+            setPlaceDetails({ key: originKey, components: details.addressComponents });
+          }
+        }).catch(() => { /* Formatted-address evidence may still resolve the city. */ });
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [originKey, originPlaceId, originAddress, cityAttempt]);
+  const selectedCity = cities && inferOriginCity(cities, originAddress,
+    placeDetails?.key === originKey ? placeDetails.components : undefined);
   const timezone = selectedCity?.timezone && isValidTimezone(selectedCity.timezone) ? selectedCity.timezone : null;
+  useEffect(() => { setCalendarOpen(false); setRangeError(false); }, [originKey, timezone]);
   // Date objects below are DayPicker calendar carriers, never stored instants.
   const cityToday = timezone ? parseISO(dayInZone(new Date(), timezone)) : null;
   const locale = isSpanish ? es : enUS;
@@ -216,15 +239,11 @@ export function MoveDatePreferences({
       </div>
 
       <div className="space-y-1.5">
-        <label className="block text-sm font-medium">{isSpanish ? "Ciudad de origen para el calendario" : "Origin city for this calendar"}
-          <select aria-label={isSpanish ? "Ciudad de origen para el calendario" : "Origin city for this calendar"} value={cityId} onChange={event => setCityId(event.target.value)} className="mt-1 block w-full rounded-md border bg-white p-2">
-            <option value="">{isSpanish ? "Selecciona la ciudad de origen" : "Select the origin city"}</option>
-            {cities?.map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || (isSpanish ? "Zona por configurar" : "Timezone setup required")}</option>)}
-          </select>
-        </label>
         <p className="text-xs text-muted-foreground">{timezone ? `${selectedCity?.name} · ${timezone}. ` : ""}{isSpanish ? "Días de disponibilidad en origen; no son citas ni fechas de entrega. La recolección se acuerda después en hora local del origen." : "Origin availability days, not appointments or delivery dates. Pickup is agreed later in the origin's local time."}</p>
         {cityError && <p role="alert" className="text-sm text-destructive">{isSpanish ? "No se pudieron cargar las ciudades." : "Could not load city settings."} <button type="button" className="underline" onClick={() => setCityAttempt(value => value + 1)}>{isSpanish ? "Reintentar" : "Retry"}</button></p>}
-        {(!cityError && cities && !timezone) && <p role="status" className="text-xs text-amber-900">{isSpanish ? "Selecciona una ciudad con zona IANA configurada para abrir el calendario. Si falta, solicita revisar Configuración → Ciudades." : "Select a city with a configured IANA timezone to open the calendar. If missing, request a review of Settings → Cities."}</p>}
+        {(!cityError && cities && !timezone) && <p role="status" className="text-xs text-amber-900">{selectedCity
+          ? (isSpanish ? "La zona horaria del origen necesita configuración. Contacta a soporte para continuar." : "The origin timezone needs configuration. Contact support to continue.")
+          : (isSpanish ? "Selecciona o completa la dirección de origen para determinar su calendario local. Si no se reconoce, contacta a soporte." : "Select or complete the pickup address to determine its local calendar. If it is not recognized, contact support.")}</p>}
         <div className="text-sm font-medium">
           {isSpanish ? "Fecha o rango disponible" : "Available date or range"}
         </div>

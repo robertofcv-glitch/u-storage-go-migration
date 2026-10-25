@@ -7,6 +7,8 @@ import type { Page } from "playwright";
 export async function checkDashboardScroll(page: Page, role: string) {
   const header = page.locator("header").first();
   const originalHeader = await header.elementHandle();
+  assert.equal(await header.evaluate(el => getComputedStyle(el).position), "fixed",
+    `${role}: dashboard header is viewport-fixed, not sticky`);
   for (const width of [1365, 390, 320]) {
     await page.setViewportSize({ width, height: 768 });
     await page.waitForTimeout(350); // Sidebar margin animates across the breakpoint.

@@ -435,10 +435,10 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       <aside className={cn("fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar lg:block transition-[width] duration-300 overflow-y-auto", isSidebarOpen ? "w-64" : "w-16")}>
           {renderSidebarContent()}
       </aside>
-      {/* clip contains wide pages without creating the non-scrolling overflow
-          ancestor that would detach the sticky header from document scrolling. */}
-      <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-clip transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
-        <header className="flex h-16 shrink-0 items-center gap-2 sm:gap-4 border-b border-white/10 bg-primary px-3 lg:px-7 sticky top-0 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)]">
+      {/* Reserve the fixed header's height while keeping document scrolling and
+          clipping wide page content without a transformed positioning ancestor. */}
+      <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-clip pt-16 transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
+        <header className={cn("fixed top-0 left-0 right-0 flex h-16 shrink-0 items-center gap-2 sm:gap-4 border-b border-white/10 bg-primary px-3 lg:px-7 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)] transition-[left] duration-300", isSidebarOpen ? "lg:left-64" : "lg:left-16")}>
           <div className="flex shrink-0 items-center gap-4 lg:mr-4">
              <Link href="/" className="flex items-center gap-3 transition-opacity hover:opacity-80">
               <img 

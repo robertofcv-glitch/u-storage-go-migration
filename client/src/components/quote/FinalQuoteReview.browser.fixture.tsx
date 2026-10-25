@@ -19,6 +19,8 @@ export function FinalQuoteReviewBrowserFixture() {
   const [day, setDay] = useState("2030-07-15");
   const [end, setEnd] = useState("2030-07-16");
   const [serialized, setSerialized] = useState("");
+  const [calendarAddress, setCalendarAddress] = useState("Calle Primera 100, Tijuana, Baja California, México");
+  const [calendarPlaceId, setCalendarPlaceId] = useState("");
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
       <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare />
@@ -29,7 +31,9 @@ export function FinalQuoteReviewBrowserFixture() {
         <input aria-label="Requested calendar day" type="date" value={day} onChange={e => setDay(e.target.value)} />
         <button onClick={() => setSerialized(JSON.stringify({ instant: resolveLocalTime(local, snapshot.serviceTimezone).toISOString(), day }))}>Serialize appointment</button>
         <output data-testid="serialized-appointment">{serialized}</output>
-        <MoveDatePreferences availabilityStart={day} availabilityEnd={end} preferredDates={[]} blockedDates={[]} onAvailabilityStartChange={setDay} onAvailabilityEndChange={setEnd} onPreferredDatesChange={() => {}} onBlockedDatesChange={() => {}} isSpanish={lang === "es"} primaryColor="#4e2069" />
+        <input aria-label="Calendar pickup address" value={calendarAddress} onChange={e => setCalendarAddress(e.target.value)} />
+        <input aria-label="Calendar pickup place ID" value={calendarPlaceId} onChange={e => setCalendarPlaceId(e.target.value)} />
+        <MoveDatePreferences originAddress={calendarAddress} originPlaceId={calendarPlaceId} availabilityStart={day} availabilityEnd={end} preferredDates={[]} blockedDates={[]} onAvailabilityStartChange={setDay} onAvailabilityEndChange={setEnd} onPreferredDatesChange={() => {}} onBlockedDatesChange={() => {}} isSpanish={lang === "es"} primaryColor="#4e2069" />
       </section>}
     </main>
   </QueryClientProvider>;
