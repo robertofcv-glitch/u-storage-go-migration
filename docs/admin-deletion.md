@@ -35,6 +35,81 @@ companies. No production record is deleted as part of implementing this feature.
   memberships and identity mapping, freeing the email for registration again.
   A local-only account never causes an email-based provider search/deletion.
 
+### Dependency-based order (English / Español)
+
+1. **Review quotes / Revisar cotizaciones.** Follow each folio to its existing
+   quote workspace. Separately delete only eligible test quotes with their own
+   exact confirmation and reason. A protected quote is not a request to erase
+   payment, sent-offer, cancellation or operational history. Stop and obtain
+   authorized review if retained history prevents deletion.
+2. **Resolve remaining blockers / Resolver bloqueos restantes.** Named records
+   explain the relationship (invitation author, service customer/event author,
+   assigned partner, membership, etc.). Unknown populated references have an
+   explicit schema-review explanation and no invented destination.
+3. **Resolve ownership / Resolver la propiedad.** From an owned business link,
+   use its existing **Manage relationships → Transfer ownership / Gestionar
+   relaciones → Transferir propiedad** reviewed command with an eligible active
+   member, or separately delete an eligible business. Transfer is not an ordinary
+   member-role edit. The existing command validates canonical/mover ownership
+   and updates both together. Ordinary membership never requires deleting the
+   business.
+4. **Return, refresh, explicitly confirm / Volver, actualizar y confirmar.**
+   Quote, company and user dependency details carry an allowlisted canonical
+   return destination. Returning reopens the original target's preview; successful
+   separate deletion also returns there. Confirmation and reason are cleared on a
+   new snapshot. Nested dependencies preserve the original return target. No
+   parent deletion is automatic.
+
+The preview separates **Must resolve first / Debe resolverse primero**,
+**Will be deleted or unlinked / Se eliminará o desvinculará**, and
+**Will remain / Se conservará**. Each known relationship has readable bilingual
+labels/reasons, counts and safe display fields. Membership entries name the
+person and canonical business, including legacy partner membership mappings.
+Known service/assignment relationships link to the associated quote workspace,
+where the operator can inspect its service and commercial history. There is no
+new service, financial or history deletion command.
+
+Lists initially display ten relationship groups and ten records per group.
+Visible/total counters and **Show more / Ver más** reveal every remaining known
+record. This is display pagination over the complete authoritative snapshot, not
+a truncated server sample. Hidden pages never remove blockers. Unknown
+references expose their count and review explanation but not arbitrary row
+contents, guessed links, provider subjects or invitation hashes.
+
+### Explicit dependency policy matrix
+
+This is a presentation of the existing policy, not expanded deletion authority.
+Only `referenceAction` in `server/adminDeletion/policy.ts` decides automatic
+effects; every other populated foreign key remains blocked.
+
+| Relationship | Must resolve first | Permitted automatic effect | Will remain |
+| --- | --- | --- | --- |
+| User → directly linked quotes (customer, assisting employee, lead, creator, follow-up/at-send/confirmation owner, price author) | Review each folio; separately delete only eligible quotes | None | Protected quote history |
+| User/business/mover → quote invitation, bid, attachment, offer, dispatch or service references | Known direct/indirect folio links, including service timeline/checklist → service → quote, collection event → collection → quote and assigned resource → dispatch → quote | None through account/business deletion | Financial, sent-offer and operational evidence |
+| User → canonical company owner or compatibility mover owner | Transfer ownership using existing reviewed command, or separately delete eligible business | None | Business and other members until separately authorized action |
+| User → ordinary canonical/partner membership | Not a business-deletion prerequisite | Delete that user's allowed membership rows | Business and all other member accounts |
+| User → invitation issuer/accepted user; other membership inviter/updater; role grantor | Any separate protected reference still blocks | Unlink only explicitly nullable, allowlisted attribution columns | Invitation evidence, other people's memberships/roles |
+| User → owned role, admin permission, identity mapping, reset token, access request, saved address or signup exemption | Other blockers must be resolved | Delete only the explicitly allowlisted owner column's rows | Retained audit; other people's grants |
+| User → mapped Clerk subject | Real active non-impersonating superadmin plus fresh exact confirmation | Existing checkpointed mapped-subject recovery only | Deletion audit; no email search or background retry |
+| Business → canonical/partner memberships | Not member-account deletion | Remove associations | Named member accounts and sign-in, access to other businesses |
+| Business → documents, vehicles, crews, schedules, exceptions, availability, status history, saved addresses | Any protected descendants or resource assignment block first | Delete only existing allowlisted owned records | External blobs are not erased |
+| Business → participation review, document events, vehicle schedule events or assignment/reservation history | Keep blocked unless an existing approved policy explicitly allows the reference | No new cascade | Protected/review-required evidence; use canonical business/quote detail when known |
+| User/mover → ratings, rating requests, document-requirement events or payment configuration | Existing retention/review blockers remain; known quote-linked evaluations lead to their folio | None | Evaluations, requirement history and payment configuration |
+| Both-classified business + compatibility mover profile | One canonical target, same ownership prerequisites | Existing company deletion applies to both client and partner capabilities and linked profile | Member accounts; protected history |
+| Eligible quote → inventory, quote services/add-ons, invitations/bids, status/activity, intake attachments, guest capture, calculations/documents | Any financial/operational or unknown descendants block first | Existing owned-record deletion | Immutable audit/idempotency history |
+| Quote → pending notifications / unattempted pending or held CRM | In-flight, attempted, ambiguous or review states block | Remove only eligible pending work with the quote | Uncertain deliveries require review, not retry/erasure |
+| Quote → receipts, finance events, payment windows, offers, charges, cancellation/refund or operational services; confirmed commercial commitment | Always blocks deletion | None | Financial, sent-offer and operational history |
+| Allowlisted nullable conversations, WhatsApp/support links or user-attribution configuration/history | Other blockers still apply | Unlink only the approved nullable column | Historical record/content |
+| Unknown schema/table/column or unsupported composite reference | Honest count and schema-review explanation, no fabricated destination | None, even if database FK says CASCADE | All such records |
+
+New dependency names, membership/business labels, linked quote eligibility and
+known indirect relationships are included in the signed digest. Execution locks
+the reviewed evidence tables and recomputes the full snapshot. A rename,
+membership/ownership update or changed quote/history invalidates the token, even
+if the root record did not change. The same check runs again after the provider
+checkpoint; a new dependency then leaves an inactive account and retained
+associations for explicit recovery review rather than silently deleting them.
+
 ## Safety boundaries
 
 - The server authorizes the real, active superadmin in the superadmin workspace,
@@ -154,3 +229,53 @@ re-registration, and published database readiness. Those checks require a
 separately approved disposable account/quote plan; never test with existing
 production records. The signed-in production UI is not verified by an anonymous
 preview screenshot.
+
+### Actionable dependency verification (2026-10-24)
+
+- Seven isolated test files passed (29 tests including integration subtests):
+  `server/adminDeletion.integration.test.ts`,
+  `server/adminDeletionRelationships.integration.test.ts`,
+  `server/adminDeletion.browser.test.ts`,
+  `server/adminDeletionRouted.browser.test.ts`,
+  `server/adminQuoteVisibility.integration.test.ts`,
+  `server/quotePersistenceRepair.integration.test.ts`, and
+  `server/freshLaunchDataset.test.ts`.
+- The added relationship suite invokes the real existing reviewed ownership
+  transfer command for client and both-classified businesses. It verifies stale
+  deletion tokens after transfer, named ordinary memberships, surviving
+  businesses/member accounts, changed display evidence, hidden invitation hashes,
+  service-timeline → service → quote links and assigned-vehicle → dispatch →
+  quote links. Its synthetic database permits the existing account-management
+  command; the original deletion suite separately retains its read-only general
+  application pool assertion.
+- The router/service suite also verifies that a new membership inserted during
+  the mapped-provider checkpoint is **not** silently deleted: execution stops,
+  the account stays inactive, associations survive, and recovery needs explicit
+  fresh review. Clerk calls remain mocked throughout.
+- The routed browser suite uses the actual user/company/quote pages and existing
+  ownership-transfer editor, with synthetic browser API responses. It covers
+  transferring ownership without deleting the business, separately deleting an
+  eligible owned business without deleting its owner, returning to a freshly
+  opened empty confirmation, all three dependency groups, both capabilities,
+  named paginated records, protected/unknown blockers, direct/indirect folio
+  navigation, and existing authorization/recovery paths in English and Spanish.
+- `npm run check`, `npm run build` and `git diff --check` passed. Existing bundle
+  size and CommonJS `import.meta` build warnings remain.
+- **Broader regression not passing:** `server/quoteWorkspaces.browser.test.ts`
+  reaches a final-review version-conflict warning, then times out filling the
+  disabled **Customer contact outcome** field at line 323. No quote-workspace or
+  final-review source was changed in this task. An unchanged tracked-HEAD archive
+  baseline attempt stopped earlier because the ignored
+  `client/src/components/brand/UsgIcon` source was absent from the archive, so an
+  identical baseline failure was **not** established. This is not represented as
+  passing evidence and the existing conflict safeguard was not bypassed.
+- `Start application` restarted successfully with authentication, notification
+  schema and deletion schema ready, and the server listening on port 5000.
+  The anonymous app-preview capture displayed the real sign-in page, not the
+  signed-in deletion UI. A synthetic Spanish phone capture of the actual routed
+  dependency dialog was inspected separately. Auth was not bypassed.
+
+No production records, production schema, outbound activation, real provider
+deletion/re-registration or publication were performed. The separately tracked
+published-session and production audit-storage checks remain outstanding; local
+startup readiness does not establish published readiness.

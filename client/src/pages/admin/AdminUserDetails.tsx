@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
+import { DeletionReturn, useDeletionReturn } from "@/components/admin/DeletionReturn";
 import { invalidateOrganizationQueries } from "@/lib/organization";
 import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
 
@@ -135,6 +136,7 @@ const roleColors: Record<string, string> = {
 export default function AdminUserDetails() {
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
+  const deletionReturn = useDeletionReturn();
   const [match, params] = useRoute("/admin/dashboard/users/:userId");
   const userId = params?.userId;
   const locale = i18n.language === 'es' ? es : enUS;
@@ -428,6 +430,7 @@ export default function AdminUserDetails() {
   }
 
   if (userError) return <DashboardLayout links={sidebarLinks} userType="admin"><div role="alert" className="space-y-3">
+    <DeletionReturn />
     <p>{lang === "es" ? "No se pudo cargar el usuario. Puede que ya no exista o que el acceso no esté disponible." : "Could not load the user. It may no longer exist or access may be unavailable."}</p>
     <Button variant="outline" onClick={() => refetchUser()}>{lang === "es" ? "Reintentar" : "Retry"}</Button>
     <Button variant="outline" onClick={() => setLocation("/admin/dashboard/usuarios?tab=users")}>{lang === "es" ? "Volver a usuarios" : "Back to users"}</Button>
@@ -487,7 +490,8 @@ export default function AdminUserDetails() {
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
                {user.isActive === false ? (lang === 'es' ? 'Reactivar usuario' : 'Reactivate user') : (lang === 'es' ? 'Suspender usuario' : 'Suspend user')}
              </Button>
-              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => setLocation('/admin/dashboard/usuarios?tab=users', { replace: true })} />
+              <DeletionReturn />
+              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => deletionReturn.path ? deletionReturn.returnToPreview() : setLocation('/admin/dashboard/usuarios?tab=users', { replace: true })} />
            </CardContent>
          </Card>
 

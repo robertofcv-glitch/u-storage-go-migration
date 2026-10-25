@@ -25,12 +25,18 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   const context = await browser.newContext();
   let removed = new Set<string>(), denied = false, impersonated = false, previewFailure = false;
   let conflict = false, unavailable = false, recovery = false, ambiguous = false, slowPreview = false;
+  let ownership = false, transferred = false, expandedEvidence = false;
   const writes: string[] = [], reads: string[] = [], errors: string[] = [];
   const user = { id: "u", fullName: "Synthetic User", email: "user@example.test", userType: "client", isActive: true, roles: [], memberships: [], createdAt: "2026-01-01" };
   const company = { id: "c", name: "Synthetic Company", classification: "client", isActive: true, memberships: [], createdAt: "2026-01-01" };
   const quote = { id: "q", quoteNumber: "CLEAN-001", userId: "u", user, commercialStage: "submitted_new",
     fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", createdAt: "2026-01-01",
     inventoryItems: [], invitations: [], bids: [], quoteServices: [], quoteAddOns: [] };
+  const memberships = () => [
+    { membership: { id: "owner", companyId: "c", userId: "u", role: transferred ? "admin" : "owner", status: "active" }, user, company },
+    { membership: { id: "new-owner", companyId: "c", userId: "new", role: transferred ? "owner" : "admin", status: "active" },
+      user: { id: "new", fullName: "Replacement Owner" }, company },
+  ];
   await context.route("**/*", async route => {
     const p = new URL(route.request().url()).pathname, method = route.request().method();
     const send = (json: unknown, status = 200) => route.fulfill({ status, json });
@@ -53,11 +59,40 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       if (slowPreview) await new Promise(resolve => setTimeout(resolve, 500));
       if (previewFailure) return send({ code: "DELETION_UNAVAILABLE" }, 503);
       if (removed.has(id)) return send({ code: "NOT_FOUND" }, 404);
-      const blocked = kind !== "quotes" && !removed.has("q");
+      const quoteBlocked = kind !== "quotes" && !removed.has("q");
+      const ownedBlocked = ownership && kind === "users" && !transferred && !removed.has("c");
+      const blocked = quoteBlocked || ownedBlocked || (expandedEvidence && kind === "companies");
       return send({ kind, id, label: kind === "quotes" ? "CLEAN-001" : kind === "users" ? user.fullName : company.name,
-        canDelete: !blocked, blockers: blocked ? [{ code: "LINKED_QUOTES", count: 1 }] : [],
-        linkedQuotes: blocked ? [{ id: "q", reference: "CLEAN-001", href: "/admin/dashboard/quotes/q" }] : [],
-        linkedCompanies: [], affected: [{ table: kind, count: 1, action: "delete" }], retainedAudit: true,
+        canDelete: !blocked, blockers: [...(quoteBlocked ? [{ code: "LINKED_QUOTES", count: 1 }] : []),
+          ...(ownedBlocked ? [{ code: "OWNED_COMPANIES", count: 1 }] : [])],
+        linkedQuotes: quoteBlocked ? [{ id: "q", reference: "CLEAN-001", href: "/admin/dashboard/quotes/q" }] : [],
+        linkedCompanies: ownedBlocked ? [{ id: "c", name: company.name, href: "/admin/dashboard/companies/c" }] : [],
+        dependencies: [
+          ...(quoteBlocked ? [{ key: "quote:q", disposition: "block", count: 1,
+            label: { es: "Cotización vinculada", en: "Linked quote" },
+            reason: { es: "Autor de invitación. Revisa la cotización por separado.", en: "Invitation author. Review the quote separately." },
+            records: [{ id: "q", label: "CLEAN-001", href: "/admin/dashboard/quotes/q" }] }] : []),
+          ...(ownedBlocked ? [{ key: "ownership", disposition: "block", count: 1,
+            label: { es: "Empresas propias", en: "Owned businesses" },
+            reason: { es: "Transfiere la propiedad o elimina una empresa elegible.", en: "Transfer ownership or delete an eligible business." },
+            records: [{ id: "c", label: company.name, href: "/admin/dashboard/companies/c" }] }] : []),
+          { key: "root", disposition: "delete", count: 1, label: { es: "Registro seleccionado", en: "Selected record" },
+            reason: { es: "Solo este registro.", en: "Only this record." }, records: [] },
+          { key: "accounts", disposition: "retain", label: { es: "Cuentas y acceso de miembros", en: "Member accounts and sign-in" },
+            reason: { es: "Las cuentas se conservan.", en: "Member accounts survive." }, records: [] },
+          ...(expandedEvidence ? [
+            { key: "members", disposition: "delete", count: 12, label: { es: "Membresías", en: "Memberships" },
+              reason: { es: "Se quitan las asociaciones, no las cuentas.", en: "Associations removed, not accounts." },
+              records: Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Named Member ${i + 1}`, href: "/admin/dashboard/users/u" })) },
+            { key: "unknown", disposition: "block", count: 1, label: { es: "Relación no reconocida", en: "Unrecognized relationship" },
+              reason: { es: "Requiere revisión. Sin destino conocido.", en: "Requires review. No known destination." }, records: [] },
+            { key: "protected", disposition: "block", count: 1, label: { es: "Historial protegido", en: "Protected history" },
+              reason: { es: "No borres el historial protegido.", en: "Do not erase protected history." },
+              records: [{ id: "q", label: "CLEAN-001", href: "/admin/dashboard/quotes/q" }] },
+          ] : []),
+        ],
+        businessClassification: expandedEvidence ? "both" : "client",
+        affected: [{ table: kind, count: 1, action: "delete" }], retainedAudit: true,
         removesSignInAccount: kind === "users", recovery, confirmationText: `DELETE ${id}`, previewToken: "synthetic-only" });
     }
     if (p === "/api/admin/quotes") return send({ quotes: removed.has("q") ? [] : [quote] });
@@ -65,7 +100,18 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (p === "/api/admin/organization/users" || p === "/api/admin/users") return send({ users: removed.has("u") ? [] : [user] });
     if (p === "/api/admin/organization/companies" || p === "/api/admin/companies") return send({ companies: removed.has("c") ? [] : [company] });
     if (p === "/api/admin/users/u") return removed.has("u") ? send({}, 404) : send({ user });
-    if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({ company, memberships: [] });
+    if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({ company, memberships: ownership ? memberships() : [] });
+    if (p === "/api/admin/organization/relationships/preview") {
+      const { change } = route.request().postDataJSON();
+      return send({ fingerprint: "synthetic-transfer", operation: change.operation, readOnly: true,
+        source: { id: "c", name: company.name }, destination: { id: "c", name: company.name },
+        user: { id: "new", name: "Replacement Owner" }, membershipId: "owner", warnings: ["Former owner remains a member."] });
+    }
+    if (p === "/api/admin/organization/relationships/apply") {
+      assert.equal(route.request().postDataJSON().change.operation, "transfer");
+      transferred = true;
+      return send({ success: true });
+    }
     if (p.endsWith("/commercial")) return send({ stage: "submitted_new", transitions: [], audit: [], safeguards: {} });
     if (p.endsWith("/roles")) return send({ roles: [], platformRoles: [], effectivePermissions: [] });
     if (p.endsWith("/ratings")) return send(p.includes("/users/") ? { givenRatings: [], receivedRatings: [] } : []);
@@ -137,6 +183,62 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       await page.getByText("No results found.", { exact: true }).waitFor();
       assert.ok(reads.includes(`/api/admin/organization/${kind}`));
     }
+    // Ownership is a separate prerequisite: follow the company and use the
+    // existing reviewed transfer UI, then return to a fresh user preview.
+    removed = new Set(["q"]); ownership = true; transferred = false;
+    await go("/admin/dashboard/users/u");
+    await action().click();
+    await dialog().getByRole("link", { name: company.name }).click();
+    const relationshipField = (name: string) => page.locator("label").filter({ has: page.getByText(name, { exact: true }) }).locator("select");
+    await relationshipField("Operation").selectOption("transfer");
+    await relationshipField("Current owner").selectOption("owner");
+    await relationshipField("New owner (active member)").selectOption("new");
+    await page.getByRole("button", { name: "Preview change", exact: true }).click();
+    await page.getByRole("button", { name: "Review and confirm", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm change", exact: true }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    const readsBeforeReturn = reads.filter(p => p === "/api/admin/deletions/users/u").length;
+    await page.getByRole("button", { name: "Return to record and refresh preview" }).click();
+    await dialog().locator("input:enabled").waitFor();
+    assert.equal(await dialog().locator("input").inputValue(), "");
+    assert.equal(await dialog().locator("textarea").inputValue(), "");
+    assert.ok(reads.filter(p => p === "/api/admin/deletions/users/u").length > readsBeforeReturn);
+    assert.equal(removed.has("c"), false, "ownership transfer never deletes the business");
+    assert.equal(removed.has("u"), false, "dependency resolution never deletes its original target");
+    // Alternatively delete an eligible owned company, not its member accounts.
+    transferred = false;
+    await go("/admin/dashboard/users/u");
+    await action().click();
+    await dialog().getByRole("link", { name: company.name }).click();
+    await action().click();
+    await fill("c");
+    await confirm().click();
+    await page.waitForURL(url => url.pathname === "/admin/dashboard/users/u");
+    await dialog().locator("input:enabled").waitFor();
+    assert.equal(removed.has("u"), false);
+    assert.equal(removed.has("c"), true);
+    ownership = false;
+    // Bounded named lists expose the remainder in both languages; unknown
+    // references have no fabricated link and protected history is not cleanup.
+    expandedEvidence = true; removed = new Set(["q"]);
+    for (const lang of ["en", "es"]) {
+      await go("/admin/dashboard/companies/c", lang);
+      await action().click();
+      await dialog().getByRole("heading", { name: lang === "en" ? "Must resolve first" : "Debe resolverse primero" }).waitFor();
+      await dialog().getByRole("heading", { name: lang === "en" ? "Will be deleted or unlinked" : "Se eliminará o desvinculará" }).waitFor();
+      await dialog().getByRole("heading", { name: lang === "en" ? "Will remain" : "Se conservará" }).waitFor();
+      assert.equal(await dialog().getByText("Named Member 12", { exact: true }).count(), 0);
+      await dialog().getByRole("button", { name: lang === "en" ? "Show more records" : "Ver más registros" }).click();
+      await dialog().getByRole("link", { name: "Named Member 12", exact: true }).waitFor();
+      await dialog().getByText(lang === "en" ? "Requires review. No known destination." : "Requiere revisión. Sin destino conocido.", { exact: true }).waitFor();
+      await dialog().getByText(lang === "en" ? /Deletion affects both capabilities/ : /eliminación afecta ambas capacidades/).waitFor();
+      assert.equal(await confirm().isDisabled(), true);
+      if (lang === "es") {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.screenshot({ path: "generated-artifacts/deletion-dependencies-es.jpg" });
+      }
+    }
+    expandedEvidence = false;
     removed = new Set();
     await go("/admin/dashboard/quotes");
     await page.getByRole("button", { name: "Open", exact: true }).click();

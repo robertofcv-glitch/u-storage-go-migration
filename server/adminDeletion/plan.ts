@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
 import { DeletionError, ident, tableSql, referenceAction, financialQuoteTables } from "./policy";
+import { bilingual, describeRelationship, relationshipReason, quoteReference } from "./relationships";
 
 export type Edge = {
   child_schema: string; child_table: string; child_column: string;
@@ -34,7 +35,9 @@ export async function deletionMetadata(client: PoolClient) {
  * after the reviewed dependency snapshot was computed.
  */
 export async function lockDeletionTables(client: PoolClient, kind: DeletionKind, edges: Edge[], columns: Set<string>) {
-  const roots = kind === "companies" ? ["companies", "mover_profiles"] : [rootTable[kind]];
+  // Display evidence (names, ownership and quote eligibility) is part of the
+  // signed snapshot too. Serialize writes to those evidence tables at execution.
+  const roots = ["users", "companies", "mover_profiles", "quotes"];
   const queue = [...roots];
   const visited = new Set<string>();
   const locks = new Set(roots.map(table => tableSql("public", table)));
@@ -44,11 +47,12 @@ export async function lockDeletionTables(client: PoolClient, kind: DeletionKind,
     visited.add(parent);
     for (const edge of edges.filter(item => item.parent_schema === "public" && item.parent_table === parent)) {
       locks.add(tableSql(edge.child_schema, edge.child_table));
-      if (referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable) === "delete")
+      if ([kind, "quotes" as const].some(policy =>
+        referenceAction(policy, edge.child_schema, edge.child_table, edge.child_column, edge.nullable) === "delete"))
         queue.push(edge.child_table);
     }
   }
-  if (kind === "quotes") for (const table of financialQuoteTables)
+  for (const table of financialQuoteTables)
     if (columns.has(`${table}.quote_id`)) locks.add(tableSql("public", table));
   await client.query(`LOCK TABLE ${[...locks].sort().join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
 }
@@ -63,6 +67,11 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
   const affected: DeletionPreview["affected"] = [];
   const deletes: Action[] = [], unlinks: Action[] = [];
   const snapshots: unknown[] = [];
+  const dependencies: NonNullable<DeletionPreview["dependencies"]> = [];
+  const describe = async (schema: string, name: string, scope: string, column: string,
+    action: "block" | "delete" | "unlink", count: number) => {
+    dependencies.push(await describeRelationship(client, schema, name, scope, id, column, action, count, columns));
+  };
   const roots = new Set([table, ...(kind === "companies" ? ["mover_profiles"] : [])]);
   const visited = new Set<string>();
   const stats = async (schema: string, name: string, scope: string) => {
@@ -72,6 +81,7 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     snapshots.push([schema, name, scope, row.count, row.checksum]);
     return Number(row.count);
   };
+  const quoteScopes: string[] = [];
   async function walk(name: string, scope: string, ancestors: Set<string>) {
     const key = `${name}:${scope}`;
     if (visited.has(key)) return;
@@ -85,19 +95,25 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
         FROM public.${ident(name)} WHERE ${scope})`;
       const n = await stats(edge.child_schema, edge.child_table, childScope);
       if (!n) continue;
+      const quoteExpression = quoteReference(edge.child_table, columns);
+      if (edge.child_schema === "public" && edge.child_table !== "quotes" && quoteExpression)
+        quoteScopes.push(`q.id IN (SELECT ${quoteExpression} FROM ${ident(edge.child_table)} WHERE ${childScope})`);
       const action = referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable);
       if (edge.key_count !== 1 || action === "block") {
         blockers.push({ code: edge.child_table === "initial_admin_claims" ? "INITIAL_ADMIN_PROTECTED" : "RELATED_RECORDS",
           table: edge.child_table, count: n });
+        await describe(edge.child_schema, edge.child_table, childScope, edge.child_column, "block", n);
       } else if (action === "unlink") {
         unlinks.push({ schema: edge.child_schema, table: edge.child_table, scope: childScope, column: edge.child_column });
         affected.push({ table: edge.child_table, count: n, action: "unlink" });
+        await describe(edge.child_schema, edge.child_table, childScope, edge.child_column, "unlink", n);
       } else {
         await walk(edge.child_table, childScope, new Set([...ancestors, name]));
       }
     }
     deletes.push({ schema: "public", table: name, scope });
     affected.push({ table: name, count, action: "delete" });
+    await describe("public", name, scope, "owned", "delete", count);
   }
   await walk(table, "id=$1", new Set());
   if (kind === "companies" && root.mover_profile_id)
@@ -110,8 +126,10 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       ? ["user_id", "acting_employee_id", "lead_customer_id", "created_by_admin_id", "follow_up_owner_id",
         "owner_at_send_id", "owner_at_confirmation_id", "price_proposed_by"]
       : ["company_id", "assigned_mover_profile_id"];
-    const conditions = direct.filter(column => columns.has(`quotes.${column}`))
-      .map(column => `q.${ident(column)}=$1`);
+    const directColumns = direct.filter(column => columns.has(`quotes.${column}`));
+    const conditions = directColumns.map(column => `q.${ident(column)}=$1`);
+    const directReasons = directColumns.map(column => relationshipReason("quotes", column));
+    conditions.push(...quoteScopes);
     // Identify indirect links too (e.g. an invitation's author, a service's
     // customer, an uploaded attachment, or a partner's dispatch assignment).
     for (const edge of edges) {
@@ -134,10 +152,35 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
             WHERE mover_profile_id=(SELECT mover_profile_id FROM companies WHERE id=$1))`);
     }
     if (conditions.length) {
-      const { rows } = await client.query(`SELECT id,quote_number FROM quotes q WHERE ${conditions.join(" OR ")} ORDER BY created_at,id`, [id]);
+      const reasonFields = directColumns.map((column, index) => `q.${ident(column)}=$1 AS ${ident(`reason_${index}`)}`);
+      const { rows } = await client.query(`SELECT id,quote_number${reasonFields.length ? `,${reasonFields.join(",")}` : ""} FROM quotes q WHERE ${conditions.join(" OR ")} ORDER BY created_at,id`, [id]);
       linkedQuotes = rows.map(row => ({ id: row.id, reference: row.quote_number || row.id,
         href: `/admin/dashboard/quotes/${encodeURIComponent(row.id)}` }));
       if (rows.length) blockers.unshift({ code: "LINKED_QUOTES", count: rows.length });
+      for (const row of rows) {
+        const quotePlan = await buildDeletionPlan(client, "quotes", row.id, actorId, { edges, columns });
+        // Include the complete quote snapshot, not merely its folio/eligibility.
+        snapshots.push(["linked-quote", row.id, quotePlan.digest]);
+        dependencies.push({
+          key: `quote:${row.id}`, disposition: "block", count: 1,
+          label: bilingual("Cotización vinculada", "Linked quote"),
+          reason: quotePlan.preview.canDelete
+            ? bilingual("Relación directa o mediante invitación, propuesta, adjunto o servicio. Revisa y elimina esta cotización por separado si corresponde.",
+              "Direct relationship or through an invitation, bid, attachment or service. Review and separately delete this quote if appropriate.")
+            : bilingual("Relación directa o indirecta. Esta cotización está protegida o requiere revisión; no borres historial financiero, ofertas enviadas ni servicios para desbloquear.",
+              "Direct or indirect relationship. This quote is protected or requires review; do not erase financial history, sent offers or services to unblock deletion."),
+          records: [{ id: row.id, label: row.quote_number || row.id, href: `/admin/dashboard/quotes/${encodeURIComponent(row.id)}` }],
+        });
+        const relationReasons = directReasons.filter((_reason, index) => row[`reason_${index}`]);
+        // The walk supplies precise indirect relationship records; include those
+        // reasons with the folio as well, so operators need not infer a table.
+        relationReasons.push(...dependencies.filter(d => !d.key.startsWith("quote:") && d.records.some(r =>
+          r.href === `/admin/dashboard/quotes/${encodeURIComponent(row.id)}`)).map(d => d.reason));
+        const dependency = dependencies.at(-1)!;
+        dependency.reason = bilingual(
+          `${relationReasons.map(r => r.es).join(" ")} ${dependency.reason.es}`,
+          `${relationReasons.map(r => r.en).join(" ")} ${dependency.reason.en}`);
+      }
     }
   }
   if (kind === "users") {
@@ -147,6 +190,13 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       linkedCompanies = rows.map(row => ({ id: row.id, name: row.name,
         href: `/admin/dashboard/companies/${encodeURIComponent(row.id)}` }));
       if (rows.length) blockers.unshift({ code: "OWNED_COMPANIES", count: rows.length });
+      if (rows.length) dependencies.push({
+        key: "ownership", disposition: "block", count: rows.length,
+        label: bilingual("Empresas propias", "Owned businesses"),
+        reason: bilingual("Transfiere la propiedad desde Miembros y propietarios o elimina por separado una empresa elegible. Una membresía ordinaria no exige eliminar la empresa.",
+          "Transfer ownership from Members & ownership or separately delete an eligible business. Ordinary membership does not require deleting the business."),
+        records: linkedCompanies.map(company => ({ id: company.id, label: company.name, href: company.href })),
+      });
     }
     if (id === actorId) blockers.unshift({ code: "SELF_DELETION_DENIED" });
     const { rows: [privileged] } = await client.query(`SELECT
@@ -173,12 +223,43 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       if (!columns.has(`${name}.quote_id`)) continue;
       const n = await stats("public", name, "quote_id=$1");
       if (n) blockers.unshift({ code: "FINANCIAL_OR_OPERATIONAL_HISTORY", table: name, count: n });
+      if (n) await describe("public", name, "quote_id=$1", "quote_id", "block", n);
     }
   }
   const { rows: operations } = columns.has("admin_deletion_operations.target_id")
     ? await client.query("SELECT state FROM admin_deletion_operations WHERE kind=$1 AND target_id=$2", [kind, id])
     : { rows: [] };
   const recovery = operations.some(row => row.state !== "completed");
+  if (kind === "companies") {
+    const { rows } = await client.query(`SELECT DISTINCT u.id,u.full_name,u.email FROM users u WHERE
+      u.id IN (SELECT user_id FROM company_memberships WHERE company_id=$1)
+      OR u.id IN (SELECT user_id FROM partner_company_memberships WHERE company_id IN
+        (SELECT mover_profile_id FROM companies WHERE id=$1))
+      OR u.id IN (SELECT owner_user_id FROM companies WHERE id=$1)
+      OR u.id IN (SELECT user_id FROM mover_profiles WHERE id IN
+        (SELECT mover_profile_id FROM companies WHERE id=$1)) ORDER BY u.id`, [id]);
+    dependencies.push({
+      key: "member-accounts", disposition: "retain", count: rows.length,
+      label: bilingual("Cuentas y acceso de miembros", "Member accounts and sign-in"),
+      reason: bilingual("Las personas conservan sus cuentas y acceso a otras empresas. Solo se eliminan las asociaciones de esta empresa.",
+        "People keep their accounts and access to other businesses. Only this business's associations are deleted."),
+      records: rows.map(row => ({ id: row.id, label: row.full_name || row.email || row.id,
+        href: `/admin/dashboard/users/${encodeURIComponent(row.id)}` })),
+    });
+  }
+  if (kind === "users") {
+    const { rows } = await client.query(`SELECT DISTINCT c.id,c.name FROM companies c WHERE
+      c.id IN (SELECT company_id FROM company_memberships WHERE user_id=$1)
+      OR c.mover_profile_id IN (SELECT company_id FROM partner_company_memberships WHERE user_id=$1)
+      ORDER BY c.id`, [id]);
+    dependencies.push({
+      key: "membership-businesses", disposition: "retain", count: rows.length,
+      label: bilingual("Empresas de las membresías", "Membership businesses"),
+      reason: bilingual("Se quitan las membresías permitidas de esta persona, no sus empresas ni las cuentas de otros miembros. La propiedad sigue siendo un bloqueo independiente.",
+        "This person's permitted memberships are removed, not their businesses or other members' accounts. Ownership remains a separate blocker."),
+      records: rows.map(row => ({ id: row.id, label: row.name, href: `/admin/dashboard/companies/${encodeURIComponent(row.id)}` })),
+    });
+  }
   const subjects = kind === "users" && columns.has("auth_identities.subject")
     ? (await client.query("SELECT subject FROM auth_identities WHERE user_id=$1 ORDER BY subject", [id])).rows.map(row => row.subject as string)
     : [];
@@ -188,8 +269,15 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     kind, id, label, canDelete: !blockers.length, blockers, linkedQuotes, linkedCompanies, affected,
     retainedAudit: true, removesSignInAccount: subjects.length > 0, recovery,
     confirmationText: `DELETE ${label}`,
+    dependencies: [...dependencies, {
+      key: "retained-audit", disposition: "retain",
+      label: bilingual("Auditoría e historial protegido", "Audit and protected history"),
+      reason: bilingual("La auditoría se conserva. No es una eliminación de historial ni de archivos almacenados.",
+        "Audit is retained. This does not erase history or stored files."), records: [],
+    }],
+    businessClassification: kind === "companies" ? root.classification : undefined,
   };
-  const digest = createHash("sha256").update(JSON.stringify({ kind, id, snapshots, linkedQuotes, linkedCompanies, subjects, blockers })).digest("hex");
+  const digest = createHash("sha256").update(JSON.stringify({ kind, id, snapshots, linkedQuotes, linkedCompanies, subjects, blockers, dependencies })).digest("hex");
   return { preview, digest, deletes, unlinks, root, subjects };
 }
 

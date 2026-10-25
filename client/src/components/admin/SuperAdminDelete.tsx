@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCurrentIdentity, type CurrentIdentity } from "@/hooks/useAuth";
 import { refreshAfterDeletion } from "@/lib/adminDeletion";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
+import { DeletionDependencies } from "./DeletionDependencies";
 
 type SuperAdminDeleteProps = {
   kind: DeletionKind;
@@ -82,6 +83,10 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     staleTime: 0,
     retry: false,
   });
+  useEffect(() => {
+    setConfirmation("");
+    setReason("");
+  }, [preview.dataUpdatedAt]);
   const deletion = useMutation({
     mutationFn: async () => {
       if (!preview.data?.canDelete || !preview.data.previewToken || !confirmation.trim() || !reason.trim()) {
@@ -138,7 +143,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   };
   const translatedBlocker = (code: string) => {
     const known: Record<string, [string, string]> = {
-      LINKED_QUOTES: ["Primero elimina las cotizaciones vinculadas que aparecen abajo.", "Delete the linked quotes shown below first."],
+      LINKED_QUOTES: ["Revisa las cotizaciones vinculadas; elimina por separado solo las elegibles. Conserva el historial protegido.", "Review linked quotes; separately delete only eligible ones. Retain protected history."],
       OWNED_COMPANIES: ["Primero elimina o reasigna las empresas de este usuario.", "Delete or reassign this user's companies first."],
       SELF_DELETION_DENIED: ["No puedes eliminar tu propia cuenta.", "You cannot delete your own account."],
       SUPERADMIN_PROTECTED: ["Las cuentas superadmin están protegidas.", "Superadmin accounts are protected."],
@@ -155,6 +160,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   };
   const name = kind === "quotes" ? (es ? "cotización" : "quote") : kind === "users" ? (es ? "usuario" : "user") : (es ? "empresa" : "company");
   const refreshPreview = async () => {
+    setConfirmation("");
+    setReason("");
     const result = await preview.refetch();
     if (result.isSuccess && mounted.current) {
       setNeedsRefresh(false);
@@ -221,6 +228,12 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               <p className="font-medium">{preview.data.label || id}</p>
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>
             </div>
+            <p className="text-sm">{es
+              ? "Orden: revisa y elimina por separado cotizaciones elegibles; resuelve los bloqueos restantes; transfiere la propiedad o elimina una empresa propia elegible antes de eliminar su propietario. Una membresía ordinaria no exige eliminar su empresa. Vuelve, actualiza y confirma cada registro por separado."
+              : "Order: review and separately delete eligible quotes; resolve remaining blockers; transfer ownership or delete an eligible owned business before deleting its owner. Ordinary membership does not require deleting its business. Return, refresh and explicitly confirm each record separately."}</p>
+            {preview.data.businessClassification === "both" && <p className="rounded-md border p-3 text-sm">{es
+              ? "Cliente y socio son capacidades de una sola empresa. La eliminación afecta ambas capacidades y su perfil de mover vinculado."
+              : "Client and partner are capabilities of one business. Deletion affects both capabilities and its linked mover profile."}</p>}
 
             {preview.data.blockers.length > 0 && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "No se puede eliminar" : "Deletion blocked"}</h3>
@@ -231,7 +244,10 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               </ul>
             </section>}
 
-            {preview.data.linkedQuotes.length > 0 && <section className="space-y-2">
+            {preview.data.dependencies && <DeletionDependencies dependencies={preview.data.dependencies}
+              origin={`/admin/dashboard/${kind}/${id}`} es={es} />}
+
+            {!preview.data.dependencies && preview.data.linkedQuotes.length > 0 && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "Cotizaciones vinculadas — revísalas primero" : "Linked quotes — review these first"}</h3>
               <ul className="space-y-1 text-sm">
                 {preview.data.linkedQuotes.map(quote => <li key={quote.id}>
@@ -242,7 +258,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               </ul>
             </section>}
 
-            {preview.data.linkedCompanies.length > 0 && <section className="space-y-2">
+            {!preview.data.dependencies && preview.data.linkedCompanies.length > 0 && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "Empresas vinculadas" : "Linked companies"}</h3>
               <ul className="space-y-1 text-sm">
                 {preview.data.linkedCompanies.map(company => <li key={company.id}>
@@ -253,7 +269,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               </ul>
             </section>}
 
-            <section className="space-y-2">
+            {!preview.data.dependencies && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "Registros afectados" : "Affected records"}</h3>
               {preview.data.affected.length ? <ul className="divide-y rounded-md border text-sm">
                 {preview.data.affected.map((entry, index) => <li key={`${entry.table}-${index}`} className="flex justify-between gap-3 px-3 py-2">
@@ -261,7 +277,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
                   <span className="shrink-0 text-muted-foreground">{entry.count} · {entry.action === "unlink" ? (es ? "desvincular" : "unlink") : (es ? "eliminar" : "delete")}</span>
                 </li>)}
               </ul> : <p className="text-sm text-muted-foreground">{es ? "No se reportan registros relacionados." : "No related records reported."}</p>}
-            </section>
+            </section>}
 
             <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
               <p className="font-semibold text-destructive">{es ? "Esta acción es irreversible." : "This action is irreversible."}</p>

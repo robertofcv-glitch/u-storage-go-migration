@@ -100,6 +100,8 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       assert.equal(user.linkedQuotes[0].href, "/admin/dashboard/quotes/linked");
       assert.equal(company.linkedQuotes[0].id, "linked");
       assert.equal(user.linkedCompanies[0].id, "customer-company");
+      assert.ok(user.dependencies?.find(d => d.key === "ownership")?.reason.en.includes("Transfer ownership"));
+      assert.ok(user.dependencies?.find(d => d.key === "quote:linked")?.reason.en.includes("account holder"));
       assert.equal((await remove(user)).body.code, "DELETION_BLOCKED");
       assert.equal((await remove(company)).body.code, "DELETION_BLOCKED");
     });
@@ -140,7 +142,7 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
     await t.test("company deletion removes profile/configuration/memberships but not member accounts", async () => {
       await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name) VALUES('partner-profile','target','Synthetic partner')`);
       await db.execute(sql`INSERT INTO companies(id,name,classification,mover_profile_id,owner_user_id)
-        VALUES('partner-company','Synthetic partner','partner','partner-profile','target')`);
+        VALUES('partner-company','Synthetic partner','both','partner-profile','target')`);
       await db.execute(sql`INSERT INTO company_memberships(company_id,user_id,role,status)
         VALUES('partner-company','target','owner','active')`);
       await db.execute(sql`INSERT INTO partner_company_memberships(company_id,user_id,role,status)
@@ -148,6 +150,9 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       await db.execute(sql`INSERT INTO partner_vehicles(mover_profile_id,vehicle_type,name)
         VALUES('partner-profile','truck','Synthetic truck')`);
       const p = await preview("companies", "partner-company");
+      assert.equal(p.businessClassification, "both");
+      assert.ok(p.dependencies?.some(d => d.label.en === "Vehicles" && d.records.some(r => r.label.includes("Synthetic truck"))));
+      assert.ok(p.dependencies?.find(d => d.key === "member-accounts")?.records.some(r => r.id === "target"));
       assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
       assert.equal((await remove(p)).status, 200);
       assert.equal(await count("mover_profiles"), 0);
@@ -166,6 +171,7 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       const p = await preview("users", "reviewer");
       assert.equal(p.canDelete, false);
       assert.deepEqual(p.linkedQuotes.map(q => q.reference), ["TEST-indirect-quote"]);
+      assert.ok(p.dependencies?.find(d => d.key === "quote:indirect-quote")?.reason.en.includes("invitation author"));
       assert.equal((await remove(p)).body.code, "DELETION_BLOCKED");
       assert.equal((await remove(await preview("quotes", "indirect-quote"))).status, 200);
       assert.equal((await remove(await preview("users", "reviewer"))).status, 200);
@@ -204,6 +210,9 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       const p = await preview("quotes", "unexpected");
       assert.equal(p.canDelete, false);
       assert.ok(p.blockers.some(b => b.table === "synthetic_new_dependency"));
+      const unknown = p.dependencies?.find(d => d.label.en.startsWith("Unrecognized"));
+      assert.ok(unknown?.reason.en.includes("No known destination"));
+      assert.deepEqual(unknown?.records, []);
       assert.equal((await remove(p)).body.code, "DELETION_BLOCKED");
       await db.execute(sql`DELETE FROM synthetic_new_dependency`);
       const clean = await preview("quotes", "unexpected");
@@ -257,6 +266,34 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       providerNotFound = true;
       assert.equal((await remove(await preview("users", "provider-absent"))).status, 200);
       providerNotFound = false;
+    });
+    await t.test("new membership evidence during a provider checkpoint is retained for explicit recovery review", async () => {
+      await newUser("dependency-race");
+      await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
+        VALUES('user_synthetic_dependency_race','dependency-race','dependency-race@example.test')`);
+      await db.execute(sql`INSERT INTO companies(id,name) VALUES('race-business','Concurrent business')`);
+      let release!: () => void, entered!: () => void;
+      providerPause = new Promise<void>(resolve => { release = resolve; });
+      const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+      providerEntered = entered;
+      const p = await preview("users", "dependency-race");
+      const deleting = remove(p);
+      await enteredPromise;
+      try {
+        await db.execute(sql`INSERT INTO company_memberships(id,company_id,user_id,role,status)
+          VALUES('new-membership','race-business','dependency-race','member','active')`);
+      } finally {
+        release();
+        providerPause = undefined;
+        providerEntered = undefined;
+      }
+      const result = await deleting;
+      assert.equal(result.body.code, "RELATED_RECORDS_CHANGED_REVIEW_REQUIRED");
+      assert.equal((await db.execute(sql`SELECT count(*) n FROM company_memberships WHERE id='new-membership'`)).rows[0].n, "1");
+      const review = await preview("users", "dependency-race");
+      assert.equal(review.recovery, true);
+      assert.ok(review.dependencies?.find(d => d.key === "membership-businesses")?.records.some(r => r.label === "Concurrent business"));
+      assert.equal((await db.execute(sql`SELECT is_active FROM users WHERE id='dependency-race'`)).rows[0].is_active, false);
     });
     await t.test("ordinary local-only users can be removed and re-register without touching any provider", async () => {
       const calls = providerCalls.length;

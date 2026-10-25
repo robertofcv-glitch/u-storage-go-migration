@@ -81,7 +81,13 @@ export class AdminDeletionService {
   private async lockedPlan(client: PoolClient, actor: DeletionActor, kind: DeletionKind, id: string) {
     const metadata = await deletionMetadata(client);
     await lockDeletionTables(client, kind, metadata.edges, metadata.columns);
-    return buildDeletionPlan(client, kind, id, actor.id, metadata);
+    const lockedMetadata = await deletionMetadata(client);
+    // A new FK committed between discovery and locking must never use an old
+    // allowlist traversal. Refresh rather than permitting an unseen cascade.
+    if (JSON.stringify(metadata.edges) !== JSON.stringify(lockedMetadata.edges) ||
+      JSON.stringify([...metadata.columns].sort()) !== JSON.stringify([...lockedMetadata.columns].sort()))
+      throw new DeletionError("REFRESH_PREVIEW");
+    return buildDeletionPlan(client, kind, id, actor.id, lockedMetadata);
   }
   async preview(actor: DeletionActor, kind: DeletionKind, id: string): Promise<DeletionPreview> {
     await this.requireActor(actor);
