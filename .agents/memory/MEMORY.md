@@ -50,3 +50,4 @@
 - [Prospect intake test isolation](prospect-intake-testing.md) — independent contacts for unrelated cases; durable lead profiles are not authenticated accounts.
 - [Shared service milestones](shared-service-milestones.md) — access foundations do not authorize incomplete readiness, execution or CX closure commands.
 - [Account identity and terminology](account-identity-terminology.md) — show names with emails in account relationships; use Movers consistently for moving businesses.
+- [Multi-company profiles](multi-company-profile-intent.md) — Mover membership enables Socio; separate Mover company selection and client Personal/Empresa selection.
