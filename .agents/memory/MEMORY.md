@@ -49,3 +49,4 @@
 - [Paid service handoff](paid-service-handoff-policy.md) — retain original fleet evidence separately from current assignment; later outbound activation cannot authorize historical confirmation.
 - [Prospect intake test isolation](prospect-intake-testing.md) — independent contacts for unrelated cases; durable lead profiles are not authenticated accounts.
 - [Shared service milestones](shared-service-milestones.md) — access foundations do not authorize incomplete readiness, execution or CX closure commands.
+- [Account identity and terminology](account-identity-terminology.md) — show names with emails in account relationships; use Movers consistently for moving businesses.
