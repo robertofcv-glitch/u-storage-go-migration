@@ -31,3 +31,15 @@ and needed redesigning.
 **How to apply:** Keep Clerk behind the scenes for authentication. Preserve
 verified-identity checks and role-based continuation; visual integration does not
 remove the external verification step required by a social sign-in provider.
+
+When a login session expires, return the user to the public landing page logged
+out so they can deliberately log back in. Do not route expiry recovery to
+Clerk-style account/profile pages.
+
+**Why:** The user explicitly requested this after encountering the embedded
+account-management page unexpectedly.
+
+**How to apply:** Separate confirmed session expiry from temporary identity/API
+failures and permission denials. Retire private state and avoid automatic
+landing/login/account redirect loops; preserve intentionally opened account
+settings for valid sessions.
