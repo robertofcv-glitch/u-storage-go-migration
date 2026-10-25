@@ -6,8 +6,12 @@ export async function dispatchRequest<T>(path: string, init?: RequestInit): Prom
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const error = new Error(body.message || "Dispatch operation failed") as Error & { status: number };
+    const commitments = Array.isArray(body.commitments) ? body.commitments : [];
+    const details = commitments.slice(0, 5).map((c: any) =>
+      `${String(c.assignmentId || "").slice(0, 8)} · ${c.startsAt || ""} — ${c.endsAt || ""}`).join("; ");
+    const error = new Error(`${body.message || "Dispatch operation failed"}${details ? `: ${details}` : ""}`) as Error & { status: number; commitments: unknown[] };
     error.status = response.status;
+    error.commitments = commitments;
     throw error;
   }
   return response.json();

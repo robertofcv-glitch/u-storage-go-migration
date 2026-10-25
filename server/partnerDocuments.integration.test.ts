@@ -8,12 +8,14 @@ import { db, pool } from "./db";
 import { freshLaunchState, moverProfiles, companies, partnerCompanyMemberships, partnerVehicles, platformRoles, platformRoleModules, userRoles } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { eq } from "drizzle-orm";
 
 test("real document API: authentication, company roles, private compatibility denial, versioned review and switching", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_documents";
   process.env.SESSION_SECRET = "synthetic_documents_session";
   await pool.query(await readFile("migrations/0027_partner_document_library.sql", "utf8"));
+  await pool.query(await readFile("migrations/0060_operational_personnel.sql", "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL };
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
@@ -41,6 +43,7 @@ test("real document API: authentication, company roles, private compatibility de
     const identities: Record<string, any> = {};
     for (const actor of ["root", "owner", "other", "fleet", "viewer", "operations", "sales"])
       identities[actor] = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
+    await db.insert(userRoles).values(["owner", "other", "fleet", "viewer"].map(actor => ({ userId: identities[actor].id, role: "mover" })));
     for (const [actor, module] of [["operations", "module:companies"], ["sales", "module:quotes"]]) {
       const [role] = await db.insert(platformRoles).values({ slug: `document-${actor}`, name: actor }).returning();
       await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: module });
@@ -121,6 +124,35 @@ test("real document API: authentication, company roles, private compatibility de
     assert.equal((await request(`/api/mover/documents/${privateDoc.id}/file`, "GET", undefined, "owner")).status, 200);
     await ok(await request(`/api/mover/documents/${privateDoc.id}`, "DELETE", { expectedCompanyId: company.id }, "owner"));
     assert.equal((await request(`/api/mover/documents/${privateDoc.id}/file`, "GET", undefined, "owner")).status, 404);
+    // Personnel privacy extends through every existing compatibility/file route.
+    await db.update(moverProfiles).set({ partnerStatus: "active", onboardingComplete: true }).where(eq(moverProfiles.id, company.id));
+    await db.update(moverProfiles).set({ partnerStatus: "active", onboardingComplete: true }).where(eq(moverProfiles.id, other.id));
+    const personBody = { expectedCompanyId: company.id, name: "Synthetic Driver", role: "driver", identityKind: "individual", phone: "private-phone", email: "private@example.test" };
+    const person = await ok(await request("/api/partner/dispatch/crews", "POST", personBody, "owner"));
+    for (const actor of ["viewer", "other"]) {
+      assert.equal((await request("/api/partner/dispatch/personnel", "GET", undefined, actor)).status, actor === "viewer" ? 403 : 200);
+      assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { name: "Forged" }, actor)).status, actor === "viewer" ? 403 : 404);
+    }
+    const safePeople = await ok(await request("/api/partner/dispatch/crews", "GET", undefined, "viewer"));
+    assert.equal(JSON.stringify(safePeople).includes("private-phone"), false);
+    assert.equal(JSON.stringify(safePeople).includes("private@example.test"), false);
+    assert.equal((await request("/api/partner/dispatch/crews", "POST", { ...personBody, memberUserId: identities.root.id }, "owner")).status, 400);
+    const personnelType = await ok(await request("/api/admin/document-types", "POST", { key: "person-private", nameEs: "Identificación", nameEn: "Identification", scope: "personnel" }, "operations"));
+    const personDoc = await ok(await request("/api/mover/documents", "POST", { ...body, documentTypeId: personnelType.id, crewId: person.id }, "owner"));
+    for (const actor of ["viewer", "fleet"]) {
+      const list = await ok(await request("/api/mover/documents", "GET", undefined, actor));
+      assert.equal(list.some((d: any) => d.id === personDoc.id), false);
+      assert.equal((await request("/api/mover/document-personnel", "GET", undefined, actor)).status, 403);
+      for (const tail of ["file", "history"])
+        assert.equal((await request(`/api/mover/documents/${personDoc.id}/${tail}`, "GET", undefined, actor)).status, 404);
+    }
+    for (const actor of ["root", "operations"]) {
+      assert.equal((await ok(await request(`/api/admin/movers/${company.id}/documents`, "GET", undefined, actor))).some((d: any) => d.id === personDoc.id), false);
+      for (const tail of ["file", "history"])
+        assert.equal((await request(`/api/admin/documents/${personDoc.id}/${tail}`, "GET", undefined, actor)).status, 404);
+    }
+    assert.equal((await request(`/api/mover/documents/${personDoc.id}/file?download=1`, "GET", undefined, "owner")).status, 200);
+    assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { ...personBody, expectedCompanyId: other.id }, "owner")).status, 409);
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll(); await pool.end();

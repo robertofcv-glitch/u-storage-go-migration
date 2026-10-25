@@ -276,8 +276,8 @@ test("dispatch keeps crew resources separate and prevents cross-company or overl
     await db.insert(partnerParticipation).values(partners.map(partner => ({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id })));
     partnerIds.push(...partners.map(p => p.id));
     const crews = await db.insert(partnerCrews).values([
-      { moverProfileId: partners[0].id, name: "Crew A" },
-      { moverProfileId: partners[1].id, name: "Crew B" },
+      { moverProfileId: partners[0].id, name: "Person A", identityKind: "individual" },
+      { moverProfileId: partners[1].id, name: "Person B", identityKind: "individual" },
     ]).returning();
     const [vehicleType] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);
     assert.ok(vehicleType);
@@ -294,7 +294,7 @@ test("dispatch keeps crew resources separate and prevents cross-company or overl
     quoteIds.push(...createdQuotes.map(q => q.id));
     const first = await proposeAssignment({ quoteId: createdQuotes[0].id, moverProfileId: partners[0].id, vehicleIds: [vehicle.id], crewIds: [crews[0].id], startsAt, endsAt, actorId: admin.id });
     assert.equal((await db.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, first.id))).length, 1);
-    await assert.rejects(() => proposeAssignment({ quoteId: createdQuotes[1].id, moverProfileId: partners[0].id, vehicleIds: [vehicle.id], crewIds: [crews[1].id], startsAt, endsAt, actorId: admin.id }), /belong to the selected partner|already reserved|unavailable/);
+    await assert.rejects(() => proposeAssignment({ quoteId: createdQuotes[1].id, moverProfileId: partners[0].id, vehicleIds: [vehicle.id], crewIds: [crews[1].id], startsAt, endsAt, actorId: admin.id }), /belong to the selected company|already reserved|unavailable/);
   } finally {
     if (quoteIds.length) await db.delete(quoteActivityLog).where(inArray(quoteActivityLog.quoteId, quoteIds));
     if (quoteIds.length) await db.delete(quotes).where(inArray(quotes.id, quoteIds));
@@ -320,7 +320,7 @@ test("concurrent proposals for one crew serialize even across different vehicles
     }).returning();
     await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     partnerId = partner.id;
-    const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Shared crew" }).returning();
+    const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Shared person", identityKind: "individual" }).returning();
     const [truckType] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);
     assert.ok(truckType);
     const vehicles = await db.insert(partnerVehicles).values([

@@ -10,6 +10,8 @@ import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { assertPartnerEligibility, lockPartnerParticipation } from "./partnerParticipation";
 
 import { coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
+import { validateRoster, PersonnelError } from "./personnel";
+import { rosterKey, type RosterEntry } from "@shared/personnel";
 
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -23,7 +25,7 @@ const ensureWindow = (start: Date, end: Date) => {
 /** Creates an assignment and tentative reservations atomically. */
 export async function proposeAssignment(input: {
   quoteId: string; moverProfileId: string; vehicleIds: string[]; crewIds?: string[];
-  startsAt: Date; endsAt: Date; actorId: string;
+  startsAt: Date; endsAt: Date; actorId: string; expectedRoster?: RosterEntry[];
 }) {
   ensureWindow(input.startsAt, input.endsAt);
   if (!input.vehicleIds.length || new Set(input.vehicleIds).size !== input.vehicleIds.length) {
@@ -63,20 +65,15 @@ export async function proposeAssignment(input: {
     if (requiredWeight > availableWeight || requiredVolume > availableVolume) {
       throw new DispatchError("Selected vehicles do not satisfy the quote capacity requirements", 409);
     }
-    const crewIds = input.crewIds || [];
-    if (quote.requiredCrewCount && crewIds.length < quote.requiredCrewCount) {
-      throw new DispatchError("The selected crews do not satisfy the quote crew requirement", 409);
-    }
+     const staffing = await validateRoster(tx, { ...input, requiredCount: quote.requiredCrewCount || 0 });
+     if (input.expectedRoster && rosterKey(input.expectedRoster) !== rosterKey(staffing.roster))
+       throw new PersonnelError("Vehicle personnel changed; preview again / Cambió el personal de las unidades; vuelve a previsualizar");
+     if (staffing.conflicts.length) throw new PersonnelError(staffing.conflicts.join("; "));
+     const crewIds = staffing.roster.map(p => p.crewId);
     if (crewIds.length) {
       const crews = await tx.select().from(partnerCrews).where(inArray(partnerCrews.id, crewIds));
       if (crews.length !== crewIds.length || crews.some(c => !c.isActive || c.moverProfileId !== input.moverProfileId)) {
         throw new DispatchError("One or more crews are unavailable");
-      }
-      const crewAvailability = await tx.select({ crewId: crewAvailabilityWindows.crewId }).from(crewAvailabilityWindows)
-        .where(and(inArray(crewAvailabilityWindows.crewId, crewIds), eq(crewAvailabilityWindows.isAvailable, true),
-          lte(crewAvailabilityWindows.startsAt, input.startsAt), gte(crewAvailabilityWindows.endsAt, input.endsAt)));
-      if (new Set(crewAvailability.map(row => row.crewId)).size !== crewIds.length) {
-        throw new DispatchError("Crews are not available for the complete window");
       }
       // Serialize proposals touching the same crew before checking overlaps.
       // Sort IDs so multi-crew proposals acquire locks consistently.
@@ -116,7 +113,7 @@ export async function proposeAssignment(input: {
     }).returning();
     await tx.insert(assignmentVehicles).values(input.vehicleIds.map(vehicleId => ({ assignmentId: assignment.id, vehicleId })));
     if (crewIds.length) {
-      await tx.insert(assignmentCrews).values(crewIds.map(crewId => ({ assignmentId: assignment.id, crewId })));
+       await tx.insert(assignmentCrews).values(staffing.roster.map(person => ({ assignmentId: assignment.id, ...person })));
       await tx.insert(crewAssignmentReservations).values(crewIds.map(crewId => ({
         assignmentId: assignment.id, crewId, startsAt: input.startsAt, endsAt: input.endsAt,
         status: RESERVATION_STATUS.TENTATIVE,

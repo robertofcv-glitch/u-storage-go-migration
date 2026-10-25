@@ -156,7 +156,7 @@ test("document library migration, lifecycle, isolation and immutable evidence", 
     const once = await installDocumentTemplates(owner.id);
     const twice = await installDocumentTemplates(owner.id);
     assert.equal(once.length, twice.length);
-    assert.equal(twice.filter(t => t.key.startsWith("example-")).length, 17);
+    assert.equal(twice.filter(t => t.key.startsWith("example-")).length, 20);
     assert.ok(twice.filter(t => t.key.startsWith("example-")).every(t => !t.isRequired));
     assert.ok(twice.filter(t => t.key.startsWith("example-")).every(t => t.handlingMode === "private"));
   });

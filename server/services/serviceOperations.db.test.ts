@@ -117,6 +117,7 @@ async function addDispatchResources(fixture: Fixture) {
   const [crew] = await db.insert(partnerCrews).values({
     moverProfileId: partner.id,
     name: `Service test crew ${fixture.quote}`,
+    identityKind: "individual",
   }).returning();
   const startsAt = new Date("2042-02-01T08:00:00.000Z");
   const endsAt = new Date("2042-02-01T13:00:00.000Z");

@@ -9,6 +9,9 @@ export function documentExpiry(expiresOn: string | null | undefined, today = new
 
 // Examples only, not a legal checklist. Installing templates is always opt-in.
 export const PARTNER_DOCUMENT_TEMPLATES = [
+  ["person-identification", "Identificación personal", "Personal identification", "personnel", false],
+  ["driving-license", "Licencia de conducir", "Driving license", "personnel", true],
+  ["training-certificate", "Constancia de capacitación", "Training certificate", "personnel", true],
   ["incorporation", "Acta constitutiva", "Articles of incorporation", "company", false],
   ["power-of-attorney", "Poderes de representación", "Powers of attorney", "company", false],
   ["tax-registration", "Constancia de situación fiscal", "Tax registration", "company", false],

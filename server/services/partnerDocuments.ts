@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { documentTypes, documentTypeEvents, moverProfiles, partnerDocuments, partnerDocumentEvents, partnerVehicles, users } from "@shared/schema";
+import { documentTypes, documentTypeEvents, moverProfiles, partnerDocuments, partnerDocumentEvents, partnerVehicles, partnerCrews, users } from "@shared/schema";
 import { DOCUMENT_MAX_BYTES, PARTNER_DOCUMENT_TEMPLATES } from "@shared/partnerDocuments";
 
 export class DocumentError extends Error {
@@ -14,7 +14,7 @@ const catalogueInput = z.object({
   nameEs: z.string().trim().min(1).max(200), nameEn: z.string().trim().min(1).max(200),
   descriptionEs: z.string().max(2000).nullable().optional(),
   descriptionEn: z.string().max(2000).nullable().optional(),
-  scope: z.enum(["company", "vehicle"]).default("company"),
+  scope: z.enum(["company", "vehicle", "personnel"]).default("company"),
   handlingMode: z.enum(["private", "review"]).optional(),
   requiresExpiry: z.boolean().default(false), isRequired: z.boolean().default(false),
   isActive: z.boolean().default(true), sortOrder: z.number().int().min(0).max(100000).default(0),
@@ -126,16 +126,18 @@ export async function documentVehicles(companyId: string) {
   return db.select({ id: partnerVehicles.id, name: partnerVehicles.name, registration: partnerVehicles.registration, isActive: partnerVehicles.isActive })
     .from(partnerVehicles).where(eq(partnerVehicles.moverProfileId, companyId));
 }
-export async function listLibrary(companyId?: string, admin = false) {
+export async function listLibrary(companyId?: string, admin = false, includePersonnel = true) {
   const rows = await db.select({
     document: metadata, documentType: documentTypes, companyName: moverProfiles.companyName,
-    vehicleName: partnerVehicles.name, reviewerName: users.fullName,
+    vehicleName: partnerVehicles.name, crewName: partnerCrews.name, reviewerName: users.fullName,
   }).from(partnerDocuments)
     .innerJoin(documentTypes, eq(documentTypes.id, partnerDocuments.documentTypeId))
     .innerJoin(moverProfiles, eq(moverProfiles.id, partnerDocuments.moverProfileId))
     .leftJoin(partnerVehicles, eq(partnerVehicles.id, partnerDocuments.vehicleId))
+    .leftJoin(partnerCrews, eq(partnerCrews.id, partnerDocuments.crewId))
     .leftJoin(users, eq(users.id, partnerDocuments.reviewerId))
     .where(and(companyId ? eq(partnerDocuments.moverProfileId, companyId) : undefined,
+      !includePersonnel ? isNull(partnerDocuments.crewId) : undefined,
       admin ? eq(partnerDocuments.handlingMode, "review") : undefined))
     .orderBy(desc(partnerDocuments.uploadedAt), desc(partnerDocuments.id));
   return rows.map(({ document, ...rest }) => ({ ...document, ...rest }));
@@ -149,7 +151,8 @@ export async function getLibraryDocument(id: string, companyId?: string, admin =
 }
 export async function uploadLibraryDocument(companyId: string, actorId: string, body: any, sourceId?: string) {
   if (!body || typeof body.documentTypeId !== "string" || body.documentTypeId.length > 100 ||
-      body.vehicleId != null && (typeof body.vehicleId !== "string" || body.vehicleId.length > 100))
+      body.vehicleId != null && (typeof body.vehicleId !== "string" || body.vehicleId.length > 100) ||
+      body.crewId != null && (typeof body.crewId !== "string" || body.crewId.length > 100))
     return fail(400, "Invalid document target");
   return db.transaction(async tx => {
     // All uploads take the type lock before the company lock. Catalogue edits
@@ -164,12 +167,18 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
       if (!source) return fail(404, "Private source not found");
       if (body.confirmSharing !== true || !type.isRequired || type.handlingMode !== "review" || source.scope !== type.scope)
         return fail(400, "Explicit sharing confirmation and a matching review type required");
-      uploadBody = { ...source, vehicleId: source.vehicleId, expiresOn: body.expiresOn ?? source.expiresOn };
+      uploadBody = { ...source, vehicleId: source.vehicleId, crewId: source.crewId, expiresOn: body.expiresOn ?? source.expiresOn };
     }
     const upload = validateDocumentUpload(uploadBody);
     if (type.requiresExpiry && !upload.expiresOn) return fail(400, "Expiration date required / Fecha de vencimiento requerida");
     const vehicleId = uploadBody.vehicleId || null;
+    const crewId = uploadBody.crewId || null;
     if ((type.scope === "vehicle") !== !!vehicleId) return fail(400, "Select the correct company or vehicle target");
+    if ((type.scope === "personnel") !== !!crewId) return fail(400, "Select the correct personnel target");
+    if (crewId) {
+      const [person] = await tx.select().from(partnerCrews).where(and(eq(partnerCrews.id, crewId), eq(partnerCrews.moverProfileId, companyId)));
+      if (!person) return fail(404, "Owned personnel not found");
+    }
     if (vehicleId) {
       const [vehicle] = await tx.select().from(partnerVehicles).where(and(eq(partnerVehicles.id, vehicleId),
         eq(partnerVehicles.moverProfileId, companyId))).for("update");
@@ -177,10 +186,11 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
       if (!vehicle.isActive) return fail(409, "Vehicle is inactive");
     }
     const target = and(eq(partnerDocuments.moverProfileId, companyId), eq(partnerDocuments.documentTypeId, type.id),
-      vehicleId ? eq(partnerDocuments.vehicleId, vehicleId) : isNull(partnerDocuments.vehicleId), eq(partnerDocuments.isCurrent, true));
+      vehicleId ? eq(partnerDocuments.vehicleId, vehicleId) : isNull(partnerDocuments.vehicleId),
+      crewId ? eq(partnerDocuments.crewId, crewId) : isNull(partnerDocuments.crewId), eq(partnerDocuments.isCurrent, true));
     await tx.update(partnerDocuments).set({ isCurrent: false }).where(target);
     const [document] = await tx.insert(partnerDocuments).values({
-      ...upload, moverProfileId: companyId, documentTypeId: type.id, vehicleId, scope: type.scope,
+      ...upload, moverProfileId: companyId, documentTypeId: type.id, vehicleId, crewId, scope: type.scope,
       handlingMode: type.handlingMode, status: type.handlingMode === "private" ? "saved" : "submitted", uploadedBy: actorId,
     }).returning(metadata);
     await tx.insert(partnerDocumentEvents).values({
@@ -230,6 +240,7 @@ export async function deletePrivateDocuments(id: string, companyId: string) {
     if (document.handlingMode !== "private") return fail(409, "Shared versions and review evidence are retained / Se conserva el historial compartido");
     await tx.delete(partnerDocuments).where(and(eq(partnerDocuments.moverProfileId, companyId),
       eq(partnerDocuments.documentTypeId, document.documentTypeId), eq(partnerDocuments.handlingMode, "private"),
-      document.vehicleId ? eq(partnerDocuments.vehicleId, document.vehicleId) : isNull(partnerDocuments.vehicleId)));
+      document.vehicleId ? eq(partnerDocuments.vehicleId, document.vehicleId) : isNull(partnerDocuments.vehicleId),
+      document.crewId ? eq(partnerDocuments.crewId, document.crewId) : isNull(partnerDocuments.crewId)));
   });
 }

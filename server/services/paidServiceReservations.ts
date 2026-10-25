@@ -4,6 +4,7 @@ import {
   crewAssignmentReservations, partnerVehicles, partnerCrews, truckTypes, crewAvailabilityWindows,
 } from "@shared/schema";
 import { lockCompany, effectiveAvailability, coversInterval, AvailabilityError } from "./vehicleAvailability";
+import { validateRoster } from "./personnel";
 
 export type ReservationOutcome = { status: "confirmed" | "pending_operations"; issues: string[]; assignmentId?: string };
 
@@ -15,11 +16,14 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
   const issues: string[] = [];
   if (!assignment || assignment.quoteId !== service.quoteId) return { status: "pending_operations", issues: ["unrelated_assignment"] };
   if (assignment.status !== "accepted") issues.push("partner_acceptance_pending");
-  const vehicles = await tx.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
-  const crews = await tx.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, assignment.id));
+  const vehicles = await tx.select().from(assignmentReservations).where(and(eq(assignmentReservations.assignmentId, assignment.id), inArray(assignmentReservations.status, ["tentative", "confirmed"])));
+  const crews = await tx.select().from(crewAssignmentReservations).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), inArray(crewAssignmentReservations.status, ["tentative", "confirmed"])));
+  const people = crews.length ? await tx.select().from(partnerCrews).where(inArray(partnerCrews.id, crews.map((r: any) => r.crewId))) : [];
+  if (people.some((p: any) => p.identityKind !== "individual" || !p.isActive)) issues.push("personnel_requires_review");
   if (!vehicles.length || vehicles.some((r: any) => r.status !== "confirmed" || r.releasedAt)) issues.push("vehicle_reservation_not_confirmed");
   if (crews.length < Number(service.snapshot?.capacity?.crewCount || assignment.crewCountRequired || 0) ||
       crews.some((r: any) => r.status !== "confirmed" || r.releasedAt)) issues.push("crew_reservation_not_confirmed");
+  if (!crews.length) issues.push("personnel_pending");
   return { status: issues.length ? "pending_operations" : "confirmed", issues, assignmentId: assignment.id };
 }
 
@@ -62,7 +66,7 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
     [assignmentReservations, vehicleIds, assignmentReservations.vehicleId, "vehicleId", "vehicle"],
     [crewAssignmentReservations, crewIds, crewAssignmentReservations.crewId, "crewId", "crew"],
   ] as const) {
-    const rows = await tx.select().from(table).where(eq(table.assignmentId, assignment.id));
+    const rows = await tx.select().from(table).where(and(eq(table.assignmentId, assignment.id), inArray(table.status, active)));
     if (rows.length !== ids.length || ids.some(id => rows.filter((r: any) => r[key] === id &&
         active.includes(r.status) && !r.releasedAt && +r.startsAt === +start && +r.endsAt === +end).length !== 1))
       issues.push(`${label}_hold_missing_or_released`);
@@ -82,12 +86,12 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
       issues.push("operating_window_requires_review");
     }
   }
-  if (crewIds.length) {
-    const windows = await tx.select().from(crewAvailabilityWindows).where(and(inArray(crewAvailabilityWindows.crewId, crewIds),
-      eq(crewAvailabilityWindows.isAvailable, true), sql`${crewAvailabilityWindows.startsAt} <= ${start}`,
-      sql`${crewAvailabilityWindows.endsAt} >= ${end}`));
-    if (crewIds.some(id => !windows.some((w: any) => w.crewId === id))) issues.push("crew_schedule_unavailable");
+  if (crewIds.length && start < end) {
+    const staffing = await validateRoster(tx, { moverProfileId: assignment.moverProfileId, vehicleIds,
+      crewIds, startsAt: start, endsAt: end, requiredCount: Number(capacity.crewCount || assignment.crewCountRequired || 0) }, assignment.id);
+    if (staffing.conflicts.length) issues.push("crew_schedule_unavailable");
   }
+  if (!crewIds.length) issues.push("personnel_pending");
   if (issues.length) return result("pending_operations");
   for (const table of [assignmentReservations, crewAssignmentReservations])
     await tx.update(table).set({ status: "confirmed" }).where(and(eq(table.assignmentId, assignment.id), eq(table.status, "tentative")));

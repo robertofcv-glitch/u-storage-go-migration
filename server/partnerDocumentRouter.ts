@@ -2,6 +2,9 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { ZodError } from "zod";
 import { getActiveUserId, getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
 import { requireCompanyPermission } from "./companyAuthorization";
+import { db } from "./db";
+import { partnerCrews } from "@shared/schema";
+import { eq } from "drizzle-orm";
 import {
   DocumentError, documentCatalogue, saveDocumentType, archiveDocumentType, installDocumentTemplates,
   documentVehicles, listLibrary, uploadLibraryDocument, getLibraryDocument, reviewLibraryDocument,
@@ -12,6 +15,12 @@ export const partnerDocumentRouter = Router();
 const admin = [requireAdmin, requirePlatformPermission("module:companies")];
 const read = requireCompanyPermission("company:read");
 const manage = requireCompanyPermission("company:manage");
+const canPersonnel = (req: Request) => (req as any).companyPermissions?.includes("company:manage");
+async function checkPersonnelDocument(req: Request) {
+  const document = await getLibraryDocument(req.params.id, company(req));
+  if (document.scope === "personnel" && !canPersonnel(req)) throw new DocumentError(404, "Document not found");
+  return document;
+}
 const company = (req: Request) => (req as any).company.id as string;
 const actor = (req: Request) => {
   const id = req.path.startsWith("/api/admin/") ? getCallerUserId(req) : getActiveUserId(req);
@@ -32,7 +41,9 @@ partnerDocumentRouter.put("/api/admin/document-types/:id", ...admin, route(async
 partnerDocumentRouter.delete("/api/admin/document-types/:id", ...admin, route(async (req, res) => res.json(await archiveDocumentType(req.params.id, actor(req)))));
 partnerDocumentRouter.get("/api/mover/document-types", read, route(async (_req, res) => res.json(await documentCatalogue(true))));
 partnerDocumentRouter.get("/api/mover/document-vehicles", read, route(async (req, res) => res.json(await documentVehicles(company(req)))));
-partnerDocumentRouter.get("/api/mover/documents", read, route(async (req, res) => res.json(await listLibrary(company(req)))));
+partnerDocumentRouter.get("/api/mover/documents", read, route(async (req, res) => res.json(await listLibrary(company(req), false, canPersonnel(req)))));
+partnerDocumentRouter.get("/api/mover/document-personnel", manage, route(async (req, res) =>
+  res.json(await db.select({ id: partnerCrews.id, name: partnerCrews.name, isActive: partnerCrews.isActive }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, company(req))))));
 partnerDocumentRouter.post("/api/mover/documents", manage, route(async (req, res) => {
   expectedCompany(req);
   res.status(201).json(await uploadLibraryDocument(company(req), actor(req), req.body));
@@ -50,13 +61,15 @@ partnerDocumentRouter.get("/api/admin/partner-documents", ...admin, route(async 
 partnerDocumentRouter.get("/api/admin/movers/:moverId/documents", ...admin, route(async (req, res) => res.json(await listLibrary(req.params.moverId, true))));
 partnerDocumentRouter.put("/api/admin/documents/:id/review", ...admin, route(async (req, res) =>
   res.json(await reviewLibraryDocument(req.params.id, actor(req), req.body))));
-partnerDocumentRouter.get("/api/mover/documents/:id/history", read, route(async (req, res) =>
-  res.json(await libraryHistory(req.params.id, company(req)))));
+partnerDocumentRouter.get("/api/mover/documents/:id/history", read, route(async (req, res) => {
+  await checkPersonnelDocument(req);
+  res.json(await libraryHistory(req.params.id, company(req)));
+}));
 partnerDocumentRouter.get("/api/admin/documents/:id/history", ...admin, route(async (req, res) =>
   res.json(await libraryHistory(req.params.id, undefined, true))));
 
 async function file(req: Request, res: Response, adminAccess: boolean) {
-  const document = await getLibraryDocument(req.params.id, adminAccess ? undefined : company(req), adminAccess);
+  const document = adminAccess ? await getLibraryDocument(req.params.id, undefined, true) : await checkPersonnelDocument(req);
   if (!document.fileData) throw new DocumentError(404, "Document file not found");
   const bytes = Buffer.from(document.fileData, "base64");
   // Old files remain downloadable, but unknown historical MIME is never rendered inline.

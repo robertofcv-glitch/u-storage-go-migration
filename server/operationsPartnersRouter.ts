@@ -5,6 +5,7 @@ import { db } from "./db";
 import { dispatchAssignments, operationalServices, quoteBids, quotes, moverProfiles, partnerVehicles, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, truckTypes } from "@shared/schema";
 import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { effectiveAvailability } from "./services/vehicleAvailability";
+import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
 import { getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
@@ -40,7 +41,10 @@ export function registerOperationsPartnersRouter() {
       case "truck-types": return res.json(await db.select().from(truckTypes));
       case "availability": return res.json(await db.select({ window: vehicleAvailabilityWindows, vehicle: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(partnerVehicles.id, vehicleAvailabilityWindows.vehicleId)).where(eq(partnerVehicles.moverProfileId, p.id)));
       case "crews": return res.json(await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role, isActive: partnerCrews.isActive }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id)));
-      case "crew-availability": return res.json(await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(partnerCrews.id, crewAvailabilityWindows.crewId)).where(eq(partnerCrews.moverProfileId, p.id)));
+      case "crew-availability": {
+        const rows = await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(partnerCrews.id, crewAvailabilityWindows.crewId)).where(eq(partnerCrews.moverProfileId, p.id));
+        return res.json(rows.map(row => ({ window: { ...row.window, label: null }, crew: safePerson(row.crew) })));
+      }
       case "effective-availability":
       case "calendar": {
         const from = req.query.from ? new Date(String(req.query.from)) : new Date();

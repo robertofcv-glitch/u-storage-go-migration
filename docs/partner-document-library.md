@@ -2,6 +2,13 @@
 
 ## Policy
 
+Personnel targets extend the same library and stable crew identities; they do
+not create a second upload store. Follow migration `0027` with
+`0060_operational_personnel.sql`. Company managers can open personnel documents;
+broad fleet/calendar readers cannot. The three optional personnel examples
+remain editable/private by default. Expiry is informational for dispatch. See
+`docs/operational-personnel.md` for allocation, privacy and release boundaries.
+
 - U-Storage, not the partner, defines document requirements and classification.
   New catalogue types are either required with U-Storage review, or non-required
   internal records. The staff classification control sets both flags together;

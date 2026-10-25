@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { dispatchRequest, money } from "./dispatchApi";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
+import { useSearch } from "wouter";
 
 type Assignment = { id: string; status: string; startsAt: string; endsAt: string; quote?: any; vehicles?: Array<{ vehicle: any; reservation?: any }> };
 
@@ -20,11 +21,12 @@ export function PartnerAssignments() {
   const qc = useQueryClient();
   const { can, active } = usePartnerCompany();
   const canRespond = can("dispatch:manage");
+  const selectedAssignmentId = new URLSearchParams(useSearch()).get("assignmentId");
   const [declineId, setDeclineId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const assignments = useQuery({ queryKey: ["partner-assignments", active?.company.id], enabled: !!active, queryFn: async () => {
-    const base = await dispatchRequest<Array<{ id: string }>>("/api/partner/dispatch/assignments");
-    return Promise.all(base.map((a) => dispatchRequest<Assignment>(`/api/partner/dispatch/assignments/${a.id}`)));
+  const assignments = useQuery({ queryKey: ["partner-assignments", active?.company.id, selectedAssignmentId], enabled: !!active, queryFn: async ({ signal }) => {
+    const base = await dispatchRequest<Array<{ id: string }>>("/api/partner/dispatch/assignments", { signal });
+    return Promise.all(base.filter(a => !selectedAssignmentId || a.id === selectedAssignmentId).map((a) => dispatchRequest<Assignment>(`/api/partner/dispatch/assignments/${a.id}`, { signal })));
   }});
   const respond = useMutation({ mutationFn: ({ id, response, note }: { id: string; response: "accepted" | "declined"; note?: string }) => dispatchRequest(`/api/partner/dispatch/assignments/${id}/respond`, { method: "POST", body: JSON.stringify({ response, note }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["partner-assignments"] }); setDeclineId(null); setReason(""); toast.success(es ? "Respuesta registrada." : "Response recorded."); }, onError: (e: Error) => toast.error(e.message) });
   const labels = es ? { pending: "Pendiente", accepted: "Aceptada", declined: "Rechazada", title: "Asignaciones de despacho", help: "Trabajo asignado directamente por operaciones. Revisa, acepta o deja constancia del motivo.", empty: "No hay asignaciones para revisar.", loading: "Cargando asignaciones…", error: "No se pudieron cargar las asignaciones.", retry: "Reintentar", accept: "Aceptar", decline: "Rechazar", reason: "Motivo opcional", quote: "Cotización", schedule: "Horario", vehicles: "Vehículos", from: "Origen", to: "Destino" } : { pending: "Pending", accepted: "Accepted", declined: "Declined", title: "Dispatch assignments", help: "Work assigned directly by operations. Review it, accept it, or leave a clear reason.", empty: "No assignments to review.", loading: "Loading assignments…", error: "Assignments could not be loaded.", retry: "Retry", accept: "Accept", decline: "Decline", reason: "Optional reason", quote: "Quote", schedule: "Schedule", vehicles: "Vehicles", from: "From", to: "To" };

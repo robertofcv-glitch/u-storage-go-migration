@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
 import { db, pool } from "../db";
-import { assignmentReservations, dispatchAssignments, moverProfiles, partnerVehicles, quotes, users, vehicleAvailabilityWindows, vehicleScheduleEvents } from "@shared/schema";
+import { assignmentReservations, dispatchAssignments, moverProfiles, partnerParticipation, partnerVehicles, quotes, users, vehicleAvailabilityWindows, vehicleScheduleEvents } from "@shared/schema";
 import { localBoundary, nextDate, type VehiclePattern } from "@shared/vehicleAvailability";
 import { changeClosure, changeWindow, coversInterval, effectiveAvailability, saveOverrides, saveSchedule, schedulePreview, updateVehicle } from "./vehicleAvailability";
 import { proposeAssignment } from "./dispatchService";
@@ -11,9 +11,10 @@ import { proposeAssignment } from "./dispatchService";
 test("persisted recurrence, legacy evidence, closures, conflict prevention and shared locking", { timeout: 120000 }, async () => {
   const [owner] = await db.insert(users).values({ email: "availability-db@example.test", userType: "mover" }).returning();
   const [company, other] = await db.insert(moverProfiles).values([
-    { userId: owner.id, companyName: "Availability DB", operatingTimezone: "America/Mexico_City", partnerStatus: "active" },
+    { userId: owner.id, companyName: "Availability DB", operatingTimezone: "America/Mexico_City", partnerStatus: "active", onboardingComplete: true },
     { userId: owner.id, companyName: "Other DB", operatingTimezone: "America/Mexico_City", partnerStatus: "active" },
   ]).returning();
+  await db.insert(partnerParticipation).values({ moverProfileId: company.id, enabled: true, directAllocation: true, reviewedBy: owner.id });
   const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: company.id, name: "Legacy truck" }).returning();
   const day = "2040-01-02";
   const at = (time: string, date = day) => localBoundary(date, time, "America/Mexico_City");

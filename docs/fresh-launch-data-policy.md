@@ -30,6 +30,13 @@ Uploaded versions (`partner_documents`), review/change evidence
 (`document_type_events`) are excluded. See `docs/partner-document-library.md`
 for the additive migration and privacy/retention boundaries.
 
+Individual personnel profiles, explicit schedules, dated allocations and
+personnel change/replacement evidence are operational identity/history data,
+not reusable setup. `personnel_allocations` and `personnel_events` are explicitly
+excluded alongside existing crews/windows, document versions and reservation
+history. Personnel document **type definitions** remain reusable catalogue
+configuration; their uploads do not. See `docs/operational-personnel.md`.
+
 ## Explicitly transform
 
 - `admin_workspace_sections`: keep layout/order, clear historical editor.

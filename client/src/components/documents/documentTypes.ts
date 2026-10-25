@@ -1,7 +1,7 @@
 import { documentExpiry } from "@shared/partnerDocuments";
 
 export type HandlingMode = "private" | "review";
-export type DocumentScope = "company" | "vehicle";
+export type DocumentScope = "company" | "vehicle" | "personnel";
 
 export interface DocumentType {
   id: string;
@@ -24,6 +24,7 @@ export interface PartnerDocument {
   moverProfileId?: string;
   documentTypeId: string;
   vehicleId?: string | null;
+  crewId?: string | null;
   fileName: string;
   fileType: string | null;
   fileSize: number | null;
@@ -41,6 +42,7 @@ export interface PartnerDocument {
   documentType?: DocumentType;
   companyName?: string;
   vehicleName?: string | null;
+  crewName?: string | null;
   reviewerName?: string | null;
 }
 

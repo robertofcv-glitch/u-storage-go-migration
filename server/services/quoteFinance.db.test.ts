@@ -516,7 +516,7 @@ test("handoff rollback commits neither confirmation intent nor service or commer
 async function heldFleet(f: Awaited<ReturnType<typeof fixture>>, mode: string) {
   const [partner] = await db.insert(moverProfiles).values({ userId: f.admin.id, companyName: "Handoff fixture partner" }).returning();
   const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Handoff vehicle" }).returning();
-  const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Handoff crew" }).returning();
+  const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Handoff person", identityKind: "individual" }).returning();
   const startsAt = mode === "expired" ? new Date(Date.now() - 3 * 3600_000) : new Date(f.start.getTime() - 30 * 60_000);
   const endsAt = mode === "expired" ? new Date(Date.now() - 3600_000) : new Date(f.start.getTime() + 3 * 3600_000);
   const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: partner.id,

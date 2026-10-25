@@ -366,6 +366,7 @@ export const partnerDocuments = pgTable("partner_documents", {
   uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
   vehicleId: varchar("vehicle_id").references(() => partnerVehicles.id),
+  crewId: varchar("crew_id").references(() => partnerCrews.id),
   scope: text("scope").default("company").notNull(),
   handlingMode: text("handling_mode").default("review").notNull(),
   expiresOn: text("expires_on"),
@@ -671,11 +672,43 @@ export const partnerCrews = pgTable("partner_crews", {
   moverProfileId: varchar("mover_profile_id").notNull().references(() => moverProfiles.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   role: text("role").default("crew"),
+  identityKind: text("identity_kind").default("legacy_team").notNull(),
+  phone: text("phone"),
+  email: text("email"),
+  licenseClass: text("license_class"),
+  licenseExpiresOn: text("license_expires_on"),
+  operationalNotes: text("operational_notes"),
+  weeklyHours: jsonb("weekly_hours").$type<Array<{ day: number; start: string; end: string }>>(),
   memberUserId: varchar("member_user_id").references(() => users.id, { onDelete: "set null" }),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => [index("idx_partner_crews_partner").on(table.moverProfileId)]);
+export const personnelAllocations = pgTable("personnel_allocations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => moverProfiles.id, { onDelete: "cascade" }),
+  crewId: varchar("crew_id").notNull().references(() => partnerCrews.id),
+  vehicleId: varchar("vehicle_id").notNull().references(() => partnerVehicles.id),
+  kind: text("kind").notNull(),
+  startsAt: timestamp("starts_at").notNull(),
+  endsAt: timestamp("ends_at"),
+  replacesCrewId: varchar("replaces_crew_id").references(() => partnerCrews.id),
+  reason: text("reason").notNull(),
+  actorId: varchar("actor_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  removedAt: timestamp("removed_at"),
+});
+export const personnelEvents = pgTable("personnel_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => moverProfiles.id, { onDelete: "cascade" }),
+  crewId: varchar("crew_id").references(() => partnerCrews.id),
+  assignmentId: varchar("assignment_id").references(() => dispatchAssignments.id, { onDelete: "cascade" }),
+  actorId: varchar("actor_id").notNull().references(() => users.id),
+  action: text("action").notNull(),
+  reason: text("reason").notNull(),
+  evidence: jsonb("evidence").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
 export const vehicleAvailabilityWindows = pgTable("vehicle_availability_windows", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   vehicleId: varchar("vehicle_id").notNull().references(() => partnerVehicles.id, { onDelete: 'cascade' }),
@@ -882,6 +915,8 @@ export const assignmentCrews = pgTable("assignment_crews", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   assignmentId: varchar("assignment_id").notNull().references(() => dispatchAssignments.id, { onDelete: "cascade" }),
   crewId: varchar("crew_id").notNull().references(() => partnerCrews.id),
+  vehicleId: varchar("vehicle_id").references(() => partnerVehicles.id),
+  source: text("source").notNull().default("manual"),
 }, (table) => [index("idx_assignment_crews_assignment").on(table.assignmentId), uniqueIndex("uq_assignment_crews_assignment_crew").on(table.assignmentId, table.crewId)]);
 export const assignmentReservations = pgTable("assignment_reservations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -3061,6 +3096,7 @@ export const crewAvailabilityWindows = pgTable("crew_availability_windows", {
   endsAt: timestamp("ends_at").notNull(),
   isAvailable: boolean("is_available").default(true).notNull(),
   label: text("label"),
+  removedAt: timestamp("removed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => [index("idx_crew_availability_crew_time").on(table.crewId, table.startsAt, table.endsAt)]);

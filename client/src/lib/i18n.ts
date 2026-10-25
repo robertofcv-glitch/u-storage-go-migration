@@ -574,7 +574,7 @@ const resources = {
           pendingQuotesSub: "Requires attention",
           revenue: "Revenue",
           revenueSub: "+10.1% from last month",
-          drivers: "Drivers",
+          drivers: "Operational personnel",
           driversSub: "Active now",
           jobsPlaceholder: "List of active jobs will appear here",
           quotesPlaceholder: "Quote requests management interface",
@@ -586,7 +586,7 @@ const resources = {
             jobs: "Active Jobs",
             quotes: "Quotes",
             fleet: "Fleet",
-            drivers: "Drivers"
+            drivers: "Operational personnel"
           },
           profile: {
             title: "Company Profile",
@@ -1486,7 +1486,7 @@ const resources = {
           pendingQuotesSub: "Requiere atención",
           revenue: "Ingresos",
           revenueSub: "+10.1% desde el mes pasado",
-          drivers: "Conductores",
+          drivers: "Personal operativo",
           driversSub: "Activos ahora",
           jobsPlaceholder: "Lista de trabajos activos aparecerá aquí",
           quotesPlaceholder: "Interfaz de gestión de cotizaciones",
@@ -1498,7 +1498,7 @@ const resources = {
             jobs: "Trabajos Activos",
             quotes: "Cotizaciones",
             fleet: "Flota",
-            drivers: "Conductores"
+            drivers: "Personal operativo"
           },
           profile: {
             title: "Perfil de Empresa",
