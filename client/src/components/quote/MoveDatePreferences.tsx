@@ -10,11 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { checkCoverage, type CoverageResult } from "@/components/coverage/coverage-api";
 import "./move-date-calendar.css";
 
 interface MoveDatePreferencesProps {
   originAddress: string;
   originPlaceId?: string;
+  originBranchId?: string;
+  verifiedOriginCity?: { name: string; timezone: string } | null;
   availabilityStart: string;
   availabilityEnd: string;
   preferredDates: string[];
@@ -33,6 +36,8 @@ const toIsoDate = (date: Date) => format(date, "yyyy-MM-dd");
 export function MoveDatePreferences({
   originAddress,
   originPlaceId,
+  originBranchId,
+  verifiedOriginCity,
   availabilityStart,
   availabilityEnd,
   preferredDates,
@@ -47,9 +52,19 @@ export function MoveDatePreferences({
 }: MoveDatePreferencesProps) {
   const [cities, setCities] = useState<SchedulingCity[] | null>(null);
   const [placeDetails, setPlaceDetails] = useState<{ key: string; components: Record<string, string> } | null>(null);
-  const originKey = JSON.stringify([originAddress, originPlaceId]);
+  const originKey = JSON.stringify([originAddress, originPlaceId, originBranchId]);
+  const [coverage, setCoverage] = useState<{key:string;result:CoverageResult|null;failed:boolean}|null>(null);
   const [cityError, setCityError] = useState(false);
   const [cityAttempt, setCityAttempt] = useState(0);
+  useEffect(()=>{
+    let active=true;
+    const timer=setTimeout(()=>{
+      checkCoverage({fromAddress:originAddress,fromPlaceId:originPlaceId,fromBranchId:originBranchId})
+        .then(result=>{if(active)setCoverage({key:originKey,result,failed:false});})
+        .catch(()=>{if(active)setCoverage({key:originKey,result:null,failed:true});});
+    },300);
+    return()=>{active=false;clearTimeout(timer);};
+  },[originKey,cityAttempt]);
   useEffect(() => {
     const controller = new AbortController();
     setCityError(false);
@@ -78,7 +93,14 @@ export function MoveDatePreferences({
   }, [originKey, originPlaceId, originAddress, cityAttempt]);
   const selectedCity = cities && inferOriginCity(cities, originAddress,
     placeDetails?.key === originKey ? placeDetails.components : undefined);
-  const timezone = selectedCity?.timezone && isValidTimezone(selectedCity.timezone) ? selectedCity.timezone : null;
+  const currentCoverage=coverage?.key===originKey ? coverage : null;
+  const geographicCity=currentCoverage?.result?.from;
+  // Only retain legacy inference while rollout is explicitly off. An unresolved,
+  // ambiguous or out-of-area origin cannot fall back to administrative city text.
+  const originCity=currentCoverage?.result?.enabled
+    ? geographicCity ? {name:geographicCity.cityName,timezone:geographicCity.timezone}:null
+    : currentCoverage?.result?.enabled===false ? verifiedOriginCity || selectedCity:null;
+  const timezone = originCity?.timezone && isValidTimezone(originCity.timezone) ? originCity.timezone : null;
   useEffect(() => { setCalendarOpen(false); setRangeError(false); }, [originKey, timezone]);
   // Date objects below are DayPicker calendar carriers, never stored instants.
   const cityToday = timezone ? parseISO(dayInZone(new Date(), timezone)) : null;
@@ -239,7 +261,8 @@ export function MoveDatePreferences({
       </div>
 
       <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground">{timezone ? `${selectedCity?.name} · ${timezone}. ` : ""}{isSpanish ? "Días de disponibilidad en origen; no son citas ni fechas de entrega. La recolección se acuerda después en hora local del origen." : "Origin availability days, not appointments or delivery dates. Pickup is agreed later in the origin's local time."}</p>
+        <p className="text-xs text-muted-foreground">{timezone ? `${originCity?.name} · ${timezone}. ` : ""}{isSpanish ? "Días de disponibilidad en origen; no son citas ni fechas de entrega. La recolección se acuerda después en hora local del origen." : "Origin availability days, not appointments or delivery dates. Pickup is agreed later in the origin's local time."}</p>
+        {currentCoverage?.failed && <p role="status" className="text-xs text-amber-900">{isSpanish?"No pudimos verificar el área del origen. Revisa la dirección o reintenta.":"We couldn't verify the origin service area. Check the address or retry."} <button type="button" className="underline" onClick={()=>setCityAttempt(n=>n+1)}>{isSpanish?"Reintentar":"Retry"}</button></p>}
         {cityError && <p role="alert" className="text-sm text-destructive">{isSpanish ? "No se pudieron cargar las ciudades." : "Could not load city settings."} <button type="button" className="underline" onClick={() => setCityAttempt(value => value + 1)}>{isSpanish ? "Reintentar" : "Retry"}</button></p>}
         {(!cityError && cities && !timezone) && <p role="status" className="text-xs text-amber-900">{selectedCity
           ? (isSpanish ? "La zona horaria del origen necesita configuración. Contacta a soporte para continuar." : "The origin timezone needs configuration. Contact support to continue.")

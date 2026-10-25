@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { AdminCityCoverage } from "@/components/coverage/AdminCityCoverage";
 
 interface PricingTemplate {
   id: string;
@@ -410,12 +411,15 @@ interface CityTruckPricing {
 }
 
 function CitiesTab() {
+  const { i18n } = useTranslation();
+  const isSpanish = i18n.language === "es";
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedCountry, setSelectedCountry] = useState<string>('');
   const [editingCityId, setEditingCityId] = useState<string | null>(null);
   const [editingCityName, setEditingCityName] = useState<string>('');
+  const [coverageCityId, setCoverageCityId] = useState<string | null>(null);
   const [truckPricing, setTruckPricing] = useState<Record<string, { 
     baseRate: string; hourlyRate: string; perKmRate: string; 
     baseServiceHours: string; includedMovers: string; 
@@ -662,7 +666,8 @@ function CitiesTab() {
             {cities.map(c => {
               const countryInfo = getCountryInfo(c.countryId);
               return (
-                <div key={c.id} className="flex items-center justify-between p-4 border rounded-lg">
+                <div key={c.id} className="rounded-lg border">
+                <div className="flex items-center justify-between p-4">
                   <div className="flex-1">
                     <div className="font-medium flex items-center gap-2">
                       {c.name} {c.nameEs && c.nameEs !== c.name && <span className="text-muted-foreground">({c.nameEs})</span>}
@@ -678,6 +683,9 @@ function CitiesTab() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button variant={coverageCityId === c.id ? "default" : "outline"} size="sm" onClick={() => setCoverageCityId(coverageCityId === c.id ? null : c.id)}>
+                      <MapPin className="mr-1 h-4 w-4" />{coverageCityId === c.id ? (isSpanish ? "Cerrar cobertura" : "Close coverage") : (isSpanish ? "Cobertura" : "Coverage")}
+                    </Button>
                     <Button variant="outline" size="sm" onClick={() => {
                       setEditingCityId(c.id);
                       setEditingCityName(c.name);
@@ -690,6 +698,8 @@ function CitiesTab() {
                     <Switch checked={c.isActive ?? false} onCheckedChange={v => updateMutation.mutate({ id: c.id, data: { isActive: v } })} />
                     <Button variant="ghost" size="icon" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                   </div>
+                </div>
+                {coverageCityId === c.id && <div className="px-4 pb-4"><AdminCityCoverage cityId={c.id} cityName={c.name} /></div>}
                 </div>
               );
             })}

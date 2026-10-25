@@ -1,3 +1,14 @@
+# Geographic service-area policy
+
+Embedded and reservation intake use the same published city-coverage contract as
+the standard quote wizard. See [city-service-areas.md](city-service-areas.md).
+Prefilled branch IDs and upstream reservation verification do not exempt a branch
+from active official catalog or geographic checks. While enforcement is enabled,
+both endpoints must resolve into the same active published city unless the
+separately controlled future intercity geographic switch is on. Provider/setup
+failures are not out-of-area results. Existing immutable commitments are not
+rewritten.
+
 # u-Storage × Ruku Move — Embed Integration Guide
 
 This guide explains how to embed the **Mudanza + Bodega** (Moving + Storage)

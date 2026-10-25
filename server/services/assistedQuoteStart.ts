@@ -8,6 +8,8 @@ import { logEvent, safeErrorMetadata } from "../privateLogging";
 import { assistedQuoteDraftSchema, normalizeEmail, normalizePhone, duplicateMatch } from "./assistedQuote";
 import { assertDraftOpen, AssistedDraftError } from "./assistedDraftClosure";
 import { sendQuoteSavingUnavailable } from "./quoteProspectReadiness";
+import { QuoteEligibilityError } from "./quoteEligibilityService";
+import { CoverageError } from "./serviceCoverage";
 import type { z } from "zod";
 
 export const eligibleAssistedCustomer = (user: User) => user.userType === "client" && user.isActive === true;
@@ -57,6 +59,9 @@ export class AssistedStartError extends Error {
 
 /** Safe for both controlled failures and database exceptions; never relay messages. */
 export function assistedStartFailure(res: Response, error: unknown, stage = "assisted-start") {
+  if(error instanceof QuoteEligibilityError || error instanceof CoverageError) {
+    return res.status(error instanceof QuoteEligibilityError?error.status:422).json({ok:false,code:error.code,message:error.message,...error.details});
+  }
   if (sendQuoteSavingUnavailable(res, error)) return;
   const supportReference = randomUUID();
   const databaseCode = safeErrorMetadata(error).code;

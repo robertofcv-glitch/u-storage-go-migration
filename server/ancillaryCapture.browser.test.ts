@@ -39,6 +39,7 @@ test("actual public/embedded and assisted wizard selections survive save and res
         if (url.hostname !== "127.0.0.1") { unexpected.push("external request"); return route.abort(); }
         if (p === "/__fixture/storage") return route.fulfill({ json: { language, assisted, draft } });
         if (!p.startsWith("/api/")) return route.continue();
+        if (p === "/api/coverage/check") return route.fulfill({json:{ok:true,enabled:false,revision:0}});
          if (p === "/api/addons") {
            const base = fallbackAncillaryServices();
            const catalogService = { ...base[0], id: "catalog-service", identity: "catalog-service", legacyFlag: null, legacyAliases: undefined,

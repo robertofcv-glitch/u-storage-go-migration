@@ -21,6 +21,8 @@ import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
+import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { COMMERCIAL_LABELS, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
@@ -157,6 +159,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [transitionTarget, setTransitionTarget] = useState<QuoteStage | null>(null);
   const [reason, setReason] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [coverageRecoveryOpen,setCoverageRecoveryOpen]=useState(false);
+  const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [reopenInventoryOpen, setReopenInventoryOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
@@ -341,7 +345,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
          .filter(([, quantities]) => Object.keys(quantities).length > 0));
        const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
          body: JSON.stringify({ expectedReviewVersion: draftReviewVersion.current, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, serviceIds: selectedServiceIds, addOnIds: selectedAddOnIds, addOnQuantities, reconfirmUnavailableIds }) });
-      if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not save workspace");
+       if (!response.ok) {
+         const problem=await response.json().catch(()=>null);
+         if(problem?.code?.startsWith("COVERAGE_")) setCoverageFailure({...problem,ok:false});
+         throw new Error(problem?.message || "Could not save workspace");
+       }
       return response.json();
     },
     onSuccess: (result) => {
@@ -601,6 +609,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
 
   return (
     <>
+      <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
+        onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
         <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="space-y-4">
         <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
@@ -811,7 +821,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              <div><Label>{t(lang, "Tamaño de vivienda", "Home size")}</Label><Input value={intake.homeSize} onChange={e => setIntake(v => ({ ...v, homeSize: e.target.value }))} /></div>
              <div className="sm:col-span-2 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3">
                <p className="mb-2 text-xs font-bold text-[#514657]">{t(lang, "Ventana, fechas preferidas y no disponibles", "Availability window, preferred and blocked dates")}</p>
-               <MoveDatePreferences originAddress={intake.fromAddress} originPlaceId={intake.fromPlaceId}
+               <MoveDatePreferences originAddress={intake.fromAddress} originPlaceId={intake.fromPlaceId} originBranchId={intake.fromBranchId || undefined}
                  availabilityStart={intake.moveAvailabilityStart} availabilityEnd={intake.moveAvailabilityEnd}
                  preferredDates={intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean)} blockedDates={intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean)}
                  onAvailabilityStartChange={value => setIntake(v => ({ ...v, moveAvailabilityStart: value }))} onAvailabilityEndChange={value => setIntake(v => ({ ...v, moveAvailabilityEnd: value }))}
@@ -911,7 +921,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
            {changedFields.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><p className="font-bold">{t(lang, "Cambios pendientes", "Pending changes")} ({changedFields.length})</p><p className="mt-1">{changedFields.join(", ")}. {t(lang, "La estimación debe recalcularse y una oferta enviada no se modifica.", "The estimate should be recalculated; a sent offer will not be modified.")}</p></div>}
             {unconfirmedUnavailableIds.length > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">{t(lang, "Reconfirma cada servicio inactivo retenido o retíralo. Si falta su configuración, retira la selección o solicita restaurarla.", "Reconfirm each retained inactive service or remove it. If its configuration is missing, remove the selection or ask for it to be restored.")}</p>}
            <div><Label>{t(lang, "Motivo o contexto (opcional)", "Reason or context (optional)")}</Label><Textarea value={workspaceReason} onChange={e => setWorkspaceReason(e.target.value)} placeholder={t(lang, "Corrección confirmada con el cliente…", "Correction confirmed with customer…")} /></div>
-           {reviewMutation.error && <p className="text-sm text-[#a52b3b]">{(reviewMutation.error as Error).message}</p>}
+           {reviewMutation.error && <div className="text-sm text-[#a52b3b]"><p>{coverageFailure
+             ? t(lang,"No pudimos verificar la cobertura. Tus cambios se conservan.","Coverage could not be verified. Your changes are preserved.")
+             :(reviewMutation.error as Error).message}</p>
+             {coverageFailure && <Button type="button" variant="outline" className="mt-2" onClick={()=>setCoverageRecoveryOpen(true)}>{t(lang,"Ver área de servicio","View service area")}</Button>}
+           </div>}
             <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
          </DialogContent>
        </Dialog>

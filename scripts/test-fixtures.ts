@@ -1,5 +1,5 @@
 import { db, pool } from "../server/db";
-import { truckTypes, ustorageBranches, ustorageSettings, platformRoles, platformRoleModules } from "../shared/schema";
+import { truckTypes, ustorageBranches, ustorageSettings, platformRoles, platformRoleModules, cityServiceCoverage } from "../shared/schema";
 import { PLATFORM_ROLE_PERMISSIONS } from "../shared/platformAdmin";
 
 // Synthetic fixtures only. Never import customer backups or run application seeds.
@@ -28,6 +28,7 @@ try {
     lat: "19.4000000", lng: "-99.1000000",
     url: "https://u-storage.com.mx/fixture", catalogStatus: "official", isActive: true,
   });
+  await db.insert(cityServiceCoverage).values({id:"platform"}).onConflictDoNothing();
   await db.insert(ustorageSettings).values({
     branchMovesEnabled: true, generalMovesEnabled: true,
     intoStorageEnabled: true, outOfStorageEnabled: true,

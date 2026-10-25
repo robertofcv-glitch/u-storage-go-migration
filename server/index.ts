@@ -138,6 +138,8 @@ const forgotPasswordLimiter = rateLimit({
 
 app.use("/api/clara/", claraLimiter);
 app.use("/api/places/", placesLimiter);
+app.use("/api/coverage/", placesLimiter);
+app.use("/api/ustorage/branches", placesLimiter);
 app.use("/api/quotes/calculate-estimate", estimateLimiter);
 app.use("/api/quotes/storage-recommendation", storageRecommendationLimiter);
 app.use("/api/quotes/validate-storage-address", storageRecommendationLimiter);

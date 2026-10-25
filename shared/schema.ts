@@ -1435,6 +1435,15 @@ export const countries = pgTable("countries", {
 ]);
 
 // Cities - cities within countries with optional pricing overrides
+export const cityServiceCoverage = pgTable("city_service_coverage", {
+  id: text("id").primaryKey(),
+  revision: integer("revision").notNull().default(0),
+  enabled: boolean("enabled").notNull().default(false),
+  allowIntercity: boolean("allow_intercity").notNull().default(false),
+  areas: jsonb("areas").notNull().default({}),
+  audit: jsonb("audit").notNull().default([]),
+});
+
 export const cities = pgTable("cities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   countryId: varchar("country_id").notNull().references(() => countries.id, { onDelete: 'cascade' }),

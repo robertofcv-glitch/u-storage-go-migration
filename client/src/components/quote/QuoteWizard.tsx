@@ -23,6 +23,8 @@ import { getAttribution } from "@/lib/attribution";
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
+import { checkCoverage, type CoverageResult } from "@/components/coverage/coverage-api";
+import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
@@ -124,6 +126,8 @@ interface QuoteWizardProps {
   onCancel?: () => void;
   initialFromAddress?: string;
   initialToAddress?: string;
+  initialFromPlaceId?: string;
+  initialToPlaceId?: string;
   initialFromBranchId?: string;
   initialToBranchId?: string;
   initialContactName?: string;
@@ -150,6 +154,8 @@ export function QuoteWizard({
   onCancel,
   initialFromAddress = "",
   initialToAddress = "",
+  initialFromPlaceId = "",
+  initialToPlaceId = "",
   initialFromBranchId,
   initialToBranchId,
   initialContactName = "",
@@ -296,7 +302,13 @@ export function QuoteWizard({
     toBranchId: string | null;
   }>({ fromBranchId: null, toBranchId: null });
   const [selectedBranches, setSelectedBranches] = useState<{ from: UStorageBranch | null; to: UStorageBranch | null }>({ from: null, to: null });
-  const [originPlaceId, setOriginPlaceId] = useState<string>();
+  const [originPlaceId, setOriginPlaceId] = useState<string | undefined>(initialFromPlaceId || undefined);
+  const [destinationPlaceId, setDestinationPlaceId] = useState<string | undefined>(initialToPlaceId || undefined);
+  const [coverageRecoveryOpen, setCoverageRecoveryOpen] = useState(false);
+  const [coverageFailureCode, setCoverageFailureCode] = useState<string | undefined>();
+  const [coverageEvidence, setCoverageEvidence] = useState<CoverageResult | null>(null);
+  const [verifiedOriginCity, setVerifiedOriginCity] = useState<{ name: string; timezone: string } | null>(null);
+  const coverageRequestVersion = useRef(0);
   const [fromLocation, setFromLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [toLocation, setToLocation] = useState<{ lat: number; lng: number } | null>(null);
   const { policy: servicePolicy, state: policyState, retry: retryPolicy } = useStorageServicePolicy();
@@ -580,6 +592,8 @@ export function QuoteWizard({
   useEffect(() => {
     const subscription = form.watch((_values, { name }) => {
       if (name === "fromAddress" || name === "toAddress") {
+        coverageRequestVersion.current++;
+        setVerifiedOriginCity(null);
         setDrivingRoute(null);
         setEstimatedCost(null);
         setRouteError(null);
@@ -807,8 +821,14 @@ export function QuoteWizard({
       }
       if (!res.ok) {
         const code = data.code || data.error?.code;
+        if(code?.startsWith("COVERAGE_")) {
+          setCoverageFailureCode(code);setCoverageEvidence({...data,ok:false});
+          setCoverageRecoveryOpen(true);
+        }
         setPersistenceError({
-          message: eligibilityMessage(code, data.message),
+          message: code?.startsWith("COVERAGE_")
+            ? (isSpanish?"Revisa el área de servicio. Tus datos se conservan.":"Review the service area. Your input is preserved.")
+            :eligibilityMessage(code, data.message),
           retryable: res.status >= 500 || code === "ELIGIBILITY_UNAVAILABLE",
           reference: res.headers.get("X-Request-ID") || undefined,
         });
@@ -920,9 +940,50 @@ export function QuoteWizard({
           setAddressValidationError({ retryable: true });
           return;
         }
+        const endpointSnapshot = {
+          fromAddress: form.getValues("fromAddress"),
+          toAddress: form.getValues("toAddress"),
+          fromPlaceId: selectedBranches.from?.googlePlaceId || originPlaceId,
+          toPlaceId: selectedBranches.to?.googlePlaceId || destinationPlaceId,
+          fromBranchId: selectedBranches.from?.id || null,
+          toBranchId: selectedBranches.to?.id || null,
+        };
+        const requestVersion = ++coverageRequestVersion.current;
+        const coverage = await checkCoverage(endpointSnapshot);
+        const currentEndpoints = {
+          fromAddress: form.getValues("fromAddress"),
+          toAddress: form.getValues("toAddress"),
+          fromPlaceId: selectedBranches.from?.googlePlaceId || originPlaceId,
+          toPlaceId: selectedBranches.to?.googlePlaceId || destinationPlaceId,
+          fromBranchId: selectedBranches.from?.id || null,
+          toBranchId: selectedBranches.to?.id || null,
+        };
+        if (requestVersion !== coverageRequestVersion.current || JSON.stringify(endpointSnapshot) !== JSON.stringify(currentEndpoints)) return;
+        if (!coverage.ok) {
+          setCoverageFailureCode(coverage.code);
+          setCoverageEvidence(coverage);
+          setCoverageRecoveryOpen(false);
+          setAddressValidationError({
+            message: isSpanish ? "Revisa la cobertura de tus direcciones." : "Please review coverage for your addresses.",
+            retryable: false,
+          });
+          return;
+        }
+        setCoverageFailureCode(undefined);
+        setCoverageEvidence(null);
+        setVerifiedOriginCity(coverage.from ? { name: coverage.from.cityName, timezone: coverage.from.timezone } : null);
       } catch (err) {
         console.error('Error validating storage address:', err);
-        setAddressValidationError({ retryable: true });
+        const code = (err as { code?: string })?.code;
+        if (code) {
+          setCoverageFailureCode(code);
+          setCoverageEvidence((err as { result?: CoverageResult }).result || null);
+          setCoverageRecoveryOpen(false);
+          setAddressValidationError({
+            message: isSpanish ? "No pudimos confirmar la cobertura. Tu cotización sigue guardada." : "We couldn't confirm coverage. Your quote is still saved.",
+            retryable: true,
+          });
+        } else setAddressValidationError({ retryable: true });
         return;
       } finally {
         setAddressValidating(false);
@@ -1438,6 +1499,7 @@ export function QuoteWizard({
                 >
                   <div>
                     <p>{persistenceError.message}</p>
+                    {coverageFailureCode && <Button type="button" size="sm" variant="outline" onClick={()=>setCoverageRecoveryOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</Button>}
                     {persistenceError.reference && (
                       <p className="mt-1 text-xs">
                         {isSpanish ? "Referencia de soporte" : "Support reference"}: {persistenceError.reference}
@@ -1491,19 +1553,26 @@ export function QuoteWizard({
                             <FormControl>
                               <AddressAutocomplete 
                                 value={field.value}
+                                coverageEndpoint="from"
                                 nearbyLocation={!selectedBranches.to ? toLocation : null}
+                                contextPlaceId={selectedBranches.to?.googlePlaceId || destinationPlaceId}
+                                contextBranchId={selectedBranches.to?.id}
+                                contextAddress={form.getValues("toAddress")}
                                 allowBranchSelection={Boolean(servicePolicy?.branchMovesEnabled && servicePolicy?.outOfStorageEnabled)}
                                 selectedBranch={selectedBranches.from}
-                                disabled={Boolean(selectedBranches.from)}
+                                disabled={Boolean(selectedBranches.from) || addressValidating}
                                 onChange={(v, placeId) => {
                                   field.onChange(v);
                                   setOriginPlaceId(placeId);
+                                  setCoverageFailureCode(undefined);
+                                  setCoverageEvidence(null);
                                   if (!placeId) setFromLocation(null);
                                   setAddressValidationError(null);
                                 }}
                                 onLocationSelect={setFromLocation}
                                 onBranchSelect={(branch) => {
                                   setFromLocation(null);
+                                  setOriginPlaceId(branch.googlePlaceId);
                                   setSelectedBranches((current) => ({ ...current, from: branch }));
                                   setEligibilitySelection((current) => ({ ...current, fromBranchId: branch.id }));
                                 }}
@@ -1511,6 +1580,7 @@ export function QuoteWizard({
                                   setSelectedBranches((current) => ({ ...current, from: null }));
                                   setEligibilitySelection((current) => ({ ...current, fromBranchId: null }));
                                   setFromLocation(null);
+                                  setOriginPlaceId(undefined);
                                   field.onChange("");
                                 }}
                                 placeholder="e.g. Av. Paseo de la Reforma 505, CDMX"
@@ -1534,18 +1604,26 @@ export function QuoteWizard({
                             <FormControl>
                               <AddressAutocomplete 
                                 value={field.value}
+                                coverageEndpoint="to"
                                 nearbyLocation={!selectedBranches.from ? fromLocation : null}
+                                contextPlaceId={selectedBranches.from?.googlePlaceId || originPlaceId}
+                                contextBranchId={selectedBranches.from?.id}
+                                contextAddress={form.getValues("fromAddress")}
                                 allowBranchSelection={Boolean(servicePolicy?.branchMovesEnabled && servicePolicy?.intoStorageEnabled)}
                                 selectedBranch={selectedBranches.to}
-                                disabled={Boolean(selectedBranches.to)}
+                                disabled={Boolean(selectedBranches.to) || addressValidating}
                                 onChange={(v, placeId) => {
                                   field.onChange(v);
+                                  setDestinationPlaceId(placeId);
+                                  setCoverageFailureCode(undefined);
+                                  setCoverageEvidence(null);
                                   if (!placeId) setToLocation(null);
                                   setAddressValidationError(null);
                                 }}
                                 onLocationSelect={setToLocation}
                                 onBranchSelect={(branch) => {
                                   setToLocation(null);
+                                  setDestinationPlaceId(branch.googlePlaceId);
                                   setSelectedBranches((current) => ({ ...current, to: branch }));
                                   setEligibilitySelection((current) => ({ ...current, toBranchId: branch.id }));
                                 }}
@@ -1553,6 +1631,7 @@ export function QuoteWizard({
                                   setSelectedBranches((current) => ({ ...current, to: null }));
                                   setEligibilitySelection((current) => ({ ...current, toBranchId: null }));
                                   setToLocation(null);
+                                  setDestinationPlaceId(undefined);
                                   field.onChange("");
                                 }}
                                 placeholder={isSpanish ? "Ej: U-Storage Roma" : "e.g. U-Storage Roma"}
@@ -1605,6 +1684,9 @@ export function QuoteWizard({
                             </p>
                           </>
                         )}
+                        {coverageFailureCode && <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setCoverageRecoveryOpen(true)}>
+                          {isSpanish ? "Ver área de servicio" : "View service area"}
+                        </Button>}
                         {addressValidationError.nearestName && (
                           <p className="mt-2 text-destructive">
                             {isSpanish ? "Sucursal más cercana: " : "Nearest location: "}
@@ -1622,6 +1704,8 @@ export function QuoteWizard({
                     <MoveDatePreferences
                       originAddress={form.watch("fromAddress")}
                       originPlaceId={selectedBranches.from?.googlePlaceId || originPlaceId}
+                      originBranchId={selectedBranches.from?.id}
+                      verifiedOriginCity={verifiedOriginCity}
                       availabilityStart={form.watch("availabilityStart")}
                       availabilityEnd={form.watch("availabilityEnd")}
                       preferredDates={form.watch("preferredDates")}
@@ -2537,6 +2621,16 @@ export function QuoteWizard({
           </Form>
         </CardContent>
       </Card>
+      <CoverageRecoveryDialog
+        open={coverageRecoveryOpen}
+        onOpenChange={setCoverageRecoveryOpen}
+        code={coverageFailureCode}
+        evidence={coverageEvidence}
+        onChangeAddress={() => {
+          setCoverageRecoveryOpen(false);
+          window.setTimeout(() => document.querySelector<HTMLInputElement>('[data-testid="input-quote-from-address"]')?.focus(), 80);
+        }}
+      />
     </div>
   );
 }

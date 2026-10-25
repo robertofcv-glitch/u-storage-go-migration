@@ -7,6 +7,7 @@ export async function assistedQuoteRequest(url: string, init?: RequestInit) {
   if (!response.ok) throw Object.assign(new Error("Assisted request failed"), {
     code: body.code, status: response.status, outcome: body.outcome,
     supportReference: body.supportReference, customers: body.customers, quoteId: body.quoteId,
+    ...(body.code?.startsWith("COVERAGE_")?{coverage:body}:{}),
   });
   return body;
 }

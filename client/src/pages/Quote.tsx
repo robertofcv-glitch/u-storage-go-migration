@@ -10,6 +10,8 @@ import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { SEO, structuredData } from "@/components/SEO";
 import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
+import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import type { CoverageResult } from "@/components/coverage/coverage-api";
 
 export default function Quote() {
   const { t, i18n } = useTranslation();
@@ -20,6 +22,16 @@ export default function Quote() {
   const { toast } = useToast();
   const { user, isAuthenticated, isLoading } = useAuth();
   const isSpanish = i18n.language === "es";
+  const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
+  const [coverageOpen,setCoverageOpen]=useState(false);
+  const coverageRecovery=<>
+    {coverageFailure && <div role="alert" className="mx-auto max-w-5xl rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+      <p>{isSpanish?"Revisa el área de servicio antes de enviar. Tus datos se conservan.":"Review the service area before submitting. Your input is preserved."}</p>
+      <button className="mt-2 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>
+    </div>}
+    <CoverageRecoveryDialog open={coverageOpen} onOpenChange={setCoverageOpen} evidence={coverageFailure} code={coverageFailure?.code}
+      onChangeAddress={()=>{setCoverageOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="step-indicator-details"]')?.click();}} />
+  </>;
   
   const params = new URLSearchParams(window.location.search);
   const partner = params.get('partner');
@@ -63,6 +75,7 @@ export default function Quote() {
 
         if (!linkResponse.ok) {
           const error = await linkResponse.json();
+          if(error.code?.startsWith("COVERAGE_")) {setCoverageFailure({...error,ok:false});setCoverageOpen(true);}
           throw new Error(error.message || (isSpanish ? 'Error al vincular la cotización' : 'Failed to link quote'));
         }
         const result = await linkResponse.json();
@@ -143,6 +156,7 @@ export default function Quote() {
   if (partnerTheme) {
     return (
       <div className="min-h-[100dvh] font-sans pb-20 bg-[#FBF9F6]">
+        {coverageRecovery}
         {/* Partner-branded header */}
         <header className="sticky top-0 z-50 w-full bg-white border-b border-slate-200 shadow-sm">
           <div className="container flex h-16 items-center justify-between px-4 md:px-6">
@@ -174,6 +188,8 @@ export default function Quote() {
             onSubmit={handleSubmit}
             initialFromAddress={params.get('from') || ""}
             initialToAddress={params.get('to') || ""}
+            initialFromPlaceId={params.get('fromPlaceId') || ""}
+            initialToPlaceId={params.get('toPlaceId') || ""}
             initialFromBranchId={params.get('fromBranchId') || undefined}
             initialToBranchId={params.get('toBranchId') || undefined}
             initialContactName={user?.fullName || ""}
@@ -209,6 +225,7 @@ export default function Quote() {
 
   return (
     <div className="min-h-[100dvh] bg-[#FBF9F6] font-sans pb-20">
+      {coverageRecovery}
       <SEO
         title={isSpanish ? "Cotización de Mudanza" : "Moving Quote"}
         description={isSpanish 
@@ -226,6 +243,8 @@ export default function Quote() {
           onSubmit={handleSubmit}
           initialFromAddress={params.get('from') || ""}
           initialToAddress={params.get('to') || ""}
+          initialFromPlaceId={params.get('fromPlaceId') || ""}
+          initialToPlaceId={params.get('toPlaceId') || ""}
           initialFromBranchId={params.get('fromBranchId') || undefined}
           initialToBranchId={params.get('toBranchId') || undefined}
           initialContactName={user?.fullName || ""}

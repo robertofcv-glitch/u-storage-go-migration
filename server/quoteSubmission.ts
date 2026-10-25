@@ -93,7 +93,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       await validateAncillarySubmission(tx, quote);
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
       if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
-      await resolveQuoteEligibility({}, quote, tx, true);
+      await resolveQuoteEligibility({isPartial:false}, quote, tx, true);
       const contactEmail = quoteContactEmailSchema.safeParse(quote.contactEmail);
       // Session possession may submit an unowned draft, but may not claim it.
       const canClaim = Boolean(userId && verifiedEmail && contactEmail.success && verifiedEmail === contactEmail.data);
@@ -122,7 +122,10 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       res.status((error as any).status || 409).json({ message: (error as Error).message, code: "ADD_ON_CONFIGURATION" });
       return;
     }
-    const invalid = error instanceof QuoteEligibilityError || (error instanceof Error && error.message === "INVALID_SUBMISSION");
+    if(error instanceof QuoteEligibilityError) {
+      res.status(error.status).json({ok:false,code:error.code,message:error.message,...error.details}); return;
+    }
+    const invalid = error instanceof Error && error.message === "INVALID_SUBMISSION";
     if (!invalid) logEvent("quote.persistence_failed", { error, quoteStage: "submit", status: 503 }, "error");
     res.status(invalid ? 422 : 503).json({ message: invalid ? copyFor(req).invalid : copyFor(req).unavailable });
   } finally {

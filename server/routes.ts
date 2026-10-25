@@ -68,6 +68,8 @@ import {
   startCrmOutboxWorker 
 } from "./services/salesforceService";
 import { syncOfficialBranchCatalog, getStorageRecommendation, validateStorageProximity } from "./services/ustorageBranchService";
+import { registerCoverageRoutes, sendCoverageError } from "./coverageRoutes";
+import { loadCoverageState, coveredBranches, assertBranchCovered } from "./services/serviceCoverage";
 import { OFFICIAL_BRANCH_CATALOG_VERSION } from "./data/officialBranchCatalog";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerSourcingRouter } from "./sourcingRouter";
@@ -227,6 +229,7 @@ function storageCheckedAtOrNull(value: unknown): Date | null {
 }
 
 function sendQuoteEligibilityError(res: Response, error: unknown): boolean {
+  if (sendCoverageError(res,error)) return true;
   if (!(error instanceof QuoteEligibilityError)) return false;
   // Deliberately omit addresses/contact data; this is safe to aggregate in
   // production logs while still exposing launch-impacting failure patterns.
@@ -238,9 +241,9 @@ function sendQuoteEligibilityError(res: Response, error: unknown): boolean {
     path: res.req.path,
     method: res.req.method,
     retryable: error.status === 503,
-    details: error.details ?? null,
   }));
   res.status(error.status).json({
+    ...error.details,
     message: error.message,
     code: error.code,
     error: {
@@ -386,6 +389,7 @@ export async function registerRoutes(
   guardAdminModule("module:database", ["db", "database"]);
   guardAdminModule("module:marketing", ["seo", "blog"]);
   guardAdminModule("module:settings", ["settings", "website-config", "quote-workflow-statuses", "cities", "countries", "services", "addons", "crm", "seed-config"]);
+  registerCoverageRoutes(app,requireAdmin,requirePlatformPermission("module:settings"));
   guardAdminModule("module:role_management", ["platform-roles"]);
   const isManagedPlatformRole = async (slug: string) =>
     !!(await db.query.platformRoles.findFirst({ where: eq(platformRoles.slug, slug) }));
@@ -1071,7 +1075,7 @@ export async function registerRoutes(
       
       const requestBody = {
         input,
-        includedPrimaryTypes: [
+        includedPrimaryTypes: req.query.scope==="city" ? ["(cities)"] : [
           "street_address", 
           "premise", 
           "route",
@@ -2165,7 +2169,12 @@ export async function registerRoutes(
       const normalizeSearchText = (value: string) =>
         value.normalize("NFD").replace(/\p{Diacritic}/gu, "");
       const queryTerms = normalizeSearchText(query).split(/\s+/).filter(Boolean);
-      const branches = (await storage.getUstorageBranches())
+      const context: Record<string,string> = {};
+      if(typeof req.query.contextPlaceId==="string") context.fromPlaceId=req.query.contextPlaceId;
+      else if(typeof req.query.contextBranchId==="string") context.fromBranchId=req.query.contextBranchId;
+      else if(typeof req.query.contextAddress==="string") context.fromAddress=req.query.contextAddress;
+      const coverageState=await loadCoverageState();
+      const branches = (await coveredBranches(coverageState,db,Object.keys(context).length?context:undefined))
         .filter((branch) => branch.catalogStatus === "official" && branch.isActive)
         .filter((branch) => branch.address && branch.googlePlaceId && branch.lat && branch.lng)
         .filter((branch) => {
@@ -2190,8 +2199,9 @@ export async function registerRoutes(
         catalogMode: queryTerms.length ? "search" : "browse",
         resultCount: branches.length, status: 200,
       });
-      res.json({ branches });
+      res.set("Cache-Control","no-store").json({ branches,coverageRevision:coverageState.revision });
     } catch (error: any) {
+      if(sendCoverageError(res,error)) return;
       logEvent("catalog.branches_failed", { error, status: 500 }, "error");
       res.status(500).json({ message: "Failed to fetch storage branches" });
     }
@@ -2213,6 +2223,7 @@ export async function registerRoutes(
     try {
       const branchId = typeof req.query.branchId === "string" ? req.query.branchId : "";
       const branch = branchId ? await storage.getUstorageBranch(branchId) : undefined;
+      if(branch) await assertBranchCovered(branch.id);
       if (!branch || !branch.isActive || branch.catalogStatus !== "official" || !branch.googlePlaceId || !branch.lat || !branch.lng) {
         return res.status(404).json({ status: "wrong_branch", options: [], message: "The selected storage branch is unavailable." });
       }
@@ -2241,6 +2252,7 @@ export async function registerRoutes(
       const code = typeof req.body?.code === "string" ? req.body.code.trim().slice(0, 100) : "";
       const volumeM3 = req.body?.volumeM3 === undefined ? undefined : Number(req.body.volumeM3);
       const branch = branchId ? await storage.getUstorageBranch(branchId) : undefined;
+      if(branch) await assertBranchCovered(branch.id);
       if (
         !branch || !branch.isActive || branch.catalogStatus !== "official" || !branch.googlePlaceId || !code ||
         (volumeM3 !== undefined && (!Number.isFinite(volumeM3) || volumeM3 < 0 || volumeM3 > 10000))
@@ -2280,6 +2292,8 @@ export async function registerRoutes(
       console.log(JSON.stringify({ event: "ustorage.reservation_redeem", outcome: "wrong_branch" }));
       return res.status(422).json({ status: "wrong_branch", message: "Reservation branch could not be verified" });
     }
+    try { await assertBranchCovered(officialBranch.id); }
+    catch(error) { if(sendCoverageError(res,error)) return; throw error; }
     console.log(JSON.stringify({ event: "ustorage.reservation_redeem", outcome: "confirmed", branchId: officialBranch.id }));
     const exchangeId = issueReservationClaim(quoteSessionId, result.confirmation);
     return res.json({
@@ -5411,7 +5425,10 @@ export async function registerRoutes(
         return { quote: updated, changes, pricingImpact };
       });
       res.json({ ...result, success: true });
-    } catch (error: any) { res.status(error?.status || (error instanceof z.ZodError ? 400 : 500)).json({ message: error.message }); }
+    } catch (error: any) {
+      if(sendQuoteEligibilityError(res,error)) return;
+      res.status(error?.status || (error instanceof z.ZodError ? 400 : 500)).json({ message: error.message });
+    }
   });
 
   app.post("/api/admin/quotes/:quoteId/review-workspace/recalculate", ...reviewAdmin, async (req, res) => {

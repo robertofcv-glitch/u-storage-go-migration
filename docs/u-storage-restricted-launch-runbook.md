@@ -1,3 +1,11 @@
+# Native city service areas
+
+See [city-service-areas.md](city-service-areas.md) for the additive schema review,
+browser Maps restrictions, draft/published workflow, and separately approved
+coverage activation. Coverage and the future intercity switch are off by default.
+Polygons add a geographic requirement; they do not replace branch proximity,
+official/active catalog, direction, stock, reservation or commercial safeguards.
+
 # Restricted U-Storage launch runbook
 
 This runbook is for the restricted U-Storage release of the quote flow. It is

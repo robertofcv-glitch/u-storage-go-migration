@@ -38,6 +38,7 @@ function executor(options: {
       ...(options.settings ?? {}),
     };
   return {
+    execute: async () => ({rows:[{name:null}]}),
     select: () => ({
       from: (table: unknown) => {
         const isSettings = table === ustorageSettings;

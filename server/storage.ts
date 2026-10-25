@@ -1092,6 +1092,12 @@ export class DatabaseStorage implements IStorage {
     return db.transaction(async (tx) => {
       const { resolveAncillarySelection, persistAncillaryLinks } = await import("./services/ancillaryServices");
       const ancillary = await resolveAncillarySelection(tx, quote);
+      if (options.deferEligibility) {
+        const { checkServiceCoverage } = await import("./services/serviceCoverage");
+        // Deferral is only an incomplete assisted start, never an eligibility bypass.
+        if (quote.isPartial !== true) throw new Error("Eligibility deferral requires an incomplete draft");
+        await checkServiceCoverage(quote,tx,{lock:true,requireBoth:false});
+      }
       const eligibility = options.deferEligibility
         ? { serviceMode: "general_point_to_point" }
         : await resolveQuoteEligibility(quote, undefined, tx, true);
@@ -3273,22 +3279,35 @@ export class DatabaseStorage implements IStorage {
 
   async createCity(city: InsertCity): Promise<City> {
     if (city.timezone != null && !isValidTimezone(city.timezone)) throw Object.assign(new Error("City timezone must be a valid IANA identifier"), { status: 400 });
-    const [created] = await db.insert(cities).values(city).returning();
-    return created;
+    return db.transaction(async tx=>{
+      const {reviseCoverageForCityMutation}=await import("./services/serviceCoverage");
+      const state=await reviseCoverageForCityMutation(tx);
+      if(state.enabled && city.isActive!==false) throw Object.assign(new Error("Create this city inactive, publish a reviewed service area, then activate it."),{status:409});
+      const [created] = await tx.insert(cities).values(city).returning();
+      return created;
+    });
   }
 
   async updateCity(id: string, data: Partial<City>): Promise<City> {
     if (data.timezone != null && !isValidTimezone(data.timezone)) throw Object.assign(new Error("City timezone must be a valid IANA identifier"), { status: 400 });
-    const [updated] = await db
-      .update(cities)
-      .set({ ...data, updatedAt: new Date() })
-      .where(eq(cities.id, id))
-      .returning();
-    return updated;
+    return db.transaction(async tx=>{
+      const {reviseCoverageForCityMutation,publishedCoverage,coveredBranches}=await import("./services/serviceCoverage");
+      const state=await reviseCoverageForCityMutation(tx);
+      const [updated] = await tx.update(cities).set({ ...data, updatedAt: new Date() }).where(eq(cities.id,id)).returning();
+      if(state.enabled && data.isActive===true) {
+        await publishedCoverage(state,tx);
+        if(!(await coveredBranches(state,tx)).some(b=>b.cityId===id)) throw Object.assign(new Error("City requires a published service area with an eligible branch."),{status:409});
+      }
+      return updated;
+    });
   }
 
   async deleteCity(id: string): Promise<void> {
-    await db.delete(cities).where(eq(cities.id, id));
+    await db.transaction(async tx=>{
+      const {reviseCoverageForCityMutation}=await import("./services/serviceCoverage");
+      await reviseCoverageForCityMutation(tx);
+      await tx.delete(cities).where(eq(cities.id,id));
+    });
   }
 
   async getActiveTimezones(): Promise<{ timezone: string; cityName: string; countryName: string }[]> {

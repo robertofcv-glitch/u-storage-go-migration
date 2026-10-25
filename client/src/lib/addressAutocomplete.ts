@@ -31,9 +31,10 @@ export function shouldBrowseBranchCatalog(input: string, allowBranchSelection: b
 export function parsePlaceLocation(details: unknown): AddressLocation | null {
   if (!details || typeof details !== "object") return null;
   const location = (details as { location?: { latitude?: unknown; longitude?: unknown } }).location;
-  const lat = Number(location?.latitude);
-  const lng = Number(location?.longitude);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  const lat = location?.latitude;
+  const lng = location?.longitude;
+  return typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng)
+    && Math.abs(lat)<=90 && Math.abs(lng)<=180 ? { lat, lng } : null;
 }
 
 export function sortByDistance<T extends LocatableBranch>(

@@ -64,6 +64,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           return route.fulfill({ json: {} });
         }
         if (!pathname.startsWith("/api/")) return route.continue();
+        if (pathname === "/api/coverage/check") return route.fulfill({json:{ok:true,enabled:false,revision:0}});
         if (pathname === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
         if (pathname === "/api/quotes/storage-recommendation") {

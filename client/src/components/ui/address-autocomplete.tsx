@@ -4,6 +4,9 @@ import { cn } from "@/lib/utils";
 import { MapPin, Loader2, CheckCircle2, Building2, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { checkCoverage, type CoverageResult } from "@/components/coverage/coverage-api";
+import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import {
   shouldBrowseBranchCatalog,
   parsePlaceLocation,
@@ -44,6 +47,10 @@ interface AddressAutocompleteProps {
   onClearSelection?: () => void;
   selectedBranch?: UStorageBranch | null;
   nearbyLocation?: { lat: number; lng: number } | null;
+  contextPlaceId?: string;
+  contextBranchId?: string;
+  contextAddress?: string;
+  coverageEndpoint?: "from" | "to";
   allowBranchSelection?: boolean;
   placeholder?: string;
   className?: string;
@@ -61,6 +68,10 @@ export function AddressAutocomplete({
   onClearSelection,
   selectedBranch,
   nearbyLocation,
+  contextPlaceId,
+  contextBranchId,
+  contextAddress,
+  coverageEndpoint,
   allowBranchSelection = true,
   placeholder = "Ingresa una dirección...",
   className,
@@ -79,12 +90,34 @@ export function AddressAutocomplete({
   const [hasSearched, setHasSearched] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [coverageFailure, setCoverageFailure] = useState<CoverageResult | null>(null);
+  const [coverageDialogOpen, setCoverageDialogOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
   const sessionTokenRef = useRef<string>(crypto.randomUUID());
   const requestIdRef = useRef(0);
   const locationRequestIdRef = useRef(0);
+  const coverageRequestIdRef = useRef(0);
+  const lastControlledValueRef = useRef(value);
+  const internallySelectedValueRef = useRef<string | null>(null);
+  const contextKeyRef = useRef(JSON.stringify([contextAddress, contextPlaceId, contextBranchId]));
+
+  const verifyCoverageSelection = async (address: string, placeId?: string, branchId?: string) => {
+    if (!coverageEndpoint) return;
+    const requestId = ++coverageRequestIdRef.current;
+    const requestBody = coverageEndpoint === "from"
+      ? { fromAddress: address, fromPlaceId: placeId, fromBranchId: branchId, toAddress: contextAddress, toPlaceId: contextPlaceId, toBranchId: contextBranchId }
+      : { toAddress: address, toPlaceId: placeId, toBranchId: branchId, fromAddress: contextAddress, fromPlaceId: contextPlaceId, fromBranchId: contextBranchId };
+    try {
+      const result = await checkCoverage(requestBody);
+      if (requestId === coverageRequestIdRef.current && !result.ok) setCoverageFailure(result);
+    } catch (error) {
+      if (requestId !== coverageRequestIdRef.current) return;
+      const failedResult = (error as { result?: CoverageResult }).result;
+      setCoverageFailure(failedResult || { ok: false, code: (error as { code?: string }).code, revision: -1, enabled: true });
+    }
+  };
 
   const fetchSuggestions = useCallback(async (input: string) => {
     const trimmedInput = input.trim();
@@ -112,13 +145,18 @@ export function AddressAutocomplete({
         countries: countries.join(","),
       });
       const branchQuery = browsingBranches ? "" : trimmedInput;
+      const branchParams = new URLSearchParams();
+      if (branchQuery) branchParams.set("q", branchQuery);
+      if (contextPlaceId) branchParams.set("contextPlaceId", contextPlaceId);
+      if (contextBranchId) branchParams.set("contextBranchId", contextBranchId);
+      if (contextAddress) branchParams.set("contextAddress", contextAddress);
       const [addressResult, branchResult] = await Promise.allSettled([
         browsingBranches
           ? Promise.resolve(null)
           : fetch(`/api/places/autocomplete?${params}`, { credentials: "include" }),
         allowBranchSelection
           ? fetch(
-            `/api/ustorage/branches${branchQuery ? `?q=${encodeURIComponent(branchQuery)}` : ""}`,
+            `/api/ustorage/branches${branchParams.size ? `?${branchParams}` : ""}`,
             { credentials: "include" },
           )
           : Promise.resolve(null),
@@ -155,17 +193,20 @@ export function AddressAutocomplete({
       setHasSearched(true);
       setIsLoading(false);
     }
-  }, [allowBranchSelection, countries, nearbyLocation]);
+  }, [allowBranchSelection, contextAddress, contextBranchId, contextPlaceId, countries, nearbyLocation]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
     requestIdRef.current++;
     locationRequestIdRef.current++;
+    coverageRequestIdRef.current++;
+    setCoverageFailure(null);
     setIsLoading(false);
     setLocationSearchFailed(false);
     setSuggestions([]);
     setBranches([]);
     setShowSuggestions(false);
+    internallySelectedValueRef.current = newValue;
     onChange(newValue);
     onLocationSelect?.(null);
     if (selectedBranch) onClearSelection?.();
@@ -187,13 +228,13 @@ export function AddressAutocomplete({
       clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
+    internallySelectedValueRef.current = suggestion.description;
     onChange(suggestion.description, suggestion.placeId);
     setSuggestions([]);
     setShowSuggestions(false);
     sessionTokenRef.current = crypto.randomUUID();
     onSelect?.(suggestion);
-    if (!onLocationSelect) return;
-
+    void verifyCoverageSelection(suggestion.description, suggestion.placeId);
     const locationRequestId = ++locationRequestIdRef.current;
     setLocationSearchFailed(false);
     try {
@@ -203,12 +244,12 @@ export function AddressAutocomplete({
       if (!response.ok) throw new Error("Place details unavailable");
       const location = parsePlaceLocation(await response.json());
       if (!location) throw new Error("Place coordinates unavailable");
-      if (locationRequestId === locationRequestIdRef.current) onLocationSelect(location);
+      if (locationRequestId === locationRequestIdRef.current) onLocationSelect?.(location);
     } catch (error) {
       if (locationRequestId !== locationRequestIdRef.current) return;
       console.error("Unable to locate the selected address:", error);
       setLocationSearchFailed(true);
-      onLocationSelect(null);
+      onLocationSelect?.(null);
     }
   };
 
@@ -250,21 +291,52 @@ export function AddressAutocomplete({
       clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
+    internallySelectedValueRef.current = branch.address;
     onChange(branch.address, branch.googlePlaceId);
     onLocationSelect?.(null);
     setBranches([]);
     setSuggestions([]);
     setShowSuggestions(false);
     onBranchSelect?.(branch);
+    void verifyCoverageSelection(branch.address, branch.googlePlaceId, branch.id);
   };
 
   const handleClearSelection = () => {
     requestIdRef.current++;
     locationRequestIdRef.current++;
+    coverageRequestIdRef.current++;
+    setCoverageFailure(null);
     setLocationSearchFailed(false);
     onLocationSelect?.(null);
     onClearSelection?.();
   };
+
+  useEffect(() => {
+    const nextContextKey = JSON.stringify([contextAddress, contextPlaceId, contextBranchId]);
+    if (contextKeyRef.current !== nextContextKey) {
+      contextKeyRef.current = nextContextKey;
+      coverageRequestIdRef.current++;
+      setCoverageFailure(null);
+    }
+  }, [contextAddress, contextBranchId, contextPlaceId]);
+
+  useEffect(() => {
+    if (lastControlledValueRef.current !== value) {
+      lastControlledValueRef.current = value;
+      if (internallySelectedValueRef.current === value) internallySelectedValueRef.current = null;
+      else {
+        requestIdRef.current++;
+        locationRequestIdRef.current++;
+        coverageRequestIdRef.current++;
+        setCoverageFailure(null);
+        setSuggestions([]);
+        setBranches([]);
+        setShowSuggestions(false);
+        setIsLoading(false);
+        onLocationSelect?.(null);
+      }
+    }
+  }, [value, onLocationSelect]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -441,6 +513,33 @@ export function AddressAutocomplete({
             : "We couldn't locate this address to sort nearby branches. Search for a branch by name."}
         </p>
       )}
+      {coverageFailure && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+          <span>{coverageFailure.code === "COVERAGE_PROVIDER_UNAVAILABLE" || coverageFailure.code === "COVERAGE_SETUP_UNAVAILABLE"
+            ? (isSpanish ? "No se pudo consultar cobertura. Intenta de nuevo." : "Coverage could not be checked. Please retry.")
+            : coverageFailure.code==="COVERAGE_UNRESOLVED"
+              ? (isSpanish?"No pudimos resolver la dirección. Elige una sugerencia o reintenta.":"We couldn't resolve the address. Choose a suggestion or retry.")
+              : coverageFailure.code==="COVERAGE_AMBIGUOUS"
+                ? (isSpanish?"La dirección está en un límite compartido; necesitamos verificarla.":"This address is on a shared boundary and needs verification.")
+                :coverageFailure.code==="COVERAGE_INTERCITY_DISABLED"
+                  ? (isSpanish?"Por ahora, origen y destino deben estar en la misma ciudad cubierta.":"For now, both endpoints must be in the same covered city.")
+                  : (isSpanish ? "Esta dirección está fuera del área de servicio." : "This address is outside the service area.")}</span>
+          <Button type="button" variant="outline" size="sm" className="h-7 bg-white text-xs" onClick={() => setCoverageDialogOpen(true)}>
+            {isSpanish ? "Ver área de servicio" : "View service area"}
+          </Button>
+        </div>
+      )}
+      <CoverageRecoveryDialog
+        open={coverageDialogOpen}
+        onOpenChange={setCoverageDialogOpen}
+        code={coverageFailure?.code}
+        evidence={coverageFailure}
+        onChangeAddress={() => {
+          if (selectedBranch) handleClearSelection();
+          setCoverageDialogOpen(false);
+          window.setTimeout(() => inputRef.current?.focus(), 80);
+        }}
+      />
     </div>
   );
 }

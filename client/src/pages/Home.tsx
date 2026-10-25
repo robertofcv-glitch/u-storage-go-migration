@@ -20,6 +20,8 @@ export default function Home() {
   const [toAddress, setToAddress] = useState("");
   const [fromBranch, setFromBranch] = useState<UStorageBranch | null>(null);
   const [toBranch, setToBranch] = useState<UStorageBranch | null>(null);
+  const [fromPlaceId, setFromPlaceId] = useState("");
+  const [toPlaceId, setToPlaceId] = useState("");
   const [fromLocation, setFromLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [toLocation, setToLocation] = useState<{ lat: number; lng: number } | null>(null);
   const { policy } = useStorageServicePolicy();
@@ -29,6 +31,8 @@ export default function Home() {
     const params = new URLSearchParams();
     if (fromAddress) params.append('from', fromAddress);
     if (toAddress) params.append('to', toAddress);
+    if (fromPlaceId) params.append('fromPlaceId', fromPlaceId);
+    if (toPlaceId) params.append('toPlaceId', toPlaceId);
     if (fromBranch) params.append('fromBranchId', fromBranch.id);
     if (toBranch) params.append('toBranchId', toBranch.id);
     setLocation(`/quote?${params.toString()}`);
@@ -146,24 +150,22 @@ export default function Home() {
                       <div className="space-y-2">
                         <AddressAutocomplete 
                           value={fromAddress}
+                          coverageEndpoint="from"
                           onChange={(value, placeId) => {
                             setFromAddress(value);
+                            setFromPlaceId(placeId || "");
                             if (!placeId) setFromLocation(null);
                           }}
-                          onLocationSelect={(location) => {
-                            setFromLocation(location);
-                            if (location) {
-                              setToAddress("");
-                              setToLocation(null);
-                              setToBranch(null);
-                            }
-                          }}
+                          onLocationSelect={setFromLocation}
                           selectedBranch={fromBranch}
+                          contextPlaceId={toPlaceId}
+                          contextBranchId={toBranch?.id}
+                          contextAddress={toAddress}
                           nearbyLocation={!toBranch ? toLocation : null}
                           allowBranchSelection={Boolean(policy?.branchMovesEnabled && policy?.outOfStorageEnabled)}
                           disabled={Boolean(fromBranch)}
-                          onBranchSelect={(branch) => { setFromBranch(branch); setFromLocation(null); }}
-                          onClearSelection={() => { setFromBranch(null); setFromAddress(""); setFromLocation(null); }}
+                          onBranchSelect={(branch) => { setFromBranch(branch); setFromLocation(null); setFromPlaceId(branch.googlePlaceId); }}
+                          onClearSelection={() => { setFromBranch(null); setFromAddress(""); setFromLocation(null); setFromPlaceId(""); }}
                           placeholder="Ej: Av. Paseo de la Reforma 505, CDMX"
                           className="h-12 rounded-lg border border-border bg-muted focus:ring-2 focus:ring-ring focus:border-transparent outline-none transition-all"
                           data-testid="input-from-address"
@@ -173,17 +175,22 @@ export default function Home() {
                       <div className="space-y-2">
                         <AddressAutocomplete 
                           value={toAddress}
+                          coverageEndpoint="to"
                           onChange={(value, placeId) => {
                             setToAddress(value);
+                            setToPlaceId(placeId || "");
                             if (!placeId) setToLocation(null);
                           }}
                           onLocationSelect={setToLocation}
                           selectedBranch={toBranch}
+                          contextPlaceId={fromPlaceId}
+                          contextBranchId={fromBranch?.id}
+                          contextAddress={fromAddress}
                           nearbyLocation={!fromBranch ? fromLocation : null}
                           allowBranchSelection={Boolean(policy?.branchMovesEnabled && policy?.intoStorageEnabled)}
                           disabled={Boolean(toBranch)}
-                          onBranchSelect={(branch) => { setToBranch(branch); setToLocation(null); }}
-                          onClearSelection={() => { setToBranch(null); setToAddress(""); setToLocation(null); }}
+                          onBranchSelect={(branch) => { setToBranch(branch); setToLocation(null); setToPlaceId(branch.googlePlaceId); }}
+                          onClearSelection={() => { setToBranch(null); setToAddress(""); setToLocation(null); setToPlaceId(""); }}
                           placeholder={fromLocation
                             ? (isSpanish ? "Elige la bodega U-Storage de tu preferencia" : "Choose your preferred U-Storage branch")
                             : (isSpanish ? "Ej: U-Storage Roma" : "e.g. U-Storage Roma")}

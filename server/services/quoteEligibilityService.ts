@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "../db";
+import { checkServiceCoverage, CoverageError } from "./serviceCoverage";
+import type { CoverageCode } from "@shared/serviceCoverage";
 import {
   ustorageBranches,
   ustorageSettings,
@@ -17,7 +19,7 @@ export interface QuoteEndpointSelection {
 
 export type QuoteEligibilityInput = Partial<Quote> & QuoteEndpointSelection;
 
-export type EligibilityErrorCode =
+export type EligibilityErrorCode = CoverageCode
   | "INVALID_REQUEST"
   | "INVALID_ENDPOINT_COMBINATION"
   | "GENERAL_MOVES_DISABLED"
@@ -30,6 +32,12 @@ export type EligibilityErrorCode =
   | "ELIGIBILITY_UNAVAILABLE";
 
 const STATUS_BY_CODE: Record<EligibilityErrorCode, number> = {
+  COVERAGE_OUTSIDE: 422,
+  COVERAGE_INTERCITY_DISABLED: 422,
+  COVERAGE_AMBIGUOUS: 422,
+  COVERAGE_SETUP_UNAVAILABLE: 503,
+  COVERAGE_UNRESOLVED: 422,
+  COVERAGE_PROVIDER_UNAVAILABLE: 503,
   INVALID_REQUEST: 400,
   INVALID_ENDPOINT_COMBINATION: 422,
   GENERAL_MOVES_DISABLED: 409,
@@ -199,6 +207,8 @@ export async function resolveQuoteEligibility(
 
     const fromAddress = input.fromAddress ?? existing?.fromAddress;
     const toAddress = input.toAddress ?? existing?.toAddress;
+    await checkServiceCoverage({fromAddress,toAddress,fromBranchId,toBranchId},executor,
+      {lock:lockAvailability,requireBoth:input.isPartial === false || (input.isPartial == null && existing?.isPartial !== true)});
     if (!fromAddress || !toAddress) {
       throw new QuoteEligibilityError(
         "INVALID_REQUEST",
@@ -273,6 +283,7 @@ export async function resolveQuoteEligibility(
       eligibilityVersion: 1,
     };
   } catch (error) {
+    if (error instanceof CoverageError) throw new QuoteEligibilityError(error.code,error.message,error.details);
     if (error instanceof QuoteEligibilityError) throw error;
     console.error("[QuoteEligibility] Availability check failed:", error);
     throw new QuoteEligibilityError(

@@ -162,6 +162,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
   return db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
+    const {revalidateQuoteCoverage}=await import("./serviceCoverage");
+    await revalidateQuoteCoverage(q,tx);
     let sourcing;
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
@@ -385,6 +387,8 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
+    const {revalidateQuoteCoverage}=await import("./serviceCoverage");
+    await revalidateQuoteCoverage(q,tx);
     if (!(await paymentReadiness(tx, o, s)).ready) fail("Bind a ready approved payment link before sending");
     if (s.deliveryLanguage && s.deliveryLanguage !== language) fail("Retry must keep the original dispatch language and payload");
     if (["sending", "review"].includes(s.deliveryState)) fail("Send outcome unresolved; reconcile with the provider before retrying");
@@ -397,6 +401,8 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     return await db.transaction(async tx => {
       const q = await lockFinalQuote(tx, quoteId);
       const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+      const {revalidateQuoteCoverage}=await import("./serviceCoverage");
+      await revalidateQuoteCoverage(q,tx);
       if (!(await paymentReadiness(tx, o, s)).ready) fail("Payment link is no longer ready");
       const evidence = await transport(o.snapshot!.quote.contactEmail, `${o.snapshot!.quote.quoteNumber || q.id} v${o.version} — ${o.amount} ${o.currency}`,
         finalOfferMessage(outgoingOffer(o, s), language), { filename: `Final_v${o.version}.pdf`, mimeType: "application/pdf", data: outgoingPdf(s, language) },

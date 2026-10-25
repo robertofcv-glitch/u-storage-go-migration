@@ -11,6 +11,8 @@ import { QuoteWizard, type QuoteFormData } from "@/components/quote/QuoteWizard"
 import { useToast } from "@/hooks/use-toast";
 import { useAssistedCustomerStart, type AssistedCustomer as Customer } from "@/hooks/useAssistedCustomerStart";
 import { assistedQuoteRequest as jsonRequest } from "@/lib/assistedQuoteRequest";
+import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import type { CoverageResult } from "@/components/coverage/coverage-api";
 
 type Draft = { id: string; customer?: Customer | null; customerName?: string; customerEmail?: string; customerPhone?: string; contactName?: string; contactEmail?: string; contactPhone?: string; status?: string; assistedSessionId?: string };
 
@@ -33,6 +35,8 @@ export default function AdminAssistedQuote() {
   const [started, setStarted] = useState(isResume);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
+  const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
+  const [coverageOpen,setCoverageOpen]=useState(false);
   const customer = useAssistedCustomerStart(isSpanish, value => {
     setDraft(value); setStarted(true);
   }, clearQuoteSession, quoteId => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quoteId)}`), !isResume);
@@ -84,6 +88,7 @@ export default function AdminAssistedQuote() {
       });
       setLocation("/admin/dashboard/quotes");
     } catch (caught: any) {
+      if(caught.coverage) {setCoverageFailure({...caught.coverage,ok:false});setCoverageOpen(true);}
       if (caught.code === "ASSISTED_DRAFT_DISCARDED") {
         setUnavailable(true); setDraft(null); clearQuoteSession();
         setError(isSpanish ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.");
@@ -107,6 +112,8 @@ export default function AdminAssistedQuote() {
 
   if (started && draft) return (
     <div className="workspace-page space-y-5">
+      <CoverageRecoveryDialog open={coverageOpen} onOpenChange={setCoverageOpen} code={coverageFailure?.code} evidence={coverageFailure}
+        onChangeAddress={()=>{setCoverageOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="step-indicator-details"]')?.click();}} />
       <div className="flex items-center justify-between">
         <Button variant="ghost" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
         <Badge className="bg-[#4e2069]">{isSpanish ? "Asistida" : "Assisted"}</Badge>
@@ -116,7 +123,9 @@ export default function AdminAssistedQuote() {
         <h1 className="mt-1 text-2xl font-semibold">{name}</h1>
         <p className="mt-1 text-sm text-[#eadff0]">{phone || email} · {isSpanish ? "Borrador guardado automáticamente" : "Draft saves automatically"}</p>
       </div>
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+       {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}
+         {coverageFailure && <button className="ml-3 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>}
+       </div>}
        <QuoteWizard skipAccountStep assistedMode assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={() => setLocation("/admin/dashboard/quotes")} />
       {busy && <div className="fixed bottom-5 right-5 rounded-full bg-[#24152e] px-4 py-2 text-sm text-white"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{isSpanish ? "Guardando…" : "Saving…"}</div>}
     </div>
