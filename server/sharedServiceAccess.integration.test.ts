@@ -87,12 +87,26 @@ test("shared services enforce real active-role requests and round-trip dual work
       assert.equal((await request(actor, path + "/transition", "POST", { toStage: "en_route", overrideReason: "bypass" })).status, 409);
       assert.equal((await request(actor, path + "/transition", "POST", { toStage: "closed" })).status, 409);
     }
+    // The public command paths must enforce the same active-role boundary as
+    // direct database commands; passing policy still cannot adopt an unpaid fixture.
+    for (const [actor, command, status] of [
+      ["ops", "begin_preparation", 409], ["cx", "begin_preparation", 403],
+      ["cx", "edit_cx", 409], ["ops", "edit_cx", 403],
+      ["cx", "approve_operations", 403], ["ops", "approve_cx", 403],
+      ["finance", "depart", 403], ["reader", "perform", 403], ["root", "depart", 409],
+    ] as const) {
+      const response = await request(actor, `${path}/commands/${command}`, "POST",
+        { expectedVersion: 0, key: `synthetic-${actor}-${command}`, evidenceReference: "synthetic" });
+      assert.equal(response.status, status, `${actor} ${command}: ${await response.clone().text()}`);
+    }
     assert.equal((await request("ops", path + "/transition", "POST", { toStage: "on_hold", reason: "review" })).status, 200);
     assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed" })).status, 200);
     const [both] = await db.select().from(users).where(eq(users.email, "service-both@u-storagelogistics.com"));
     await db.insert(userRoles).values({ userId: both.id, role: "service_fixture_ops" });
     assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_ops" })).status, 200);
     assert.equal((await request("both", path + "/checklist/contact", "PATCH", { completed: true })).status, 403, "assigned roles do not implicitly union");
+    assert.equal((await request("both", path + "/commands/approve_cx", "POST",
+      { expectedVersion: 0, key: "synthetic-active-role", evidenceReference: "synthetic" })).status, 403);
     assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_both" })).status, 200);
     assert.equal((await request("both", path + "/checklist/contact", "PATCH", { completed: true })).status, 200);
 

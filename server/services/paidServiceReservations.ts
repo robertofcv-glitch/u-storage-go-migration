@@ -29,7 +29,8 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
 
 /** Caller owns the quote lock. Never constructs a new reservation or converts
  * a released/expired hold into a commitment. All validation precedes promotion. */
-export async function promotePaidReservations(tx: any, quote: any, service: any, offer?: any): Promise<ReservationOutcome> {
+export async function promotePaidReservations(tx: any, quote: any, service: any, offer?: any,
+  options: { validateOnly?: boolean; departed?: boolean } = {}): Promise<ReservationOutcome> {
   const issues: string[] = [];
   if (!service.assignmentId) return { status: "pending_operations", issues: ["missing_assignment"] };
   const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
@@ -46,7 +47,7 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   for (const resourceId of [...crewIds].sort().concat([...vehicleIds].sort()))
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${resourceId}, 0))`);
   const start = assignment.startsAt, end = assignment.endsAt;
-  if (start >= end || end <= new Date()) issues.push("expired_operating_window");
+  if (start >= end || (!options.departed && end <= new Date())) issues.push("expired_operating_window");
   const agreed = offer?.snapshot?.agreedServiceStart;
   if (agreed && (new Date(agreed) < start || new Date(agreed) >= end)) issues.push("agreed_time_outside_assignment");
   const vehicles = vehicleIds.length ? await tx.select({ vehicle: partnerVehicles, type: truckTypes }).from(partnerVehicles)
@@ -68,7 +69,7 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   ] as const) {
     const rows = await tx.select().from(table).where(and(eq(table.assignmentId, assignment.id), inArray(table.status, active)));
     if (rows.length !== ids.length || ids.some(id => rows.filter((r: any) => r[key] === id &&
-        active.includes(r.status) && !r.releasedAt && +r.startsAt === +start && +r.endsAt === +end).length !== 1))
+        (options.validateOnly ? r.status === "confirmed" : active.includes(r.status)) && !r.releasedAt && +r.startsAt === +start && +r.endsAt === +end).length !== 1))
       issues.push(`${label}_hold_missing_or_released`);
     if (ids.length) {
       const [conflict] = await tx.select().from(table).where(and(inArray(field, ids), inArray(table.status, active),
@@ -92,7 +93,9 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
     if (staffing.conflicts.length) issues.push("crew_schedule_unavailable");
   }
   if (!crewIds.length) issues.push("personnel_pending");
+  if (crews.some((p: any) => p.identityKind !== "individual")) issues.push("personnel_requires_review");
   if (issues.length) return result("pending_operations");
+  if (options.validateOnly) return result("confirmed");
   for (const table of [assignmentReservations, crewAssignmentReservations])
     await tx.update(table).set({ status: "confirmed" }).where(and(eq(table.assignmentId, assignment.id), eq(table.status, "tentative")));
   return result("confirmed");

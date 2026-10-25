@@ -19,6 +19,7 @@ import { normalizeServiceStage, SERVICE_STAGE_LABELS } from "@shared/workflowSta
 import { hasCommercialConfirmation } from "@shared/quoteLifecycle";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { PartnerServiceReports } from "@/components/admin/PartnerServiceReports";
+import { ServicePreparationControls } from "@/components/admin/ServicePreparationControls";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -225,7 +226,10 @@ export default function AdminServiceDetails() {
        <Card><CardHeader><CardTitle className="flex items-center gap-2"><Truck className="h-4 w-4" />{lang === "es" ? "Recursos y capacidad" : "Resources & capacity"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p>{service.assignment?.partnerName || service.assignment?.companyName || quote.assignedMover?.companyName || "—"}</p>{vehicles.length ? vehicles.map((vehicle: any) => <p key={vehicle.id} className="rounded bg-muted/50 px-2 py-1">{vehicle.name || vehicle.licensePlate || vehicle.id}</p>) : <p className="text-muted-foreground">{lang === "es" ? "Sin vehículos registrados" : "No vehicles recorded"}</p>}<p>{lang === "es" ? "Capacidad requerida" : "Required capacity"}: {capacity.weightKg || "—"} kg · {capacity.volumeM3 || "—"} m³</p></CardContent></Card></div>
     <Card><CardHeader><CardTitle className="flex items-center gap-2"><MapPin className="h-4 w-4" />{lang === "es" ? "Ruta y alcance operativo" : "Route & operational scope"}</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2"><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Origen" : "Origin"}</p><p className="mt-1 font-medium">{addresses.from || quote.fromAddress || "—"}</p></div><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Destino" : "Destination"}</p><p className="mt-1 font-medium">{addresses.to || quote.toAddress || "—"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Precio confirmado" : "Confirmed price"}</p><p className="text-lg font-semibold">{price.amount || quote.finalPrice || quote.priceProposalAmount || "—"} {price.currency || quote.priceProposalCurrency || "MXN"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Notas del cliente" : "Customer notes"}</p><p className="whitespace-pre-wrap">{snapshot.clientNotes || quote.clientNotes || "—"}</p></div></CardContent></Card>
      <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />
-     <Card>
+    {service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
+      preparation={service.preparation} completion={service.physicalCompletion} permissions={permissions} lang={lang}
+      onChanged={() => { qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); }} />}
+    <Card>
       <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-2 sm:grid-cols-3">
@@ -233,7 +237,7 @@ export default function AdminServiceDetails() {
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
           <div><Label>{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
         </div>
-        <p className="text-sm text-muted-foreground">{lang === "es" ? "Los avances están deshabilitados hasta implementar la aprobación explícita de Operaciones y Atención al cliente. Asignar recursos no confirma preparación ni cierre." : "Progress commands are disabled until explicit Operations and CX approvals are implemented. Resource assignment is not readiness or closure."}</p>
+        <p className="text-sm text-muted-foreground">{lang === "es" ? "La ejecución se registra en el panel de preparación con ambas aprobaciones vigentes. El cierre administrativo sigue protegido." : "Record execution in the preparation panel with both current approvals. Administrative closure remains protected."}</p>
         <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
          {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <Button variant="destructive" onClick={() => document.getElementById("quote-finance-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}

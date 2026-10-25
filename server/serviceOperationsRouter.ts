@@ -20,6 +20,7 @@ import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteA
 import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { getPaidHandoff, retryServiceConfirmation } from "./services/paidServiceConfirmation";
+import { serviceCommand } from "./services/serviceExecution";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -181,7 +182,15 @@ export function registerServiceOperationsRouter() {
     res.json({ services: rows });
   });
   r.get("/admin/services/:serviceId", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try { const detail = await getServiceDetail(req.params.serviceId); if (!detail) return res.status(404).json({ message: "Service not found" }); res.json(detail); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/services/:serviceId/commands/:command", ...admin, async (req, res) => {
+    try {
+      if (req.body.command && req.body.command !== req.params.command) return res.status(400).json({ message: "Command path and payload differ" });
+      res.json(await serviceCommand(req.params.serviceId, { ...req.body, command: req.params.command },
+        getCallerUserId(req)!, (req as any).platformAdminAccess?.activePlatformRole));
+    } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/offer", ...admin, async (req, res) => {
     try {
@@ -249,7 +258,7 @@ export function registerServiceOperationsRouter() {
     try { res.json(await setChecklist(req.params.serviceId, req.params.key, z.boolean().parse(req.body.completed), getActiveUserId(req)!, req.body.note || req.body.notes, req.body.evidenceReference)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/transition", ...admin, async (req, res) => {
-    try { const body = z.object({ toStage: z.string(), note: z.string().max(2000).optional(), notes: z.string().max(2000).optional(), reason: z.string().max(2000).optional(), overrideReason: z.string().max(2000).optional(), evidenceReference: z.string().max(500).optional() }).parse(req.body); res.json(await transitionService(req.params.serviceId, body.toStage, getActiveUserId(req)!, body.note || body.notes, body.reason || body.overrideReason, body.evidenceReference)); } catch (e) { errors(res, e); }
+    try { const body = z.object({ toStage: z.string(), note: z.string().max(2000).optional(), notes: z.string().max(2000).optional(), reason: z.string().max(2000).optional(), overrideReason: z.string().max(2000).optional(), evidenceReference: z.string().max(500).optional() }).parse(req.body); res.json(await transitionService(req.params.serviceId, body.toStage, getCallerUserId(req)!, body.note || body.notes, body.reason || body.overrideReason, body.evidenceReference, (req as any).platformAdminAccess?.activePlatformRole)); } catch (e) { errors(res, e); }
   });
   r.get("/admin/services/:serviceId/timeline", ...admin, async (req, res) => {
     try { const detail = await getServiceDetail(req.params.serviceId); if (!detail) return res.status(404).json({ message: "Service not found" }); res.json({ timeline: detail.timeline }); } catch (e) { errors(res, e); }

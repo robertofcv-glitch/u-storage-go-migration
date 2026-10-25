@@ -7,7 +7,7 @@ import {
   operationalServices, quoteOfferRevisions, quoteCustomerDecisions, serviceCollections,
   serviceCollectionEvents, serviceChecklistItems, serviceTimelineEvents,
   serviceFeedbackRequests, quoteActivityLog, quoteStatusHistory, COLLECTION_STATUS, RESERVATION_STATUS, SERVICE_CHECKLIST_KEYS,
-  SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations,
+   SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations, servicePreparations, servicePhysicalCompletions,
 } from "@shared/schema";
 import {
   canTransitionServiceStage,
@@ -453,12 +453,14 @@ export async function rejectDispatchOffer(input: { quoteId: string; proposalVers
   return recordCustomerDecision({ quoteId: input.quoteId, actorId: input.actorId, decision: "rejected", note: input.note, expectedProposalVersion: input.proposalVersion });
 }
 
-export async function transitionService(serviceId: string, toStage: string, actorId: string, note?: string, overrideReason?: string, evidenceReference?: string) {
+export async function transitionService(serviceId: string, toStage: string, actorId: string, note?: string, overrideReason?: string, evidenceReference?: string, activeRole?: string | null) {
   if (normalizeServiceStage(toStage) === SERVICE_STAGE_V2.CANCELLED) throw new ServiceOperationError("Use the quote cancellation workflow to preserve refunds and release resources", 409);
   return db.transaction(async tx => {
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!service) throw new ServiceOperationError("Service not found", 404);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + service.quoteId}, 0))`);
+    const { authorizeServiceCommand, readinessReport } = await import("./serviceExecution");
+    await authorizeServiceCommand(tx, actorId, activeRole, "hold");
     const lockedService = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (lockedService?.stage === "cancelled") throw new ServiceOperationError("Cancelled services cannot be resumed", 409);
     const block = serviceTransitionBlock(lockedService?.stage || "", toStage);
@@ -474,6 +476,21 @@ export async function transitionService(serviceId: string, toStage: string, acto
     if (["cancelled", "on_hold"].includes(normalizedToStage) && !note?.trim() && !overrideReason?.trim()) throw new ServiceOperationError("A reason is required", 400);
     const now = new Date();
     const patch: any = { stage: normalizedToStage, updatedAt: now };
+    const preparation = await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, serviceId) });
+    if (preparation) {
+      if (toStage === "confirmed") {
+        const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
+        const readiness = await readinessReport(tx, lockedService, quote, preparation);
+        if (!readiness.ready) throw new ServiceOperationError("Both current approvals and prerequisites required to resume", 409);
+        patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route" : "ready_for_service";
+      }
+      const approvals: any = preparation.approvals;
+      if (toStage === "on_hold" && approvals.operations) {
+        approvals.operations = { ...approvals.operations, invalidatedAt: now.toISOString(),
+          invalidationReason: `Service placed on hold: ${note || overrideReason}. Resolve operational blockers and explicitly approve again.` };
+      }
+      await tx.update(servicePreparations).set({ version: preparation.version + 1, approvals }).where(eq(servicePreparations.serviceId, serviceId));
+    }
     if (normalizedToStage === SERVICE_STAGE_V2.IN_PROGRESS) patch.startedAt = now;
     if (normalizedToStage === SERVICE_STAGE_V2.FINISHED) patch.finishedAt = now;
     if (normalizedToStage === SERVICE_STAGE_V2.FINISHED) patch.completedAt = now;
@@ -683,14 +700,22 @@ export async function getServiceDetail(serviceId: string) {
   ]);
   const customer = service.customerId ? await db.query.users.findFirst({ where: eq(users.id, service.customerId) }) : undefined;
   const resources = assignment ? await db.select({ vehicle: partnerVehicles }).from(assignmentVehicles).innerJoin(partnerVehicles, eq(assignmentVehicles.vehicleId, partnerVehicles.id)).where(eq(assignmentVehicles.assignmentId, assignment.id)) : [];
-  const readiness = checklist.length ? (checklist.filter(item => item.required && item.completed).length === checklist.filter(item => item.required).length ? "ready" : "incomplete") : "incomplete";
+  let readiness = "incomplete";
   const paymentDeadline = collection?.deadline || null;
   const alerts = [
-    ...(readiness !== "ready" ? ["Required readiness items incomplete"] : []),
     ...(collection && ["pending", "awaiting_validation"].includes(collection.status) ? ["Payment pending"] : []),
     ...(paymentDeadline && new Date(paymentDeadline) < new Date() && !["verified", "waived", "deferred"].includes(collection?.status || "") ? ["Payment deadline expired"] : []),
   ];
   const confirmation = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) });
+  const preparation = await db.transaction(async tx => {
+    const { readinessReport } = await import("./serviceExecution");
+    return readinessReport(tx, service, quote);
+  });
+  const physicalCompletion = await db.query.servicePhysicalCompletions.findFirst({ where: eq(servicePhysicalCompletions.serviceId, serviceId) });
+  readiness = preparation.ready ? "ready" : "incomplete";
+  if (!preparation.ready && !physicalCompletion) alerts.push("Current Operations and Customer Care approvals required");
+  // A stale persisted readiness label never appears as a current green light.
+  const displayedStage = service.stage === "ready_for_service" && !preparation.ready && !preparation.departedAt ? "preparing" : service.stage;
   if (confirmation) {
     const reservation = await (await import("./paidServiceReservations")).currentPaidReservation(db, service);
     if (reservation.status === "pending_operations") alerts.push("Paid sale: Operations must resolve resource assignment");
@@ -703,8 +728,10 @@ export async function getServiceDetail(serviceId: string) {
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
-    lifecycle: serviceLifecycleForRecord(service),
-    service: { ...service, ...queueFields, quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts },
+    preparation, physicalCompletion,
+    lifecycle: { ...serviceLifecycleForRecord(service),
+      operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
+    service: { ...service, stage: displayedStage, ...queueFields, quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
 }

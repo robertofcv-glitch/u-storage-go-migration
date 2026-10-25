@@ -59,20 +59,27 @@ a permission migration requirement, not approval to grant production access.
 
 ## Read and command interfaces
 
-Detail exposes additive `lifecycle` metadata: contract version, original raw
-stage, projected stage (or null), separate unknown team approvals/closure,
-physical timestamp evidence and historical-terminal flag. Existing response
-fields remain available. The shared command envelope specifies service ID,
-expected version, explicit command, note and evidence reference. Later command
-handlers must atomically lock, check the expected version and current team
-evidence, invalidate stale approvals after material changes, and append actor
-and evidence to the existing timeline. No generic stage PATCH may bypass them.
+Detail retains additive `lifecycle` metadata and now exposes `preparation` and
+`physicalCompletion`. Preparation includes a version, separate team evidence,
+explicit approval records, validity/invalidation explanations, blockers,
+departure evidence, current issues and the next responsible team. No legacy
+checklist field becomes an approval. CX administrative closure remains unknown.
 
-This milestone does **not** implement those handlers. The old transition route
-allows reasoned hold and resume-to-confirmed only, with Operations execution
-authority. It rejects all progress/closure, unknown targets, cancellations and
-reopening terminal work. UI controls are disabled to match. No override reason,
-admin label setting or wildcard can enable unsupported commands.
+The readiness-gated commands are implemented; see
+[the execution integration handoff](service-execution-handoff.md) for the exact
+envelope, migration prerequisites and commercial integration point.
+`POST /api/admin/services/:id/commands/:command` atomically locks the quote and
+service identity, rechecks the active role, verifies the expected preparation
+version, validates current authoritative evidence, then records actor/evidence
+and an idempotency receipt in the same transaction.
+
+The generic transition route still **cannot** advance or close a service. It
+only supports reasoned hold and guarded resume with Operations execution
+authority. Holding adopted work invalidates Operations approval. Resume
+requires current dual readiness and restores its recorded physical position
+(en route/in progress when applicable), rather than erasing real execution.
+Legacy hold/resume compatibility never authorizes subsequent historical adoption.
+No override reason, label, wildcard or date can enable unsupported commands.
 
 ## Historical compatibility (no backfill)
 
@@ -85,6 +92,12 @@ admin label setting or wildcard can enable unsupported commands.
 * Preserve original raw stages, commercial truth, resources and timeline;
   never automatically reopen or rewrite historical records. Later adoption of
   new canonical persisted stages requires explicit reviewed evidence/migration.
+
+New explicit preparation uses `preparing` / `ready_for_service`; guarded physical
+completion persists `service_performed`. Legacy labels remain read-compatible
+and terminal records remain terminal. Paid/verified commercial evidence is
+required even to establish preparation on a newly confirmed service; ambiguous
+authoritative start/timezone blocks approval. No historical backfill runs.
 
 ## Navigation and persistence compatibility
 
@@ -106,6 +119,7 @@ unique. No schema rollout is needed for this compatibility strategy.
 * `node --import tsx --test client/src/lib/workspaceCatalog.test.ts shared/serviceLifecycle.test.ts shared/workflowStages.test.ts`
 * `node scripts/run-isolated-tests.mjs server/sharedServiceAccess.integration.test.ts server/platformAdmin.test.ts server/platformRoleReconciliation.test.ts server/services/serviceOperations.db.test.ts server/services/quoteFinance.db.test.ts`
 * `NAV_SERVICES_ONLY=1 node --import tsx --test server/dashboardNavigation.browser.test.ts`
+* `node scripts/run-isolated-tests.mjs server/services/serviceExecution.db.test.ts server/servicePreparation.browser.test.ts`
 
 The dedicated compiled-browser mode uses the real routes/components with
 synthetic identities and intercepted APIs, including account-context retirement;

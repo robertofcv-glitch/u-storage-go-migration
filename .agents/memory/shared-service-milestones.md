@@ -15,3 +15,15 @@ active in between would bypass the new business prerequisites.
 only when its own transactional evidence guards exist; preserve terminal
 historical work without manufacturing approvals or closure. Any production
 permission migration still requires review, not inference from role names.
+
+Physical performance is the prerequisite for commercial recognition, not final
+Customer Care administrative closure. Keep unresolved follow-up visible without
+rewriting successful physical execution or duplicating the quote-linked service.
+
+**Why:** The owner chose independent readiness approvals and protected execution
+as the prerequisite for commercial outcome work, while explicitly excluding final
+Customer Care closure and timed warnings from that dependency.
+
+**How to apply:** Integrate commercial recognition with attributable immutable
+physical-performance evidence. Never restore legacy paid-service progression
+as a shortcut, and never use the execution operator as inferred salesperson credit.

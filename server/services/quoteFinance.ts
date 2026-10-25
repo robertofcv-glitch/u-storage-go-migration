@@ -138,7 +138,7 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
 }
 async function cleanupOperations(tx: any, q: any, actorId: string) {
   const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
-  if (services.some((s: any) => ["in_progress", "finished", "completed"].includes(s.stage))) fail("Started or finished services require an approved claims exception");
+  if (services.some((s: any) => s.startedAt || s.finishedAt || s.completedAt || ["in_progress", "finished", "completed", "post_service", "service_performed", "closed"].includes(s.stage))) fail("Started or finished services require an approved claims exception");
   const assignments = await tx.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, q.id));
   for (const a of assignments) {
     await tx.update(assignmentReservations).set({ status: "released", releasedAt: new Date() }).where(and(eq(assignmentReservations.assignmentId, a.id), sql`${assignmentReservations.status} in ('tentative','confirmed')`));
@@ -266,7 +266,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
           taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency, requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart });
       }
       const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
-      if (services.some(s => ["in_progress", "finished", "completed"].includes(s.stage))) fail("Started services require an approved claims process");
+      if (services.some(s => s.startedAt || s.finishedAt || s.completedAt || ["in_progress", "finished", "completed", "post_service", "service_performed", "closed"].includes(s.stage))) fail("Started services require an approved claims process");
       const [row] = await tx.insert(quoteCancellations).values({ quoteId, status: financial ? "pending_approval" : "requested",
         reasonCode: b.reasonCode, reason: b.reason, initiator: b.initiator, requestedBy: actorId, evidenceReference: b.evidenceReference,
         policy: (o?.snapshot as any)?.paymentPolicy || COMMERCIAL_POLICY, calculation,

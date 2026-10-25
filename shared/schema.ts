@@ -789,6 +789,33 @@ export const serviceConfirmations = pgTable("service_confirmations", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// No historical adoption/backfill. This aggregate exists only after an explicit command.
+export const servicePreparations = pgTable("service_preparations", {
+  serviceId: varchar("service_id").primaryKey().references(() => operationalServices.id, { onDelete: "cascade" }),
+  version: integer("version").notNull().default(0),
+  evidence: jsonb("evidence").notNull().default({}),
+  approvals: jsonb("approvals").notNull().default({}),
+  departedAt: timestamp("departed_at"),
+});
+export const serviceExecutionReceipts = pgTable("service_execution_receipts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "cascade" }),
+  key: text("key").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  result: jsonb("result").notNull(),
+}, t => [uniqueIndex("uq_service_execution_key").on(t.serviceId, t.key)]);
+// Stable outbox/integration evidence: commercial recognition consumes this row later.
+export const servicePhysicalCompletions = pgTable("service_physical_completions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  serviceId: varchar("service_id").notNull().references(() => operationalServices.id, { onDelete: "restrict" }).unique(),
+  quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "restrict" }).unique(),
+  completedAt: timestamp("completed_at").notNull(),
+  actorId: varchar("actor_id").notNull().references(() => users.id),
+  evidenceReference: text("evidence_reference").notNull(),
+  outstandingItems: jsonb("outstanding_items").notNull(),
+  incidents: jsonb("incidents").notNull(),
+});
+
 export const quoteOfferRevisions = pgTable("quote_offer_revisions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),

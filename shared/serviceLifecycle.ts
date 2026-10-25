@@ -33,9 +33,9 @@ export function serviceTransitionBlock(from: string, to: string): string | null 
   if (to === "cancelled") return "Use the financially governed quote cancellation workflow";
   if (["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(from))
     return "Historical or terminal work cannot be reopened by stage controls";
-  if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "en_route", "in_progress"].includes(from)) return null;
+  if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "preparing", "ready_for_service", "en_route", "in_progress"].includes(from)) return null;
   if (to === "confirmed" && ["on_hold", "exception"].includes(from)) return null;
-  return "This command is disabled until dual readiness, execution and closure guards are implemented";
+  return "Use dual readiness and guarded execution commands; administrative closure remains disabled";
 }
 
 export type ServiceCommandContract = {
@@ -51,10 +51,9 @@ export type ServiceCommandContract = {
 export function serviceLifecycleForRecord(record: { stage?: string | null; finishedAt?: unknown; completedAt?: unknown }) {
   const raw = record.stage || "";
   const mapping: Record<string, ServiceLifecycleStage> = {
-    preparing: "preparing", ready_for_service: "ready_for_service",
-    service_performed: "service_performed", closed: "closed",
     confirmed: "confirmed", planning: "confirmed", awaiting_collection: "confirmed",
     scheduled: "preparing", team_assigned: "preparing", pre_service: "preparing", ready: "preparing",
+    preparing: "preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "closed",
     en_route: "en_route", in_progress: "in_progress",
     finished: "service_performed", completed: "service_performed", post_service: "service_performed",
     on_hold: "on_hold", exception: "on_hold", cancelled: "cancelled",
@@ -71,6 +70,12 @@ export function serviceLifecycleForRecord(record: { stage?: string | null; finis
 /** Used by real router middleware and focused API boundary tests. */
 export function canAccessServiceRequest(permissions: string[], method: string, path: string): boolean {
   if (method === "GET") return canReadServices(permissions);
+  if (/\/commands\/(begin_preparation|edit_operations|approve_operations)$/.test(path))
+    return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE);
+  if (/\/commands\/(edit_cx|approve_cx)$/.test(path))
+    return hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);
+  if (/\/commands\/(depart|start|perform)$/.test(path))
+    return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_EXECUTE);
   if (path.includes("/checklist/")) return canEditServiceChecklist(permissions, decodeURIComponent(path.split("/checklist/")[1] || ""));
   if (path.endsWith("/transition")) return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_EXECUTE);
   if (/\/(bank-transfer|hosted-link|collection|collections)(\/|$)/.test(path) || path.endsWith("/expire"))
