@@ -22,7 +22,7 @@ async function translateTexts(texts: Record<string, string>) {
       { role: "user", content: JSON.stringify(texts) },
     ],
   });
-  return z.record(z.string().trim().min(1).max(4000)).parse(
+  return z.record(z.string(), z.string().trim().min(1).max(4000)).parse(
     JSON.parse(response.choices[0]?.message?.content || ""),
   );
 }

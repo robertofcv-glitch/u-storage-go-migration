@@ -41,7 +41,7 @@ export const createTokuLink = z.object({
   expiresAt: z.string().datetime({ offset: true }), methods: z.array(z.enum(TOKU_METHODS)).max(7).default([]),
   delivery: z.enum(["copy", "email", "sms", "whatsapp"]).default("copy"),
   wantsFactura: z.boolean().default(false), publicoGeneral: z.boolean().default(false),
-  fiscal: fiscalSchema.default({}),
+  fiscal: fiscalSchema.prefault({}),
 }).strict().superRefine((b, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: "custom", message });
   if (!!b.quoteId !== !!b.offerRevisionId) issue("Cotización y revisión requeridas / Quote and revision required");

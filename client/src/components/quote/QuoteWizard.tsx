@@ -549,7 +549,7 @@ export function QuoteWizard({
     }
   });
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<z.input<typeof formSchema>, unknown, z.output<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       fromAddress: initialFromAddress,
@@ -707,7 +707,7 @@ export function QuoteWizard({
     const legacyMoveDate = values.preferredDates[0] || firstNonBlockedAvailableDate(
       values.availabilityStart,
       values.availabilityEnd,
-      values.blockedDates,
+      values.blockedDates ?? [],
     );
     const attribution = getAttribution();
     const totalQuantity = inventoryItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
@@ -1621,7 +1621,7 @@ export function QuoteWizard({
                       availabilityStart={form.watch("availabilityStart")}
                       availabilityEnd={form.watch("availabilityEnd")}
                       preferredDates={form.watch("preferredDates")}
-                      blockedDates={form.watch("blockedDates")}
+                      blockedDates={form.watch("blockedDates") ?? []}
                       onAvailabilityStartChange={(value) => {
                         form.setValue("availabilityStart", value, { shouldDirty: true, shouldValidate: true });
                       }}
@@ -2271,10 +2271,10 @@ export function QuoteWizard({
                               {isSpanish ? "Todos los días disponibles funcionan igual." : "All available dates work equally well."}
                             </span>
                           )}
-                          {form.getValues("blockedDates").length > 0 && (
+                          {(form.getValues("blockedDates") ?? []).length > 0 && (
                             <span className="mt-1 block text-sm text-slate-600">
                               {(isSpanish ? "No disponibles: " : "Unavailable: ")}
-                              {form.getValues("blockedDates").join(" · ")}
+                              {(form.getValues("blockedDates") ?? []).join(" · ")}
                             </span>
                           )}
                         </div>

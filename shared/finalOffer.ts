@@ -26,7 +26,7 @@ export const finalOfferInput = z.object({
     maneuverAdjustment: z.string().regex(/^-?\d{1,8}(\.\d{1,2})?$/),
     reason: z.string().trim().min(10).max(4000),
   }).strict().optional(),
-  addOnAmounts: z.record(money).optional(),
+  addOnAmounts: z.record(z.string(), money).optional(),
   terms: text, exclusions: text, policyVersion: text,
   paymentInstructions: text,
   paymentProvider: z.enum(["existing", "toku"]).default("existing"),

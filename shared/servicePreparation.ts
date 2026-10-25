@@ -19,7 +19,7 @@ export const serviceExecutionCommand = z.object({
   command: z.enum(["begin_preparation", "edit_operations", "edit_cx", "approve_operations", "approve_cx", "depart", "start", "perform"]),
   expectedVersion: z.number().int().nonnegative(),
   key: z.string().min(8).max(150),
-  items: z.record(preparationEvidence).optional(),
+  items: z.record(z.string(), preparationEvidence).optional(),
   note: z.string().trim().max(2000).optional(),
   evidenceReference: z.string().trim().min(1).max(2000).optional(),
   outstandingItems: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),

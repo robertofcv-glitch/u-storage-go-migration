@@ -5176,7 +5176,7 @@ export async function registerRoutes(
     inventoryItems: z.array(reviewItemSchema).max(2000).optional(),
     serviceIds: z.array(z.string().min(1)).max(100).optional(),
     addOnIds: z.array(z.string().min(1)).max(100).optional(),
-    addOnQuantities: z.record(z.record(z.number().int().min(1).max(9999))).optional(),
+    addOnQuantities: z.record(z.string(), z.record(z.string(), z.number().int().min(1).max(9999))).optional(),
     reconfirmUnavailableIds: z.array(z.string().min(1)).max(100).optional(),
   }).strict();
   const supportedIntakeMime = new Set([
