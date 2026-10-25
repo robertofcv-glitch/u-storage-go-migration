@@ -9,7 +9,7 @@ import { provisionVerifiedIdentity, IdentityProvisioningError } from "./clerkIde
 import { storage } from "./storage";
 import { inspectAccountSchema } from "./accountReadiness";
 import { applyApprovedStaffSigninRepair } from "./staffSigninRepair";
-import { logEvent } from "./privateLogging";
+import { logEvent, normalizedRoute, safeErrorMetadata } from "./privateLogging";
 import { hasStaffPrivileges, staffSignupReady, staffSignupResponse, requireCompletedStaffSignup } from "./staffSignup";
 declare global {
   namespace Express {
@@ -42,7 +42,8 @@ export async function setupAuth(app: Express) {
           logEvent("auth.schema_checked", { result: "not-ready", reason: "schema-not-ready", component }, "error");
         }
         for (const missing of report.missingColumns) {
-          logEvent("auth.schema_checked", { result: "not-ready", component: missing.table, missingCount: missing.count }, "error");
+          logEvent("auth.schema_checked", { result: "not-ready", component: missing.table, missingCount: missing.count,
+            missingIdentifiers: missing.columns?.map(column => `${missing.table}.${column}`) }, "error");
         }
         for (const component of report.missingConstraints) {
           logEvent("auth.schema_checked", { result: "not-ready", component }, "error");
@@ -53,6 +54,14 @@ export async function setupAuth(app: Express) {
       } finally { lastSchemaCheck = Date.now(); }
     })();
     try { await schemaCheck; } finally { schemaCheck = undefined; }
+  };
+  const inspectFailedDatabaseDependency = async (error: unknown) => {
+    if (existingPlatformMode && !freshLaunchMode &&
+        ["42P01", "42703"].includes(String(safeErrorMetadata(error).code))) {
+      // Refresh authored catalog diagnostics without reading SQL error text
+      // or authorizing the separately approved legacy repair.
+      await refreshSchema();
+    }
   };
   if (existingPlatformMode && !freshLaunchMode) await refreshSchema(true);
   logEvent("auth.setup", {
@@ -91,6 +100,7 @@ export async function setupAuth(app: Express) {
       if (!(freshLaunchMode || (existingPlatformMode && schemaReady))) {
         logEvent("auth.access_blocked", {
           stage: "schema-readiness", status: 503,
+          route: normalizedRoute(req),
           reason: existingPlatformMode ? "schema-not-ready" : "account-mode-disabled",
         }, "error");
         return res.status(503).json({
@@ -147,6 +157,7 @@ export async function setupAuth(app: Express) {
       }
       next();
     } catch (error) {
+      await inspectFailedDatabaseDependency(error);
       logEvent("auth.identity_failed", {error, stage: step}, "error");
       if (error instanceof IdentityProvisioningError) {
         logEvent("auth.access_blocked", {
@@ -167,21 +178,27 @@ export async function setupAuth(app: Express) {
     app.all(path, (_req, res) => res.status(410).json({ code: "CLERK_ONLY", message: "Use the new sign-in page.", signInUrl: "/sign-in" }));
   }
   app.get("/api/impersonate/current", isAuthenticated, async (req, res) => {
-    const id = (req as any).clerkLocalUserId;
-    const user = await storage.getUser(id);
-    if (!user) return res.status(401).json({ code: "ACCOUNT_UNAVAILABLE", message: "Account unavailable" });
-    const { password: _, ...safe } = user;
-    const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
-    // Membership-derived eligibility is a projection, never a durable global grant.
-    // Removing the last relationship therefore cannot revoke independent onboarding.
-    const { getCompanyMemberships } = await import("./companyAuthorization");
-    if (!roles.some(role => role.role === "mover") && (await getCompanyMemberships(id)).length) {
-      roles.push({ role: "mover", isActive: true, source: "membership" } as any);
+    try {
+      const id = (req as any).clerkLocalUserId;
+      const user = await storage.getUser(id);
+      if (!user) return res.status(401).json({ code: "ACCOUNT_UNAVAILABLE", message: "Account unavailable" });
+      const { password: _, ...safe } = user;
+      const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
+      // Membership-derived eligibility is a projection, never a durable global grant.
+      // Removing the last relationship therefore cannot revoke independent onboarding.
+      const { getCompanyMemberships } = await import("./companyAuthorization");
+      if (!roles.some(role => role.role === "mover") && (await getCompanyMemberships(id)).length) {
+        roles.push({ role: "mover", isActive: true, source: "membership" } as any);
+      }
+      const { getPlatformAdminAccess } = await import("./authMiddleware");
+      res.set("Cache-Control", "no-store");
+      res.json({ user: { ...safe, roles, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
+        isImpersonated: false, authType: "clerk" });
+    } catch (error) {
+      await inspectFailedDatabaseDependency(error);
+      logEvent("auth.identity_failed", { error, stage: "account-response", route: "/api/impersonate/current", status: 503 }, "error");
+      res.status(503).json({ code: "IDENTITY_UNAVAILABLE_account-response", message: "Account data is temporarily unavailable" });
     }
-    const { getPlatformAdminAccess } = await import("./authMiddleware");
-    res.set("Cache-Control", "no-store");
-    res.json({ user: { ...safe, roles, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
-      isImpersonated: false, authType: "clerk" });
   });
   // Impersonation mutation is disabled until it is migrated to a Clerk-bound
   // audited operator session; never recreate an email session as an alternative.

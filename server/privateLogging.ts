@@ -2,13 +2,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { quoteReadIdentifiers, quoteReadStages } from "./quoteReadContract";
+import { accountSchemaLogIdentifiers } from "./accountSchemaContract";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "admin.database_view_audit_unavailable" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
-  "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" |
+  "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
   "catalog.branches_loaded" | "catalog.branches_failed" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
@@ -93,13 +94,15 @@ export function logEvent(event: Event, metadata: {
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
    if (metadata.stage && (["schema-readiness", "provider-session", "provider-user",
-     "local-identity", "preferences", "staff-signup", "client-company",
+      "local-identity", "preferences", "staff-signup", "client-company", "account-response",
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery"].includes(metadata.stage)
       || quoteReadStages.has(metadata.stage))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
+    const allowed = event.startsWith("auth.") || event === "partner.team_schema"
+      ? accountSchemaLogIdentifiers : quoteReadIdentifiers;
     record.missingIdentifiers = [...new Set(metadata.missingIdentifiers)]
-      .filter(identifier => quoteReadIdentifiers.has(identifier)).slice(0, 200);
+      .filter(identifier => allowed.has(identifier)).slice(0, 200);
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
   if (metadata.reason && authReasons.has(metadata.reason)) record.reason = metadata.reason;
@@ -146,7 +149,12 @@ export function normalizedRoute(req: Request): string {
   // Only authored Express templates are logged. Unknown paths may contain
   // emails/tokens; never fall back to path, originalUrl, baseUrl or query.
   const template = req.route?.path;
-  if (typeof template !== "string" || !/^\/[a-zA-Z0-9_/:.*{}-]*$/.test(template)) return "/[unmatched]";
+  if (typeof template !== "string" || !/^\/[a-zA-Z0-9_/:.*{}-]*$/.test(template)) {
+    // Exact authored account endpoints can fail in middleware before Express
+    // has matched a route. Never emit arbitrary paths or query parameters.
+    const path = req.originalUrl?.split("?")[0];
+    return ["/api/impersonate/current", "/api/auth/user"].includes(path) ? path : "/[unmatched]";
+  }
   // Routers mounted at the fixed /api prefix use relative route templates.
   // No other baseUrl is trusted: nested mounts can contain personal values.
   return req.baseUrl === "/api" ? `/api${template}` : template;

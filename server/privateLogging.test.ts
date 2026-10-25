@@ -22,6 +22,7 @@ test("auth diagnostics expose only authored reasons, schema components and bound
     logEvent("auth.schema_checked", {
       result: "not-ready", component: "existing_staff_signup_exemptions",
       reason: "schema-not-ready", missingCount: 2, stage: "schema-readiness",
+      missingIdentifiers: ["partner_company_memberships.role", "partner_company_memberships.personnel_id", privateValues[3]],
     }, "error");
     logEvent("auth.identity_failed", {
       stage: "staff-signup",
@@ -39,6 +40,7 @@ test("auth diagnostics expose only authored reasons, schema components and bound
   assert.equal(records[0].component, "existing_staff_signup_exemptions");
   assert.equal(records[0].reason, "schema-not-ready");
   assert.equal(records[0].missingCount, 2);
+  assert.deepEqual(records[0].missingIdentifiers, ["partner_company_memberships.role", "partner_company_memberships.personnel_id"]);
   assert.equal(records[1].code, "42P01");
   assert.equal(records[1].stage, "staff-signup");
   for (const field of ["component", "reason", "result", "accountMode", "stage"]) {
@@ -245,6 +247,8 @@ test("untrusted error fields and unknown routes fail closed", () => {
   assert.deepEqual(safeErrorMetadata({ name: privateValues[4], code: privateValues[2], status: privateValues[0] }), {});
   assert.deepEqual(safeErrorMetadata({ get name() { throw new Error(privateValues[0]); } }), {});
   assert.equal(normalizedRoute({ path: sensitive.resetUrl } as any), "/[unmatched]");
+  assert.equal(normalizedRoute({ originalUrl: `/api/impersonate/current?secret=${privateValues[2]}` } as any), "/api/impersonate/current");
+  assert.equal(normalizedRoute({ originalUrl: `/api/auth/user/${privateValues[3]}` } as any), "/[unmatched]");
   assert.equal(normalizedRoute({ baseUrl: "/api", route: { path: "/companies/:id" } } as any), "/api/companies/:id");
   assert.equal(normalizedRoute({ baseUrl: `/api/${privateValues[3]}`, route: { path: "/details" } } as any), "/details");
 });

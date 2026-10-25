@@ -31,6 +31,7 @@
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
 - [Reserved client identities](clerk-reserved-client-access.md) — unverified reserved Clerk addresses allow client OTP access without weakening shared staff signup requirements.
 - [Clerk authentication boundary](staff-google-signin.md) — Clerk verifies identity/email only; no extra setup gate, and signed-in users go to their permitted dashboard.
+- [Authentication schema isolation](auth-schema-isolation.md) — optional feature metadata must not block unrelated logins; readiness and actual account SQL must agree.
 - [Staff application policy](staff-access-policy.md) — internal applications require the two corporate domains; sign-in alone never grants staff permissions.
 - [Invitation verification scope](invitation-verification-scope.md) — invitation-only sending approved; preserve other outbound guards and distinguish role checks from real delivery.
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.

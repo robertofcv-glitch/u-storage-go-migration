@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
-import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, partnerCompanyMemberships, companyMemberships, clientProspects } from "@shared/schema";
+import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships, clientProspects } from "@shared/schema";
 import { eligibleUnclaimedProspect, lockProspectEmail } from "./services/clientProspects";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 
@@ -106,10 +106,13 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
           id: profile.id, name: profile.companyName, classification: "partner",
           moverProfileId: profile.id, ownerUserId: user.id, isActive: true,
         }).onConflictDoNothing();
-        await tx.insert(partnerCompanyMemberships).values({
-          companyId: profile.id, userId: user.id, role: "owner", status: "active",
-          acceptedAt: new Date(), invitedBy: user.id, updatedBy: user.id,
-        }).onConflictDoNothing();
+        // Drizzle's default insert includes every model column even when its
+        // value is omitted. Keep this account bridge independent of optional
+        // personnel-link schema; never create or infer a personnel binding here.
+        await tx.execute(sql`INSERT INTO partner_company_memberships
+          (company_id, user_id, role, status, accepted_at, invited_by, updated_by)
+          VALUES (${profile.id}, ${user.id}, 'owner', 'active', now(), ${user.id}, ${user.id})
+          ON CONFLICT DO NOTHING`);
         await tx.insert(companyMemberships).values({
           companyId: profile.id, userId: user.id, role: "owner", status: "active",
           acceptedAt: new Date(), invitedBy: user.id, updatedBy: user.id,

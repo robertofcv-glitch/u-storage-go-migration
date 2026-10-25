@@ -4,6 +4,7 @@ import { db } from "./db";
 import { moverProfiles, partnerCompanyMemberships, companies, users, userRoles, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
 import { getActiveUserId } from "./authMiddleware";
 import { partnerPermissionsForRole, partnerProfileAccessRevoked, type PartnerPermission } from "@shared/partnerAccess";
+import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 
 export type CompanyPermission = PartnerPermission;
 
@@ -19,7 +20,7 @@ export async function hasRevokedPartnerProfile(userId: string, executor: Pick<ty
 
 export async function getCompanyMemberships(userId: string) {
   if (await hasRevokedPartnerProfile(userId)) return [];
-  return db.select({ company: moverProfiles, membership: partnerCompanyMemberships })
+  return db.select({ company: moverProfiles, membership: partnerMembershipAccountColumns })
     .from(partnerCompanyMemberships)
     .innerJoin(moverProfiles, eq(partnerCompanyMemberships.companyId, moverProfiles.id))
     .innerJoin(companies, eq(companies.id, moverProfiles.id))

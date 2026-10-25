@@ -1,23 +1,18 @@
 import { sql } from "drizzle-orm";
-import { getTableConfig } from "drizzle-orm/pg-core";
 import { db } from "./db";
-import { users, userRoles, adminPermissions, sessions, authIdentities, initialAdminClaims,
-  platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships,
-  partnerCompanyMemberships, existingStaffSignupExemptions } from "@shared/schema";
+import { accountSchemaDefinitions } from "./accountSchemaContract";
 
 // Read-only startup validation. Never creates tables, seeds data, or pretends
 // that an existing database received a clean-launch import.
 export interface AccountSchemaReadiness {
   ready: boolean;
   missingTables: string[];
-  missingColumns: { table: string; count: number }[];
+  missingColumns: { table: string; count: number; columns?: string[] }[];
   missingConstraints: string[];
 }
 
 export async function inspectAccountSchema(): Promise<AccountSchemaReadiness> {
-  const required = [users, userRoles, adminPermissions, sessions, authIdentities,
-    initialAdminClaims, platformRoles, platformRoleModules, moverProfiles, companies,
-    companyMemberships, partnerCompanyMemberships, existingStaffSignupExemptions].map(getTableConfig);
+  const required = accountSchemaDefinitions;
   const columns = await db.execute(sql`
     SELECT table_name, column_name FROM information_schema.columns
     WHERE table_schema = 'public'
@@ -27,8 +22,8 @@ export async function inspectAccountSchema(): Promise<AccountSchemaReadiness> {
   const tables = new Set(columns.rows.map(row => row.table_name));
   const missingTables = required.filter(t => !tables.has(t.name)).map(t => t.name);
   const missingColumns = required.filter(t => tables.has(t.name)).flatMap(t => {
-    const count = t.columns.filter(c => !available.has(`${t.name}.${c.name}`)).length;
-    return count ? [{ table: t.name, count }] : [];
+    const columns = t.columns.filter(c => !available.has(`${t.name}.${c.name}`)).map(c => c.name);
+    return columns.length ? [{ table: t.name, count: columns.length, columns }] : [];
   });
   const constraints = await db.execute(sql`
     SELECT c.relname, array_agg(a.attname::text ORDER BY k.ordinality) AS fields

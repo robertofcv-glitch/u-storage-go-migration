@@ -9,6 +9,7 @@ import { activityLogs, authIdentities, companies, companyMemberships, partnerCom
   moverProfiles, partnerCrews, users, dispatchAssignments, assignmentCrews, crewAssignmentReservations, operationalServices } from "@shared/schema";
 import { lockCompany } from "./services/vehicleAvailability";
 import type { PersonnelJobCapability } from "@shared/partnerAccess";
+import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 
 class TeamError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -111,6 +112,8 @@ export const enforcePartnerSurface: RequestHandler = handle(async (req, res, nex
 export function registerPartnerTeamRouter() {
   const r = Router();
   r.use("/partner", requireAuth);
+  r.use(["/partner/company/team", "/partner/company/invitations", "/partner/company/personnel",
+    "/partner/company/members", "/partner/operational"], requirePartnerPersonnelSchema);
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
     const rows = await db.select({ membership: partnerCompanyMemberships, user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })
       .from(partnerCompanyMemberships).leftJoin(users, eq(users.id, partnerCompanyMemberships.userId))
