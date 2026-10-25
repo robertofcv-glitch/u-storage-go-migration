@@ -75,7 +75,9 @@ function enterQuoteWriteScope(res: Parameters<RequestHandler>[1], next: Paramete
     const supportReference = randomUUID();
     logEvent("quote.persistence_failed", { quoteStage: "readiness", status: 503, supportReference }, "error");
     return res.status(503).json({ code: "QUOTE_SAVING_UNAVAILABLE", outcome: "not_saved", supportReference,
-      message: "Quote saving is temporarily unavailable. Please try again." });
+      message: res.req.get("accept-language")?.startsWith("en")
+        ? "Quote saving is temporarily unavailable while setup is completed. Please try again later."
+        : "Guardar cotizaciones no está disponible mientras se completa la configuración. Intenta más tarde." });
   }
   runWriteScope("quote", res, next);
 }

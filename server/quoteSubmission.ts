@@ -14,6 +14,7 @@ import { prepareQuoteIdentity } from "./quoteAccessIdentity";
 import { logEvent } from "./privateLogging";
 import { enqueuePreQuoteReceipts, preQuoteEmailAvailability, wakePreQuoteNotificationWorker } from "./services/preQuoteNotifications";
 import { validateAncillarySubmission } from "./services/ancillaryServices";
+import { assertProspectWriteReady, sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -35,6 +36,7 @@ export const lockQuoteDraft: RequestHandler = async (req, res, next) => {
   }
   let client;
   try {
+    await assertProspectWriteReady();
     client = await draftLockPool.connect();
     await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`quote-draft:${sessionId}`]);
     const heldClient = client;
@@ -50,6 +52,7 @@ export const lockQuoteDraft: RequestHandler = async (req, res, next) => {
     (res.locals as any).releaseQuoteDraft = release;
     next();
   } catch (error) {
+    if (sendQuoteSavingUnavailable(res, error)) return;
     logEvent("quote.persistence_failed", { error, quoteStage: "draft-lock", status: 503 }, "error");
     client?.release(true);
     res.status(503).json({ message: copyFor(req).unavailable });

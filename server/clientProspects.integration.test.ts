@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, inDatabaseTransaction, closeAccountDatabase, closeQuoteDatabase } from "./db";
 import { users, userRoles, clientProspects, quoteProspects, authIdentities, companies, companyMemberships,
-  partnerCompanyMemberships, quotes, guestQuoteSubmissions, adminPermissions } from "@shared/schema";
+  partnerCompanyMemberships, quotes, guestQuoteSubmissions, adminPermissions, quoteClientIntakes } from "@shared/schema";
 import { provisionVerifiedIdentity } from "./clerkIdentity";
 import { storage } from "./storage";
 import { prospectContact, prospectAdminMetadata } from "./services/clientProspects";
@@ -25,6 +25,17 @@ test("new-intake prospect lifecycle: normalized reuse, claim races, collisions a
   const profile = async (id: string) => (await db.select().from(clientProspects).where(eq(clientProspects.userId, id)))[0];
   const signIn = (email: string, subject = randomUUID()) =>
     provisionVerifiedIdentity({ email, subject, verified: true, firstName: "Verified", lastName: "Identity" });
+
+  await t.test("no-contact captures record intake provenance without manufacturing users or associations", async () => {
+    const before = (await db.select().from(users)).length;
+    const q = await create();
+    assert.ok((await db.select().from(quoteClientIntakes).where(eq(quoteClientIntakes.quoteId, q.id)))[0]);
+    assert.equal(await link(q.id), undefined);
+    assert.equal((await db.select().from(users)).length, before);
+    await storage.updateQuote(q.id, { contactEmail: "later-contact@example.test" });
+    assert.ok(await link(q.id));
+    assert.equal((await storage.getQuote(q.id))?.userId, null);
+  });
 
   await t.test("email-only and embedded/public retries/concurrent drafts keep a single eligible local ID, no ownership or companies", async () => {
     assert.deepEqual(prospectContact({ contactEmail: " Lead@Example.test ", contactPhone: "+52 (55) 1234-5678" }),

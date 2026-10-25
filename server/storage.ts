@@ -105,6 +105,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { captureQuoteProspect, registerProspectReturn } from "./services/clientProspects";
+import { assertProspectWriteReady } from "./services/quoteProspectReadiness";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
@@ -1072,6 +1073,8 @@ export class DatabaseStorage implements IStorage {
 
   async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean; customerReturn?: boolean } = {}): Promise<Quote> {
     assertNoDerivedEligibilityFields(quote);
+    // Read-only preflight before consuming a sequence value or opening writes.
+    await assertProspectWriteReady();
     const { base, metadata } = splitExistingStorageMetadata(quote);
     const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base;
     // Generate a sequential quote number
@@ -1133,6 +1136,7 @@ export class DatabaseStorage implements IStorage {
         .where(eq(quotes.id, id))
         .for("update");
       if (!existing) throw new Error("Quote not found");
+      if (existing.isPartial) await assertProspectWriteReady(tx);
       if (existing.commercialSentAt && ["contactName", "contactEmail", "contactPhone"].some(
         key => (data as any)[key] !== undefined && (data as any)[key] !== (existing as any)[key]))
         throw Object.assign(new Error("Sent contact commitments require authorized review, not draft correction"), { status: 409 });

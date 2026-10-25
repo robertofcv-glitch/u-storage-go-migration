@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { users, quotes } from "./schema";
 
@@ -19,7 +19,12 @@ export const clientProspects = pgTable("client_prospects", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   claimedAt: timestamp("claimed_at"),
 }, table => [index("client_prospects_email").on(table.email), index("client_prospects_phone").on(table.phone),
-  uniqueIndex("client_prospects_claimable_email").on(table.email).where(sql`${table.state} = 'unclaimed' AND ${table.email} IS NOT NULL`)]);
+   uniqueIndex("client_prospects_claimable_email").on(table.email).where(sql`${table.state} = 'unclaimed' AND ${table.email} IS NOT NULL`),
+   check("client_prospects_lifecycle", sql`${table.source} = 'quote_intake_v1'
+     AND ${table.state} IN ('unclaimed', 'claimed', 'review')
+     AND (${table.email} IS NOT NULL OR ${table.phone} IS NOT NULL)
+     AND (${table.email} IS NULL OR ${table.email} = lower(trim(${table.email})))
+     AND ((${table.state} = 'claimed') = (${table.claimedAt} IS NOT NULL))`)]);
 
 /** A prospect link is NOT quote ownership and never belongs in an access predicate. */
 export const quoteProspects = pgTable("quote_prospects", {
@@ -29,4 +34,4 @@ export const quoteProspects = pgTable("quote_prospects", {
   email: text("email"),
   phone: text("phone"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, table => [check("quote_prospects_state", sql`${table.state} IN ('associated', 'review')`)]);

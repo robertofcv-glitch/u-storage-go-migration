@@ -63,3 +63,15 @@ reads or block quote saving, even when only a new staff action needs it.
 **How to apply:** Keep separately rolled-out closure/history metadata behind an
 independent capability check. Install its database guards explicitly; an ORM
 schema push alone is not feature readiness. Read-only safeguards still apply.
+
+Do not extend an earlier hash-approved startup repair to install newly required
+capture dependencies. Reconcile new schema gaps only through a separately
+approved, non-destructive supported Publish flow.
+
+**Why:** The owner explicitly separated preparing the prospect-schema repair
+from production changes and excluded new runtime/build DDL, live-data replacement
+and historical backfills.
+
+**How to apply:** Treat loopback preview, managed development and production as
+different schema targets. Block capture when mandatory dependencies are missing;
+do not silently omit prospect capture or infer production readiness from tests.

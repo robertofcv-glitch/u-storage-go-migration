@@ -1,5 +1,11 @@
 # Restore the public quote builder
 
+> **Current rollout:** The later prospect-capture dependency gap is covered by
+> [the prospect compatibility checklist](quote-saving-prospect-rollout.md).
+> The bounded legacy startup payload described below does **not** install those
+> dependencies and must not be expanded to do so. A ready preview is not evidence
+> that the managed development or production database has the same schema.
+
 ## Evidence and approved scope
 
 The owner approved preparing this repair after production contact-step saves

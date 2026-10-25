@@ -7,6 +7,7 @@ import { storage } from "../storage";
 import { logEvent, safeErrorMetadata } from "../privateLogging";
 import { assistedQuoteDraftSchema, normalizeEmail, normalizePhone, duplicateMatch } from "./assistedQuote";
 import { assertDraftOpen, AssistedDraftError } from "./assistedDraftClosure";
+import { sendQuoteSavingUnavailable } from "./quoteProspectReadiness";
 import type { z } from "zod";
 
 export const eligibleAssistedCustomer = (user: User) => user.userType === "client" && user.isActive === true;
@@ -56,6 +57,7 @@ export class AssistedStartError extends Error {
 
 /** Safe for both controlled failures and database exceptions; never relay messages. */
 export function assistedStartFailure(res: Response, error: unknown, stage = "assisted-start") {
+  if (sendQuoteSavingUnavailable(res, error)) return;
   const supportReference = randomUUID();
   const databaseCode = safeErrorMetadata(error).code;
   const controlled = error instanceof AssistedStartError || error instanceof AssistedDraftError;

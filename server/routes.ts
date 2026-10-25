@@ -9,6 +9,7 @@ import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileA
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { ancillaryReadiness } from "./services/ancillaryReadiness";
+import { sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 import { spanishAncillaryContent, translateAncillaryContent } from "./services/ancillaryTranslation";
 import { reorderAncillaryConfigurations } from "./services/ancillaryServices";
 import { inventoryItems as draftInventory } from "@shared/schema";
@@ -1507,6 +1508,7 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       console.error("Error creating quote:", error);
+      if (sendQuoteSavingUnavailable(res, error)) return;
       res.status(500).json({ message: error.message });
     }
   });
@@ -2391,6 +2393,7 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       console.error("Create quote error:", error);
+      if (sendQuoteSavingUnavailable(res, error)) return;
       res.status(500).json({ message: error.message });
     }
   });
@@ -2909,6 +2912,7 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
+      if (sendQuoteSavingUnavailable(res, error)) return;
       const status = error?.status === 429 ? 429 : 500;
       if (status === 429) res.set("Retry-After", "900");
       logEvent("quote.persistence_failed", { error, quoteStage: "draft-save", status }, "error");

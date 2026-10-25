@@ -11,6 +11,8 @@ import { isQuotePersistenceRoute, setQuotePersistenceReady } from "./quotePersis
 import { registerRoutes } from "./routes";
 import { requestLogging, installPrivateConsole } from "./privateLogging";
 import { storageRentalIntentForQuote } from "../shared/storageRentalIntent";
+import { storage } from "./storage";
+import { inspectProspectWriteReadiness, QuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 
 test("approved quote repair preserves legacy data and enables only quote requests, not general writes or outbound", { timeout: 90_000 }, async () => {
   process.env.NODE_ENV = "production";
@@ -96,12 +98,90 @@ test("approved quote repair preserves legacy data and enables only quote request
     assert.equal((await paused.json()).code, "QUOTE_SAVING_UNAVAILABLE");
     assert.ok(paused.headers.get("X-Request-ID"));
     await initializeQuotePersistence();
+    assert.deepEqual(await inspectProspectWriteReadiness(admin), [],
+      "The exported schema must include native prospect guards without a test-only migration");
+    const allocation = async () => (await admin.execute(sql`SELECT last_value, is_called FROM quote_number_seq`)).rows;
+    const counts = async () => (await admin.execute(sql`SELECT
+      (SELECT count(*)::int FROM quotes) AS quotes,
+      (SELECT count(*)::int FROM users) AS users,
+      (SELECT count(*)::int FROM client_prospects) AS prospects,
+      (SELECT count(*)::int FROM quote_prospects) AS links,
+      (SELECT count(*)::int FROM quote_client_intakes) AS intakes`)).rows;
+
+    // Reproduce each production-missing relation without manufacturing tables
+    // on startup. Check both the startup flag and a stale ready flag at runtime.
+    for (const table of ["quote_client_intakes", "client_prospects", "quote_prospects"]) {
+      const sequenceBefore = await allocation();
+      await admin.execute(sql.raw(`ALTER TABLE ${table} RENAME TO fixture_hidden_${table}`));
+      try {
+        await initializeQuotePersistence();
+        const startupBlocked = await post("/api/quotes/partial", input);
+        assert.equal(startupBlocked.status, 503);
+        setQuotePersistenceReady(true);
+        for (const contact of [input, { ...input, contactEmail: undefined, contactName: undefined }]) {
+          const blocked = await post("/api/quotes/partial", contact);
+          assert.equal(blocked.status, 503, await blocked.clone().text());
+          const payload = await blocked.json();
+          assert.equal(payload.code, "QUOTE_SAVING_UNAVAILABLE");
+          assert.equal(payload.outcome, "not_saved");
+          assert.match(payload.supportReference, /^[a-f0-9-]{36}$/);
+          assert.ok(!JSON.stringify(payload).includes(table));
+          assert.ok(!JSON.stringify(payload).includes("synthetic@example.test"));
+        }
+        await assert.rejects(storage.createQuote({ fromAddress: "Synthetic blocked origin", toAddress: "Synthetic blocked destination" }),
+          QuoteSavingUnavailable);
+        assert.deepEqual(await allocation(), sequenceBefore, "Schema failure must precede sequence allocation");
+        assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quotes`)).rows[0].count, 1);
+      } finally {
+        await admin.execute(sql.raw(`ALTER TABLE fixture_hidden_${table} RENAME TO ${table}`));
+        await initializeQuotePersistence();
+      }
+    }
+    // A table-only readiness probe is insufficient: lifecycle and uniqueness
+    // safeguards must be represented in the schema export and remain installed.
+    for (const [disable, restoreGuard] of [
+      ["ALTER TABLE client_prospects RENAME CONSTRAINT client_prospects_lifecycle TO fixture_hidden_guard",
+        "ALTER TABLE client_prospects RENAME CONSTRAINT fixture_hidden_guard TO client_prospects_lifecycle"],
+      ["ALTER TABLE quote_prospects RENAME CONSTRAINT quote_prospects_state TO fixture_hidden_guard",
+        "ALTER TABLE quote_prospects RENAME CONSTRAINT fixture_hidden_guard TO quote_prospects_state"],
+      ["ALTER INDEX client_prospects_claimable_email RENAME TO fixture_hidden_index",
+        "ALTER INDEX fixture_hidden_index RENAME TO client_prospects_claimable_email"],
+    ]) {
+      const sequenceBefore = await allocation();
+      await admin.execute(sql.raw(disable));
+      try {
+        assert.ok((await inspectProspectWriteReadiness(admin)).length > 0);
+        const blocked = await post("/api/quotes/partial", input);
+        assert.equal(blocked.status, 503);
+        assert.deepEqual(await allocation(), sequenceBefore);
+      } finally { await admin.execute(sql.raw(restoreGuard)); }
+    }
+
+    // A failure after prospect allocation still rolls the entire quote/user/
+    // role/intake/link transaction back. A retry is a new attempt, not a replay
+    // of outbound delivery, and must not duplicate the saved quote.
+    const beforeFailure = await counts();
+    await admin.execute(sql.raw(`CREATE FUNCTION fixture_reject_prospect_save() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Synthetic prospect save failure'; END $$;
+      CREATE TRIGGER fixture_reject_prospect_save AFTER INSERT ON quote_prospects
+      FOR EACH ROW EXECUTE FUNCTION fixture_reject_prospect_save();`));
+    try {
+      const failed = await post("/api/quotes/partial", input);
+      assert.equal(failed.status, 500);
+      assert.deepEqual(await counts(), beforeFailure);
+    } finally {
+      await admin.execute(sql.raw(`DROP TRIGGER fixture_reject_prospect_save ON quote_prospects;
+        DROP FUNCTION fixture_reject_prospect_save();`));
+    }
     const first = await post("/api/quotes/partial", input);
     assert.equal(first.status, 200, await first.clone().text());
     const { quote } = await first.json();
     const retry = await post("/api/quotes/partial", input);
     assert.equal(retry.status, 200, await retry.clone().text());
     assert.equal((await retry.json()).quote.id, quote.id);
+    assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_client_intakes WHERE quote_id=${quote.id}`)).rows[0].count, 1);
+    assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_prospects WHERE quote_id=${quote.id}`)).rows[0].count, 1);
+    assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM client_prospects WHERE email='synthetic@example.test'`)).rows[0].count, 1);
     // Reproduce the wizard's needs-unit path: an unset decision is rejected,
     // then explicitly continuing without reserving permits the same draft.
     const undecided = await post("/api/quotes/partial", {
@@ -119,10 +199,28 @@ test("approved quote repair preserves legacy data and enables only quote request
     const receipt = await post(`/api/quotes/${quote.id}/submit`, input);
     assert.equal(receipt.status, 200, await receipt.clone().text());
     assert.deepEqual(Object.keys(await receipt.json()), ["reference"]);
+    const receiptRetry = await post(`/api/quotes/${quote.id}/submit`, input);
+    assert.equal(receiptRetry.status, 200, await receiptRetry.clone().text());
     const guest = await admin.execute(sql`SELECT is_partial, user_id FROM quotes WHERE id=${quote.id}`);
     assert.equal(guest.rows[0].is_partial, false);
     assert.equal(guest.rows[0].user_id, null);
     assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM guest_quote_submissions`)).rows[0].count, 1);
+    // Uninstalled optional sourcing cannot become a prerequisite for basic
+    // public capture, or implicitly activate direct allocation.
+    await admin.execute(sql`ALTER TABLE sourcing_launch RENAME TO fixture_hidden_sourcing_launch`);
+    try {
+      const blank = await post("/api/quotes/partial", {
+        ...input, quoteSessionId: `qs_${randomUUID()}`, contactName: undefined, contactEmail: undefined,
+        contactPhone: "525500001111",
+      });
+      assert.equal(blank.status, 200, await blank.clone().text());
+      const blankId = (await blank.json()).quote.id;
+      const saved = await admin.execute(sql`SELECT user_id, sourcing_required FROM quotes WHERE id=${blankId}`);
+      assert.equal(saved.rows[0].user_id, null);
+      assert.equal(saved.rows[0].sourcing_required, false);
+      assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_client_intakes WHERE quote_id=${blankId}`)).rows[0].count, 1);
+      assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_prospects WHERE quote_id=${blankId}`)).rows[0].count, 1);
+    } finally { await admin.execute(sql`ALTER TABLE fixture_hidden_sourcing_launch RENAME TO sourcing_launch`); }
     const unrelated = await post("/api/fixture-general-writes", {});
     assert.equal(unrelated.status, 503);
     assert.equal((await unrelated.json()).code, "25006");

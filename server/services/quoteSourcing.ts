@@ -38,6 +38,10 @@ export const sourcingCancelInput = z.object({
 }).strict();
 
 export async function directLaunchEnabled(tx: any = db) {
+  // Optional, separately approved launch. An absent launch record/table cannot
+  // enable sourcing or prevent unrelated draft capture on older schemas.
+  const capability = await tx.execute(sql`SELECT to_regclass('public.sourcing_launch') IS NOT NULL AS installed`);
+  if (capability.rows[0]?.installed !== true) return false;
   const row = await tx.query.sourcingLaunch.findFirst({ where: eq(sourcingLaunch.id, "direct") });
   return row?.directEnabled === true && !!row.reviewedBy && !!row.evidenceReference;
 }

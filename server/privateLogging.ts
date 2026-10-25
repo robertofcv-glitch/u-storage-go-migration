@@ -68,6 +68,7 @@ const schemaComponents = new Set([
   "companies", "company_memberships", "partner_company_memberships", "existing_staff_signup_exemptions",
   "auth_identities.subject", "auth_identities.user_id", "initial_admin_claims.key",
   "quotes", "guest_quote_submissions", "quote_access_rate_limits",
+  "quote_client_intakes", "client_prospects", "quote_prospects",
 ]);
 const authReasons = new Set([
   "schema-not-ready", "account-mode-disabled", "session-revoked", "identity-mismatch",

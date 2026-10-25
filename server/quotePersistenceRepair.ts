@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getTableColumns, sql } from "drizzle-orm";
 import { quotes, guestQuoteSubmissions, quoteAccessRateLimits } from "@shared/schema";
-import { getAccountDatabase } from "./db";
+import { getAccountDatabase, inspectQuoteWriterReadiness } from "./db";
 import { setQuotePersistenceReady } from "./quotePersistenceContext";
 import { logEvent } from "./privateLogging";
+import { inspectProspectWriteReadiness } from "./services/quoteProspectReadiness";
 
 export const QUOTE_SAVING_REPAIR_DIGEST = "6e9e617729d64ab8acbc978fecd743de427b4e9e593face103a020b4b54988b5";
 const repairableQuoteColumns = new Set([
@@ -37,6 +38,14 @@ export async function initializeQuotePersistence() {
     return;
   }
   try {
+    // New mandatory dependencies cannot be installed by the older, separately
+    // approved repair payload. Fail closed before any legacy repair DDL.
+    const prospectMissing = await inspectProspectWriteReadiness(getAccountDatabase());
+    if (prospectMissing.length) {
+      for (const item of prospectMissing)
+        logEvent("quote.schema_checked", { result: "not-ready", ...item }, "error");
+      return;
+    }
     let missing = await inspectQuotePersistenceSchema();
     for (const item of missing) logEvent("quote.schema_checked", {
       result: "not-ready", component: item.table, missingCount: item.columns.length,
@@ -64,6 +73,10 @@ export async function initializeQuotePersistence() {
       missing = await inspectQuotePersistenceSchema();
       if (missing.length) throw new Error("Quote schema remains unavailable");
       logEvent("quote.schema_repair", { result: "completed" });
+    }
+    if (!(await inspectQuoteWriterReadiness())) {
+      logEvent("quote.schema_checked", { result: "not-ready" }, "error");
+      return;
     }
     setQuotePersistenceReady(true);
     logEvent("quote.schema_checked", { result: "ready" });
