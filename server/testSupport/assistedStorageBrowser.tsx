@@ -10,6 +10,7 @@ await i18n.changeLanguage(fixture.language);
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) =>
   (await fetch(String(queryKey[0]))).json() } } });
 createRoot(document.getElementById("root")!).render(<QueryClientProvider client={client}>
-  <QuoteWizard skipAccountStep assistedMode={fixture.assisted} assistedSessionId={fixture.assisted ? "fixture-draft" : undefined}
+  <QuoteWizard skipAccountStep={fixture.skipAccountStep ?? true} submitBeforeAccess={fixture.submitBeforeAccess}
+    assistedMode={fixture.assisted} assistedSessionId={fixture.assisted ? "fixture-draft" : undefined}
     initialDraftData={fixture.draft} onSubmit={data => { void fetch("/__fixture/submitted", { method: "POST", body: JSON.stringify(data) }); }} />
 </QueryClientProvider>);

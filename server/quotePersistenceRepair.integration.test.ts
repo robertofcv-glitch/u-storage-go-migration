@@ -36,9 +36,46 @@ test("approved quote repair preserves legacy data and enables only quote request
   const statement = await readFile("quote-saving-repair.sql", "utf8");
   assert.equal(createHash("sha256").update(statement).digest("hex"), QUOTE_SAVING_REPAIR_DIGEST);
   const legacyId = randomUUID();
+  await admin.execute(sql`ALTER TABLE quotes ADD COLUMN fixture_preserved_metadata jsonb
+    DEFAULT '{"reviewed":true}'::jsonb`);
   await admin.execute(sql`INSERT INTO quotes(id, from_address, to_address, home_size, service_mode, status, workflow_status)
     VALUES (${legacyId}, 'Synthetic old origin', 'Synthetic old destination', 'medium', 'general_move', 'pending', 'intake')`);
   const original = await admin.execute(sql`SELECT to_jsonb(q) AS record FROM quotes q WHERE id=${legacyId}`);
+  assert.deepEqual(await inspectProspectWriteReadiness(admin), [],
+    "The schema export must independently contain the complete prospect contract");
+  const sequenceBeforePreparation = await admin.execute(sql`SELECT last_value, is_called FROM quote_number_seq`);
+  const nativeGuards = () => admin.execute(sql`SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid) AS definition
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND NOT t.tgisinternal ORDER BY c.relname,t.tgname`);
+  const guardsBeforePreparation = await nativeGuards();
+  // Rehearse the approved managed-development delta on this disposable target,
+  // not on the restored database. Neither startup nor the old hash-approved
+  // repair may manufacture these newly required objects.
+  await admin.execute(sql.raw(`DROP TABLE quote_prospects, client_prospects, quote_client_intakes;
+    ALTER TABLE quotes DROP COLUMN sourcing_required, DROP COLUMN sourcing_version`));
+  await initializeQuotePersistence();
+  assert.ok((await inspectProspectWriteReadiness(admin)).length > 0);
+  assert.deepEqual((await inspectQuotePersistenceSchema()).map(item => item.columns),
+    [["sourcing_required", "sourcing_version"]]);
+  await admin.transaction(async tx => {
+    await tx.execute(sql.raw(await readFile("migrations/0030_claimable_client_profiles.sql", "utf8")));
+    await tx.execute(sql`ALTER TABLE quotes ADD COLUMN sourcing_required boolean NOT NULL DEFAULT false,
+      ADD COLUMN sourcing_version integer NOT NULL DEFAULT 0`);
+  });
+  assert.deepEqual(await inspectProspectWriteReadiness(admin), []);
+  assert.deepEqual(await inspectQuotePersistenceSchema(), []);
+  assert.deepEqual((await admin.execute(sql`SELECT to_jsonb(q) AS record FROM quotes q WHERE id=${legacyId}`)).rows,
+    original.rows, "The bounded preparation must preserve existing records and optional metadata");
+  assert.deepEqual((await admin.execute(sql`SELECT last_value, is_called FROM quote_number_seq`)).rows,
+    sequenceBeforePreparation.rows, "Preparation must not allocate or reset quote numbers");
+  assert.deepEqual((await nativeGuards()).rows, guardsBeforePreparation.rows,
+    "Preparation must preserve database-native guards");
+  assert.deepEqual((await admin.execute(sql`SELECT
+    (SELECT count(*)::int FROM quote_client_intakes) AS intakes,
+    (SELECT count(*)::int FROM client_prospects) AS prospects,
+    (SELECT count(*)::int FROM quote_prospects) AS links`)).rows, [{ intakes: 0, prospects: 0, links: 0 }],
+    "Schema preparation must not backfill historical quotes or contacts");
   await admin.execute(sql.raw(`DROP TABLE guest_quote_submissions; DROP TABLE quote_access_rate_limits;
     ALTER TABLE quotes DROP COLUMN commercial_stage, DROP COLUMN commercial_version,
       DROP COLUMN owner_at_send_id, DROP COLUMN owner_at_confirmation_id,

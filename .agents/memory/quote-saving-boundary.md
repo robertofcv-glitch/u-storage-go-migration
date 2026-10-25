@@ -75,3 +75,7 @@ and historical backfills.
 **How to apply:** Treat loopback preview, managed development and production as
 different schema targets. Block capture when mandatory dependencies are missing;
 do not silently omit prospect capture or infer production readiness from tests.
+Publish compares managed database catalogs, not an isolated preview or the ORM
+source alone. When post-merge intentionally skips the restored managed target,
+preparing that target needs its own bounded approval; do not change the global
+migration policy to make an already-correct schema export take effect.

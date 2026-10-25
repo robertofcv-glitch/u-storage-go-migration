@@ -2,6 +2,183 @@
 
 ## Status and evidence
 
+### Current outcome — development preparation complete, live rollout pending
+
+**On 2026-10-25 the owner explicitly approved adding the three prospect tables
+and two required quote columns to managed development only. That bounded change
+was applied and committed through the development SQL flow in one transaction.
+Production is unchanged. The live failure is not verified repaired.**
+
+Fresh development and production inspections initially matched across all 740
+existing table-column, constraint, index and noninternal-trigger fingerprints.
+The production query path became available after the initial authentication
+failure. Distinct non-secret target fingerprints confirm that the two managed
+query targets are separate databases; the prepared loopback preview is a third
+target. Available deployment metadata still does not expose its database
+association: the owner must confirm the published app uses this managed
+production database before approving Publish.
+
+After preparation:
+
+| Target | Observed result |
+| --- | --- |
+| Managed development | All required quote, prospect and current account-contract columns present; three prospect PKs, four FKs and two checks validated; email/phone indexes and partial unique email index valid/ready. Both new quote columns have the approved types, nullability and defaults. |
+| Managed production, read-only | Three prospect tables and `quotes.sourcing_required` / `quotes.sourcing_version` still absent. Other quote/account column prerequisites present. Full catalog fingerprints unchanged from the pre-change baseline. |
+| Loopback preview | Previously observed preparation marker and prospect tables present. Never used as managed-schema or production-readiness evidence. |
+
+The transaction held locks on the existing quote/user parents and checked row
+counts and order-independent record fingerprints before commit, excluding only
+the two newly added quote fields. Existing quote/user values, optional metadata,
+and quote-number sequence value/called state were preserved. The new tables
+remain empty: no historic prospect creation or backfill occurred. A full
+post-change catalog comparison, excluding the approved additions, found **zero
+changed or removed pre-existing catalog fingerprints**, including native guards.
+This is not a cryptographic backup or evidence that new production data can be
+overwritten.
+
+Inspection connections have sequence USAGE and quote/user/role privileges;
+development inspection is writable, production inspection is read-only. Both
+targets have the required identity subject PK, unique user binding and initial
+admin claim PK. These are catalog/inspection-role observations, **not a live
+application-writer readiness check**. No quote was submitted to either managed
+target. Outbound, general read-only, payment, worker and sourcing controls were
+not changed.
+
+### Pre-approval diagnosis, 2026-10-25 15:44 UTC
+
+- Deployment metadata reports a successful public autoscale deployment at
+  `https://u-storage-go-V2.replit.app`. This confirms the published app, **not**
+  its database association. Confirm that association in Publishing/Database
+  settings before any production handoff.
+- Published telemetry correlates `4ebc29a5-2bed-4dae-8581-5d7e20db895d`
+  as the **request ID**, not the support reference: at 15:37:49.518 UTC,
+  `quote.persistence_failed` reports readiness / 503, with support reference
+  `4335f62e-04df-476d-8ae1-6f82234a4211`. Endpoint metrics show one
+  `/api/quotes/partial` 5xx in the incident window. No current
+  `quote.schema_checked` or `auth.schema_checked` event was available in the
+  inspected window; the event proves readiness rejection, not which dependency
+  was absent.
+- Fresh `executeSql(environment: "development")` catalogs returned no columns for
+  any of the three prospect tables. The mandatory full ORM projections of
+  `users`, `user_roles`, `auth_identities`, `guest_quote_submissions` and
+  `quote_access_rate_limits` are present, as are the four identity-exclusion
+  `user_id` probes.
+- Comparing every current ORM quote column with that catalog additionally found
+  **`quotes.sourcing_required` and `quotes.sourcing_version` absent**. These are
+  mandatory base-row compatibility gaps, not permission to activate sourcing.
+  The three-table change alone will not make current quote readiness succeed.
+- The full partner membership schema also lacks `personnel_id`, but the current
+  account contract explicitly excludes that optional team field. Do not install
+  the partner-team migration to satisfy an obsolete full-table expectation.
+  This observation does not settle the older deployed authentication error.
+- Managed development has `quote_number_seq` with USAGE for the inspecting
+  connection; existing quote/user PKs and FKs, identity subject PK and user
+  uniqueness, submission/rate-budget keys, validated quote checks, and the
+  `quotes_preserve_creator` trigger were observed. Inspection-role privileges
+  do not establish the deployed app writer's privileges or readiness.
+- The initial production inspection was refused with
+  `Production database access requires an authenticated user.` Production
+  inventory was subsequently checked successfully as described above; actual
+  application-writer readiness and deployment association remain unconfirmed.
+- A separate read-only loopback inspection on port 55439 confirmed the preview
+  preparation marker and prospect table column counts of 2 / 7 / 6
+  (`quote_client_intakes` / `client_prospects` / `quote_prospects`). This target is
+  not managed development and is not Publish's schema source.
+
+### Exact approved development-only change — applied
+
+The existing `migrations/0030_claimable_client_profiles.sql`, matching
+`shared/clientProspectSchema.ts`, is the reviewed authority for the prospect
+delta: three new empty tables, three primary keys, four foreign keys, two
+validated CHECK constraints, two nonunique lookup indexes and the partial
+unique email index. No existing column, row, sequence, guard or optional metadata
+is changed by the prospect delta. There is no data backfill.
+
+Because this restored target intentionally skips migration, approval was obtained
+specifically for **managed development**. Absence was rechecked before the
+transaction; an in-transaction guard rejected already-present prospect objects,
+conflicting lifecycle constraint names or either already-present quote column.
+Only the reviewed prospect delta and the two approved alterations below ran.
+No `db:push`, `db:migrate`, full migration directory, global post-merge policy
+change, startup mutation or extension of the old repair payload was used.
+
+The owner also explicitly approved these exact additional base-quote statements,
+sourced from the first two alterations in
+`migrations/0064_direct_sourcing.sql`:
+
+```sql
+ALTER TABLE quotes ADD COLUMN sourcing_required boolean NOT NULL DEFAULT false;
+ALTER TABLE quotes ADD COLUMN sourcing_version integer NOT NULL DEFAULT 0;
+```
+
+**These statements were applied only to managed development.** The remainder of
+the sourcing migration was not run and sourcing was not enabled. Defaults `false`
+and `0` satisfy the selected base-row contract without approving historical
+operational intent, fleet participation or feature launch. All launch gates
+remain unchanged.
+
+### Reviewed schema-only Publish handoff — execution not authorized
+
+At the inspected baseline, the managed-development-to-production difference is
+exactly the approved additions. The expected Publish allowlist is:
+
+- `quote_client_intakes`: `quote_id text` PK, FK to `quotes(id)` with cascade;
+  `created_at timestamp NOT NULL DEFAULT now()`.
+- `client_prospects`: `user_id text` PK/FK to `users(id)` with cascade;
+  required `state` / `source text`, nullable `email` / `phone text`,
+  `created_at timestamp NOT NULL DEFAULT now()`, nullable `claimed_at timestamp`.
+- `quote_prospects`: `quote_id text` PK/FK to `quotes(id)` with cascade;
+  required `user_id text` FK to `users(id)` with default NO ACTION;
+  required `state text`, nullable `email` / `phone text`,
+  `created_at timestamp NOT NULL DEFAULT now()`.
+- Validated `client_prospects_lifecycle` and `quote_prospects_state` checks,
+  with the exact expressions in `migrations/0030_claimable_client_profiles.sql`.
+- `client_prospects_email`, `client_prospects_phone` lookup indexes and unique
+  `client_prospects_claimable_email(email)` WHERE
+  `state = 'unclaimed' AND email IS NOT NULL`; retain the three PK indexes.
+- The two quote-column alterations shown above, with the exact defaults.
+
+This is the reviewed semantic catalog delta, **not a claim that the Publish UI
+has been opened or its generated SQL approved**. Current managed inventories
+must be rechecked after merge because other work may change them.
+
+**Owner action still required:** in Publishing/Database settings confirm that
+this published app uses the inspected managed production database, confirm
+backup/recovery evidence, and separately approve production rollout. Then review
+the actual Publish SQL against the allowlist above. Preserve existing data:
+never choose overwrite-from-development, data import/copy, reset, inferred rename
+or drops; stop on any unrelated statement or omitted key/check/index. Do not
+run direct production DDL, copy the isolated preview dataset, change deployment
+commands, or run the whole sourcing/partner/commercial migrations.
+
+After separately approved Publish, reinspect production catalogs and the actual
+writer readiness (`quote.schema_checked: ready`). Only with separate approval
+for a synthetic contact exercise the actual public landing page, inspect the
+persisted quote/intake/prospect association, finalize twice, and confirm stable
+reference / one submission / no duplicate identity and suppressed delivery.
+The actual published browser journey, deployed writer and live persistence
+verification are **pending**, not passed. Do not replay the failed customer
+request automatically.
+
+Focused isolated recheck passed on this working tree:
+`node scripts/run-isolated-tests.mjs server/quotePersistenceRepair.integration.test.ts server/clientProspects.integration.test.ts`.
+This exercises production-mode scoped writes with a read-only general pool,
+missing-prerequisite 503s, atomic rollback, contact identity reuse, finalization
+and duplicate-safe retry. The restricted journey now first rehearses the exact
+bounded preparation from absent prospect tables / quote columns, preserving
+old data, optional metadata, sequence state and native guards, with no backfill.
+It does not prove production received the contract.
+
+`server/publicQuoteSaving.browser.test.ts` also passed for Spanish and English:
+the real public wizard retains name/email/phone and addresses after a safe 503,
+does not display raw server error text, and retries with the same session and
+contact values. This uses intercepted synthetic API responses, not production
+or a real identity provider. The shared browser-fixture regression
+`server/assistedStorage.browser.test.ts`, `npm run check` and `npm run build`
+passed. The running loopback `/quote` page rendered successfully.
+
+### Earlier application-repair evidence
+
 Code and schema-source repair only. No production writes, publication, database
 copy, reset, customer-request replay or outbound activation is authorized here.
 
@@ -123,7 +300,7 @@ additive tables or delete newly captured data to revert code. Review any app
 rollback against the additive schema and keep the quote-write approval boundary
 closed until compatibility is established.
 
-## Local verification
+## Earlier local verification
 
 Isolated synthetic PostgreSQL tests cover each missing prospect relation,
 startup and stale runtime readiness, missing lifecycle/index guards, unchanged
