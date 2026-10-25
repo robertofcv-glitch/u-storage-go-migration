@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 
 export function usePartnerDetails() {
+  const dispatchRequest = usePartnerRequest();
   const { active } = usePartnerCompany();
   return useQuery({
     queryKey: ["partner-company", active?.company.id],

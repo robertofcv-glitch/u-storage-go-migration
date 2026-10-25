@@ -11101,12 +11101,14 @@ ${customRules}
   // Get current user's roles (for any authenticated user)
   app.get("/api/user/roles", isAuthenticated, async (req: Request, res: Response) => {
     try {
-      const user = req.user as any;
-      if (!user) {
+      const userId = getActiveUserId(req);
+      if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
       }
-      const roles = await storage.getUserRoles(user.id);
-      res.json({ roles: roles.map(r => r.role) });
+      const roles = (await storage.getUserRoles(userId)).map(r => r.role);
+      const { getCompanyMemberships } = await import("./companyAuthorization");
+      if (!roles.includes("mover") && (await getCompanyMemberships(userId)).length) roles.push("mover");
+      res.set("Cache-Control", "no-store").json({ roles });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

@@ -4,7 +4,7 @@ import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { getActiveUserId, requireAuth } from "./authMiddleware";
-import { requireCompanyPermission, resolveActiveCompany, hasRevokedPartnerProfile } from "./companyAuthorization";
+import { requireCompanyPermission, resolveActiveCompany, hasRevokedPartnerProfile, requestedPartnerCompany } from "./companyAuthorization";
 import { activityLogs, authIdentities, companies, companyMemberships, partnerCompanyMemberships,
   moverProfiles, partnerCrews, users, dispatchAssignments, assignmentCrews, crewAssignmentReservations, operationalServices } from "@shared/schema";
 import { lockCompany } from "./services/vehicleAvailability";
@@ -88,8 +88,14 @@ export const enforcePartnerSurface: RequestHandler = handle(async (req, res, nex
   const path = req.path.replace(/\/+$/, "").toLowerCase();
   if (!/^\/api\/(?:partner(?:\/|$)|mover(?:\/|$))/.test(path) || !getActiveUserId(req)) return next();
   if (/^\/api\/partner\/company\/invitations\/[^/]+\/accept$/.test(path)) return next();
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+      path !== "/api/partner/companies/active" && !requestedPartnerCompany(req)) {
+    return res.status(409).json({ message: "Explicit Mover company context required. Reopen this editor." });
+  }
   const active = await resolveActiveCompany(req);
-  const selection = req.session?.activePartnerCompanyId;
+  if (active && req.body?.expectedCompanyId && req.body.expectedCompanyId !== active.company.id)
+    return res.status(409).json({ message: "Company context does not match this editor" });
+  const selection = requestedPartnerCompany(req) || req.session?.activePartnerCompanyId;
   if (selection && !active && ![
     "/api/partner/companies", "/api/partner/companies/active",
   ].includes(path)) return res.status(403).json({ message: "Selected company access is no longer active / El acceso a la empresa seleccionada ya no está activo" });

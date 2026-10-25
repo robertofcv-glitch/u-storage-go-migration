@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, eq, or, notInArray, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { moverProfiles, partnerCompanyMemberships, companies, users, userRoles, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
 import { getActiveUserId } from "./authMiddleware";
@@ -28,7 +28,9 @@ export async function getCompanyMemberships(userId: string) {
       eq(partnerCompanyMemberships.userId, userId),
       eq(users.isActive, true),
       eq(partnerCompanyMemberships.status, COMPANY_MEMBER_STATUSES.ACTIVE),
+      inArray(partnerCompanyMemberships.role, Object.values(COMPANY_MEMBER_ROLES)),
       eq(companies.isActive, true),
+      notInArray(moverProfiles.partnerStatus, ["suspended", "inactive"]),
       or(eq(companies.classification, "partner"), eq(companies.classification, "both")),
     ))
     .orderBy(asc(partnerCompanyMemberships.invitedAt));
@@ -39,9 +41,16 @@ export async function resolveActiveCompany(req: Request) {
   if (!userId) return undefined;
   const memberships = await getCompanyMemberships(userId);
   if (!memberships.length) return undefined;
-  const selected = (req as any).session?.activePartnerCompanyId;
+  const selected = requestedPartnerCompany(req) || (req as any).session?.activePartnerCompanyId;
   // A revoked selected company must not silently resolve to another company.
   return selected ? memberships.find(x => x.company.id === selected) : memberships[0];
+}
+
+/** Explicit request scope wins over a session shared by multiple tabs. */
+export function requestedPartnerCompany(req: Request): string | undefined {
+  return req.get?.("X-Partner-Company") ||
+    (typeof req.query?.partnerCompany === "string" ? req.query.partnerCompany : undefined) ||
+    (typeof req.body?.expectedCompanyId === "string" ? req.body.expectedCompanyId : undefined);
 }
 
 export function requireCompanyPermission(permission: CompanyPermission) {

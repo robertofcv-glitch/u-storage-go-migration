@@ -81,6 +81,8 @@ export function useCurrentIdentity() {
     // Recovery is explicit via refetch, or a new Clerk-session query key.
     retryOnMount: false,
     staleTime: 30000,
+    refetchOnWindowFocus: "always",
+    refetchInterval: 15000,
     enabled: isLoaded && !!isSignedIn,
   });
 

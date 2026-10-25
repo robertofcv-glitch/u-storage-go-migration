@@ -28,6 +28,7 @@ import NotFound from "@/pages/not-found";
 import Home from "@/pages/Home";
 import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
+import { PartnerWorkGuard } from "@/components/mover/PartnerWorkGuard";
 
 const Quote = lazy(() => import("@/pages/Quote"));
 
@@ -257,7 +258,7 @@ function PartnerDashboardContent() {
   const isOperative = role === "operative";
   if (role && !partnerPathAllowed(role, location)) return <Redirect to={partnerLanding(role)} />;
   const workspaceKey = JSON.stringify([company.active.company.id, company.active.membership.id, company.active.membership.role, company.active.membership.status]);
-  return <>{company.switchError && <p role="alert" className="mb-4 rounded-md border border-destructive p-4">{i18n.language.startsWith("es") ? "No se pudo cambiar la empresa. Comprueba la empresa activa e inténtalo de nuevo." : "Could not change company. Check the active company and try again."}</p>}<DashboardSection key={workspaceKey}>{isOperative ? <Switch>
+  return <>{company.switchError && <p role="alert" className="mb-4 rounded-md border border-destructive p-4">{i18n.language.startsWith("es") ? "No se pudo cambiar la empresa. Comprueba la empresa activa e inténtalo de nuevo." : "Could not change company. Check the active company and try again."}</p>}<PartnerWorkGuard key={workspaceKey}><DashboardSection>{isOperative ? <Switch>
       <Route path="/mover/dashboard/my-jobs/:id" component={OperationalJobs} />
       <Route path="/mover/dashboard/my-jobs" component={OperationalJobs} />
       <Route path="/mover/dashboard/my-profile" component={OperationalProfile} />
@@ -274,7 +275,7 @@ function PartnerDashboardContent() {
     <Route path="/mover/dashboard/drivers"><MoverDrivers /></Route>
     <Route path="/mover/dashboard/calendar"><MoverCalendar /></Route>
     <Route component={NotFound} />
-    </Switch>}</DashboardSection></>;
+  </Switch>}</DashboardSection></PartnerWorkGuard></>;
 }
 
 function ActivePageTracker() {

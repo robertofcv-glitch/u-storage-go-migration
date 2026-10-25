@@ -20,3 +20,23 @@ Show these company pickers only when the user has an option to toggle, on both M
 **Why:** The user explicitly required conditional visibility for both dashboards.
 
 **How to apply:** Require at least two eligible contexts: two Mover companies, or Personal plus at least one client company. Personal alone or a single Mover company has no interactive company picker.
+
+Membership-derived Socio eligibility must remain distinct from an independently
+granted onboarding/profile capability.
+
+**Why:** Persisting a global grant merely because a relationship exists would
+leave access behind after the last eligible membership disappears; deleting a
+global grant on removal could instead destroy separately authorized onboarding.
+
+**How to apply:** Derive relationship-backed profile access from current eligible
+memberships, preserving explicit grants and explicit account/profile suspensions.
+
+Company selection must be captured by each request, not treated as mutable
+session-wide authority.
+
+**Why:** Multiple tabs share a session. Changing one tab's company must never
+redirect a late editor write or document navigation into another business.
+
+**How to apply:** Keep explicit request scope authoritative and validate it
+against live per-company membership. Session selection is compatibility state,
+not permission to silently retarget a request or recover an invalid deep link.

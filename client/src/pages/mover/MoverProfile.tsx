@@ -14,7 +14,8 @@ import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
+import { usePartnerFetch } from "@/hooks/usePartnerRequest";
 
 const MOVE_TYPES = [
   { id: "local", labelKey: "onboarding.moveTypes.local" },
@@ -36,6 +37,8 @@ const VEHICLE_TYPES = [
 ];
 
 export default function MoverProfile() {
+  const dispatchRequest = usePartnerRequest();
+  const fetch = usePartnerFetch();
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();

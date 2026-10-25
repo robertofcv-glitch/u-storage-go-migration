@@ -10,7 +10,7 @@ import { partnerLanding } from "@shared/partnerAccess";
 
 export default function AcceptCompanyInvitation() {
   const { token } = useParams<{ token: string }>();
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, identityQueryKey } = useAuth();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const [, setLocation] = useLocation();
@@ -34,7 +34,7 @@ export default function AcceptCompanyInvitation() {
         method: "POST",
         credentials: "include",
       });
-      const body = await response.json().catch(() => ({})) as { message?: string; role?: string; membership?: { role?: string } };
+      const body = await response.json().catch(() => ({})) as { message?: string; role?: string; membership?: { role?: string; companyId?: string } };
       if (!response.ok) throw new Error(body.message || (es ? "No se pudo aceptar la invitación" : "Could not accept invitation"));
       const filters = { predicate: (query: { queryKey: readonly unknown[] }) => {
         const key = query.queryKey[0];
@@ -42,7 +42,9 @@ export default function AcceptCompanyInvitation() {
       } };
       await queryClient.cancelQueries(filters);
       queryClient.removeQueries(filters);
-      const destination = partnerLanding(body.membership?.role || body.role || "admin");
+      await queryClient.invalidateQueries({ queryKey: identityQueryKey });
+      const destination = partnerLanding(body.membership?.role || body.role || "admin") +
+        (body.membership?.companyId ? `?partnerCompany=${encodeURIComponent(body.membership.companyId)}` : "");
       setAcceptedDestination(destination);
       setAccepted(true);
       window.setTimeout(() => setLocation(destination), 900);

@@ -171,7 +171,7 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       await page.reload();
       await page.getByTestId("document-target-new-type-company").getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).waitFor();
       await page.goto(`http://127.0.0.1:${address.port}/__documents?lang=${lang}&mode=admin`);
-      await page.getByRole("heading", { name: es ? "Documentos de socios" : "Partner documents", exact: true }).waitFor();
+      await page.getByRole("heading", { name: es ? "Documentos de Movers" : "Mover documents", exact: true }).waitFor();
       await page.locator("article").filter({ has: page.getByRole("heading", { name: es ? "Archivo privado" : "Private record", exact: true }) })
         .getByRole("button", { name: es ? "Editar" : "Edit", exact: true }).click();
       await page.getByRole("combobox", { name: es ? "Clasificación de U-Storage" : "U-Storage classification" }).waitFor();

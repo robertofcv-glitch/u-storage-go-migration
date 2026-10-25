@@ -13,6 +13,7 @@ import { getPlatformAdminAccess, isAdminImpersonating } from "./authMiddleware";
 import { prospectAdminMetadata } from "./services/clientProspects";
 import { registerPartnerTeamRouter } from "./partnerTeamRouter";
 import { validateCompanyName } from "./companyNameValidation";
+import { clientCapable } from "@shared/organization";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -166,8 +167,8 @@ export function registerCompanyRouter() {
     const rows = await db.select({ membership: companyMemberships, company: companies })
       .from(companyMemberships).innerJoin(companies, eq(companyMemberships.companyId, companies.id))
       .where(and(eq(companyMemberships.userId, actor(req)), eq(companyMemberships.status, "active")));
-    const eligible = rows.filter(x => x.company.isActive && clientRoles.includes(x.membership.role as any) && (x.company.classification === "client" || x.company.classification === "both"));
-    const requested = req.get("X-Client-Workspace") || req.session?.activeClientCompanyId;
+    const eligible = rows.filter(x => x.company.isActive && clientRoles.includes(x.membership.role as any) && clientCapable(x.company.classification));
+    const requested = req.get("X-Client-Workspace") || "personal";
     const selected = requested && eligible.find(x => x.company.id === requested);
     return selected;
   };
@@ -199,7 +200,7 @@ export function registerCompanyRouter() {
     const rows = await db.select({ membership: companyMemberships, company: companies })
       .from(companyMemberships).innerJoin(companies, eq(companyMemberships.companyId, companies.id))
       .where(and(eq(companyMemberships.userId, actor(req)), eq(companyMemberships.status, "active")));
-    const eligible = rows.filter(x => x.company.isActive && clientRoles.includes(x.membership.role as any) && (x.company.classification === "client" || x.company.classification === "both"));
+    const eligible = rows.filter(x => x.company.isActive && clientRoles.includes(x.membership.role as any) && clientCapable(x.company.classification));
     res.json({ companies: eligible, activeCompanyId: selected?.company.id || null });
   });
   r.post("/client/companies", requireAuth, async (req: any, res) => {
@@ -234,7 +235,7 @@ export function registerCompanyRouter() {
     const [eligible] = await db.select({ membership: companyMemberships, company: companies })
       .from(companyMemberships).innerJoin(companies, eq(companyMemberships.companyId, companies.id))
       .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.userId, actor(req)), eq(companyMemberships.status, "active"), eq(companies.isActive, true)));
-    if (!eligible || !["client", "both"].includes(eligible.company.classification)) return res.status(403).json({ message: "Active client company membership required" });
+    if (!eligible || !clientRoles.includes(eligible.membership.role as any) || !["client", "both"].includes(eligible.company.classification)) return res.status(403).json({ message: "Active client company membership required" });
     req.session.activeClientCompanyId = companyId;
     await new Promise<void>((resolve, reject) => req.session.save((error: any) => error ? reject(error) : resolve()));
     res.json({ activeCompanyId: companyId });

@@ -6,7 +6,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 
 type Job = { id: string; serviceId: string; startsAt: string; endsAt: string; originAddress: string; destinationAddress: string; serviceTimezone: string };
@@ -17,6 +17,7 @@ const formatShift = (job: Job, locale: string) => {
 };
 
 export default function OperationalJobs() {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const { id } = useParams<{ id?: string }>();

@@ -6,12 +6,13 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 
 type OwnProfile = { personnel: { id: string; name: string; role: string; isActive: boolean }; membership: { id: string; role: string; status: string } };
 
 export default function OperationalProfile() {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const partner = usePartnerCompany();

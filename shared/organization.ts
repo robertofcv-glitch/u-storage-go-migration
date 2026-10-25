@@ -4,6 +4,10 @@ export type OrganizationStatus = "active" | "suspended" | "inactive" | "pending"
 export type OrganizationMembershipRole = "owner" | "admin" | "operative" | "dispatcher" | "fleet_manager" | "accountant" | "member" | "viewer";
 export type OrganizationMembershipStatus = "invited" | "active" | "suspended" | "revoked";
 
+/** Capabilities are not exclusive types; "both" keeps one durable identity. */
+export const clientCapable = (classification: string) => classification === "client" || classification === "both";
+export const moverCapable = (classification: string) => classification === "partner" || classification === "both";
+
 export interface CanonicalOrganization {
   id: string;
   name: string;

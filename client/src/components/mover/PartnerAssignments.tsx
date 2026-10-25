@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { dispatchRequest } from "./dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import type { StorageMoveQuoteLike } from "@shared/storageMoveContext";
 
 type Assignment = {
@@ -22,6 +22,7 @@ type Assignment = {
 };
 
 export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: boolean } = {}) {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const t = (a: string, b: string) => es ? a : b;

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Clock3, History, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DocumentHistoryEvent } from "./documentTypes";
+import { usePartnerFetch } from "@/hooks/usePartnerRequest";
 
 const localizedAction = (action: string, isSpanish: boolean) => {
   const key = action.toLowerCase().replace(/[_\s-]+/g, "");
@@ -24,6 +25,7 @@ const localizedAction = (action: string, isSpanish: boolean) => {
 };
 
 export function DocumentHistory({ documentId, admin = false, isSpanish }: { documentId: string; admin?: boolean; isSpanish: boolean }) {
+  const fetch = usePartnerFetch();
   const url = admin ? `/api/admin/documents/${documentId}/history` : `/api/mover/documents/${documentId}/history`;
   const history = useQuery<DocumentHistoryEvent[]>({
     queryKey: ["document-history", admin ? "admin" : "mover", documentId],

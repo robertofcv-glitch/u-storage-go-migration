@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { dispatchRequest } from "./dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { weeklyHoursSchema } from "@shared/personnel";
 
 type Hours = Array<{ day: number; start: string; end: string }>;
@@ -11,6 +11,7 @@ export function PersonnelWeeklyHours({ personId, name, companyId, initial, es, o
   personId: string; name: string; companyId: string; initial: Hours | null | undefined;
   es: boolean; onSaved: () => void;
 }) {
+  const dispatchRequest = usePartnerRequest();
   const saved = JSON.stringify(initial || []);
   const [draft, setDraft] = useState<Hours>(initial || []);
   const [baseline, setBaseline] = useState(saved);

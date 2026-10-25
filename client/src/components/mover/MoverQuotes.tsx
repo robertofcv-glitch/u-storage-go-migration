@@ -35,12 +35,14 @@ import {
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
+import { usePartnerFetch } from "@/hooks/usePartnerRequest";
 
 interface MoverQuotesProps {
   moverProfileId: string;
 }
 
 export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
+  const fetch = usePartnerFetch();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<string>('invitations');

@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { dispatchRequest } from "./dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 
 type CalendarPayload = {
@@ -35,6 +35,7 @@ const dateInZone = (value: string, timezone: string) => {
 };
 
 export function PartnerOperationsAgenda({ operationsView }: { operationsView?: import("./operationsResourceView").OperationsResourceView } = {}) {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const membership = usePartnerCompany();

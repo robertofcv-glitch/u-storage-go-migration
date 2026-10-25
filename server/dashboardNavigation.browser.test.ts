@@ -36,6 +36,7 @@ const company = (id: string) => ({ company: { id, companyName: `Synthetic ${id}`
   membership: { id, role: "owner", status: "active" }, permissions: ["*"] });
 const baseline = process.env.NAV_BASELINE === "1";
 const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
+const moversOnly = process.env.NAV_MOVERS_ONLY === "1";
 const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
 
@@ -44,6 +45,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
   const output = path.join(directory, "dist");
   await build({
     mode: "production", cacheDir: path.join(directory, "cache"),
+    esbuild: { jsxDev: false },
     define: {
       // The isolated runner keeps NODE_ENV=test for database safety. Compile
       // production React explicitly without changing the runner environment.
@@ -83,7 +85,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
     for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
       const counts: Record<string, number> = {};
@@ -116,7 +118,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         if (!url.pathname.startsWith("/api/")) return route.continue();
         const p = url.pathname;
         const requestStarted = performance.now();
-        const requestCompany = activeCompany;
+        const requestCompany = route.request().headers()["x-partner-company"] || activeCompany;
         const failureStatus = p === "/api/impersonate/current" && identityStatus !== 200
           ? identityStatus : p === failedApi ? 503 : undefined;
         counts[p] = (counts[p] || 0) + 1;
@@ -133,9 +135,11 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         const partnerResponse = partnersFixture.handle(p, route.request().method(), route.request().method() === "PUT" ? route.request().postDataJSON() : undefined);
         if (partnerResponse !== undefined) data = partnerResponse;
         else if (p === "/api/impersonate/current") data = { user: { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
-        else if (p === "/api/partner/companies") data = { companies: [company("a"), company("b")], activeCompanyId: activeCompany };
+        else if (p === "/api/partner/companies") data = { companies: [company("a"), company("b")], activeCompanyId: requestCompany };
         else if (p === "/api/partner/companies/active") { activeCompany = route.request().postDataJSON().companyId; data = { ok: true }; }
-        else if (p === "/api/partner/company") data = { ...company(activeCompany), company: { ...company(activeCompany).company, description: "" } };
+        else if (p === "/api/partner/company") data = { ...company(requestCompany), company: { ...company(requestCompany).company, description: "" } };
+        else if (p === "/api/partner/services") data = { jobs: [], counts: { active: 0, history: 0 } };
+        else if (p === "/api/partner/company/team") data = { members: [], personnel: [], commitments: [] };
         else if (p === "/api/client/dashboard") data = { user, quotes: [], stats: { pendingQuotes: 0, activeQuotes: 0, completedQuotes: 0, totalQuotes: 0 } };
         else if (p === "/api/client/quotes" || p === "/api/admin/quotes") data = { quotes: [] };
         else if (p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
@@ -171,9 +175,9 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (p.startsWith("/api/admin/toku/")) data = { items: [], total: 0, reconciliation: [], operations: [] };
         else if (p === "/api/features") data = { migrationBlocked: true, features: Object.fromEntries(["payments", "email", "whatsapp", "crm", "audio"].map(key => [key, { available: false, reason: "migration_paused" }])) };
         else if (p === "/api/admin/service-readiness") data = { migrationBlocked: true, services: {} };
-        else if (p === "/api/partner/dispatch/crews") {
+        else if (p === "/api/partner/dispatch/personnel") {
           if (holdOldCompany && requestCompany === "a") await new Promise<void>(resolve => { releaseOldCompany = resolve; });
-          data = [{ id: `crew-${requestCompany}`, name: `Crew ${requestCompany}`, isActive: true }];
+          data = [{ id: `crew-${requestCompany}`, name: `Crew ${requestCompany}`, role: "driver", identityKind: "individual", isActive: true }];
         }
         else if (p === "/api/partner/dispatch/calendar") data = { schedules: [], exceptions: [], assignments: [] };
         else if (/email-senders|email-templates|email-triggers|email-event-types|email-campaigns|whatsapp\/conversations|whatsapp\/agents|ai-models|timezones|blog\/posts|inventory-items|inventory-rooms|preset-inventories|sample-inventories|category-keywords|room-keywords|countries|pricing-templates|cities|services$|branches|pricing-rules/.test(p)) data = [];
@@ -252,11 +256,12 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         assert.equal(lifetime.sidebarRetained, true, `${role} sidebar`);
         assert.equal(lifetime.documentRetained, true, `${role} document`);
         assert.equal(counts["/api/impersonate/current"], 1, `${role} identity fetch count`);
-        if (role === "mover") assert.equal(counts["/api/partner/companies"], 1);
+        if (role === "mover") assert.equal(counts["/api/partner/companies"], 2,
+          "Initial selection is followed by an explicitly company-scoped verification");
         await page.goBack();
-        await page.waitForURL(origin + entry);
+        await page.waitForURL(url => url.pathname === entry);
         await page.goForward();
-        await page.waitForURL(origin + destination);
+        await page.waitForURL(url => url.pathname === destination);
         await checkStableControls(page, destination);
         await checkDashboardScroll(page, role);
         // Exercise every section shown by the canonical navigation catalog.
@@ -292,7 +297,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         await page.locator("aside nav").waitFor();
         await page.reload();
         await page.locator("aside nav").waitFor();
-        assert.equal(new URL(page.url()).search, "?navigation-fixture=direct");
+        assert.equal(new URL(page.url()).searchParams.get("navigation-fixture"), "direct");
+        if (role === "mover") assert.equal(new URL(page.url()).searchParams.get("partnerCompany"), "a");
 
         const api = role === "client" ? "/api/client/quotes" : role === "mover" ? "/api/partner/dispatch/assignments" : "/api/admin/quotes";
         const trafficPage = role === "mover" ? base + "/jobs" : base + "/quotes";
@@ -301,7 +307,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         const delayedResponse = page.waitForResponse(response => new URL(response.url()).pathname === api);
         await page.goto(origin + entry);
         await page.locator("aside nav").waitFor();
-        const shell = await page.locator("header").elementHandle();
+        const shell = await page.locator("header").first().elementHandle();
         if (entry !== trafficPage) await measure(page, trafficPage, false);
         await page.waitForTimeout(100);
         assert.equal(await shell!.evaluate(el => el.isConnected), true);
@@ -322,7 +328,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           const heavyPath = role === "client" ? base + "/saved" : role === "mover" ? base + "/fleet" : base + "/analytics";
           await page.goto(origin + entry);
           await page.locator("aside nav").waitFor();
-          const header = await page.locator("header").elementHandle();
+          const header = await page.locator("header").first().elementHandle();
           await measure(page, heavyPath, false);
           await page.getByRole("status").filter({ hasText: /Loading section|Cargando sección/ }).waitFor();
           assert.equal(await header!.evaluate(el => el.isConnected), true);
@@ -345,9 +351,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           await page.locator("aside nav").waitFor();
           for (let attempt = 0; attempt < 100 && !releaseOldCompany; attempt++) await page.waitForTimeout(20);
           assert.ok(releaseOldCompany, "old company request is held");
-          const header = await page.locator("header").elementHandle();
-          await page.locator("aside").getByRole("button", { name: "Synthetic a" }).click();
-          await page.getByRole("menuitem", { name: "Synthetic b" }).click();
+          const header = await page.locator("header").first().elementHandle();
+          await page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).selectOption("b");
           await page.getByText("Crew b", { exact: true }).first().waitFor();
           releaseOldCompany?.();
           await page.waitForTimeout(200);
@@ -356,16 +361,16 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           holdOldCompany = false;
           failedApi = "/api/partner/companies/active";
           slowApi = "/api/partner/companies";
-          await page.locator("aside").getByRole("button", { name: "Synthetic b" }).click();
           await Promise.all([
             page.waitForResponse(response => new URL(response.url()).pathname === failedApi && response.status() === 503),
-            page.getByRole("menuitem", { name: "Synthetic a" }).click(),
+            page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).selectOption("a"),
           ]);
           failedApi = "";
           await page.getByRole("status").filter({ hasText: /Loading section|Cargando sección/ }).waitFor();
           assert.equal(await page.getByText("Crew b", { exact: true }).count(), 0);
-          await page.getByText("Crew a", { exact: true }).first().waitFor();
-          await page.locator("aside").getByRole("button", { name: "Synthetic a" }).waitFor();
+          await page.getByText("Crew b", { exact: true }).first().waitFor();
+          assert.equal(await page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).inputValue(), "b",
+            "A failed session selection cannot change this tab's explicit company context");
           assert.equal(await header!.evaluate(el => el.isConnected), true);
           slowApi = "";
         }
@@ -414,7 +419,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           await page.locator("aside").getByRole("button", { name: /^(CLIENTE|CLIENT)$/ }).click();
           await page.getByRole("menuitem", { name: /^ADMIN$/ }).click();
           await page.waitForURL(url => url.pathname === base);
-          const stableHeader = await page.locator("header").elementHandle();
+          const stableHeader = await page.locator("header").first().elementHandle();
           await page.locator("header").getByRole("button", { name: "Synthetic admin" }).click();
           await Promise.all([
             page.waitForResponse(response => response.url().includes("/api/impersonate/current")),

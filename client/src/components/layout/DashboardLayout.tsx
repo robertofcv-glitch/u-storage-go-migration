@@ -233,9 +233,6 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
 
   // Get current user's roles for role switcher
   const currentUserRoles = [...(currentUser?.roles?.map(r => r.role) || [])];
-  if (userType !== "admin" && userType !== "mover" && companyContext.companies.length > 0 && !currentUserRoles.includes("mover")) {
-    currentUserRoles.push("mover");
-  }
 
   const getRoleLabel = (role: string) => {
     if (role === 'home') return i18n.language === 'es' ? 'INICIO' : 'HOME';
@@ -376,7 +373,6 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </DropdownMenu>
          </div>
        )}
-        {userType === "mover" && companyContext && expanded && (companyContext.companies.length > 1 || (!companyContext.active && companyContext.companies.length > 0)) && <div className="border-b border-border px-3 py-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{i18n.language === "es" ? "Empresa activa" : "Active company"}</p><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="h-auto w-full justify-between gap-2 px-3 py-2 text-left"><span className="min-w-0 truncate">{companyContext.active?.company.companyName || (i18n.language === "es" ? "Seleccionar empresa" : "Select a company")}</span><ChevronDown className="h-4 w-4 shrink-0" /></Button></DropdownMenuTrigger><DropdownMenuContent className="w-56">{companyContext.companies.map((item) => <DropdownMenuItem key={item.company.id} onClick={() => companyContext.switchCompany(item.company.id)} className="cursor-pointer">{item.company.companyName}{item.company.id === companyContext.active?.company.id && <span className="ml-auto text-action">{i18n.language === "es" ? "Activa" : "Active"}</span>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>}
        <div className="flex-1 py-4">
          <nav aria-label={i18n.language === "es" ? "Navegación del panel" : "Dashboard navigation"} className="grid gap-3 px-2">
             {visibleWorkspaceGroups.map((workspace) => {
@@ -471,7 +467,12 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           </Sheet>
           
            <div className="min-w-0 flex-1 flex items-center">
-             {userType === "mover" && !operativeOnly && companyContext?.active && <div className="hidden rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/90 md:block"><span className="text-white/50">{i18n.language === "es" ? "Empresa" : "Company"} · </span>{companyContext.active.company.companyName}</div>}
+        {userType === "mover" && companyContext.companies.length > 0 && <div className="min-w-0 max-w-full text-white">
+          {companyContext.companies.length > 1 ? <select aria-label={i18n.language.startsWith("es") ? "Empresa Mover" : "Mover company"} className="h-10 w-full max-w-52 rounded-md border border-white/20 bg-primary px-2 text-xs" value={companyContext.active?.company.id || ""} disabled={companyContext.switching} onChange={event => companyContext.switchCompany(event.target.value)}>
+            {!companyContext.active && <option value="">{i18n.language.startsWith("es") ? "Seleccionar empresa" : "Select company"}</option>}
+            {companyContext.companies.map(item => <option key={item.company.id} value={item.company.id}>{item.company.companyName}</option>)}
+          </select> : <span className="block max-w-52 truncate text-xs" title={companyContext.companies[0].company.companyName}>{companyContext.companies[0].company.companyName}</span>}
+        </div>}
             {/* Page Title or Breadcrumbs could go here if needed */}
           </div>
 

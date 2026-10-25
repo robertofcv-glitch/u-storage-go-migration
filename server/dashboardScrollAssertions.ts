@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 // Exercise the compiled real shell with deterministic long/wide content. No
 // fixture route or authentication bypass is added to the application.
 export async function checkDashboardScroll(page: Page, role: string) {
-  const header = page.locator("header");
+  const header = page.locator("header").first();
   const originalHeader = await header.elementHandle();
   for (const width of [1365, 390, 320]) {
     await page.setViewportSize({ width, height: 768 });

@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { dispatchRequest } from "./dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 
@@ -34,6 +34,7 @@ const dateInZone = (value: string, timezone: string) => {
 };
 
 export function PartnerFleetManager({ operationsView }: { operationsView?: import("./operationsResourceView").OperationsResourceView } = {}) {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const qc = useQueryClient();

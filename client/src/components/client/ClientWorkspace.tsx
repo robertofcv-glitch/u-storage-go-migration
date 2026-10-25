@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useClientCompanies } from "@/hooks/useClientCompanies";
 import { createQueryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
+import { installNavigationBlocker } from "@/lib/navigationGuard";
 
 type Workspace = { id: string; role: string; name: string; signal: AbortSignal; retire: () => void; refresh: () => Promise<unknown>; markClean: () => void };
 const Context = createContext<Workspace | null>(null);
@@ -31,16 +32,27 @@ export function ClientWorkspaceProvider({ children }: { children: ReactNode }) {
   const query = useClientCompanies();
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("workspace") || "personal");
   const [dirty, setDirty] = useState(false);
+  const [denied, setDenied] = useState("");
   const previousLocation = useRef(location);
-  const companies = query.data?.companies || [];
+  const companies = query.isError ? [] : query.data?.companies || [];
   const active = companies.find((entry: any) => entry.company.id === selected);
-  const authorized = selected === "personal" || (query.isSuccess && !!active);
+  const authorized = denied !== selected && (selected === "personal" || (query.isSuccess && !!active));
   const change = useCallback((id: string, force = false) => {
     if (!force && dirty && !window.confirm(es ? "¿Descartar los cambios sin guardar antes de cambiar de espacio?" : "Discard unsaved changes before switching workspace?")) return;
     setDirty(false);
+    setDenied("");
     setSelected(id);
     navigate(`${location}?workspace=${encodeURIComponent(id)}`, { replace: force });
   }, [dirty, es, location, navigate]);
+  useEffect(() => {
+    if (!dirty) return;
+    return installNavigationBlocker(navigate => {
+      if (window.confirm(es ? "¿Descartar los cambios sin guardar?" : "Discard unsaved changes?")) {
+        setDirty(false);
+        navigate();
+      }
+    });
+  }, [dirty, es]);
   useEffect(() => {
     const requested = new URLSearchParams(search).get("workspace");
     if (previousLocation.current !== location) { setDirty(false); previousLocation.current = location; }
@@ -52,34 +64,33 @@ export function ClientWorkspaceProvider({ children }: { children: ReactNode }) {
     } else if (!requested) navigate(`${location}?workspace=${encodeURIComponent(selected)}`, { replace: true });
   }, [search, location, selected, dirty, es, navigate]);
   useEffect(() => {
-    if (query.isSuccess && !authorized) change("personal", true);
-  }, [query.isSuccess, authorized, change]);
-  useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  const abort = useMemo(() => new AbortController(), [selected, authorized]);
+  const accessKey = `${selected}:${active?.membership.id}:${active?.membership.role}:${authorized}`;
+  const abort = useMemo(() => new AbortController(), [accessKey]);
   const value = useMemo(() => ({
     id: selected, role: active?.membership.role || "owner",
     name: active?.company.name || (es ? "Personal" : "Personal"), signal: abort.signal,
-    retire: () => { void query.refetch(); change("personal", true); },
+    retire: () => { abort.abort(); setDenied(selected); void query.refetch(); },
     refresh: () => query.refetch(),
     markClean: () => setDirty(false),
   }), [selected, active, es, abort, query.refetch, change]);
   useEffect(() => () => abort.abort(), [abort]);
   return <Context.Provider value={value}>
     <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
-      <label htmlFor="client-workspace" className="text-sm font-medium">{es ? "Espacio de cliente" : "Client workspace"}</label>
-      <select id="client-workspace" className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" value={selected} onChange={event => change(event.target.value)}>
+      <label htmlFor={companies.length > 0 ? "client-workspace" : undefined} className="text-sm font-medium">{es ? "Espacio de cliente" : "Client workspace"}</label>
+      {companies.length > 0 ? <select id="client-workspace" className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" value={selected} onChange={event => change(event.target.value)}>
+        {selected !== "personal" && !active && <option value={selected}>{es ? "Espacio no disponible" : "Workspace unavailable"}</option>}
         <option value="personal">{es ? "Personal" : "Personal"}</option>
         {companies.map((entry: any) => <option key={entry.company.id} value={entry.company.id}>{entry.company.name} · {entry.membership.role}</option>)}
-      </select>
+      </select> : <span className="text-sm">Personal</span>}
       <span className="text-xs text-muted-foreground">{selected === "personal" ? (es ? "Solo tus registros personales" : "Only your personal records") : (es ? "Registros de esta empresa • no otorga autoridad de compra" : "Company records • does not grant purchasing authority")}</span>
       {query.isError && <Button variant="outline" onClick={() => query.refetch()}>{es ? "Reintentar verificación" : "Retry verification"}</Button>}
     </div>
-    {authorized ? <WorkspaceData key={selected} onDirty={() => setDirty(true)}>{children}</WorkspaceData> :
-      <p role="status">{es ? "Verificando el acceso al espacio…" : "Verifying workspace access…"}</p>}
+    {authorized ? <WorkspaceData key={accessKey} onDirty={() => setDirty(true)}>{children}</WorkspaceData> :
+      <div role="status"><p>{query.isLoading ? (es ? "Verificando el acceso al espacio…" : "Verifying workspace access…") : (es ? "No tienes acceso al espacio seleccionado. No se ha abierto otro espacio." : "The selected workspace is unavailable. No other workspace was opened.")}</p><Button variant="outline" onClick={() => change("personal", true)}>{es ? "Abrir Personal" : "Open Personal"}</Button></div>}
   </Context.Provider>;
 }
 

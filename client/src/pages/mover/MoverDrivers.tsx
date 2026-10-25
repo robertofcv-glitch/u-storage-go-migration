@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Users, Plus, Power, Clock, CalendarDays, Truck, FileText, Pencil, RotateCcw, Trash2, Save, UserRound } from "lucide-react";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 import { resourceRead, type OperationsResourceView } from "@/components/mover/operationsResourceView";
@@ -25,6 +25,7 @@ const dateOnly = (date: Date) => `${date.getFullYear()}-${String(date.getMonth()
 const shiftDate = (value: string, days: number) => { const [year, month, day] = value.split("-").map(Number); const date = new Date(year, month - 1, day + days, 12); return dateOnly(date); };
 
 export default function MoverDrivers({ operationsView }: { operationsView?: OperationsResourceView } = {}) {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const membership = usePartnerCompany();

@@ -164,6 +164,59 @@ test("optional companies, verified workspace isolation and reviewed relationship
       assert.equal(report.missingGeneralizedMemberships.length, 0);
       assert.equal(report.missingLegacyMemberships.length, 0, "Client-only memberships are not missing operational records");
     });
+    await t.test("one account keeps two client contexts and two Mover contexts with live profile eligibility", async () => {
+      const [first] = await db.select().from(moverProfiles);
+      await db.update(moverProfiles).set({ partnerStatus: "active", onboardingComplete: true }).where(eq(moverProfiles.id, first.id));
+      const [second] = await db.insert(moverProfiles).values({ userId: other.id, companyName: "Both capabilities",
+        partnerStatus: "active", onboardingComplete: true }).returning();
+      await db.insert(companies).values({ id: second.id, moverProfileId: second.id, name: second.companyName,
+        classification: "both", ownerUserId: other.id });
+      // Explicit operational membership: no conversion or new global profile.
+      const [member] = await db.insert(partnerCompanyMemberships).values({ companyId: second.id,
+        userId: owner.id, role: "viewer", status: "active" }).returning();
+      await db.insert(partnerCompanyMemberships).values({ companyId: second.id, userId: other.id, role: "owner", status: "active" });
+      const mover = (path: string, companyId: string, method = "GET", body?: object, subject = "owner") =>
+        fetch(`${base}${path}`, { method, headers: { Cookie: `fixture_provider=${subject}`,
+          "Content-Type": "application/json", "X-Partner-Company": companyId },
+          body: body ? JSON.stringify(body) : undefined });
+      const identity = async () => json(await requestIdentity());
+      const requestIdentity = () => request("/api/impersonate/current");
+      const effective = await identity();
+      assert.ok(effective.user.roles.some((r: any) => r.role === "mover" && r.source === "membership"));
+      assert.equal((await storage.getUserRoles(owner.id)).some(r => r.role === "mover"), false, "No durable mover grant is manufactured");
+      const listing = await json(await mover("/api/partner/companies", second.id));
+      assert.equal(listing.companies.length, 2);
+      assert.equal(listing.activeCompanyId, second.id);
+      assert.equal(listing.companies.find((x: any) => x.company.id === first.id).membership.role, "admin");
+      assert.equal(listing.companies.find((x: any) => x.company.id === second.id).membership.role, "viewer");
+      const clients = await json(await request("/api/client/companies"));
+      assert.ok(clients.companies.some((x: any) => x.company.id === second.id), "Both company retains its existing identity on the client side");
+      assert.equal((await mover("/api/partner/company", second.id, "PATCH", { description: "Denied" })).status, 403);
+      assert.equal((await mover("/api/partner/company", first.id, "PATCH", { description: "Company A only" })).status, 200);
+      assert.equal((await mover("/api/partner/company", companyId)).status, 403, "Client-only membership grants no Mover access");
+      assert.equal((await mover("/api/partner/company", second.id, "PATCH", { expectedCompanyId: first.id, description: "Mismatch" })).status, 409);
+      // A shared session's selection cannot retarget overlapping request scopes.
+      const results = await Promise.all([
+        mover("/api/partner/company", first.id, "PATCH", { description: "First scoped write" }, "other"),
+        mover("/api/partner/company", second.id, "PATCH", { description: "Second scoped write" }, "other"),
+      ]);
+      assert.deepEqual(results.map(r => r.status), [200, 200]);
+      assert.equal((await storage.getMoverProfileById(first.id))?.description, "First scoped write");
+      assert.equal((await storage.getMoverProfileById(second.id))?.description, "Second scoped write");
+      await db.update(partnerCompanyMemberships).set({ status: "invited" }).where(eq(partnerCompanyMemberships.id, member.id));
+      assert.equal((await json(await mover("/api/partner/companies", second.id))).activeCompanyId, null);
+      assert.equal((await mover("/api/partner/company", second.id)).status, 403);
+      await db.update(partnerCompanyMemberships).set({ status: "active" }).where(eq(partnerCompanyMemberships.id, member.id));
+      await db.update(moverProfiles).set({ partnerStatus: "suspended" }).where(eq(moverProfiles.id, first.id));
+      assert.equal((await json(await mover("/api/partner/companies", second.id))).companies.length, 1);
+      await db.update(partnerCompanyMemberships).set({ status: "suspended" }).where(eq(partnerCompanyMemberships.id, member.id));
+      assert.equal((await identity()).user.roles.some((r: any) => r.role === "mover"), false, "Last eligible membership removal retires derived profile");
+      await storage.addUserRole({ userId: owner.id, role: "mover" });
+      assert.equal((await identity()).user.roles.some((r: any) => r.role === "mover"), true, "Independent onboarding grant survives");
+      assert.equal((await mover("/api/partner/company", first.id)).status, 403, "Global grant does not bypass company suspension");
+      await db.update(users).set({ isActive: false }).where(eq(users.id, owner.id));
+      assert.equal((await mover("/api/partner/companies", second.id)).status, 401);
+    });
   } finally {
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));

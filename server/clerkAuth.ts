@@ -172,7 +172,14 @@ export async function setupAuth(app: Express) {
     if (!user) return res.status(401).json({ message: "Account unavailable" });
     const { password: _, ...safe } = user;
     const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
+    // Membership-derived eligibility is a projection, never a durable global grant.
+    // Removing the last relationship therefore cannot revoke independent onboarding.
+    const { getCompanyMemberships } = await import("./companyAuthorization");
+    if (!roles.some(role => role.role === "mover") && (await getCompanyMemberships(id)).length) {
+      roles.push({ role: "mover", isActive: true, source: "membership" } as any);
+    }
     const { getPlatformAdminAccess } = await import("./authMiddleware");
+    res.set("Cache-Control", "no-store");
     res.json({ user: { ...safe, roles, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
       isImpersonated: false, authType: "clerk" });
   });

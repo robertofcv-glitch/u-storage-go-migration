@@ -40,6 +40,7 @@ export function PartnerDocumentReviews({ documents, isSpanish, queryKey, admin =
     const isCurrent = doc.isCurrent !== false;
     const expiry = expiredState(doc.expiresOn);
     const fileUrl = `${admin ? "/api/admin" : "/api/mover"}/documents/${doc.id}/file`;
+    const scope = !admin && doc.moverProfileId ? `&partnerCompany=${encodeURIComponent(doc.moverProfileId)}` : "";
     const name = localizedTypeName(doc.documentType, isSpanish);
     return <article key={doc.id} className="rounded-xl border border-border/80 bg-card p-4" data-testid={`doc-${doc.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -58,8 +59,8 @@ export function PartnerDocumentReviews({ documents, isSpanish, queryKey, admin =
       </div>
       {doc.reviewNote && <p className="mt-3 rounded-lg bg-muted/70 p-3 text-sm"><strong>{isSpanish ? "Nota de revisión: " : "Review note: "}</strong>{doc.reviewNote}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => window.open(fileUrl, "_blank", "noopener,noreferrer")}><Eye className="mr-1.5 h-4 w-4" />{isSpanish ? "Vista previa" : "Preview"}</Button>
-        <Button variant="outline" size="sm" onClick={() => window.open(`${fileUrl}?download=1`, "_blank", "noopener,noreferrer")}><Download className="mr-1.5 h-4 w-4" />{isSpanish ? "Descargar" : "Download"}</Button>
+        <Button variant="outline" size="sm" onClick={() => window.open(`${fileUrl}?preview=1${scope}`, "_blank", "noopener,noreferrer")}><Eye className="mr-1.5 h-4 w-4" />{isSpanish ? "Vista previa" : "Preview"}</Button>
+        <Button variant="outline" size="sm" onClick={() => window.open(`${fileUrl}?download=1${scope}`, "_blank", "noopener,noreferrer")}><Download className="mr-1.5 h-4 w-4" />{isSpanish ? "Descargar" : "Download"}</Button>
         {admin && ["submitted", "pending"].includes(doc.status) && isCurrent && <Button variant="outline" size="sm" onClick={() => setReviewId(reviewId === doc.id ? null : doc.id)}>{isSpanish ? "Revisar" : "Review"}</Button>}
       </div>
       {reviewId === doc.id && <div className="mt-3 space-y-2">

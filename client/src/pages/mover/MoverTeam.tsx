@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { Building2, Check, CircleUserRound, Clock3, Link2, MailPlus, Search, Shield, UserRound, UserRoundCog, UserX, Users } from "lucide-react";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { dispatchRequest } from "@/components/mover/dispatchApi";
+import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,6 +68,7 @@ const accessLabel = (membership: Membership, es: boolean) => {
 };
 
 export default function MoverTeam() {
+  const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const { active, can } = usePartnerCompany();
