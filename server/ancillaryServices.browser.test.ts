@@ -30,6 +30,8 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
     for (const lang of ["en", "es"]) {
       const page = await browser.newPage({ viewport: lang === "en" ? { width: 1280, height: 900 } : { width: 390, height: 844 }, hasTouch: lang === "es" });
       page.setDefaultTimeout(12000);
+      // Cold Vite compilation is navigation setup, not an action assertion.
+      page.setDefaultNavigationTimeout(45000);
       const errors: string[] = [];
       page.on("pageerror", e => { errors.push(e.message); console.error("Synthetic ancillary browser:", e.message); });
       const items = fallbackAncillaryServices();
@@ -137,7 +139,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           await route.fulfill({ status: 500, json: { message: "Synthetic fixture failed" } });
         }
       });
-      const visit = (query = "") => page.goto(`http://127.0.0.1:${address.port}/__ancillary?lang=${lang}&${query}`);
+      const visit = (query = "") => page.goto(`http://127.0.0.1:${address.port}/__ancillary?lang=${lang}&${query}`, { waitUntil: "domcontentloaded" });
       await visit();
       const boxLabel = lang === "en" ? "Boxes" : "Cajas";
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).waitFor();

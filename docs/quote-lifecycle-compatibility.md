@@ -1,5 +1,10 @@
 # Read-only quote lifecycle compatibility report
 
+The additive [outcome compatibility handoff](commercial-outcome-contract.md)
+describes the new read-only service/quote evidence report. No historical records
+are backfilled or destructively relabeled, and finished timestamps alone never
+establish Cerrada.
+
 Repository inspection: 2026-10-15. **Source-level findings only; no development
 or production customer dataset has been queried, changed or classified.** Record
 counts, confirmed send coverage and verified-money coverage are therefore **not

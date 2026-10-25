@@ -7,21 +7,23 @@ import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteFollowupAttempts, quoteFinanceEvents, quoteCancellations, quoteRefunds,
   operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory,
-  serviceConfirmations, serviceTimelineEvents, assignmentVehicles, assignmentCrews, crewAssignmentReservations, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, quoteIntakeAttachments } from "@shared/schema";
+  serviceConfirmations, serviceTimelineEvents, assignmentVehicles, assignmentCrews, crewAssignmentReservations, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, quoteIntakeAttachments, quoteServiceCompletions, serviceFeedbackRequests, servicePreparations, SERVICE_CHECKLIST_KEYS } from "@shared/schema";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
 import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor } from "./quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
-import { respondToAssignment } from "./dispatchService";
+import { proposeAssignment, respondToAssignment } from "./dispatchService";
+import { serviceCommand } from "./serviceExecution";
+import { PREPARATION_ITEMS } from "@shared/servicePreparation";
 import { getQuoteFunnel } from "./quoteFunnel";
 import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
 import { DefinitiveRejection } from "./durableDelivery";
 import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConfirmation, getPaidHandoff, confirmationMessage, recoverInterruptedServiceConfirmationClaims, processServiceConfirmations } from "./paidServiceConfirmation";
-import { handoffAcceptedQuote, ensureAcceptedServiceTx } from "./serviceOperations";
+import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./serviceOperations";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
@@ -38,7 +40,7 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: true }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
-    contactEmail: customer.email, requiredVehicleWeightKg: options.weight,
+     contactName: "Synthetic client", contactEmail: customer.email, requiredVehicleWeightKg: options.weight,
     utmSource: `finance-fixture-${suffix}`, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", priceProposalVersion: 1,
     priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id)).returning();
@@ -58,7 +60,8 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   if (options.ack !== false) await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "accepted", actorId: customer.id });
   await db.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: offer.id, sentAt, expiresAt: deadline,
     timezone: "America/Mexico_City", serviceStart: start, policy: COMMERCIAL_POLICY });
-  [q] = await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent" }).where(eq(quotes.id, q.id)).returning();
+   [q] = await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent",
+     priceClientResponse: options.ack === false ? null : "accepted" }).where(eq(quotes.id, q.id)).returning();
   const command = (body: unknown, actorId = admin.id) => financeCommand(q.id, body, actorId);
   const receive = (overrides: Record<string, unknown> = {}) => command({ action: "receipt", key: `receipt-${suffix}-${Math.random()}`, offerRevisionId: offer.id,
     amount: "10000.00", currency: "MXN", reference: `bank-${suffix}-${Math.random()}`, evidenceReference: "synthetic-settlement", effectiveAt: new Date().toISOString(),
@@ -68,6 +71,143 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
 }
 const enqueue = (f: any, channel = "email", key = `reminder-${f.q.id}`) => queueSentReminder(f.q.id,
   { action: "reminder", key, offerRevisionId: f.offer.id, channel }, f.operator.id);
+
+async function paidOutcomeFixture() {
+  const f = await fixture();
+  await db.update(quotes).set({ followUpOwnerId: f.operator.id }).where(eq(quotes.id, f.q.id));
+  await f.verify(await f.receive());
+  const s = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, f.q.id) }))!;
+  return { ...f, service: s };
+}
+async function startService(f: Awaited<ReturnType<typeof paidOutcomeFixture>>) {
+  const [mover] = await db.insert(users).values({ email: `performance-mover-${f.q.id}@example.test`, userType: "mover" }).returning();
+  const [partner] = await db.insert(moverProfiles).values({ userId: mover.id, companyName: "Synthetic performance mover",
+    partnerStatus: "active", onboardingComplete: true }).returning();
+  await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: f.admin.id });
+  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van" }).returning();
+  const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "driver", identityKind: "individual" }).returning();
+  const end = new Date(+f.start + 4 * 3600_000);
+  await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: f.start, endsAt: end });
+  await db.insert(crewAvailabilityWindows).values({ crewId: crew.id, startsAt: f.start, endsAt: end });
+  const assignment = await proposeAssignment({ quoteId: f.q.id, moverProfileId: partner.id,
+    vehicleIds: [vehicle.id], crewIds: [crew.id], startsAt: f.start, endsAt: end, actorId: f.admin.id });
+  await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: mover.id });
+  let key = 0;
+  const command = async (command: string, extra: any = {}) => {
+    const state = await db.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, f.service.id) });
+    return serviceCommand(f.service.id, { command, key: `prepare-${++key}`, expectedVersion: state?.version || 0,
+      evidenceReference: "synthetic-service-evidence", ...extra }, f.admin.id, "super_admin");
+  };
+  await assert.rejects(command("depart"), /Both current/);
+  for (const team of ["operations", "cx"] as const) await command(`edit_${team}`, {
+    items: Object.fromEntries(PREPARATION_ITEMS[team].map(key => [key, { status: "confirmed", reference: `synthetic:${key}` }])),
+  });
+  await command("approve_operations");
+  await assert.rejects(command("depart"), /Both current/);
+  await command("approve_cx");
+  await command("depart");
+  await command("start");
+  const state = (await db.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, f.service.id) }))!;
+  return (extra: any = {}, actorId = f.admin.id) => serviceCommand(f.service.id, {
+    command: "perform", key: `perform-${f.service.id}`, expectedVersion: state.version,
+    evidenceReference: "synthetic-signed-performance", outstandingItems: [], incidents: [], ...extra,
+  }, actorId, "super_admin");
+}
+test("successful paid service closes once with immutable identity, actor, audit and feedback; not twice as a sale", async () => {
+  const f = await paidOutcomeFixture();
+  const scoped = () => getQuoteFunnel({ source: f.q.utmSource! });
+  assert.equal((await scoped()).salesResults?.bookings, 1);
+  assert.equal((await scoped()).salesResults?.creditedSales, 0);
+  const perform = await startService(f);
+  await assert.rejects(perform({}, f.customer.id), /Active service role/);
+  await assert.rejects(perform({ evidenceReference: undefined }), /evidence/);
+  const results = await Promise.all(Array.from({ length: 3 }, () => perform()));
+  assert.ok(results.every(s => s.serviceId === f.service.id && s.stage === "service_performed"));
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "completed");
+  assert.ok(q.commercialConfirmedAt);
+  const completions = await db.select().from(quoteServiceCompletions).where(eq(quoteServiceCompletions.quoteId, q.id));
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0].actorId, f.admin.id);
+  assert.equal(completions[0].serviceId, f.service.id);
+  const unrelated = await fixture();
+  await assert.rejects(db.update(operationalServices).set({ quoteId: unrelated.q.id })
+    .where(eq(operationalServices.id, f.service.id)));
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, f.service.id) }))?.quoteId, f.q.id);
+  assert.equal((await db.select().from(serviceFeedbackRequests).where(eq(serviceFeedbackRequests.serviceId, f.service.id))).length, 1);
+  assert.equal((await db.select().from(quoteStatusHistory).where(and(eq(quoteStatusHistory.quoteId, q.id), eq(quoteStatusHistory.toStatus, "completed")))).length, 1);
+  await db.update(quotes).set({ followUpOwnerId: f.admin.id }).where(eq(quotes.id, q.id));
+  const report = (await scoped()).salesResults!;
+  assert.equal(report.bookings, 0); assert.equal(report.completed, 1); assert.equal(report.creditedSales, 1);
+  assert.equal((await scoped()).stages.find(s => s.stage === "completed")!.reached, 1,
+    "the submission-cohort completion funnel reconciles with outcome-based sales");
+  assert.equal(report.owners[0].id, f.operator.id, "reassignment never transfers credit");
+  await assert.rejects(f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Too late", initiator: "customer", evidenceReference: "request" }), /previously confirmed/);
+  for (const action of [
+    () => db.update(quotes).set({ commercialStage: "cancelled" }).where(eq(quotes.id, q.id)),
+    () => db.update(quotes).set({ workflowStatus: "closed_lost" }).where(eq(quotes.id, q.id)),
+    () => db.update(operationalServices).set({ stage: "cancelled" }).where(eq(operationalServices.id, f.service.id)),
+    () => db.delete(quoteServiceCompletions).where(eq(quoteServiceCompletions.quoteId, q.id)),
+    () => db.update(quoteServiceCompletions).set({ evidenceReference: "rewritten" }).where(eq(quoteServiceCompletions.quoteId, q.id)),
+  ]) await assert.rejects(action);
+  await db.update(users).set({ isActive: false }).where(eq(users.id, f.admin.id));
+  await assert.rejects(perform(), /Active service role/);
+});
+test("direct stages, legacy adapters and bare timestamps cannot manufacture completed service or unpaid cancellation", async () => {
+  const f = await fixture();
+  for (const patch of [{ commercialStage: "completed" }, { workflowStatus: "completed" }, { commercialStage: "cancelled" }, { workflowStatus: "cancelled" }])
+    await assert.rejects(db.update(quotes).set(patch).where(eq(quotes.id, f.q.id)));
+  await assert.rejects(f.command({ action: "cancel", reasonCode: "customer_requested", reason: "No longer needed", initiator: "customer", evidenceReference: "request" }), /unpaid withdrawals/);
+  await f.command({ action: "lost", reasonCode: "customer_no_longer_needs", notes: "Withdrawal", evidenceReference: "withdrawal" });
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "lost");
+  const paid = await paidOutcomeFixture();
+  await assert.rejects(db.update(operationalServices).set({ stage: "finished", finishedAt: new Date(), completedAt: new Date() }).where(eq(operationalServices.id, paid.service.id)));
+  await db.update(operationalServices).set({ finishedAt: new Date(), completedAt: new Date() }).where(eq(operationalServices.id, paid.service.id));
+  assert.equal((await getQuoteFunnel({ source: paid.q.utmSource! })).salesResults?.creditedSales, 0);
+});
+for (const initiator of ["customer", "admin", "provider"]) test(`${initiator} cancellation retains confirmation and separate initiator/requester/approver without inventing sales`, async () => {
+  const f = await paidOutcomeFixture();
+  const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const c: any = await f.command({ action: "cancel", initiator, reasonCode: initiator === "provider" ? "provider_unable_to_fulfil" : "customer_requested",
+    reason: "Synthetic cancellation", evidenceReference: "initiator-evidence" });
+  if (initiator !== "customer") assert.equal(c.calculation.eligible, null);
+  await Promise.all([f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved outcome; obligations preserved" }),
+    f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved outcome; obligations preserved" })]);
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "cancelled");
+  assert.deepEqual(q.commercialConfirmedAt, before.commercialConfirmedAt);
+  assert.equal(q.ownerAtConfirmationId, before.ownerAtConfirmationId);
+  const cancellation = (await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.id, c.id) }))!;
+  assert.equal(cancellation.initiator, initiator); assert.equal(cancellation.requestedBy, f.admin.id); assert.equal(cancellation.approvedBy, f.admin.id);
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, f.service.id) }))?.stage, "cancelled");
+  await assert.rejects(transitionService(f.service.id, "finished", f.admin.id, "", "", "performance"), /cannot be resumed/);
+  const report = (await getQuoteFunnel({ source: f.q.utmSource! })).salesResults!;
+  assert.equal(report.creditedSales, 0); assert.equal(report.cancellationPending, 1);
+});
+test("finish racing cancellation cannot produce two outcomes or unsupported credit", async () => {
+  const f = await paidOutcomeFixture();
+  const perform = await startService(f);
+  const actions = await Promise.allSettled([
+    perform(),
+    f.command({ action: "cancel", initiator: "customer", reasonCode: "customer_requested", reason: "Race request", evidenceReference: "request" }),
+  ]);
+  assert.equal(actions.filter(a => a.status === "fulfilled").length, 1);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "completed");
+  const c = await db.select().from(quoteServiceCompletions).where(eq(quoteServiceCompletions.quoteId, f.q.id));
+  assert.equal(c.length, 1);
+});
+test("additive outcome guards are retryable and financial reversals preserve actual performance", async () => {
+  await db.execute(sql.raw(await readFile("migrations/0063_commercial_outcomes.sql", "utf8")));
+  const f = await paidOutcomeFixture();
+  const perform = await startService(f);
+  await perform();
+  await db.insert(quoteFinanceEvents).values({ quoteId: f.q.id, type: "toku.chargeback", actorId: f.admin.id,
+    reason: "Synthetic financial reversal; no live provider", data: { synthetic: true } });
+  const result = (await getQuoteFunnel({ source: f.q.utmSource! })).salesResults!;
+  assert.equal(result.completed, 1);
+  assert.equal(result.currencies[0].financialReviewCount, 1);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "completed");
+});
 test("durable reminders replay exact identity, serialize dispatch and never extend the offer", async () => {
   const f = await fixture();
   const r = await enqueue(f);
@@ -145,7 +285,7 @@ test("queued reminders suppress stale revisions and cancellation; ambiguous send
   await assert.rejects(enqueue(f, "email", "different-new-intent"), /Existing reminder/);
   const g = await fixture();
   const queued = await enqueue(g);
-  await g.command({ action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation", initiator: "customer", evidenceReference: "synthetic-cancel" });
+  await g.command({ action: "lost", reasonCode: "customer_no_longer_needs", notes: "Synthetic withdrawal", evidenceReference: "synthetic-withdrawal" });
   assert.equal((await dispatchSentReminder(g.q.id, queued.id, g.operator.id, transport)).status, "suppressed");
   const h = await fixture();
   const stale = await enqueue(h);
@@ -377,19 +517,18 @@ test("within 48h no-refund cancellation still needs approval and never creates f
   await assert.rejects(f.command({ action: "refund", cancellationId: c.id, key: "forbidden-zero-band", amount: "1.00" }), /exceeds/);
   assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).cancellation?.refundStatus, "no_refund_due");
 });
-test("unresolved partial cancellation preserves receipt and pending refund eligibility after supervised closure", async () => {
+test("unconfirmed partial funds stay in explicit financial review, not forced into Lost or Cancelled", async () => {
   const f = await fixture();
   const r: any = await f.receive({ amount: "4000.00" });
-  const c: any = await f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Customer cancelled partial payment", initiator: "customer", evidenceReference: "synthetic-partial-cancel-request" });
-  assert.equal(c.calculation.eligible, null);
-  await f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Cancel operations, preserve unresolved money" });
+  await assert.rejects(f.command({ action: "cancel", reasonCode: "customer_requested", reason: "Customer withdrew partial payment", initiator: "customer", evidenceReference: "synthetic-partial-cancel-request" }), /previously confirmed/);
+  await assert.rejects(f.command({ action: "lost", reasonCode: "customer_no_longer_needs", notes: "Withdrawal", evidenceReference: "request" }), /uncertain funds/);
   const view = await getQuoteFinance(f.q.id, f.admin.id);
-  assert.equal(view.cancellation?.refundStatus, "pending_finance_review");
-  assert.equal(view.cancellation?.calculation.eligible, null);
+  assert.equal(view.cancellation, null);
+  assert.equal(view.canCancel, false);
+  assert.equal(view.canCloseLost, false);
   assert.equal(view.receipts.find((x: any) => x.id === r.id)?.amount, "4000.00");
   assert.equal(view.refunds.length, 0);
-  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "cancelled");
-  await assert.rejects(f.command({ action: "refund", cancellationId: c.id, key: "not-approved-refund", amount: "1.00" }), /exceeds/);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
 });
 test("partner acceptance after quote-ledger confirmation cannot rewrite financial milestones", async () => {
   const f = await fixture({ ack: false });

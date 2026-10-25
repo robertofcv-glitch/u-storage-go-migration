@@ -8,7 +8,7 @@ import {
   assignmentReservations, crewAssignmentReservations, partnerVehicles, partnerCrews, moverProfiles, truckTypes, companies,
 } from "@shared/schema";
 import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermission, type PreparationTeam } from "@shared/servicePreparation";
-import { commercialEvidence } from "./quoteLifecycle";
+import { commercialEvidence, setAuditActor, closeQuoteFromPhysicalPerformanceTx } from "./quoteLifecycle";
 import { promotePaidReservations } from "./paidServiceReservations";
 import { lockCompany } from "./vehicleAvailability";
 import { ServiceOperationError } from "./serviceOperations";
@@ -210,7 +210,12 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
       if (!input.evidenceReference) fail("Execution evidence required", 400);
       stage = { depart: "en_route", start: "in_progress", perform: "service_performed" }[input.command]!;
       if (input.command === "depart") state.departedAt = now;
-      if (input.command === "perform") completion = await recordPhysicalCompletionTx(tx, service, actorId, input, now);
+       if (input.command === "perform") {
+         await setAuditActor(tx, actorId, "successful_service_completion");
+         await tx.execute(sql`select set_config('app.service_completion_id', ${serviceId}, true),
+           set_config('app.service_execution_role', ${role}, true)`);
+         completion = await recordPhysicalCompletionTx(tx, service, actorId, input, now);
+       }
     }
     if (!state.departedAt && !["on_hold", "exception"].includes(stage)) stage = report.ready ? "ready_for_service" : "preparing";
     state.version++;
@@ -218,6 +223,7 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     await tx.update(operationalServices).set({ stage, updatedAt: now,
       ...(input.command === "start" ? { startedAt: now } : {}),
       ...(completion ? { finishedAt: now, completedAt: now } : {}) }).where(eq(operationalServices.id, serviceId));
+     if (completion) await closeQuoteFromPhysicalPerformanceTx(tx, quote, completion);
     const result = { serviceId, quoteId: service.quoteId, version: state.version, stage, completion };
     await tx.insert(serviceTimelineEvents).values({ serviceId, actorId, type: `service.${input.command}`, fromStage: service.stage,
       toStage: stage, note: input.note, evidenceReference: input.evidenceReference,

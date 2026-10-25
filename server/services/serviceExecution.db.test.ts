@@ -12,10 +12,13 @@ import { finalReviewContext } from "./finalOffers";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand, readinessReport } from "./serviceExecution";
 import { getServiceDetail, transitionService, setChecklist } from "./serviceOperations";
+import { migrationFilesInOrder } from "../../scripts/migration-order";
 
 test.before(async () => {
-  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
-    "0059_paid_service_handoff.sql", "0062_service_execution.sql"])
+  const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
+    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql"]);
+  // Exercise the same filename-order manifest consumed by npm run db:migrate.
+  for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
@@ -90,7 +93,7 @@ async function fixture() {
   return { q, service, admin, client, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve };
 }
 
-test("dual explicit team approvals gate execution; immutable completion is exactly once and never closes commercial", async () => {
+test("dual explicit team approvals gate execution; immutable performance and commercial closure are exactly once", async () => {
   const f = await fixture();
   await assert.rejects(f.command("depart"), /Both current/);
   for (const key of s.SERVICE_CHECKLIST_KEYS) await setChecklist(f.service.id, key, true, f.admin.id);
@@ -119,7 +122,13 @@ test("dual explicit team approvals gate execution; immutable completion is exact
   assert.equal(timeline.filter(x => x.type === "service.perform").length, 1);
   assert.equal(timeline.filter(x => x.type === "service.feedback_issued").length, 1);
   assert.equal((timeline.find(x => x.type === "service.feedback_issued")!.metadata as any).deliveryStatus, "suppressed");
-  assert.equal((await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }))!.commercialStage, "confirmed");
+  assert.equal((await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }))!.commercialStage, "completed");
+  const closures = await db.select().from(s.quoteServiceCompletions).where(eq(s.quoteServiceCompletions.quoteId, f.q.id));
+  assert.equal(closures.length, 1);
+  assert.equal(closures[0].actorId, f.ops.id, "Operations execute suffices; quote-management authority is not required");
+  assert.equal(closures[0].completedAt.toISOString(), results[0].completion.completedAt);
+  assert.equal((await db.select().from(s.quoteStatusHistory).where(and(
+    eq(s.quoteStatusHistory.quoteId, f.q.id), eq(s.quoteStatusHistory.toStatus, "completed")))).length, 1);
   await assert.rejects(serviceCommand(f.service.id, { ...body, evidenceReference: "different" }, f.ops.id), /different command/);
   await assert.rejects(f.command("start"), /Terminal/);
   await assert.rejects(transitionService(f.service.id, "confirmed", f.admin.id), /terminal|Historical/i);
@@ -220,7 +229,10 @@ test("financial cancellation and completion serialize; historical terminal and u
     reason: "Synthetic policy approval" }, g.admin.id);
   await assert.rejects(g.command("depart"), /Terminal/);
   const h = await fixture();
-  await db.update(s.operationalServices).set({ stage: "completed", finishedAt: new Date() }).where(eq(s.operationalServices.id, h.service.id));
+  await assert.rejects(db.update(s.operationalServices).set({ stage: "completed", finishedAt: new Date() })
+    .where(eq(s.operationalServices.id, h.service.id)), /Failed query/);
+  // An unverified legacy post-service label remains terminal, never new commercial evidence.
+  await db.update(s.operationalServices).set({ stage: "post_service", finishedAt: new Date() }).where(eq(s.operationalServices.id, h.service.id));
   await assert.rejects(h.command("begin_preparation"), /Terminal/);
   assert.equal((await h.report()).teams.operations.approval, null);
   const [q] = await db.insert(s.quotes).values({ fromAddress: "Unpaid origin", toAddress: "Unpaid destination", homeSize: "small",

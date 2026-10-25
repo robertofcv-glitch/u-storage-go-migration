@@ -54,7 +54,7 @@ export function referenceAction(kind: DeletionKind, schema: string, child: strin
 }
 export const financialQuoteTables = [
   "quote_payment_receipts", "quote_finance_events", "quote_offer_payment_windows",
-  "quote_cancellations", "quote_refunds", "quote_cancellation_authorizations",
+  "quote_cancellations", "quote_refunds", "quote_cancellation_authorizations", "quote_service_completions",
   "quote_additional_charges", "quote_additional_charge_receipts",
   "quote_offer_revisions", "operational_services",
 ];

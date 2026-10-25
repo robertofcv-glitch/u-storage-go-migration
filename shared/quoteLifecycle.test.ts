@@ -20,7 +20,7 @@ test("every commercial transition checks evidence, terminal and draft boundaries
       const e = { currentSend: true, fullyPaid: true, hasFundsOrUncertainty: false, reason: "customer_request" };
       const blocked = transitionBlockedReason(from, to, e);
       const allowed = from === to || (["submitted_new", "under_review", "sent"].includes(from) &&
-        to !== "submitted_new" && !(from === "sent" && to === "under_review"));
+        !["submitted_new", "completed", "cancelled"].includes(to) && !(from === "sent" && to === "under_review"));
       assert.equal(blocked === null, allowed, `${from} -> ${to}`);
     }
   assert.match(transitionBlockedReason("under_review", "sent", { currentSend: false, fullyPaid: false, hasFundsOrUncertainty: false })!, /delivery/);

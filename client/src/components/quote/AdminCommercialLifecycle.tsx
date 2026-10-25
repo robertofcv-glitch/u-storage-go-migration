@@ -114,7 +114,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
   const displayedReservation = liveReservation || c?.reservation;
   return <section data-testid="paid-handoff-summary" className="rounded-xl border border-[#d9d0df] bg-white p-4" aria-label={tr("Entrega de venta a operaciones", "Sales-to-operations handoff")}>
     {c?.payload?.serviceStart && <p className="mb-3 text-sm">{tr("Inicio acordado", "Agreed start")}: {new Date(c.payload.serviceStart).toLocaleString(lang === "es" ? "es-MX" : "en-US", { timeZone: c.payload.timezone || "UTC" })} · {c.payload.timezone || "UTC"} · {tr("Oferta", "Offer")} v{c.payload.offerVersion}</p>}
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tr("Entrega a Servicios", "Services handoff")}</p><h3 className="mt-1 font-semibold text-[#24152e]">{tr("Pago y comunicación con el cliente", "Payment & customer communication")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("La evidencia confirma la venta; no confirma la asignación de un mudancero.", "Payment evidence confirms the sale; it does not confirm a mover assignment.")}</p></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tr("Entrega a Servicios", "Services handoff")}</p><h3 className="mt-1 font-semibold text-[#24152e]">{tr("Pago y comunicación con el cliente", "Payment & customer communication")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("La evidencia confirma la reserva pagada; no acredita la realización del servicio ni la asignación de un mudancero.", "Payment evidence confirms the paid booking, not successful service performance or a mover assignment.")}</p></div>
       {data.service?.id ? <Button variant="outline" size="sm" onClick={() => onService(data.service!.id)}>{tr("Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Badge variant="outline">{tr("Servicio no vinculado", "Service not linked")}</Badge>}
     </div>
     <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -560,9 +560,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       action: t(lang, "Ir al seguimiento de esta etapa", "Go to this stage's follow-up"),
     },
     confirmed: {
-      title: t(lang, "Venta confirmada", "Sale confirmed"),
-      summary: t(lang, "Conserva evidencia de pago y obligaciones. La ejecución operativa se entrega en Servicios.", "Retain payment evidence and obligations. Operational execution is handed off in Services."),
+      title: t(lang, "Reserva confirmada", "Booking confirmed"),
+      summary: t(lang, "Pago completo y servicio vinculado, pendiente de ejecución. Aún no cuenta como venta realizada. La ejecución continúa en Servicios.", "Fully paid booking linked to one service, awaiting execution. Not yet a completed-service sale. Execution continues in Services."),
       action: t(lang, "Ver evidencia y pagos", "Review evidence and payments"),
+    },
+    completed: {
+      title: t(lang, "Cerrada — servicio realizado", "Closed — service completed"),
+      summary: t(lang, "El servicio vinculado se realizó exitosamente. El cierre conserva actor, fecha y evidencia. Los ajustes financieros no cambian este resultado.", "The linked service was successfully performed. Closure retains actor, time and evidence. Financial adjustments do not change this outcome."),
+      action: t(lang, "Ver servicio realizado", "View completed service"),
     },
     cancelled: {
       title: t(lang, "Cancelación y obligaciones", "Cancellation and obligations"),
@@ -634,7 +639,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
             {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}
             <div className="flex flex-wrap gap-2">
-              {commercialStage === "confirmed" ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
+              {["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
                 if (commercialStage === "sent") {
                   document.getElementById("sent-quote-followup")?.scrollIntoView({ behavior: "smooth", block: "start" });
                   return;
@@ -653,7 +658,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending} linkedService={!!service.data?.id} />}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
-        {["confirmed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
+        {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
 
       {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">

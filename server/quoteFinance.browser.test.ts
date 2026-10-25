@@ -68,6 +68,14 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
       finance.additionalFundsReviewRequired = true;
     }
     if (body.action === "refund") { finance.refunds.push({ id: "authorized-refund", amount: body.amount, status: "approved_pending_execution" }); finance.remainingRefundable = "0.00"; }
+    if (body.action === "cancel") finance.cancellation = {
+      id: "synthetic-cancellation", status: "pending_approval", initiator: body.initiator,
+      requestedBy: "staff-requester-fixture", approvedBy: null, requestedAt: "2026-10-25T12:00:00Z",
+      reason: body.reason, reasonCode: body.reasonCode, evidenceReference: body.evidenceReference,
+      policy: { version: "approved-commercial-v1" }, calculation: { paid: "10000.00", currency: "MXN",
+        eligible: body.initiator === "customer" ? "9700.00" : null,
+        eligibility: body.initiator === "customer" ? undefined : "pending_finance_review" },
+    };
     return route.fulfill({ json: { id: "operation-fixture" } });
   });
   try {
@@ -168,6 +176,30 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     await page.reload();
     await page.getByText("Send pending", { exact: true }).waitFor();
     assert.equal(await page.getByText("Sent", { exact: true }).count(), 0);
+    for (const lang of ["es", "en"]) for (const initiator of ["customer", "admin", "provider"]) {
+      const es = lang === "es";
+      finance = { ...finance, commercialStage: "confirmed", canCancel: true, canSupervise: true,
+        canCloseLost: false, canCreateCharge: false, canApprove: false, additionalFundsReviewRequired: false,
+        payable: false, received: "10000.00", verified: "10000.00", balance: "0.00", cancellation: null,
+        receipts: [], refunds: [], exceptions: [], charges: [] };
+      await page.goto(`${origin}/__finance-fixture?lang=${lang}`);
+      await page.locator("summary").click();
+      await page.getByLabel(es ? "Quién inicia la cancelación (no quién la registra)" : "Cancellation initiator (not the staff requester)", { exact: true }).selectOption(initiator);
+      await page.getByLabel(es ? "Detalle de cancelación" : "Cancellation details", { exact: true }).fill("Synthetic service cancellation");
+      await page.getByLabel(es ? "Evidencia de solicitud" : "Request evidence", { exact: true }).fill("synthetic-initiator-evidence");
+      await page.getByRole("button", { name: es ? "Solicitar cancelación" : "Request cancellation", exact: true }).click();
+      await page.getByText("staff-requester-fixture", { exact: false }).waitFor();
+      assert.equal(attempts.at(-1).initiator, initiator);
+      assert.equal(attempts.at(-1).action, "cancel");
+      if (initiator !== "customer")
+        await page.getByText(es ? /Fondos preservados: elegibilidad pendiente/ : /Funds preserved: refund eligibility requires/).waitFor();
+      assert.equal(await page.getByRole("button", { name: es ? "Aprobar cancelación" : "Approve cancellation", exact: true }).count(), 0,
+        "requester does not acquire approval authority");
+    }
+    finance = { ...finance, cancellation: null, commercialStage: "sent", canCancel: false, canSupervise: false };
+    await page.reload();
+    await page.locator("summary").click();
+    assert.equal(await page.getByRole("button", { name: "Request cancellation", exact: true }).isDisabled(), true);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Finance browser errors:", errors);

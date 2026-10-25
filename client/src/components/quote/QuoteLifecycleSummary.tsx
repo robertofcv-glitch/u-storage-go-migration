@@ -14,12 +14,13 @@ type QuoteLifecycleSummaryProps = {
   nextAction: string;
 };
 
-const linearStages = ["submitted_new", "under_review", "sent", "confirmed"] as const;
+const linearStages = ["submitted_new", "under_review", "sent", "confirmed", "completed"] as const;
 const stageLabels: Record<(typeof linearStages)[number], { en: string; es: string }> = {
   submitted_new: { en: "New", es: "Nueva" },
   under_review: { en: "In review", es: "En revisión" },
   sent: { en: "Sent", es: "Enviada" },
   confirmed: { en: "Confirmed", es: "Confirmada" },
+   completed: { en: "Completed", es: "Cerrada" },
 };
 
 export function QuoteLifecycleSummary({
@@ -101,7 +102,7 @@ export function QuoteLifecycleSummary({
             {visibleStatus}
           </p>
         </div>
-        <ol className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-4" aria-label={isSpanish ? "Progresión comercial" : "Commercial progression"}>
+        <ol className="mt-2 grid grid-cols-3 gap-2 md:grid-cols-5" aria-label={isSpanish ? "Progresión comercial" : "Commercial progression"}>
           {linearStages.map((item, index) => {
             const state = canShowProgress
               ? index < currentIndex ? "complete" : index === currentIndex ? "current" : "pending"
@@ -115,7 +116,7 @@ export function QuoteLifecycleSummary({
                       ? "border-[#4e2069]/30 bg-[#eee5f1] text-[#4e2069]"
                       : "border-[#d9d0df] bg-[#fffdfa] text-[#6d6075]"
                 }`}>
-                  <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] ${
+                  <span aria-hidden="true" className={`hidden h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] sm:flex ${
                     state === "current" ? "border-[#ff6c00] bg-[#ff6c00] text-white" :
                       state === "complete" ? "border-[#4e2069] bg-[#4e2069] text-white" : "border-[#cfc5d3] text-[#6d6075]"
                   }`}>{index + 1}</span>

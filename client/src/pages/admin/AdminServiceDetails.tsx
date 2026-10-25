@@ -63,12 +63,14 @@ function ServiceStageActions({
   stage,
   pending,
   hasReason,
+  hasCompletionEvidence,
   lang,
   onTransition,
 }: {
   stage: string;
   pending: boolean;
   hasReason: boolean;
+  hasCompletionEvidence: boolean;
   lang: "es" | "en";
   onTransition: (stage: string) => void;
 }) {
@@ -84,7 +86,7 @@ function ServiceStageActions({
   return (
     <div className="flex flex-wrap gap-2">
       {primary && (
-        <Button onClick={() => onTransition(primary.next)} disabled={pending || !!serviceTransitionBlock(stage, primary.next)} title={serviceTransitionBlock(stage, primary.next) || undefined}>
+        <Button onClick={() => onTransition(primary.next)} disabled={pending || !!serviceTransitionBlock(stage, primary.next) || (primary.next === "finished" && !hasCompletionEvidence)} title={serviceTransitionBlock(stage, primary.next) || undefined}>
           <CheckCircle2 className="mr-2 h-4 w-4" />
           {lang === "es" ? primary.es : primary.en}
         </Button>
@@ -113,7 +115,19 @@ export default function AdminServiceDetails() {
   const canFinance = hasPlatformPermission(permissions, "module:payments");
   const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [evidence, setEvidence] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
   const query = useQuery({ queryKey: [`/api/admin/services/${id}`], enabled: !!id, queryFn: async () => read(await request(`/api/admin/services/${id}`, "GET")) });
-  const mutate = useMutation({ mutationFn: ({ url, method, body }: { url: string; method: string; body?: unknown }) => request(url, method, body), onSuccess: () => { qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); setNote(""); setEvidence(""); } });
+  const mutate = useMutation({
+    mutationFn: ({ url, method, body }: { url: string; method: string; body?: unknown }) => request(url, method, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+      const quoteId = query.data?.quoteId;
+      if (quoteId) for (const suffix of ["", "/commercial", "/history", "/activity-log", "/finance"])
+        qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}${suffix}`] });
+      for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
+        qc.invalidateQueries({ queryKey: [key] });
+      setNote(""); setEvidence("");
+    },
+  });
   const service = query.data as Service | undefined; const quote = service?.quote || service?.snapshot || service || {}; const collection = service?.collection || service?.collections?.[0]; const paymentDeadline = service?.paymentDeadline || collection?.deadline || quote.paymentDeadline; const stage = normalizeServiceStage(service?.stage); const stageText = lang === "es" ? SERVICE_STAGE_LABELS[stage].es : SERVICE_STAGE_LABELS[stage].en;
   const paymentEvidenceLocked = hasCommercialConfirmation(quote);
    const act = (toStage: string) => {
@@ -157,6 +171,11 @@ export default function AdminServiceDetails() {
       <div className="flex items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, "module:quotes") && <Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
     </header>
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
+     {(service as any).completion && <section className="break-words rounded-xl border bg-card p-4 text-sm">
+       <h2 className="font-semibold">{lang === "es" ? "Cerrada — servicio realizado" : "Closed — service completed"}</h2>
+       <p>{new Date((service as any).completion.completedAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")} · {(service as any).completion.actorId}</p>
+       <p>{(service as any).completion.evidenceReference}</p>
+     </section>}
      {service.quoteId && canFinance && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
      {commercialTerms.snapshot && <Card className="overflow-hidden border-[#b9a5be] bg-[#fffdfa]">
        <CardHeader className="border-b border-[#e6dce8] bg-[#f7f1f8]">
@@ -228,17 +247,24 @@ export default function AdminServiceDetails() {
      <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />
     {service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
       preparation={service.preparation} completion={service.physicalCompletion} permissions={permissions} lang={lang}
-      onChanged={() => { qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); }} />}
+      onChanged={() => {
+        qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+        qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+        for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
+          qc.invalidateQueries({ queryKey: [key] });
+        if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
+      }} />}
     <Card>
       <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-2 sm:grid-cols-3">
           <div><Label htmlFor="service-action-reason">{lang === "es" ? "Razón (obligatoria para pausa/cancelación)" : "Reason (required for hold/cancellation)"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
-          <div><Label>{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
+          <div><Label htmlFor="service-performance-evidence">{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input id="service-performance-evidence" value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
         </div>
+        <p className="text-xs text-muted-foreground">{lang === "es" ? "Finalizar requiere evidencia del servicio realizado y cierra la cotización confirmada. Los reembolsos posteriores no cambian este resultado." : "Finishing requires evidence of successful performance and closes the confirmed quote. Later refunds do not change this outcome."}</p>
         <p className="text-sm text-muted-foreground">{lang === "es" ? "La ejecución se registra en el panel de preparación con ambas aprobaciones vigentes. El cierre administrativo sigue protegido." : "Record execution in the preparation panel with both current approvals. Administrative closure remains protected."}</p>
-        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
+        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} hasCompletionEvidence={Boolean(evidence.trim())} lang={lang} onTransition={act} />
          {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <Button variant="destructive" onClick={() => document.getElementById("quote-finance-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}

@@ -1,6 +1,16 @@
 import { pgTable, varchar, integer, text, timestamp, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
+/** Immutable command evidence; SQL migration installs the cross-table guards. */
+export const quoteServiceCompletions = pgTable("quote_service_completions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull().unique(),
+  serviceId: varchar("service_id").notNull().unique(),
+  actorId: varchar("actor_id").notNull(),
+  completedAt: timestamp("completed_at").defaultNow().notNull(),
+  evidenceReference: text("evidence_reference").notNull(),
+});
+
 // Soft references intentionally survive deletion of customers and operational data.
 export const quoteAuditEvents = pgTable("quote_audit_events", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

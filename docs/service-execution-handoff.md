@@ -1,9 +1,12 @@
 # Protected operational completion integration
 
 The protected operational completion path is available for commercial integration.
-It is independent of the unfinished commercial-outcome work: it keeps the existing
+Its operational evidence contract keeps the existing
 quote-linked service, paid-sale snapshot, assignment/reservations and timeline.
-It does not change commercial stage, sales reporting, owner credit or commissions.
+Commercial integration now closes the previously confirmed quote atomically with
+the guarded `perform` command. Reporting retains the original salesperson at
+confirmation, not the executing operator; no commission or cancellation-credit
+policy is activated.
 
 ## Command and read interfaces
 
@@ -75,17 +78,19 @@ completion or feedback records. Replays still require current actor authority.
 * explicit outstanding-items and incident lists.
 
 The row, `service_performed` stage, physical timestamps, `service.perform`
-timeline entry, feedback-request record and idempotency receipt commit together.
+timeline entry, feedback-request record, commercial completion evidence,
+confirmed-quote closure and idempotency receipt commit together.
 The completion ID is the commercial integration's deduplication identity.
 `actorId` identifies the executing operator, **not the salesperson**.
 
-Commercial work should acquire the same
+Commercial integration acquires the same
 `pg_advisory_xact_lock(hashtextextended('quote:' || quoteId, 0))`, reread the
-locked quote/service/completion, and consume the immutable completion ID exactly
+locked quote/service/completion, and consumes physical performance exactly
 once when closing the confirmed linked quote and establishing salesperson
-credit. It may add its own transaction handler at the internal completion
-write point in `server/services/serviceExecution.ts` if atomic recognition in
-the original execution transaction is required. Do not create another service
+credit. The completion handler is called inside the original execution
+transaction, after physical-stage persistence and before its receipt commits.
+Read projections cross-check physical/commercial actor, identity, time and
+evidence; inconsistent history remains review-needed. Do not create another service
 or infer success from a legacy stage/timestamp. Do not make administrative CX
 closure a condition for commercial recognition of successful performance.
 

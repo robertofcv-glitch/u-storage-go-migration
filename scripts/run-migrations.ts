@@ -1,7 +1,8 @@
 import { Pool, neonConfig } from "@neondatabase/serverless";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import ws from "ws";
+import { migrationFilesInOrder } from "./migration-order";
 
 neonConfig.webSocketConstructor = ws;
 
@@ -16,9 +17,7 @@ if (!process.env.DATABASE_URL) {
 }
 
 const migrationsDirectory = resolve(process.cwd(), "migrations");
-const migrationFiles = (await readdir(migrationsDirectory))
-  .filter((file) => file.endsWith(".sql"))
-  .sort();
+const migrationFiles = await migrationFilesInOrder(migrationsDirectory);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 try {

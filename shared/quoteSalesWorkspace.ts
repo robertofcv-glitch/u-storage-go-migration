@@ -4,7 +4,7 @@ export type SalesStage = CommercialStage | "needs_review";
 export const SALES_STAGES: SalesStage[] = [...COMMERCIAL_STAGES, "needs_review"];
 export const SALES_STAGE_COLORS: Record<SalesStage, string> = {
   submitted_new: "#603080", under_review: "#a35400", sent: "#265fa6",
-  confirmed: "#157347", cancelled: "#b42338", lost: "#63576e", needs_review: "#746018",
+  confirmed: "#157347", completed: "#12605a", cancelled: "#b42338", lost: "#63576e", needs_review: "#746018",
 };
 export type SalesQuoteLike = {
   id: string;
@@ -52,7 +52,7 @@ export function salesStageCounts(quotes: SalesQuoteLike[]): Record<SalesStage, n
 export function salesSummary(quotes: SalesQuoteLike[]) {
   const c = salesStageCounts(quotes);
   return { total: Object.values(c).reduce((a, b) => a + b, 0),
-    active: c.submitted_new + c.under_review + c.sent, won: c.confirmed,
+    active: c.submitted_new + c.under_review + c.sent, booked: c.confirmed, won: c.completed,
     closed: c.cancelled + c.lost, review: c.needs_review };
 }
 
@@ -60,6 +60,7 @@ export function matchesSalesStage(q: SalesQuoteLike, filter: string): boolean {
   const stage = salesStage(q);
   return filter === "all" || stage === filter ||
     (filter === "active" && ["submitted_new", "under_review", "sent"].includes(stage)) ||
-    (filter === "won" && stage === "confirmed") ||
+    (filter === "booked" && stage === "confirmed") ||
+    (filter === "won" && stage === "completed") ||
     (filter === "closed" && ["cancelled", "lost"].includes(stage));
 }

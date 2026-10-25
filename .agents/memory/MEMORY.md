@@ -26,6 +26,7 @@
 - [Client workspace authority](client-workspace-authority.md) — explicit request scope, optional groups and company membership never confer another customer's commercial authority.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
 - [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales access includes assisted sales; owned-draft discard uses original creator; sales stages gate sending/payment; TOKU is separate.
+- [Commercial outcome intent](commercial-outcome-intent.md) — Confirmada is a booking, Cerrada is successful performance; cancellation sales formulas remain separately approval-gated.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
 - [Reserved client identities](clerk-reserved-client-access.md) — unverified reserved Clerk addresses allow client OTP access without weakening shared staff signup requirements.
@@ -50,6 +51,7 @@
 - [Paid service handoff](paid-service-handoff-policy.md) — retain original fleet evidence separately from current assignment; later outbound activation cannot authorize historical confirmation.
 - [Prospect intake test isolation](prospect-intake-testing.md) — independent contacts for unrelated cases; durable lead profiles are not authenticated accounts.
 - [Shared service milestones](shared-service-milestones.md) — access foundations do not authorize incomplete readiness, execution or CX closure commands.
+- [Task fork freshness](task-fork-freshness.md) — merged prerequisites may be in tracking refs but absent from an already-running task's working tree.
 - [Account identity and terminology](account-identity-terminology.md) — show names with emails in account relationships; use Movers consistently for moving businesses.
 - [Multi-company profiles](multi-company-profile-intent.md) — Mover membership enables Socio; separate Mover company selection and client Personal/Empresa selection.
 - [Unresolved quote stage](unresolved-quote-stage-policy.md) — default unresolved historical workflow to Nueva; request failures and existing obligations remain separate.

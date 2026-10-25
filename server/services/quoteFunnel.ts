@@ -2,7 +2,8 @@ import { inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { quotes, quoteAuditEvents, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteCancellations, quoteRefunds,
-  operationalServices, serviceCollections, users, quoteActivityLog } from "@shared/schema";
+   operationalServices, serviceCollections, users, quoteActivityLog, quoteServiceCompletions, quoteFinanceEvents, quoteAdditionalChargeReceipts, servicePhysicalCompletions } from "@shared/schema";
+import { commercialOutcomeReport, hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
 import { hasFullVerifiedPayment, hasReviewedFullPayment, moneyMinor } from "@shared/quoteLifecycle";
 import { FUNNEL_STAGES, type FunnelFilters, type FunnelStage, type QuoteFunnelReport } from "@shared/quoteFunnel";
 import { z } from "zod";
@@ -22,6 +23,7 @@ export interface FunnelInput {
   quotes: Row[]; audits: Row[]; offers: Row[]; states: Row[]; decisions: Row[];
   receipts: Row[]; windows: Row[]; cancellations: Row[]; refunds: Row[];
   services: Row[]; collections: Row[]; users: Row[]; activities: Row[];
+  completions?: Row[]; financeEvents?: Row[]; additionalReceipts?: Row[];
 }
 const stamp = (v: unknown): number | null => {
   if (!v) return null;
@@ -110,11 +112,14 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     if (history.some(a => a.stage === "under_review")) reached.add("under_review");
     if (sentOffers.length) reached.add("sent");
     if (confirmed) reached.add("confirmed");
-    if (q.commercialStage === "cancelled" || q.commercialStage === "lost") reached.add(q.commercialStage);
+     if (q.commercialStage === "cancelled" || q.commercialStage === "lost") reached.add(q.commercialStage);
+     if (input.completions?.some(c =>
+       services(q.id).some(s => hasVerifiedServiceCompletion(q, c, s))))
+       reached.add("completed");
     for (const s of stages) if (reached.has(s.stage)) s.reached++;
     for (let i = 0; i < history.length; i++) {
       const h = history[i];
-      if (!isStage(h.stage) || ["confirmed", "cancelled", "lost"].includes(h.stage)) continue;
+       if (!isStage(h.stage) || ["completed", "cancelled", "lost"].includes(h.stage)) continue;
       const next = history[i + 1];
       if (next?.before && next.before !== h.stage) continue;
       if (!next && q.commercialStage !== h.stage) continue;
@@ -197,7 +202,12 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     report.opportunities.some(q => q.id === s.quoteId)) && c.status !== "verified" &&
     (c.verifiedAt || c.refundedAt || c.status === "refunded")).length;
   if (legacyFinanceUnknown) report.disclosures.push(`${legacyFinanceUnknown} legacy collection(s) have historical money indicators but no current verified ledger amount. They are excluded from money totals pending individual reconciliation; do not interpret them as zero revenue or unpaid losses.`);
-  return report;
+   report.salesResults = commercialOutcomeReport({
+     ...input, quotes: input.quotes.filter(q => report.opportunities.some(o => o.id === q.id)),
+     completions: input.completions || [], financeEvents: input.financeEvents || [],
+   });
+   report.disclosures.push("Sales results use the same submission-date cohort and current verified service outcome, not completion-period recognition. Bookings are separate from completed-service sales. Completed contract value is not cash net of refunds, earnings, commission or statutory revenue. Credit stays with owner at original confirmation; unknown owners remain explicit. Team totals count quote identities, never the sum of duplicate attribution rows. Cancellation sales calculation is pending owner approval; null means undetermined, not zero. Refund pending is the remaining approved obligation (approved total minus successful returns), never subtracted twice.");
+   return report;
 }
 
 /** Consistent read-only snapshot; no reconciliation, providers or mutation. */
@@ -207,13 +217,19 @@ export async function getQuoteFunnel(filters: FunnelFilters = {}): Promise<Quote
     const qs = await tx.select().from(quotes);
     const ids = qs.map(q => q.id);
     const scoped = async (table: any) => ids.length ? tx.select().from(table).where(inArray(table.quoteId, ids)) : [];
-    const [audits, offers, decisions, receipts, windows, cancellations, refunds, services, activities] = await Promise.all(
+     const [audits, offers, decisions, receipts, windows, cancellations, refunds, services, activities, completions, financeEvents, additionalReceipts, physicalCompletions] = await Promise.all(
       [quoteAuditEvents, quoteOfferRevisions, quoteCustomerDecisions, quotePaymentReceipts, quoteOfferPaymentWindows,
-        quoteCancellations, quoteRefunds, operationalServices, quoteActivityLog].map(scoped));
+         quoteCancellations, quoteRefunds, operationalServices, quoteActivityLog, quoteServiceCompletions, quoteFinanceEvents, quoteAdditionalChargeReceipts, servicePhysicalCompletions].map(scoped));
+    const physicalByService = new Map(physicalCompletions.map((p: Row) => [p.serviceId, p]));
+    const verifiedCompletions = completions.filter((c: Row) => {
+      const p = physicalByService.get(c.serviceId);
+      return p && p.quoteId === c.quoteId && p.actorId === c.actorId &&
+        p.evidenceReference === c.evidenceReference && stamp(p.completedAt) === stamp(c.completedAt);
+    });
     const states = offers.length ? await tx.select().from(quoteFinalOfferStates).where(inArray(quoteFinalOfferStates.offerRevisionId, offers.map(o => o.id))) : [];
     const collections = services.length ? await tx.select().from(serviceCollections).where(inArray(serviceCollections.serviceId, services.map(s => s.id))) : [];
     const identities = [...new Set(qs.flatMap(q => [q.createdByAdminId, q.followUpOwnerId, q.ownerAtSendId, q.ownerAtConfirmationId]).filter((id): id is string => !!id))];
     const people = identities.length ? await tx.select({ id: users.id, fullName: users.fullName }).from(users).where(inArray(users.id, identities)) : [];
-    return aggregateQuoteFunnel({ quotes: qs, audits, offers, states, decisions, receipts, windows, cancellations, refunds, services, collections, users: people, activities }, filters);
+     return aggregateQuoteFunnel({ quotes: qs, audits, offers, states, decisions, receipts, windows, cancellations, refunds, services, collections, users: people, activities, completions: verifiedCompletions, financeEvents, additionalReceipts }, filters);
   });
 }

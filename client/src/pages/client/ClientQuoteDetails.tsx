@@ -228,6 +228,7 @@ export default function ClientQuoteDetails() {
   const isPriceRejected = isDispatch && !finalOffer && (canonicalStage === QUOTE_STAGE.CLOSED_LOST || canonicalStage === QUOTE_STAGE.CANCELLED || quote.priceClientResponse === "rejected");
   const isAssignmentPending = isDispatch && status === "assignment_pending_partner";
   const isConfirmed = isDispatch && liveCommercialStage === "confirmed";
+  const serviceOutcomeClosed = isDispatch && ["completed", "cancelled"].includes(liveCommercialStage);
   const assignment = dispatchData?.assignment;
   const assignedPartner = quote.assignedMover;
   const collection = quote.collection;
@@ -250,8 +251,8 @@ export default function ClientQuoteDetails() {
   const refundStatus = typeof refundStatusValue === "string" ? refundStatusValue : refundStatusValue?.status || "";
   const offerCancelled = canonicalStage === QUOTE_STAGE.CANCELLED || ["cancelled", "canceled"].includes((finalOffer?.status || "").toLowerCase()) || (cancellationStatus || "").toLowerCase() === "cancelled";
   const offerExpired = !isConfirmed && (canonicalStage === QUOTE_STAGE.EXPIRED || (finalOffer?.status || "").toLowerCase() === "expired" || (!!finalOffer?.deadline && new Date(finalOffer.deadline).getTime() <= Date.now()));
-  const offerPayable = (finalOffer?.payable === true) && !isConfirmed && !offerCancelled && !offerExpired;
-  const canRespondToFinalOffer = canAct && !isConfirmed && !offerCancelled && !offerExpired;
+  const offerPayable = (finalOffer?.payable === true) && !isConfirmed && !serviceOutcomeClosed && !offerCancelled && !offerExpired;
+  const canRespondToFinalOffer = canAct && !isConfirmed && !serviceOutcomeClosed && !offerCancelled && !offerExpired;
   const customAncillarySelections = ancillarySummarySelections(quote);
 
   return <DashboardLayout links={sidebarLinks} userType="client">

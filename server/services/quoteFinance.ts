@@ -152,7 +152,7 @@ async function cleanupOperations(tx: any, q: any, actorId: string) {
 }
 async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: string, notes: string, evidenceReference: string) {
   const e = await commercialEvidence(tx, q);
-  if (e.hasFundsOrUncertainty || q.commercialConfirmedAt) fail("Paid or uncertain funds cannot be Lost");
+   if (e.hasFundsOrUncertainty || q.commercialConfirmedAt || e.service) fail("Paid, linked-service or uncertain funds cannot be Lost");
   if (reasonCode === "expired_offer_closed") {
     const w = e.offer ? await paymentWindow(tx, q.id, e.offer.id) : null;
     const attempts = w ? await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`)) : [];
@@ -177,6 +177,11 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
+    // Waiting for an outcome/payment lock is not a permission lease.
+    if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
+    if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
+    if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
+    if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
     const now = new Date();
     await setAuditActor(tx, actorId, b.action);
     if (b.action === "receipt") {
@@ -245,8 +250,9 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       const existing = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
       if (existing) return existing;
       await assertAdditionalFundsReviewed(tx, quoteId);
-      if (!["submitted_new", "under_review", "sent", "confirmed"].includes(q.commercialStage || "")) fail("Quote is not cancellable");
+       if (q.commercialStage !== "confirmed" || !q.commercialConfirmedAt) fail("Cancellation requires a previously confirmed service; unpaid withdrawals use structured Lost and unresolved funds require Finance review");
       const o = await current(tx, q), e = await commercialEvidence(tx, q);
+       if (!e.service) fail("Confirmed service link is missing; individual review required");
       const totals = await receiptTotals(tx, q, o);
       const w = o ? await paymentWindow(tx, quoteId, o.id) : null;
       let calculation: any = { eligible: "0.00", paid: "0.00", fee: "0.00", taxes: "0.00", alreadyReturned: "0.00", nonRefundable: "0.00", band: "unpaid", currency: o?.currency || q.priceProposalCurrency };
@@ -257,11 +263,12 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
         const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
           sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
-        if (reversal || !q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
+         if (b.initiator !== "customer" || (o.snapshot as any)?.paymentPolicy?.version !== COMMERCIAL_POLICY.version ||
+             reversal || !q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
           calculation = { ...calculation, paid: decimalMoney(totals.verified), received: decimalMoney(totals.received), fee: decimalMoney(fees),
             eligible: null, nonRefundable: null, band: "individual_finance_review", eligibility: "pending_finance_review",
             receiptEvidence: totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception })),
-            explanation: "Funds preserved. No approved automatic refund formula applies to exceptional receipts." };
+             explanation: "Funds preserved. Exceptional receipts and company/provider cancellation entitlement require individual determination; initiator alone is not a refund formula." };
         } else calculation = refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees), alreadyReturned: "0.00",
           taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency, requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart });
       }
@@ -283,6 +290,10 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       // Incoming funds after request must never be omitted from approval.
       const o = await current(tx, q), totals = await receiptTotals(tx, q, o);
       const calculation = c.calculation as any;
+       if (calculation.eligibility !== "pending_finance_review" &&
+         await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, quoteId),
+           sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) }))
+         fail("Provider reversals changed the financial determination; individual Finance review required");
       if (calculation.eligibility === "pending_finance_review") {
         const evidence = totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception }));
         if (calculation.receiptEvidence.length !== evidence.length || evidence.some((r: any) =>
@@ -345,6 +356,9 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   });
 }
 async function executeCancellation(tx: any, q: any, c: any, actorId: string) {
+   if (q.commercialStage !== "confirmed" || !q.commercialConfirmedAt ||
+       !await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))
+     fail("Only a previously confirmed linked service can be cancelled");
   await cleanupOperations(tx, q, actorId);
   await tx.execute(sql`select set_config('app.quote_cancellation_id', ${c.id}, true)`);
   const pendingEligibility = c.calculation?.eligibility === "pending_finance_review";
@@ -402,6 +416,12 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     authorized: false,
   } : null;
   return { offer: o, commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
+    canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
+      !!await db.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, q.id),
+        sql`${operationalServices.stage} not in ('in_progress','finished','completed','cancelled')`) }),
+    canCloseLost: ["submitted_new", "under_review", "sent"].includes(q.commercialStage || "") &&
+      !(await commercialEvidence(db, q)).hasFundsOrUncertainty &&
+      !await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }),
     refundPreview,
     state: state ? { deliveryState: state.deliveryState, acceptedAt: state.acceptedAt, supersededAt: state.supersededAt } : null,
     sentAt: state?.acceptedAt || w?.sentAt || null, verifiedAt,

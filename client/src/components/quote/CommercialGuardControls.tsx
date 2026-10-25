@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { COMMERCIAL_LABELS, type CommercialStage, type CommercialState } from "@shared/quoteLifecycle";
 
 type State = {
+  completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
   stage: CommercialState; version: number; ambiguous: boolean;
   creatorId: string | null; ownerId: string | null; ownerAtSendId: string | null; ownerAtConfirmationId: string | null;
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
@@ -109,7 +110,13 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           </div>
         </details>
         <h3 className="font-semibold">{lang === "es" ? "Salvaguardas y acciones disponibles" : "Safeguards and available actions"}</h3>
-        {data.safeguards && !["draft", "lost", "cancelled", "confirmed"].includes(data.stage) && <ul className="space-y-2 rounded-md border p-3 text-sm">
+        {data.completion && <section className="rounded border p-3 text-sm">
+          <h4 className="font-semibold">{lang === "es" ? "Evidencia de servicio realizado" : "Successful service completion evidence"}</h4>
+          <p>{new Date(data.completion.completedAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")} · {data.completion.actorId}</p>
+          <p>{data.completion.evidenceReference}</p>
+          <a className="underline" href={`/admin/dashboard/services/${data.completion.serviceId}`}>{lang === "es" ? "Ver servicio vinculado" : "View linked service"}</a>
+        </section>}
+        {data.safeguards && !["draft", "lost", "cancelled", "confirmed", "completed"].includes(data.stage) && <ul className="space-y-2 rounded-md border p-3 text-sm">
           {!data.safeguards.currentSend && <li>{lang === "es" ? "Falta envío exitoso de la oferta vigente; preparar o generar un PDF no equivale a enviar." : "Current-offer delivery is missing; preparing or generating a PDF is not sending."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar y enviar oferta" : "Review and send offer"}</Button></li>}
           {!data.safeguards.fullyPaid && <li>{lang === "es" ? "Falta pago verificado del 100% y conciliación de excepciones en la moneda cotizada." : "100% verified payment and exception reconciliation in the quoted currency are required."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar pagos y evidencia" : "Review payments and evidence"}</Button></li>}
           {data.safeguards.hasFundsOrUncertainty && <li>{lang === "es" ? "Hay fondos o evidencia pendiente; no se permite marcar Perdida." : "Funds or unresolved evidence prevent marking Lost."}</li>}

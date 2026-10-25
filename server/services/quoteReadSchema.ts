@@ -2,7 +2,7 @@ import { getTableColumns, getTableName, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
-  operationalServices, serviceCollections, quotePaymentReceipts,
+  operationalServices, serviceCollections, quotePaymentReceipts, quoteServiceCompletions, servicePhysicalCompletions,
 } from "@shared/schema";
 import { logEvent } from "../privateLogging";
 
@@ -11,7 +11,7 @@ import { logEvent } from "../privateLogging";
 export async function commercialReadSchemaReady(): Promise<boolean> {
   const tables = [
     quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
-    operationalServices, serviceCollections, quotePaymentReceipts,
+    operationalServices, serviceCollections, quotePaymentReceipts, quoteServiceCompletions, servicePhysicalCompletions,
   ];
   const names = tables.map(table => getTableName(table));
   const result = await db.execute(sql`SELECT table_name, column_name

@@ -21,10 +21,16 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
-  const data: FunnelInput = { quotes: ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"].map(stage => ({
-    id: stage, quoteNumber: `FIXTURE-${stage}`, commercialStage: stage, createdAt: new Date(), createdByAdminId: "creator", followUpOwnerId: "assignee", utmSource: "google",
+  const data: FunnelInput = { quotes: ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"].map(stage => ({
+     id: stage, quoteNumber: `FIXTURE-${stage}`, commercialStage: stage, createdAt: new Date(), createdByAdminId: "creator", followUpOwnerId: "assignee", utmSource: "google",
+     commercialConfirmedAt: stage === "completed" ? new Date("2026-10-01") : null,
+     ownerAtConfirmationId: stage === "completed" ? "creator" : null,
   })), audits: [], offers: [], states: [], decisions: [], receipts: [], windows: [], cancellations: [], refunds: [], services: [], collections: [],
     users: [{ id: "creator", fullName: "Original creator" }, { id: "assignee", fullName: "Current assignee" }], activities: [] };
+  data.services.push({ id: "performed-service", quoteId: "completed", stage: "finished",
+    finishedAt: new Date("2026-10-02"), completedAt: new Date("2026-10-02") });
+  data.completions = [{ quoteId: "completed", serviceId: "performed-service", actorId: "operator",
+    completedAt: new Date("2026-10-02"), evidenceReference: "synthetic-performance" }];
   const report = aggregateQuoteFunnel(data);
   report.stages.find(s => s.stage === "confirmed")!.conversion = 25;
   report.revenue = [{ currency: "MXN", offered: "10000.00", collected: "10000.00", refunded: "2000.00", netRetained: "8000.00", refundPending: "7700.00" }];
@@ -43,9 +49,9 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
       await page.goto(`${base}/__quote-funnel?lang=${lang}`);
       await page.getByText("25.0%", { exact: true }).waitFor();
       assert.equal(await page.getByText("2500.0%", { exact: true }).count(), 0);
-      for (const stage of ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"])
+      for (const stage of ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"])
         await page.getByText(`FIXTURE-${stage}`, { exact: true }).waitFor();
-      assert.equal(await page.locator('a[href^="/admin/dashboard/quotes/"]').count(), 6);
+      assert.equal(await page.locator('tbody a[href^="/admin/dashboard/quotes/"]').count(), 7);
       await Promise.all([page.waitForRequest(r => r.url().includes("attribution=send")),
         page.locator("select").nth(1).selectOption("send")]);
       await page.locator("select").nth(0).selectOption("creator");
@@ -57,7 +63,7 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
       assert.equal(latest.searchParams.get("owner"), "creator");
       assert.equal(latest.searchParams.get("source"), "google");
       assert.equal(latest.searchParams.get("attribution"), "send");
-      await page.locator("summary").click();
+      await page.getByText(lang === "en" ? "Method and data notes" : "Método y notas de datos", { exact: true }).click();
       await page.getByText(/Submission-date cohort/).waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

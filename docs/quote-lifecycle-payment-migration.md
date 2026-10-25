@@ -1,5 +1,9 @@
 # Quote payment and compatibility cutover contract
 
+See [Commercial outcomes](commercial-outcome-contract.md) for additive migration
+0060, terminal-outcome safeguards, pending cancellation sales-policy decisions
+and the separate production/backfill approval checklist.
+
 **Owner-approved policy and design contract only; no activation.** See the approval
 ledger in `quote-lifecycle-policy.md`: full payment; min(send+48h, service−24h)
 offer expiry; 24h grace after verified full payment then 50% of total, with the

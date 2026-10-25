@@ -46,6 +46,7 @@ export function quotePendingAction(quote: QuoteSummary, lang: "es" | "en"): stri
     under_review: { es: "Contactar cliente y preparar oferta final", en: "Contact customer and prepare final offer" },
     sent: { es: "Verificar pago completo y dar seguimiento", en: "Verify full payment and follow up" },
     confirmed: { es: "Revisar evidencia y entrega a operaciones", en: "Review evidence and operational handoff" },
+    completed: { es: "Consultar cierre y evidencia del servicio", en: "Review service completion evidence" },
     cancelled: { es: "Revisar reembolso y obligaciones", en: "Review refund and obligations" },
     lost: { es: "Revisar motivo y posible recotización", en: "Review reason and possible requote" },
   };

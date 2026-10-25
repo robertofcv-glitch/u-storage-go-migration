@@ -13,7 +13,7 @@ import {
 } from "./services/serviceOperations";
 import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
-import { quotes, quoteAuditEvents, quoteCancellationAuthorizations } from "@shared/schema";
+import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions } from "@shared/schema";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
 import { getSentQuoteFollowup, sentFollowupCommand } from "./services/sentQuoteFollowup";
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
@@ -112,7 +112,8 @@ export function registerServiceOperationsRouter() {
       ) });
       const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
         columns: { id: true, fullName: true, email: true } }) : null;
-      res.json({ ...classification, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
+       const completion = await db.query.quoteServiceCompletions.findFirst({ where: eq(quoteServiceCompletions.quoteId, quote.id) });
+       res.json({ ...classification, completion, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
         fullyPaid: evidence.fullyPaid,
         transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),

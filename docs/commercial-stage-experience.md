@@ -1,5 +1,11 @@
 # Commercial stage experience and integration contract
 
+Implemented outcome extension and release gates:
+[Commercial outcomes](commercial-outcome-contract.md). The forward lifecycle is
+Nueva → En revisión → Enviada → Confirmada (booking) → Cerrada (performed).
+Perdida branches before confirmation; Cancelada branches after confirmation.
+Cancellation sales amounts remain pending owner approval.
+
 Status: **implementation specification, not implemented behavior or activation approval**.
 Repository reconciliation: 2026-10-24. Scope: ES/EN staff screens, commands,
 evidence, integration gaps and acceptance/release gates. No application, canvas,

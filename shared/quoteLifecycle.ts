@@ -1,5 +1,5 @@
 /** Commercial state is independent of dispatch and raw historical statuses. */
-export const COMMERCIAL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"] as const;
+export const COMMERCIAL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"] as const;
 export type CommercialStage = typeof COMMERCIAL_STAGES[number];
 export type CommercialState = CommercialStage | "draft" | "needs_review";
 
@@ -14,6 +14,7 @@ export const COMMERCIAL_LABELS: Record<CommercialState, { en: string; es: string
   under_review: { en: "In review", es: "En revisión" },
   sent: { en: "Sent to customer", es: "Enviada al cliente" },
   confirmed: { en: "Confirmed", es: "Confirmada" },
+  completed: { en: "Closed — service completed", es: "Cerrada" },
   cancelled: { en: "Cancelled", es: "Cancelada" },
   lost: { en: "Lost", es: "Perdida" },
 };
@@ -59,19 +60,23 @@ export type LifecycleEvidence = {
   hasFundsOrUncertainty: boolean;
   reason?: string;
   paidCancellationAuthorized?: boolean;
+  successfulServiceCompletion?: boolean;
 };
 
 export function transitionBlockedReason(from: CommercialState, to: CommercialStage, e: LifecycleEvidence): string | null {
   if (from === "draft") return "Submit the draft before entering the sales funnel";
   if (from === "needs_review") return "Historical evidence must be reconciled before changing commercial state";
   if (from === to) return null;
+  if (to === "completed") return from === "confirmed" && e.successfulServiceCompletion
+    ? null : "Successful completion of the linked confirmed service is required";
+  if (to === "cancelled" && from !== "confirmed") return "Only a previously confirmed linked service can be cancelled; unpaid withdrawals use Lost";
   if (to === "submitted_new") return "Submitted New is only established by submission";
   if (to === "lost" && e.hasFundsOrUncertainty) return "Paid, partial or uncertain funds require finance review; this quote cannot be Lost";
   if (["lost", "cancelled"].includes(to) && !e.reason?.trim()) return "A structured closure reason is required";
   if (from === "confirmed" && to === "cancelled") {
     return e.paidCancellationAuthorized ? null : "Paid cancellation requires an approved policy-aware cancellation action";
   }
-  if (["confirmed", "cancelled", "lost"].includes(from)) return "Use controlled reopening; generic stage edits cannot reopen a closed quote";
+  if (["confirmed", "completed", "cancelled", "lost"].includes(from)) return "Use controlled reopening; generic stage edits cannot reopen a closed quote";
   if (to === "sent" && !e.currentSend) return "Current-version successful customer delivery evidence is required";
   if (to === "confirmed" && !e.fullyPaid) return "Verified payment must cover 100% of the final total in the quoted currency";
   if (to === "under_review" && from === "sent") return "Use controlled reopening to invalidate the previous offer";
@@ -81,7 +86,9 @@ export function transitionBlockedReason(from: CommercialState, to: CommercialSta
 /** Read-only migration classification, never infer sending/payment from a label. */
 export function classifyHistoricalQuote(q: {
   isPartial?: boolean | null; workflowStatus?: string | null; commercialStage?: string | null;
-}, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid">): { stage: CommercialState; ambiguous: boolean; reason: string } {
+}, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid" | "successfulServiceCompletion">): { stage: CommercialState; ambiguous: boolean; reason: string } {
+  if (q.commercialStage === "completed" && !e.successfulServiceCompletion)
+    return { stage: "needs_review", ambiguous: true, reason: "missing_successful_service_completion_evidence" };
   if (q.commercialStage && [...COMMERCIAL_STAGES, "draft"].includes(q.commercialStage as any))
     return { stage: q.commercialStage as CommercialState, ambiguous: false, reason: "explicit_commercial_state" };
   if (q.isPartial) return { stage: "draft", ambiguous: false, reason: "unfinished_draft" };

@@ -4190,6 +4190,15 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/admin/quotes/my-sales-results", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const report = await getQuoteFunnel({ owner: getCallerUserId(req)!, attribution: "confirmation" });
+      res.json(report.salesResults);
+    } catch {
+      res.status(503).json({ message: "Sales results unavailable; no data was changed" });
+    }
+  });
   app.get("/api/admin/quotes/sales-attribution", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
     try {
       // Match staff actions and assisted immutable creator attribution under

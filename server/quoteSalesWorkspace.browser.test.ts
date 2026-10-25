@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { commercialOutcomeReport } from "@shared/commercialOutcome";
 
 test("sales landing: bilingual personal drilldowns, collection parity, read-only stages, drafts and explicit failures", { timeout: 240_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-sales-browser-"));
@@ -83,6 +84,20 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         unknown: zero ? [] : ["legacy"], scope: "all_available_history",
       } });
     }
+    if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ json: commercialOutcomeReport({
+      quotes: zero ? [] : ["confirmed", "completed", "cancelled"].map(stage => ({
+        id: stage, commercialStage: stage, commercialConfirmedAt: "2026-10-01", ownerAtConfirmationId: "admin-fixture",
+        priceProposalVersion: 1,
+      })),
+      services: ["confirmed", "completed", "cancelled"].map(stage => ({
+        id: `service-${stage}`, quoteId: stage, stage: stage === "completed" ? "finished" : stage,
+        finishedAt: "2026-10-02", completedAt: "2026-10-02",
+      })),
+      completions: [{ quoteId: "completed", serviceId: "service-completed", actorId: "admin-fixture", completedAt: "2026-10-02", evidenceReference: "performance" }],
+      offers: ["confirmed", "completed", "cancelled"].map(stage => ({ id: `offer-${stage}`, quoteId: stage, version: 1, amount: "1500.00", currency: "MXN" })),
+      receipts: [], refunds: [], financeEvents: [],
+      cancellations: [{ id: "c", quoteId: "cancelled", status: "cancelled", approvedBy: "admin-fixture", refundAmount: "700.00", calculation: { paid: "1500.00", currency: "MXN" } }],
+    }) });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ status: failDrafts ? 503 : 200, json: {
       drafts: zero ? [] : [...Array.from({ length: 7 }, (_, i) => ({
         id: `draft-${i}`, contactName: `Synthetic draft ${i}`, discard: { allowed: i === 0 },
@@ -115,8 +130,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.getByTestId("quote-row-team").waitFor();
       assert.match(await page.getByTestId("quote-row-team").innerText(), /USD/, "a missing proposal must not relabel a final/estimated price with its unrelated default currency");
       assert.equal(await page.getByTestId("tab-received-quotes").getAttribute("data-state"), "active");
-      assert.match(await page.getByTestId("tab-received-quotes").innerText(), /9/);
-      const all = await ids(); assert.equal(all.length, 9);
+      assert.match(await page.getByTestId("tab-received-quotes").innerText(), /10/);
+      const all = await ids(); assert.equal(all.length, 10);
       assert.ok(!all.includes("public-draft") && !all.includes("draft-0"));
       assert.equal(await page.getByTestId("button-export-quote-operations").getAttribute("href"), "/api/admin/quotes/export.csv");
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
@@ -163,10 +178,15 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), ["legacy", "team"], "follow-up assignment differs from personal attribution");
       await page.getByTestId("tab-assisted-sales").click();
       await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
-      const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 7/ : /^My submitted quotes: 7/ });
+      const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 8/ : /^My submitted quotes: 8/ });
       await total.waitFor();
-      for (const name of [es ? /^Activas: 3/ : /^Active: 3/, es ? /^Ganadas: 1/ : /^Won: 1/,
-        es ? /^Cerradas sin ganar: 2/ : /^Closed without win: 2/, es ? /^Requieren revisión: 1/ : /^Needs review: 1/])
+      const outcomeResults = page.getByTestId("commercial-outcome-results");
+      await outcomeResults.getByRole("heading", { name: es ? "Resultados de venta · cohorte de solicitudes" : "Sales results · submission cohort" }).waitFor();
+      await outcomeResults.getByRole("status").getByText(es ? /pendiente de aprobación del propietario/ : /pending owner approval/).waitFor();
+      await outcomeResults.getByText(es ? /Valor contratado de servicios realizados/ : /Completed-service contract value/).waitFor();
+      for (const name of [es ? /^Activas: 3/ : /^Active: 3/, es ? /^Servicios realizados: 1/ : /^Completed services: 1/,
+        es ? /^Reservas confirmadas: 1/ : /^Confirmed bookings: 1/,
+        es ? /^Canceladas \/ perdidas: 2/ : /^Cancelled \/ lost: 2/, es ? /^Requieren revisión: 1/ : /^Needs review: 1/])
         await page.getByRole("button", { name }).waitFor();
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "all assisted drafts remain reachable and deduplicated");
       assert.equal(await page.getByText(es ? "Borrador parcial" : "Partial draft", { exact: true }).count(), 1);
@@ -225,7 +245,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     submittedDraft = true; await visit();
     await page.getByTestId("quote-row-draft-6").waitFor();
     await page.getByTestId("tab-assisted-sales").click();
-    await page.getByRole("button", { name: /^My submitted quotes: 8/ }).waitFor();
+    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
     // Failure, loading and a real zero have different visible presentations.
     failAttribution = true; failDrafts = true; await visit(); await page.getByTestId("tab-assisted-sales").click();
@@ -234,7 +254,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByText("Assisted-sales drafts could not be loaded.", { exact: true }).waitFor();
     failAttribution = false; failDrafts = false;
     await page.getByRole("button", { name: "Retry both queries" }).click();
-    await page.getByRole("button", { name: /^My submitted quotes: 8/ }).waitFor();
+    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     failQuotes = true; await visit(); await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     assert.equal(await page.getByText("No submitted quotes yet", { exact: true }).count(), 0);
     failQuotes = false; await page.getByRole("button", { name: "Retry", exact: true }).click();

@@ -3,15 +3,16 @@ import { Card, CardContent } from "@/components/ui/card";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS } from "@shared/quoteSalesWorkspace";
 
-const stages: CommercialStage[] = ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"];
-const icons = [FileText, CircleAlert, Send, BadgeCheck, XCircle, XCircle];
+const stages: CommercialStage[] = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"];
+const icons = [FileText, CircleAlert, Send, BadgeCheck, FileCheck2, XCircle, XCircle];
 const copy = {
   submitted_new: { en: "A submitted request enters the sales queue.", es: "La solicitud enviada entra a la cola comercial." },
   under_review: { en: "The team validates details and prepares an offer.", es: "El equipo valida los detalles y prepara una oferta." },
   sent: { en: "A customer offer is recorded after successful delivery evidence.", es: "La oferta se registra después de contar con evidencia de envío exitoso." },
-  confirmed: { en: "Confirmation requires verified full payment in the quoted currency.", es: "La confirmación requiere el pago total verificado en la moneda cotizada." },
-  cancelled: { en: "A closed outcome; existing obligations still need review.", es: "Un cierre; las obligaciones existentes aún deben revisarse." },
-  lost: { en: "Closed without a win, subject to the required review.", es: "Cierre sin venta, sujeto a la revisión requerida." },
+  confirmed: { en: "A fully paid booking linked to one service, awaiting execution. Not a completed sale.", es: "Reserva totalmente pagada, vinculada a un servicio pendiente de ejecución. No es una venta realizada." },
+  completed: { en: "The linked confirmed service was successfully performed, with authorized completion evidence.", es: "El servicio confirmado vinculado se realizó exitosamente, con evidencia de cierre autorizado." },
+  cancelled: { en: "Branch after confirmation: customer, company or provider cancellation. Financial obligations remain; initiator does not determine refund entitlement.", es: "Rama después de Confirmada: cancelación del cliente, empresa o proveedor. Conserva obligaciones; el iniciador no determina el reembolso." },
+  lost: { en: "Branch before confirmation: an unconverted opportunity without funds or uncertainty, including customer withdrawal.", es: "Rama antes de Confirmada: oportunidad sin conversión, fondos ni incertidumbre, incluido el desistimiento del cliente." },
 };
 
 export function LifecycleGuide({ spanish }: { spanish: boolean }) {
@@ -31,9 +32,9 @@ export function LifecycleGuide({ spanish }: { spanish: boolean }) {
             <CardContent className="flex gap-3 p-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}16` }}><Icon className="h-5 w-5" /></span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">0{index + 1}</span><h3 className="font-semibold">{COMMERCIAL_LABELS[stage][lang]}</h3></div>
+                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{terminal ? (spanish ? "Rama" : "Branch") : `0${index + 1}`}</span><h3 className="font-semibold">{COMMERCIAL_LABELS[stage][lang]}</h3></div>
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{copy[stage][lang]}</p>
-                {index < 3 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
+                {index < 4 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
               </div>
             </CardContent>
           </Card>;

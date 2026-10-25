@@ -4,7 +4,11 @@
   "approvalSource": "Project owner submitted two interactive approval forms; second response resolves conflicting initial refund statements",
   "activationAuthorized": false,
   "lifecycle": {
-    "stages": ["new", "under_review", "sent", "confirmed", "cancelled", "lost"],
+    "stages": ["new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"],
+    "outcomeClarification": "Confirmed is a paid booking; completed is successful performance of its linked service. Cancellation branches after confirmation; unconverted no-funds withdrawals are Lost.",
+    "cancellationRequiresPriorConfirmationAndLinkedService": true,
+    "cancellationSalesCreditPolicy": "pending-owner-approval-not-activated",
+    "companyOrProviderRefundFormula": "not-approved-individual-determination-required",
     "wizardDraftsOutsideFunnel": true,
     "reviewChecklistPermissionsReasonsApproved": true,
     "confirmationRequires": "verified-full-payment-and-exact-offer-acknowledgment",

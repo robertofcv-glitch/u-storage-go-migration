@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
-  quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts } from "@shared/schema";
+   quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts, quoteServiceCompletions, quoteCancellations, servicePhysicalCompletions } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
@@ -22,7 +22,7 @@ export async function commercialQuoteState(quote: any) {
  * or sent. Mutation paths still require the full, authoritative evidence.
  */
 export async function commercialQuoteReadProjection(quote: any, schemaReady?: boolean) {
-  const needsEvidence = !quote.commercialStage && !quote.isPartial;
+   const needsEvidence = (!quote.commercialStage && !quote.isPartial) || quote.commercialStage === "completed";
   const available = !needsEvidence || (schemaReady ?? await commercialReadSchemaReady());
   const evidence = needsEvidence && available
     ? await commercialEvidence(db, quote)
@@ -42,6 +42,12 @@ export async function commercialEvidence(tx: any, quote: any) {
     inArray(quoteCustomerDecisions.decision, ["offer_sent", "offer_resent"]),
   ) }) : null;
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
+  const completion = quote.commercialStage === "completed" ? await tx.query.quoteServiceCompletions.findFirst({
+    where: eq(quoteServiceCompletions.quoteId, quote.id),
+  }) : null;
+  const physical = completion ? await tx.query.servicePhysicalCompletions.findFirst({
+    where: eq(servicePhysicalCompletions.serviceId, completion.serviceId),
+  }) : null;
   const collection = service ? await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) }) : null;
   const finalState = offer?.snapshot ? await tx.query.quoteFinalOfferStates.findFirst({
     where: eq(quoteFinalOfferStates.offerRevisionId, offer.id),
@@ -57,12 +63,43 @@ export async function commercialEvidence(tx: any, quote: any) {
     // legacy collection is not an unpaid opportunity that sales may discard.
     hasFundsOrUncertainty: !!additionalFunds || ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
     offer, collection, service,
+    successfulServiceCompletion: !!completion && !!physical && physical.quoteId === quote.id &&
+      physical.actorId === completion.actorId && physical.evidenceReference === completion.evidenceReference &&
+      +new Date(physical.completedAt) === +new Date(completion.completedAt) &&
+      completion.serviceId === service?.id && !!quote.commercialConfirmedAt &&
+      service?.stage === "service_performed" && !!service.finishedAt && !!service.completedAt && !!completion.actorId && !!completion.evidenceReference,
   };
 }
 
 export async function setAuditActor(tx: any, actorId: string | null, reason?: string) {
   await tx.execute(sql`select set_config('app.quote_actor', ${actorId || ""}, true),
     set_config('app.quote_reason', ${reason || ""}, true)`);
+}
+
+/** Called only inside the locked, readiness-validated operational perform command.
+ * Physical performance and commercial closure commit or roll back together.
+ * Feedback and execution receipts remain owned by the operational command.
+ */
+export async function closeQuoteFromPhysicalPerformanceTx(tx: any, quote: any, performance: any) {
+  if (quote.commercialStage !== "confirmed" || !quote.commercialConfirmedAt ||
+      performance.quoteId !== quote.id || !performance.evidenceReference?.trim())
+    throw new QuoteLifecycleError("Successful completion requires the previously confirmed linked quote");
+  if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quote.id) }))
+    throw new QuoteLifecycleError("Cancellation is pending; resolve it before completion");
+  await setAuditActor(tx, performance.actorId, "successful_service_completion");
+  const [completion] = await tx.insert(quoteServiceCompletions).values({
+    quoteId: quote.id, serviceId: performance.serviceId, actorId: performance.actorId,
+    completedAt: performance.completedAt, evidenceReference: performance.evidenceReference,
+  }).returning();
+  await tx.update(quotes).set({ commercialStage: "completed", workflowStatus: "completed", updatedAt: performance.completedAt })
+    .where(eq(quotes.id, quote.id));
+  await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: "confirmed", toStatus: "completed",
+    actorId: performance.actorId, actorType: "admin", note: "successful_service_completion" });
+  await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: performance.actorId, actorType: "admin",
+    actionType: "service.commercial_completed", description: "Linked service successfully completed",
+    descriptionEs: "Servicio vinculado realizado exitosamente",
+    metadata: { serviceId: performance.serviceId, completionId: completion.id, physicalCompletionId: performance.id } });
+  return completion;
 }
 
 export async function applyCommercialStage(tx: any, quote: any, to: CommercialStage, actorId: string | null, reason?: string) {
@@ -200,7 +237,7 @@ export async function quoteCommand(input: {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
       if (quote.commercialStage === "submitted_new" && input.toStage === "under_review")
         throw new QuoteLifecycleError("Use claim-to-review to take responsibility and begin review atomically");
-      if (["lost", "cancelled", "confirmed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured closure or payment verification workflow");
+       if (["lost", "cancelled", "confirmed", "completed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured service completion, closure or payment verification workflow");
       result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
     }
     // Store only safe action results, never a customer/contact/payment-link snapshot.

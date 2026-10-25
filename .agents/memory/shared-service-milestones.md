@@ -16,6 +16,17 @@ only when its own transactional evidence guards exist; preserve terminal
 historical work without manufacturing approvals or closure. Any production
 permission migration still requires review, not inference from role names.
 
+Keep the readiness gate for commercial completion too, including confirmed,
+fully paid services. Do not restore the legacy paid-service flow as an exception.
+
+**Why:** The owner explicitly chose to retain the readiness gate when it blocked
+the commercial completion journey.
+
+**How to apply:** Commercial outcome work is not functionally complete until its
+successful-performance action integrates the real Operations and Customer Care
+readiness guards. Payment confirmation is not readiness evidence; do not bypass
+the gate to make completion tests pass.
+
 Physical performance is the prerequisite for commercial recognition, not final
 Customer Care administrative closure. Keep unresolved follow-up visible without
 rewriting successful physical execution or duplicating the quote-linked service.

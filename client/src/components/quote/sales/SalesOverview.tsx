@@ -1,4 +1,7 @@
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { CommercialOutcomeReport } from "@shared/commercialOutcome";
+import { CommercialOutcomeResults } from "@/components/analytics/CommercialOutcomeResults";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
 import { ChartContainer } from "@/components/ui/chart";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,18 +19,26 @@ type Props<T> = {
 const text: Record<string, { en: string; es: string }> = {
   total: { en: "My submitted quotes", es: "Mis cotizaciones enviadas" },
   active: { en: "Active", es: "Activas" },
-  won: { en: "Won", es: "Ganadas" },
-  closed: { en: "Closed without win", es: "Cerradas sin ganar" },
+  booked: { en: "Confirmed bookings", es: "Reservas confirmadas" },
+  won: { en: "Completed services", es: "Servicios realizados" },
+  closed: { en: "Cancelled / lost", es: "Canceladas / perdidas" },
   review: { en: "Needs review", es: "Requieren revisión" },
   chart: { en: "Current stage breakdown", es: "Desglose por etapa actual" },
   scope: { en: "All available history · personal submission attribution", es: "Todo el historial disponible · atribución personal de envío" },
 };
 
 export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDrilldown }: Props<T>) {
+  const results = useQuery<CommercialOutcomeReport>({ queryKey: ["/api/admin/quotes/my-sales-results"],
+    queryFn: async () => {
+      const response = await fetch("/api/admin/quotes/my-sales-results", { credentials: "include" });
+      if (!response.ok) throw new Error("Sales results unavailable");
+      return response.json();
+    },
+  });
   const summary = useMemo(() => salesSummary(quotes), [quotes]);
   const counts = useMemo(() => salesStageCounts(quotes), [quotes]);
   const chartData = useMemo(() => ([
-    ...(["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost", "needs_review"] as SalesStage[]).map(stage => ({
+    ...(["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost", "needs_review"] as SalesStage[]).map(stage => ({
       stage,
       label: stage === "needs_review" ? (spanish ? "Requiere revisión" : "Needs review") : COMMERCIAL_LABELS[stage as CommercialStage][spanish ? "es" : "en"],
       count: counts[stage],
@@ -36,6 +47,7 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
   ]), [counts, spanish]);
   const labels = (key: string) => text[key][spanish ? "es" : "en"];
   const metrics = [
+    { key: "booked", filter: "booked", value: summary.booked, accent: "border-l-[#157347]" },
     { key: "total", value: summary.total, filter: "all", accent: "border-l-[#4e2069]" },
     { key: "active", value: summary.active, filter: "active", accent: "border-l-[#d77800]" },
     { key: "won", value: summary.won, filter: "won", accent: "border-l-[#28715c]" },
@@ -52,8 +64,8 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
         <span className="text-xs text-muted-foreground">{labels("scope")}</span>
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">{spanish
-        ? "Solicitudes distintas atribuidas a tu envío registrado como personal o a tu creación original de una venta asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Ganadas = Confirmada. Cerradas sin ganar = Cancelada + Perdida. Requieren revisión conserva los estados no verificados. Son estados actuales, no ingresos acumulados ni conversiones históricas."
-        : "Distinct requests credited to your recorded staff submission or original assisted-sale creation, not follow-up assignment. Active = New + In review + Sent to customer. Won = Confirmed. Closed without win = Cancelled + Lost. Needs review retains unverified stages. These are current states, not cumulative revenue or historical conversions."}</p>
+        ? "Solicitudes distintas atribuidas a tu envío registrado o creación original asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Reservas = Confirmada, pendiente de ejecución. Servicios realizados = Cerrada. Cancelada y Perdida son resultados distintos. Son estados actuales de tus solicitudes, no crédito de ventas ni ingresos; los resultados de venta usan al responsable original de confirmación."
+        : "Distinct requests attributed to your recorded submission or original assisted creation, not follow-up assignment. Active = New + In review + Sent. Bookings = Confirmed, awaiting execution. Completed services = Closed. Cancelled and Lost are distinct outcomes. These are current states of your submissions, not sales credit or earnings; sales results use the original confirmation owner."}</p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {metrics.map(item => (
           <button key={item.key} type="button" onClick={() => onDrilldown(item.filter)} className={`rounded-xl border border-l-4 ${item.accent} bg-card p-4 text-left transition-transform hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} aria-label={`${labels(item.key)}: ${item.value}. ${spanish ? "Ver cotizaciones" : "View quotes"}`}>
@@ -62,6 +74,8 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
           </button>
         ))}
       </div>
+      {results.isError && <p role="alert">{spanish ? "No se pudieron verificar tus resultados de venta. No se muestran como cero." : "Your sales results could not be verified. They are not shown as zero."}</p>}
+      {results.data && <CommercialOutcomeResults report={results.data} spanish={spanish} />}
       <Card className="overflow-hidden border-[#4e2069]/15">
         <CardContent className="grid gap-5 p-4 md:grid-cols-[minmax(0,1.35fr)_minmax(220px,.65fr)] md:p-5">
           <div className="min-w-0">

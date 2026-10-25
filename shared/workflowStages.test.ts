@@ -46,7 +46,7 @@ test("every canonical quote transition is explicit and terminal stages are locke
       );
     }
   }
-  for (const terminal of [QUOTE_STAGE.CLOSED_WON, QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED]) {
+  for (const terminal of [QUOTE_STAGE.CLOSED_WON, QUOTE_STAGE.COMPLETED, QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED]) {
     assert.deepEqual(QUOTE_STAGE_TRANSITIONS[terminal], []);
   }
 });

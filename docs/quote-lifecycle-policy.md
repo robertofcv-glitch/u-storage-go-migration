@@ -1,5 +1,10 @@
 # Quote lifecycle and commercial policy contract
 
+Forward outcome contract: [Commercial outcomes](commercial-outcome-contract.md)
+adds Cerrada, restricts new cancellation to confirmed services, and separates
+bookings from completed-service sales. Older unpaid-cancellation/won-stage wording
+below is historical, not authority to override that contract or activate credit.
+
 Status: **owner-approved lifecycle and commercial policy — not an activation instruction**.
 Prepared from repository evidence on 2026-10-15. This packet changes no application
 behavior, records, provider configuration, sends, charges, or refunds.

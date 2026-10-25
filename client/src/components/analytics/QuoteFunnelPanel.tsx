@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { AlertCircle, ArrowUpRight, Clock3, RefreshCw, SlidersHorizontal } from "lucide-react";
 import type { FunnelFilters, FunnelStage, QuoteFunnelReport } from "@shared/quoteFunnel";
+import { CommercialOutcomeResults } from "./CommercialOutcomeResults";
 
 type Lang = "es" | "en";
 
@@ -47,8 +48,8 @@ const copy = {
     offered: "Offered",
     collected: "Collected",
     refunded: "Refunded",
-    net: "Net retained",
-    pending: "Refund pending",
+    net: "Collected less completed refunds · not sales",
+    pending: "Known approved refund outstanding",
     employees: "Employee attribution & follow-up",
     employee: "Employee",
     created: "Created",
@@ -79,6 +80,7 @@ const copy = {
       under_review: "Under review",
       sent: "Offer sent",
       confirmed: "Confirmed",
+      completed: "Closed — service completed",
       cancelled: "Cancelled",
       lost: "Lost",
     },
@@ -123,8 +125,8 @@ const copy = {
     offered: "Ofertado",
     collected: "Cobrado",
     refunded: "Reembolsado",
-    net: "Retenido neto",
-    pending: "Reembolso pendiente",
+    net: "Cobrado menos reembolsado · no es venta",
+    pending: "Obligación de reembolso aprobada conocida",
     employees: "Atribución y seguimiento por empleado",
     employee: "Empleado",
     created: "Creadas",
@@ -155,13 +157,14 @@ const copy = {
       under_review: "En revisión",
       sent: "Oferta enviada",
       confirmed: "Confirmada",
+      completed: "Cerrada",
       cancelled: "Cancelada",
       lost: "Perdida",
     },
   },
 } satisfies Record<Lang, Record<string, any>>;
 
-const stageOrder: FunnelStage[] = ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"];
+const stageOrder: FunnelStage[] = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"];
 const attributionOptions: FunnelFilters["attribution"][] = ["creator", "current", "send", "confirmation"];
 
 function TableFrame({ children, minWidth = "min-w-[680px]" }: { children: ReactNode; minWidth?: string }) {
@@ -267,6 +270,7 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
           </div>)}
         </div>
 
+        {report.salesResults && <CommercialOutcomeResults report={report.salesResults} spanish={lang === "es"} names={Object.fromEntries(report.ownerOptions.map(o => [o.id, o.name]))} />}
         <Section title={text.stages} note={text.stageNote}>
           <TableFrame minWidth="min-w-[820px]"><thead><tr><Head>{text.stage}</Head><Head>{text.reached}</Head><Head>{text.conversion}</Head><Head>{text.currentCount}</Head><Head>{text.completedHours}</Head><Head>{text.liveHours}</Head><Head>{text.intervals}</Head></tr></thead>
             <tbody>{stageOrder.map((stage) => {

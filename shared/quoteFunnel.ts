@@ -1,4 +1,4 @@
-export const FUNNEL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "cancelled", "lost"] as const;
+export const FUNNEL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"] as const;
 export type FunnelStage = typeof FUNNEL_STAGES[number];
 export interface FunnelFilters {
   from?: string;
@@ -8,6 +8,7 @@ export interface FunnelFilters {
   source?: string;
 }
 export interface QuoteFunnelReport {
+  salesResults?: import("./commercialOutcome").CommercialOutcomeReport;
   asOf: string;
   submitted: number;
   historical: number;

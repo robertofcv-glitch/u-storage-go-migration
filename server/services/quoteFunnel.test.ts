@@ -58,6 +58,37 @@ test("unique cohort retains paid cancellations, revision credit, reentry duratio
   assert.equal(r.opportunities.find(o => o.id === "open")!.deadlineState, "expired");
   assert.equal(r.closures.filter(c => c.stage === "lost").reduce((n, c) => n + c.count, 0), 1);
 });
+test("guarded service_performed evidence reaches completed without accepting legacy labels or bare timestamps", () => {
+  const data = fixture();
+  data.quotes[0].commercialStage = "completed";
+  data.services[0] = { id: "s", quoteId: "paid", stage: "service_performed", finishedAt: at(8), completedAt: at(8) };
+  data.completions = [{ quoteId: "paid", serviceId: "s", actorId: "executing-operator",
+    evidenceReference: "signed-performance", completedAt: at(8) }];
+  data.cancellations = [];
+  data.refunds = [];
+  data.audits = data.audits.filter(a => a.changes?.commercial_stage?.after !== "cancelled");
+  const report = aggregateQuoteFunnel(data, {}, at(10));
+  const completed = report.stages.find(s => s.stage === "completed")!;
+  assert.equal(completed.reached, 1);
+  assert.equal(completed.current, 1);
+  assert.equal(completed.conversion, 25);
+  assert.equal(report.salesResults!.completed, completed.reached);
+  for (const mutate of [
+    (d: FunnelInput) => { d.services[0].stage = "finished"; },
+    (d: FunnelInput) => { d.completions = []; },
+    (d: FunnelInput) => { d.completions![0].actorId = null; },
+    (d: FunnelInput) => { d.completions![0].evidenceReference = null; },
+    (d: FunnelInput) => { d.completions![0].serviceId = "unrelated-service"; },
+    (d: FunnelInput) => { d.services[0].completedAt = at(9); },
+    (d: FunnelInput) => { d.quotes[0].commercialConfirmedAt = null; },
+  ]) {
+    const invalid = structuredClone(data);
+    mutate(invalid);
+    const invalidReport = aggregateQuoteFunnel(invalid, {}, at(10));
+    assert.equal(invalidReport.stages.find(s => s.stage === "completed")!.reached, 0);
+    assert.equal(invalidReport.salesResults!.completed, 0);
+  }
+});
 test("filter attribution does not rewrite history; date is submission cohort, source remains independent", () => {
   const data = fixture();
   assert.equal(aggregateQuoteFunnel(data, { owner: "sender", attribution: "send", source: "google", from: "2026-10-01", to: "2026-10-01" }, at(10)).submitted, 1);

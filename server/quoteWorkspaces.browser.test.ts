@@ -80,6 +80,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           followUpOwnerId: "admin-fixture", owner: { id: "admin-fixture", fullName: "Owner fixture" } } });
       }
       return route.fulfill({ json: { stage: commercialOverride || stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
+        completion: stage === "completed" ? { serviceId: "service-fixture", actorId: "admin-fixture", completedAt: "2026-10-25T12:00:00Z", evidenceReference: "synthetic-signed-performance" } : null,
         safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
         transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
         audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null } });
@@ -163,6 +164,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     under_review: { en: "Contact customer and prepare final offer", es: "Contactar cliente y preparar oferta final" },
     sent: { en: "Offer expired · record follow-up", es: "Oferta vencida · registrar seguimiento" },
     confirmed: { en: "Review evidence and operational handoff", es: "Revisar evidencia y entrega a operaciones" },
+    completed: { en: "Review service completion evidence", es: "Consultar cierre y evidencia del servicio" },
     cancelled: { en: "Review refund and obligations", es: "Revisar reembolso y obligaciones" },
     lost: { en: "Review reason and possible requote", es: "Revisar motivo y posible recotización" },
   };
@@ -196,7 +198,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     assert.equal(await tracker.count(), 1, "exactly one tracker across all workspaces");
     assert.equal(await summary.getByTestId("quote-lifecycle-tracker").count(), 1);
     assert.equal(await page.getByRole("heading", { name: lang === "es" ? "Ciclo de la cotización" : "Quote lifecycle", exact: true }).count(), 1);
-    const linear = ["submitted_new", "under_review", "sent", "confirmed"];
+    const linear = ["submitted_new", "under_review", "sent", "confirmed", "completed"];
     const index = expected ? linear.indexOf(expected) : -1;
     assert.equal(await tracker.locator('[data-state="complete"]').count(), Math.max(0, index));
     assert.equal(await tracker.locator('[aria-current="step"]').count(), index >= 0 ? 1 : 0,
@@ -345,6 +347,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      for (const width of [1440, 390]) {
        await page.setViewportSize({ width, height: 900 });
        for (const lang of ["en", "es"] as const) {
+         // Later action scenarios change viewport size; restore each language's
+         // advertised viewport before its stage/layout matrix.
+         await page.setViewportSize({ width, height: 900 });
          stage = "submitted_new";
          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
          const stageLabel = page.getByRole("tablist").getByRole("tab").nth(0).locator("span").nth(1);

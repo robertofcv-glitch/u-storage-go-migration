@@ -1,5 +1,10 @@
 # Quote funnel analytics: semantics, evidence and release gates
 
+The [commercial outcome extension](commercial-outcome-contract.md) adds separately
+labeled booking/completed-service results on the same submission cohort and keeps
+cash/conversion history intact. Cancellation sales credit is pending approval,
+not activated or silently treated as zero.
+
 ## Release status
 
 Implemented and validated on disposable synthetic databases only. **Not a
