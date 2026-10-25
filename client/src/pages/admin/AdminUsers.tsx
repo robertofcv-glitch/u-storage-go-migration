@@ -24,6 +24,9 @@ interface UserData {
   email: string | null;
   fullName: string | null;
   phone: string | null;
+  clientAccessState?: 'unclaimed' | 'claimed' | 'review' | 'verified' | null;
+  intakeEmail?: string | null;
+  intakePhone?: string | null;
   userType: string;
   preferredLanguage: string | null;
   isActive: boolean | null;
@@ -36,6 +39,13 @@ const roleColors: Record<string, string> = {
   client: 'bg-blue-100 text-blue-800',
   mover: 'bg-green-100 text-green-800',
   admin: 'bg-purple-100 text-purple-800',
+};
+
+const clientAccessLabels: Record<string, { es: string; en: string; className: string }> = {
+  unclaimed: { es: 'Sin reclamar', en: 'Unclaimed', className: 'bg-amber-100 text-amber-800' },
+  claimed: { es: 'Reclamado', en: 'Claimed', className: 'bg-sky-100 text-sky-800' },
+  review: { es: 'En revisión', en: 'Under review', className: 'bg-orange-100 text-orange-800' },
+  verified: { es: 'Verificado', en: 'Verified', className: 'bg-emerald-100 text-emerald-800' },
 };
 
 export function AdminUsersContent() {
@@ -200,7 +210,9 @@ export function AdminUsersContent() {
     return (
       user.fullName?.toLowerCase().includes(query) ||
       user.email?.toLowerCase().includes(query) ||
-      user.phone?.toLowerCase().includes(query)
+      user.phone?.toLowerCase().includes(query) ||
+      user.intakeEmail?.toLowerCase().includes(query) ||
+      user.intakePhone?.toLowerCase().includes(query)
     );
   });
 
@@ -215,7 +227,7 @@ export function AdminUsersContent() {
             {i18n.language === 'es' ? 'Clientes' : 'Clients'}
           </h1>
           <p className="text-muted-foreground">
-            {i18n.language === 'es' ? 'Todos los clientes registrados' : 'All registered clients'}
+            {i18n.language === 'es' ? 'Contactos de clientes y acceso a su cuenta' : 'Client contacts and their account access'}
           </p>
         </div>
           <Badge variant="secondary" className="text-lg px-4 py-2">
@@ -227,8 +239,8 @@ export function AdminUsersContent() {
           <CardContent className="pt-6">
             <p className="mb-4 text-sm text-muted-foreground">
               {i18n.language === "es"
-                ? "Las nuevas cuentas deben registrarse y verificar su correo en U-Storage Go. Después puedes administrar su perfil y permisos aquí."
-                : "New accounts must sign up and verify their email in U-Storage Go. Then manage their profile and permissions here."}
+                ? "Administra contactos de clientes aquí; no necesitan completar el alta de una empresa. El acceso a la cuenta se revisa por separado."
+                : "Manage client contacts here; they do not need to onboard a company. Account access is tracked separately."}
             </p>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-blue-200 flex items-center justify-center">
@@ -236,7 +248,7 @@ export function AdminUsersContent() {
               </div>
               <div>
                 <div className="text-2xl font-bold text-blue-900">{clients.length}</div>
-                <div className="text-sm text-blue-700">{i18n.language === 'es' ? 'Clientes Registrados' : 'Registered Clients'}</div>
+                <div className="text-sm text-blue-700">{i18n.language === 'es' ? 'Contactos de clientes' : 'Client contacts'}</div>
               </div>
             </div>
           </CardContent>
@@ -275,6 +287,10 @@ export function AdminUsersContent() {
               <div className="space-y-3">
                 {filteredClients.map((user) => {
                   const roles = getUserRoles(user.id);
+                  const reviewContactFallback = user.clientAccessState === 'review';
+                  const displayEmail = user.email || (reviewContactFallback ? user.intakeEmail : null);
+                  const displayPhone = user.phone || (reviewContactFallback ? user.intakePhone : null);
+                  const accessLabel = user.clientAccessState ? clientAccessLabels[user.clientAccessState] : null;
                   return (
                     <div 
                       key={user.id} 
@@ -290,16 +306,16 @@ export function AdminUsersContent() {
                             {user.fullName || (i18n.language === 'es' ? 'Sin nombre' : 'No name')}
                           </div>
                           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                            {user.email && (
+                            {displayEmail && (
                               <span className="flex items-center gap-1">
                                 <Mail className="h-3 w-3" />
-                                {user.email}
+                                {displayEmail}
                               </span>
                             )}
-                            {user.phone && (
+                            {displayPhone && (
                               <span className="flex items-center gap-1 ml-2">
                                 <Phone className="h-3 w-3" />
-                                {user.phone}
+                                {displayPhone}
                               </span>
                             )}
                           </div>
@@ -307,6 +323,11 @@ export function AdminUsersContent() {
                       </div>
                       <div className="flex items-center gap-3">
                         <div className="flex gap-1">
+                          <Badge variant={user.isActive === false ? 'secondary' : 'default'}>
+                            {user.isActive === false
+                              ? (i18n.language === 'es' ? 'Suspendido' : 'Suspended')
+                              : (i18n.language === 'es' ? 'Activo' : 'Active')}
+                          </Badge>
                           {roles.map(role => (
                             <Badge key={role} className={roleColors[role]}>
                               {role === 'client' ? (i18n.language === 'es' ? 'Cliente' : 'Client') :
@@ -314,6 +335,11 @@ export function AdminUsersContent() {
                                role === 'admin' ? 'Admin' : role}
                             </Badge>
                           ))}
+                          {accessLabel && (
+                            <Badge className={accessLabel.className}>
+                              {i18n.language === 'es' ? accessLabel.es : accessLabel.en}
+                            </Badge>
+                          )}
                         </div>
                         <div className="text-sm text-muted-foreground flex items-center gap-1">
                           <Clock className="h-3 w-3" />

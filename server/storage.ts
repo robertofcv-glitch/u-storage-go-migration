@@ -103,6 +103,7 @@ import {
   type InsertAiModel,
 } from "@shared/schema";
 import { db } from "./db";
+import { captureQuoteProspect, registerProspectReturn } from "./services/clientProspects";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
@@ -243,7 +244,7 @@ export interface IStorage {
   getQuote(id: string): Promise<Quote | undefined>;
   getQuotesByUser(userId: string): Promise<Quote[]>;
   getAllQuotes(): Promise<Quote[]>;
-  createQuote(quote: QuoteCreateInput, options?: { deferEligibility?: boolean }): Promise<Quote>;
+  createQuote(quote: QuoteCreateInput, options?: { deferEligibility?: boolean; customerReturn?: boolean }): Promise<Quote>;
   updateQuote(id: string, data: QuoteUpdateInput): Promise<Quote>;
   deleteQuote(id: string): Promise<void>;
 
@@ -1065,7 +1066,7 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(quotes).orderBy(desc(quotes.createdAt));
   }
 
-  async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean } = {}): Promise<Quote> {
+  async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean; customerReturn?: boolean } = {}): Promise<Quote> {
     assertNoDerivedEligibilityFields(quote);
     const { base, metadata } = splitExistingStorageMetadata(quote);
     const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base;
@@ -1092,6 +1093,8 @@ export class DatabaseStorage implements IStorage {
         workflowMode: persistableQuote.workflowMode || "dispatch",
         quoteNumber,
       }).returning();
+      await captureQuoteProspect(tx, newQuote);
+      if (options.customerReturn) await registerProspectReturn(tx, newQuote);
       await persistAncillaryLinks(tx, newQuote);
       await writeExistingStorageMetadata(newQuote.id, metadata, tx);
       return readExistingStorageMetadata(newQuote, tx);
@@ -1120,6 +1123,9 @@ export class DatabaseStorage implements IStorage {
         .where(eq(quotes.id, id))
         .for("update");
       if (!existing) throw new Error("Quote not found");
+      if (existing.commercialSentAt && ["contactName", "contactEmail", "contactPhone"].some(
+        key => (data as any)[key] !== undefined && (data as any)[key] !== (existing as any)[key]))
+        throw Object.assign(new Error("Sent contact commitments require authorized review, not draft correction"), { status: 409 });
       const { resolveAncillarySelection, persistAncillaryLinks } = await import("./services/ancillaryServices");
       const touchesAncillary = data.addOnIds !== undefined || data.addOnQuantities !== undefined || ["needsInsurance", "needsPacking", "needsUnpacking", "needsBox"].some(k => (data as any)[k] !== undefined && (data as any)[k] !== (existing as any)[k]);
       if (touchesAncillary && !existing.isPartial)
@@ -1146,6 +1152,9 @@ export class DatabaseStorage implements IStorage {
           ...(touchesAncillary ? { quoteReviewVersion: existing.quoteReviewVersion + 1 } : {}), updatedAt: new Date() })
         .where(eq(quotes.id, id))
         .returning();
+      await captureQuoteProspect(tx, quote, existing);
+      if (existing.isPartial && data.isPartial === false && existing.quoteOrigin === "assisted")
+        await registerProspectReturn(tx, quote);
       if (touchesAncillary) await persistAncillaryLinks(tx, quote);
       if (existing.isPartial && data.isPartial === false) {
         const { validateAncillarySubmission } = await import("./services/ancillaryServices");

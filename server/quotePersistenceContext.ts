@@ -63,6 +63,13 @@ export const assistedPersistenceAccess: RequestHandler = (req, res, next) => {
   return enterQuoteWriteScope(res, next);
 };
 
+/** Mounted only on exact intake routes AFTER their existing authorization. */
+export const authorizedIntakePersistenceAccess: RequestHandler = (req, res, next) => {
+  if (req.method !== "POST" || !["/api/quotes", "/api/client/quotes", "/api/admin/quotes"].includes(req.path) ||
+      process.env.FRESH_LAUNCH_MODE === "true" || process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return next();
+  return enterQuoteWriteScope(res, next);
+};
+
 function enterQuoteWriteScope(res: Parameters<RequestHandler>[1], next: Parameters<RequestHandler>[2]) {
   if (!approvedAndReady) {
     const supportReference = randomUUID();

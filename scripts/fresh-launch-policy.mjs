@@ -42,6 +42,7 @@ export const excludeTables = [
   "vehicle_availability_windows", "whatsapp_conversations", "whatsapp_messages",
   "delivery_operations", "crm_release_approvals", "whatsapp_status_receipts", "worker_runs",
   "auth_identities", "initial_admin_claims",
+  "client_prospects", "quote_prospects", "quote_client_intakes",
   "existing_staff_signup_exemptions", "guest_quote_submissions", "quote_access_rate_limits", "pre_quote_notifications", "admin_deletion_operations",
   "fresh_launch_state",
   "support_store_identity", "support_staff",

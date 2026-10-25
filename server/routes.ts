@@ -16,7 +16,7 @@ import { audioConfigured, getServiceReadiness } from "./services/serviceReadines
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
-import { quotePersistenceAccess, assistedPersistenceAccess, assistedDiscardAccess, isAssistedDiscardApproved } from "./quotePersistenceContext";
+import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess, isAssistedDiscardApproved } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -144,7 +144,9 @@ import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
-import { db, getAccountDatabase } from "./db";
+import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
+import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
+import { quoteProspects, clientProspects } from "@shared/schema";
 const getUserId = getActiveUserId;
 
 // Use the new requireAdmin from authMiddleware
@@ -282,6 +284,7 @@ export async function registerRoutes(
   await initializeAdminDeletion();
   startPreQuoteNotificationWorker();
   app.use("/api", quotePersistenceAccess);
+  app.use("/api", prospectIntakeContext);
   app.use("/api", clientWorkspaceGuard);
   app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
   app.use("/api", quoteAccessRouter());
@@ -1432,7 +1435,7 @@ export async function registerRoutes(
   });
 
   // Create a new quote for authenticated user
-  app.post("/api/client/quotes", requireClient, async (req: Request, res: Response) => {
+  app.post("/api/client/quotes", requireClient, authorizedIntakePersistenceAccess, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const userId = getUserId(req);
@@ -1471,6 +1474,7 @@ export async function registerRoutes(
       // Only pass fields that are part of InsertQuote schema
       const newQuote = await storage.createQuote({
         userId,
+        contactName: req.body.contactName, contactEmail: req.body.contactEmail, contactPhone: req.body.contactPhone,
         companyId: (await clientWorkspace(req, true)).companyId,
         isPartial: true,
         addOnIds: req.body.addOnIds,
@@ -2353,7 +2357,7 @@ export async function registerRoutes(
   // ---------- QUOTE ROUTES ----------
 
   // Create quote
-  app.post("/api/quotes", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/quotes", isAuthenticated, authorizedIntakePersistenceAccess, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
@@ -2386,8 +2390,7 @@ export async function registerRoutes(
 
   // Create or update partial quote (for lead capture)
   // - Logged-in users: Creates quote immediately after step 1 with userId
-  // - Non-logged users: Creates placeholder user from contact info, links quote after step 2
-  // CRITICAL: All quotes must be linked to a user - either authenticated or placeholder
+  // - Guests: durable non-authorizing prospect association; userId stays empty.
   app.post("/api/quotes/partial", lockQuoteDraft, resolvePartialQuoteRetry, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
@@ -2581,7 +2584,17 @@ export async function registerRoutes(
         if (landingPage !== undefined) updateData.landingPage = landingPage;
         if (referrerUrl !== undefined) updateData.referrerUrl = referrerUrl;
         
-        const quote = await storage.updateQuote(id, updateData);
+        const quote = await inDatabaseTransaction(async () => {
+          const saved = await storage.updateQuote(id, updateData);
+          if (Array.isArray(inventoryItems) && inventoryItems.length > 0) {
+            await db.delete(draftInventory).where(eq(draftInventory.quoteId, id));
+            await db.insert(draftInventory).values(inventoryItems.map((item: any) => ({
+              quoteId: id, itemName: item.name, room: item.room || "unassigned",
+              category: item.category || null, quantity: item.quantity || 1, notes: item.notes || null,
+            })));
+          }
+          return saved;
+        });
         
         // Save inventory items if provided - only update if there are items to save
         // IMPORTANT: Skip empty arrays to prevent race conditions where early requests
@@ -2590,14 +2603,7 @@ export async function registerRoutes(
           const totalQuantity = inventoryItems.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0);
           console.log(`[Inventory] Saving ${inventoryItems.length} line items (${totalQuantity} total quantity) for quote ${id}`);
           // Delete existing inventory items for this quote first
-          await db.transaction(async tx => {
-            await tx.delete(draftInventory).where(eq(draftInventory.quoteId, id));
-            if (inventoryItems.length) await tx.insert(draftInventory).values(inventoryItems.map((item: any) => ({
-              quoteId: id, itemName: item.name,
-              room: item.room || 'unassigned', category: item.category || null,
-              quantity: item.quantity || 1, notes: item.notes || null,
-            })));
-          });
+          // Snapshot, prospect association and inventory replacement committed together above.
           
           // CRITICAL: Recalculate estimate on server-side to ensure data integrity
           // This overrides any AI-provided estimates with authoritative server calculation
@@ -2806,8 +2812,7 @@ export async function registerRoutes(
         // Create new partial quote
         let userId = activeUserId;
         
-        // Guest drafts have no local identity. Clerk verification creates the
-        // account later; contact fields alone never create or claim a user.
+        // Guests have a local prospect, never an authenticated quote owner.
         if (!userId) {
           if (!contactEmail && !contactPhone) {
             return res.status(400).json({ 
@@ -2897,8 +2902,10 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
-      logEvent("quote.persistence_failed", { error, quoteStage: "draft-save", status: 500 }, "error");
-      res.status(500).json({ message: req.get("accept-language")?.startsWith("en")
+      const status = error?.status === 429 ? 429 : 500;
+      if (status === 429) res.set("Retry-After", "900");
+      logEvent("quote.persistence_failed", { error, quoteStage: "draft-save", status }, "error");
+      res.status(status).json({ message: req.get("accept-language")?.startsWith("en")
         ? "We couldn't save your quote. Please try again."
         : "No pudimos guardar tu cotización. Intenta de nuevo." });
     } finally {
@@ -3411,7 +3418,8 @@ export async function registerRoutes(
       const selectedAddOns = await storage.getQuoteAddOns(id);
 
       res.json({
-        quote,
+        quote: isOwner && ["assisted", "manual_admin"].includes(quote.quoteOrigin)
+          ? await sanitizeQuoteForClient(quote) : quote,
         inventory,
         services: selectedServices,
         addOns: selectedAddOns,
@@ -4204,21 +4212,15 @@ export async function registerRoutes(
   });
 
   // Create quote (admin) - manually add a quote request
-  app.post("/api/admin/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+  app.post("/api/admin/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), authorizedIntakePersistenceAccess, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
       const { customerName, customerEmail, customerPhone, fromAddress, toAddress, moveDate, homeSize, storageOption, notes } = req.body;
       
-      // Intake contacts are not local authentication accounts.
-      let userId: string | undefined;
-      if (customerEmail) {
-        const user = await storage.getUserByEmail(customerEmail);
-        userId = user?.id;
-      }
-
       const quote = await storage.createQuote({
-        userId,
+        contactName: customerName || null, contactEmail: customerEmail || null, contactPhone: customerPhone || null,
+        quoteOrigin: "manual_admin",
         createdByAdminId: getCallerUserId(req),
         followUpOwnerId: getCallerUserId(req),
         fromAddress,
@@ -4227,7 +4229,7 @@ export async function registerRoutes(
         homeSize,
         storageOption: storageOption || 'none',
         ...branchSelection,
-      });
+      }, { customerReturn: true });
 
       // Add admin notes if provided
       if (notes) {
@@ -4255,10 +4257,12 @@ export async function registerRoutes(
       
       // Get last activity for all users
       const lastActiveMap = await storage.getLastActiveByUserIds(clientUsers.map(u => u.id));
+      const profileMetadata = await prospectAdminMetadata(db);
       
       // Don't include passwords in response, add lastActiveAt
       const safeUsers = clientUsers.map(({ password, ...rest }) => ({
         ...rest,
+        ...profileMetadata(rest.id),
         lastActiveAt: lastActiveMap.get(rest.id)?.toISOString() || rest.lastLoginAt || rest.createdAt,
       }));
       res.json({ users: safeUsers });
@@ -4287,7 +4291,8 @@ export async function registerRoutes(
       const lastActiveMap = await storage.getLastActiveByUserIds([userId]);
       const lastActiveAt = lastActiveMap.get(userId)?.toISOString() || user.lastLoginAt || user.createdAt;
       
-      res.json({ user: { ...safeUser, lastActiveAt } });
+      const profileMetadata = await prospectAdminMetadata(db);
+      res.json({ user: { ...safeUser, lastActiveAt, ...profileMetadata(userId) } });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -4297,8 +4302,14 @@ export async function registerRoutes(
   app.get("/api/admin/users/:userId/quotes", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
-      const quotes = await storage.getQuotesByUser(userId);
-      res.json({ quotes });
+      const owned = await storage.getQuotesByUser(userId);
+      const installed = await db.execute(sql`SELECT to_regclass('public.quote_prospects') IS NOT NULL AS ready`);
+      const associated = installed.rows[0]?.ready ? await db.select({ quote: quotes }).from(quotes)
+        .innerJoin(quoteProspects, eq(quoteProspects.quoteId, quotes.id)).where(eq(quoteProspects.userId, userId)) : [];
+      const combined = new Map(owned.map(quote => [quote.id, { ...quote, prospectOnly: false }]));
+      for (const { quote } of associated) if (!combined.has(quote.id))
+        combined.set(quote.id, { ...quote, prospectOnly: true });
+      res.json({ quotes: [...combined.values()] });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

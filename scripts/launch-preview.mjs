@@ -55,6 +55,7 @@ try {
   await verification.query(await readFile("migrations/0017_guest_quote_submissions.sql", "utf8"));
   await verification.query(await readFile("migrations/0018_staff_signup_policy.sql", "utf8"));
   await verification.query(await readFile("migrations/0019_quote_access_rate_limits.sql", "utf8"));
+  await verification.query(await readFile("migrations/0030_claimable_client_profiles.sql", "utf8"));
   // This additive outbox belongs only to the verified loopback rehearsal.
   // Never run it against the restored source or implicitly enable delivery.
   await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));

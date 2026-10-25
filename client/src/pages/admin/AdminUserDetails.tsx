@@ -33,6 +33,9 @@ import { OrganizationRelationships } from "@/components/admin/OrganizationRelati
 interface UserDetails {
   id: string;
   email: string | null;
+  clientAccessState?: 'unclaimed' | 'claimed' | 'review' | 'verified' | null;
+  intakeEmail?: string | null;
+  intakePhone?: string | null;
   fullName: string | null;
   firstName: string | null;
   lastName: string | null;
@@ -76,6 +79,7 @@ interface PlatformAccess {
 
 interface Quote {
   id: string;
+  prospectOnly?: boolean;
   quoteNumber: string;
   fromAddress: string;
   toAddress: string;
@@ -131,6 +135,13 @@ const roleColors: Record<string, string> = {
   client: 'bg-blue-100 text-blue-800',
   mover: 'bg-green-100 text-green-800',
   admin: 'bg-purple-100 text-purple-800',
+};
+
+const clientAccessLabels: Record<string, { es: string; en: string; className: string }> = {
+  unclaimed: { es: 'Sin reclamar', en: 'Unclaimed', className: 'bg-amber-100 text-amber-800' },
+  claimed: { es: 'Reclamado', en: 'Claimed', className: 'bg-sky-100 text-sky-800' },
+  review: { es: 'En revisión', en: 'Under review', className: 'bg-orange-100 text-orange-800' },
+  verified: { es: 'Verificado', en: 'Verified', className: 'bg-emerald-100 text-emerald-800' },
 };
 
 export default function AdminUserDetails() {
@@ -211,6 +222,10 @@ export default function AdminUserDetails() {
   });
 
   const user = userError ? undefined : userData?.user;
+  const reviewContactFallback = user?.clientAccessState === 'review';
+  const displayEmail = user?.email || (reviewContactFallback ? user?.intakeEmail : null);
+  const displayPhone = user?.phone || (reviewContactFallback ? user?.intakePhone : null);
+  const clientAccessLabel = user?.clientAccessState ? clientAccessLabels[user.clientAccessState] : null;
   const roles = rolesData?.roles || [];
   const assignedPlatformRoles = rolesData?.platformRoles || [];
   const activeRoleNames = roles.filter((role) => role.isActive).map((role) => role.role);
@@ -481,10 +496,11 @@ export default function AdminUserDetails() {
            <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
              <div>
                <div className="flex flex-wrap items-center gap-2">
-                 <h1 className="text-xl font-semibold">{user.fullName || user.email || (lang === 'es' ? 'Usuario sin nombre' : 'Unnamed user')}</h1>
+                  <h1 className="text-xl font-semibold">{user.fullName || displayEmail || (lang === 'es' ? 'Usuario sin nombre' : 'Unnamed user')}</h1>
                  <Badge variant={user.isActive === false ? 'secondary' : 'default'}>{user.isActive === false ? (lang === 'es' ? 'Suspendido' : 'Suspended') : (lang === 'es' ? 'Activo' : 'Active')}</Badge>
+                  {clientAccessLabel && <Badge className={clientAccessLabel.className}>{lang === 'es' ? clientAccessLabel.es : clientAccessLabel.en}</Badge>}
                </div>
-               <p className="text-sm text-muted-foreground">{user.email || '—'} · {lang === 'es' ? 'Identidad de usuario' : 'User identity'}</p>
+                <p className="text-sm text-muted-foreground">{displayEmail || '—'} · {lang === 'es' ? 'Identidad de usuario' : 'User identity'}</p>
                <p className="mt-1 text-xs text-muted-foreground">{assignedPlatformRoles.length} {lang === 'es' ? 'rol(es) de plataforma' : 'platform role(s)'} · {memberships.length} {lang === 'es' ? 'membresía(s) de empresa' : 'company membership(s)'}</p>
              </div>
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
@@ -577,7 +593,7 @@ export default function AdminUserDetails() {
                       <Input
                         type="email"
                         readOnly
-                        value={editForm.email}
+                        value={editForm.email || displayEmail || ''}
                         onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                         data-testid="input-email"
                       />
@@ -632,18 +648,18 @@ export default function AdminUserDetails() {
                     </div>
                     <div>
                       <h3 className="font-semibold text-lg">{user.fullName || 'N/A'}</h3>
-                      <p className="text-sm text-muted-foreground">{user.email}</p>
+                      <p className="text-sm text-muted-foreground">{displayEmail || 'N/A'}</p>
                     </div>
                   </div>
                   <Separator />
                   <div className="grid gap-3">
                     <div className="flex items-center gap-2">
                       <Mail className="h-4 w-4 text-muted-foreground" />
-                      <span>{user.email || 'N/A'}</span>
+                      <span>{displayEmail || 'N/A'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Phone className="h-4 w-4 text-muted-foreground" />
-                      <span>{user.phone || 'N/A'}</span>
+                      <span>{displayPhone || 'N/A'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Globe className="h-4 w-4 text-muted-foreground" />
@@ -889,6 +905,11 @@ export default function AdminUserDetails() {
               <FileText className="h-5 w-5" />
               {lang === 'es' ? 'Cotizaciones del Usuario' : 'User Quotes'}
             </CardTitle>
+            <CardDescription>
+              {lang === 'es'
+                ? 'Una asociación de contacto no concede acceso ni titularidad de la cotización.'
+                : 'A contact association does not grant quote access or ownership.'}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {quotes.length === 0 ? (
@@ -896,8 +917,8 @@ export default function AdminUserDetails() {
                 {lang === 'es' ? 'No hay cotizaciones' : 'No quotes yet'}
               </p>
             ) : (
-              <div className="space-y-2">
-                {quotes.slice(0, 5).map((quote) => (
+              <div className="space-y-2 max-h-96 overflow-y-auto">
+                {quotes.map((quote) => (
                   <div 
                     key={quote.id} 
                     className="flex items-center justify-between p-3 border rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -906,6 +927,11 @@ export default function AdminUserDetails() {
                   >
                     <div>
                       <p className="font-medium">{quote.quoteNumber}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {quote.prospectOnly
+                          ? (lang === 'es' ? 'Solo contacto asociado' : 'Contact association only')
+                          : (lang === 'es' ? 'Titular autorizado' : 'Authorized customer')}
+                      </p>
                       <p className="text-sm text-muted-foreground truncate max-w-md">
                         {quote.fromAddress} → {quote.toAddress}
                       </p>
@@ -918,11 +944,6 @@ export default function AdminUserDetails() {
                     </div>
                   </div>
                 ))}
-                {quotes.length > 5 && (
-                  <Button variant="ghost" className="w-full" onClick={() => setLocation(`/admin/dashboard/quotes?userId=${userId}`)}>
-                    {lang === 'es' ? `Ver todas (${quotes.length})` : `View all (${quotes.length})`}
-                  </Button>
-                )}
               </div>
             )}
           </CardContent>

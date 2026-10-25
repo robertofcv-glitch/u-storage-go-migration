@@ -115,7 +115,8 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
       AND current_setting('transaction_read_only') = 'off' AS ready`);
     if (!readiness.rows[0]?.ready) throw new AssistedStartError("ASSISTED_SAVING_UNAVAILABLE", 503);
     const quote = await storage.createQuote({
-      userId: selected?.id, leadCustomerId: selected?.id,
+      // Staff selection is a prospect association, not customer authorization.
+      leadCustomerId: selected?.id,
       actingEmployeeId: actorId, createdByAdminId: actorId, followUpOwnerId: actorId,
       quoteOrigin: "assisted", contactName: name, contactEmail: email, contactPhone: phone,
       isPartial: true, fromAddress: input.fromAddress, toAddress: input.toAddress,

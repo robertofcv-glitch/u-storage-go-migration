@@ -9,6 +9,7 @@ import { storage } from "./storage";
 import { buildOrganizationReconciliationReport } from "./services/organizationReconciliation";
 import { applyRelationship, previewRelationship, RelationshipReviewError } from "./services/organizationRelationships";
 import { getPlatformAdminAccess, isAdminImpersonating } from "./authMiddleware";
+import { prospectAdminMetadata } from "./services/clientProspects";
 
 const roles = ["owner", "admin", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended"] as const;
@@ -352,12 +353,14 @@ export function registerCompanyRouter() {
       db.select({ userId: userRoles.userId, role: userRoles.role }).from(userRoles).where(eq(userRoles.isActive, true)),
     ]);
     const rolesByUser = new Map<string, string[]>();
+    const profileMetadata = await prospectAdminMetadata(db);
     for (const row of roleRows) rolesByUser.set(row.userId, [...(rolesByUser.get(row.userId) || []), row.role]);
     const grouped = new Map<string, any>();
     for (const row of rows) {
       const activeRoles = rolesByUser.get(row.user.id) || [];
       const value = grouped.get(row.user.id) || {
         ...safeUser(row.user),
+        ...profileMetadata(row.user.id),
         status: row.user.isActive === false ? "suspended" : "active",
         profiles: activeRoles.filter((role) => ["client", "mover", "admin"].includes(role)),
         platformRoles: activeRoles.filter((role) => !["client", "mover", "admin"].includes(role)),

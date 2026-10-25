@@ -79,6 +79,13 @@ Preferred communication style: Simple, everyday language.
 
 ## External Dependencies
 
+### Claimable client intake
+New quote contacts create local unclaimed client profiles, never authenticated
+ownership or implicit companies. See `docs/claimable-client-profiles.md` for the
+claim/reference boundary, isolated evidence and separately approved additive
+schema prerequisites. Do not backfill or merge historical accounts, migrate
+production, enable outbound delivery or publish as part of profile capture.
+
 - **Database:** Neon PostgreSQL (via `@neondatabase/serverless`).
 - **Authentication:** Replit OAuth/OIDC (via `openid-client`, `passport`).
 - **Development Tools (Replit-specific):**

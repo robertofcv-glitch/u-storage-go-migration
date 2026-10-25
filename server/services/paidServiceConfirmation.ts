@@ -157,11 +157,13 @@ export async function recoverInterruptedServiceConfirmationClaims() {
   await db.update(serviceConfirmations).set({ status: "review", safeError: "Interrupted send requires provider review", updatedAt: new Date() })
     .where(and(eq(serviceConfirmations.status, "sending"), sql`${serviceConfirmations.updatedAt} < now() - interval '10 minutes'`));
 }
-export async function processServiceConfirmations() {
-  // No implicit historical backfill. Read-only restored environments stay inert.
-  if (migrationMode || process.env.FRESH_LAUNCH_MODE !== "true") return;
+export async function processServiceConfirmations(send: Sender = sender,
+  availability: () => Promise<Release> = confirmationRelease) {
+  // Existing-platform deployments can send newly approved intents too. Migration
+  // stays inert; release/pause checks precede even recovery writes. Each dispatch
+  // still verifies the intent's frozen release scope and current paid service.
+  if (migrationMode || !(await availability()).ready) return;
   await recoverInterruptedServiceConfirmationClaims();
-  if (!(await confirmationRelease()).ready) return;
   const rows = await db.select().from(serviceConfirmations).where(inArray(serviceConfirmations.status, ["pending"])).limit(10);
-  for (const row of rows) await dispatchServiceConfirmation(row.quoteId);
+  for (const row of rows) await dispatchServiceConfirmation(row.quoteId, send, availability);
 }

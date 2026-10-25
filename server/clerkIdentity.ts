@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
-import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, partnerCompanyMemberships, companyMemberships } from "@shared/schema";
+import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, partnerCompanyMemberships, companyMemberships, clientProspects } from "@shared/schema";
+import { eligibleUnclaimedProspect, lockProspectEmail } from "./services/clientProspects";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 
 export const INITIAL_ADMIN_EMAIL = "moof@u-storagelogistics.com";
@@ -17,11 +18,12 @@ export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: s
 // Only the server-side Clerk adapter calls this; no public request fields enter it.
 export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
   if (!identity.verified || !identity.subject || !identity.email) throw new Error("Verified email required");
+  identity = { ...identity, email: identity.email.trim().toLowerCase() };
   return getAccountDatabase().transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk:${identity.subject}`}))`);
     // Serialize same-email claims as well as same-subject retries. This does
     // not authorize email-based linking to historical users.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk-email:${identity.email.toLowerCase()}`}))`);
+    await lockProspectEmail(tx, identity.email);
     let [mapping] = await tx.select().from(authIdentities).where(eq(authIdentities.subject, identity.subject));
     if (!mapping) {
       const boundId = process.env.CLERK_ACCOUNT_MODE === "existing-platform" &&
@@ -34,15 +36,28 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
           throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
         }
       } else {
-        const [collision] = await tx.select({id: users.id}).from(users)
-          .where(sql`lower(${users.email}) = ${identity.email.toLowerCase()}`);
-        if (collision) throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
-        [user] = await tx.insert(users).values({
-          email: identity.email.toLowerCase(), firstName: identity.firstName, lastName: identity.lastName,
-          fullName: [identity.firstName, identity.lastName].filter(Boolean).join(" ") || null,
-          userType: "client", password: null,
-        }).returning();
-        await tx.insert(userRoles).values({ userId: user.id, role: "client" });
+        const collisions = await tx.select().from(users)
+          .where(sql`lower(trim(${users.email})) = ${identity.email}`);
+        // Missing rollout metadata must never disable all existing sign-ins.
+        const installed = await tx.execute(sql`SELECT to_regclass('public.client_prospects') IS NOT NULL AS ready`);
+        const prospects = installed.rows[0]?.ready ? await tx.select().from(clientProspects)
+          .where(eq(clientProspects.email, identity.email)) : [];
+        if (collisions.length || prospects.length) {
+          if (collisions.length !== 1 || prospects.length !== 1 ||
+              collisions[0].id !== prospects[0].userId ||
+              !await eligibleUnclaimedProspect(tx, collisions[0].id, identity.email))
+            throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
+          user = collisions[0];
+          await tx.update(clientProspects).set({ state: "claimed", claimedAt: new Date() })
+            .where(eq(clientProspects.userId, user.id));
+        } else {
+          [user] = await tx.insert(users).values({
+            email: identity.email.toLowerCase(), firstName: identity.firstName, lastName: identity.lastName,
+            fullName: [identity.firstName, identity.lastName].filter(Boolean).join(" ") || null,
+            userType: "client", password: null,
+          }).returning();
+          await tx.insert(userRoles).values({ userId: user.id, role: "client" });
+        }
       }
       [mapping] = await tx.insert(authIdentities).values({
         subject: identity.subject, userId: user.id, initialVerifiedEmail: identity.email.toLowerCase(),

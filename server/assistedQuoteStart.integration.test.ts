@@ -6,7 +6,7 @@ import express from "express";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, getAccountDatabase, closeAccountDatabase, closeQuoteDatabase } from "./db";
-import { users, userRoles, authIdentities, platformRoles, platformRoleModules, quoteActivityLog } from "@shared/schema";
+import { users, userRoles, authIdentities, platformRoles, platformRoleModules, quoteActivityLog, quoteProspects, clientProspects, quotes, adminPermissions } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { QUOTE_SAVING_REPAIR_DIGEST } from "./quotePersistenceRepair";
 import { isAssistedPersistenceRoute, setQuotePersistenceReady } from "./quotePersistenceContext";
@@ -25,7 +25,7 @@ test("assisted starts allocate real numbers through the scoped writer, never the
   pool.options.options = "-c default_transaction_read_only=on";
   const setup = getAccountDatabase();
   const identities: Record<string, any> = {};
-  for (const [subject, userType] of [["sales", "admin"], ["other", "admin"], ["denied", "admin"], ["client", "client"]] as const) {
+  for (const [subject, userType] of [["sales", "admin"], ["other", "admin"], ["denied", "admin"], ["reviewer", "admin"], ["client", "client"]] as const) {
     const [user] = await setup.insert(users).values({
       email: `${subject}@u-storagelogistics.com`, fullName: `Synthetic ${subject}`, userType,
       phone: "5512345678", isActive: true,
@@ -40,7 +40,10 @@ test("assisted starts allocate real numbers through the scoped writer, never the
     { userId: identities.sales.id, role: "commercial" },
     { userId: identities.other.id, role: "commercial" },
     { userId: identities.denied.id, role: role.slug },
+    { userId: identities.reviewer.id, role: "super_admin" },
   ]);
+  await setup.insert(adminPermissions).values({ userId: identities.reviewer.id, isSuperAdmin: true });
+  await setup.execute(sql`UPDATE ustorage_settings SET general_moves_enabled=true`);
   const [inactive] = await setup.insert(users).values({
     fullName: "Inactive synthetic client", email: "inactive@example.test", userType: "client", isActive: false,
   }).returning();
@@ -76,7 +79,8 @@ test("assisted starts allocate real numbers through the scoped writer, never the
     return response;
   };
   const prefixes = ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"];
-  const lead = () => ({ startKey: randomUUID(), customerName: "Synthetic new lead", customerPhone: "5599999999" });
+  let phoneSequence = 0;
+  const lead = () => ({ startKey: randomUUID(), customerName: "Synthetic new lead", customerPhone: `55999${String(++phoneSequence).padStart(5, "0")}` });
   const count = async () => Number((await setup.execute(sql`SELECT count(*)::int AS n FROM quotes`)).rows[0].n);
   try {
     await t.test("reproduces the reported nextval failure outside an authorized request", async () => {
@@ -84,14 +88,14 @@ test("assisted starts allocate real numbers through the scoped writer, never the
         assert.equal(safeErrorMetadata(error).code, "25006"); return true;
       });
     });
-    await t.test("selected clients hydrate from eligible identities and new leads do not create accounts", async () => {
+    await t.test("selected clients hydrate safely and new leads persist unclaimed profiles without accounts", async () => {
       const before = await setup.select().from(users);
       for (const prefix of prefixes) {
         const response = await call(`${prefix}/drafts`, "POST", { customerId: identities.client.id, startKey: randomUUID() });
         assert.equal(response.status, 201, await response.clone().text());
         const { quote } = await response.json();
         assert.match(quote.quoteNumber, /^RK-\d{6,}$/);
-        assert.equal(quote.userId, identities.client.id);
+        assert.equal(quote.userId, null, "staff selection associates the prospect, not authorized ownership");
         assert.equal(quote.leadCustomerId, identities.client.id);
         assert.equal(quote.actingEmployeeId, identities.sales.id);
         assert.equal(quote.createdByAdminId, identities.sales.id);
@@ -101,9 +105,14 @@ test("assisted starts allocate real numbers through the scoped writer, never the
         assert.equal((await call(`${prefix}/drafts/${quote.id}/resume`, "POST", {})).status, 200);
         const created = await call(`${prefix}/drafts`, "POST", lead());
         assert.equal(created.status, 201, await created.clone().text());
-        assert.equal((await created.json()).quote.userId, null);
+        const createdQuote = (await created.json()).quote;
+        assert.equal(createdQuote.userId, null);
+        const [link] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, createdQuote.id));
+        assert.equal((await setup.select().from(clientProspects).where(eq(clientProspects.userId, link.userId)))[0].state, "unclaimed");
       }
-      assert.deepEqual(await setup.select().from(users), before, "No user profile edits or new accounts");
+      const after = await setup.select().from(users);
+      assert.deepEqual(after.filter(user => before.some(original => original.id === user.id)), before, "Existing identities unchanged");
+      assert.equal(after.length, before.length + prefixes.length);
     });
     await t.test("server-side exact matches need deliberate resolution; search never exposes staff or inactive clients", async () => {
       const response = await call(`${prefixes[0]}/drafts`, "POST", {
@@ -126,6 +135,92 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       for (const body of [{ customerName: "Missing contact" }, { customerName: "Invalid contact", customerPhone: "abc" },
         { customerName: "Invalid email", customerEmail: "bad" }]) {
         assert.equal((await call(`${prefixes[0]}/drafts`, "POST", body)).status, 422);
+      }
+    });
+    await t.test("email-only assisted prospect claims preserve ID, require reference after finalization and never grant staff draft editing", async () => {
+      const response = await call(`${prefixes[0]}/drafts`, "POST", {
+        startKey: randomUUID(), customerName: "Email-only assisted lead", customerEmail: "assisted-return@example.test",
+        fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "small",
+      });
+      assert.equal(response.status, 201, await response.clone().text());
+      const { quote } = await response.json();
+      const [link] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, quote.id));
+      identities.returnclient = { email: "assisted-return@example.test" };
+      const signed = await call("/api/auth/user", "GET", undefined, "returnclient");
+      assert.equal(signed.status, 200, await signed.clone().text());
+      assert.equal((await signed.json()).id, link.userId);
+      assert.equal((await storage.getQuote(quote.id))?.userId, null, "claiming a profile cannot acquire a staff draft");
+      assert.equal((await call(`/api/quotes/${quote.id}`, "GET", undefined, "returnclient")).status, 403);
+      const access = { reference: quote.quoteNumber, email: identities.returnclient.email };
+      assert.equal((await call("/api/quote-access/claim", "POST", access, "returnclient")).status, 403);
+      assert.equal((await call(`${prefixes[0]}/drafts/${quote.id}`, "PATCH", { contactName: "Forbidden" }, "returnclient")).status, 403);
+      await setup.update(quotes).set({ adminNotes: "Internal staff note - never disclose" }).where(eq(quotes.id, quote.id));
+      const updated = await call(`${prefixes[0]}/drafts/${quote.id}`, "PATCH", {
+        moveAvailabilityStart: "2035-02-01", moveAvailabilityEnd: "2035-02-03",
+        preferredMoveDates: ["2035-02-02"], blockedMoveDates: [],
+      });
+      assert.equal(updated.status, 200, await updated.clone().text());
+      const final = await call(`${prefixes[0]}/drafts/${quote.id}/finalize`, "POST", {});
+      assert.equal(final.status, 200, await final.clone().text());
+      const claimed = await call("/api/quote-access/claim", "POST", access, "returnclient");
+      assert.equal(claimed.status, 200, await claimed.clone().text());
+      assert.deepEqual(await claimed.json(), { quoteId: quote.id });
+      const stored = await storage.getQuote(quote.id);
+      assert.equal(stored?.userId, link.userId);
+      assert.equal(stored?.workflowStatus, "intake", "assisted return does not launch partner solicitation");
+      assert.equal(stored?.companyId, null);
+      assert.equal(stored?.actingEmployeeId, identities.sales.id);
+      const visible = await call(`/api/quotes/${quote.id}`, "GET", undefined, "returnclient");
+      assert.equal(visible.status, 200);
+      const dto = (await visible.json()).quote;
+      assert.equal(dto.adminNotes, undefined);
+      assert.equal(dto.actingEmployeeId, undefined);
+      assert.equal(dto.quoteSessionId, undefined);
+      assert.equal((await call(`${prefixes[0]}/drafts/${quote.id}/resume`, "POST", {}, "returnclient")).status, 403);
+    });
+    await t.test("manual administration preserves supplied contacts and Usuarios exposes prospect status and associations", async () => {
+      const input = { customerName: "Manual contact", customerEmail: "manual@example.test", customerPhone: "5588887777",
+        fromAddress: "Manual origin", toAddress: "Manual destination", homeSize: "small" };
+      assert.equal((await call("/api/admin/quotes", "POST", input, "client")).status, 403);
+      const saved = await call("/api/admin/quotes", "POST", input, "reviewer");
+      assert.equal(saved.status, 200, await saved.clone().text());
+      const { quote } = await saved.json();
+      assert.equal(quote.contactEmail, input.customerEmail);
+      assert.equal(quote.contactPhone, input.customerPhone);
+      assert.equal(quote.contactName, input.customerName);
+      assert.equal(quote.userId, null);
+      const [link] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, quote.id));
+      const detail = await call(`/api/admin/users/${link.userId}`, "GET", undefined, "reviewer");
+      assert.equal(detail.status, 200, await detail.clone().text());
+      assert.equal((await detail.json()).user.clientAccessState, "unclaimed");
+      const associated = await call(`/api/admin/users/${link.userId}/quotes`, "GET", undefined, "reviewer");
+      assert.equal(associated.status, 200, await associated.clone().text());
+      assert.equal((await associated.json()).quotes.find((q: any) => q.id === quote.id).prospectOnly, true);
+      const list = await call("/api/admin/users", "GET", undefined, "reviewer");
+      assert.equal(list.status, 200);
+      assert.equal((await list.json()).users.find((u: any) => u.id === link.userId).clientAccessState, "unclaimed");
+      const canonicalList = await call("/api/admin/organization/users", "GET", undefined, "reviewer");
+      assert.equal(canonicalList.status, 200, await canonicalList.clone().text());
+      assert.equal((await canonicalList.json()).users.find((u: any) => u.id === link.userId).clientAccessState, "unclaimed");
+      assert.equal((await call(`/api/admin/users/${link.userId}`, "GET", undefined, "client")).status, 403);
+      assert.equal((await db.execute(sql`SELECT current_setting('transaction_read_only') AS mode`)).rows[0].mode, "on");
+      await assert.rejects(db.insert(users).values({ email: "unscoped@example.test" }));
+    });
+    await t.test("both authenticated quote creation routes retain personal ownership and preserve captured contact snapshots through the scoped writer", async () => {
+      for (const path of ["/api/quotes", "/api/client/quotes"]) {
+        const response = await call(path, "POST", {
+          fromAddress: "Authenticated origin", toAddress: "Authenticated destination", homeSize: "small",
+          date: "2035-02-02", contactName: "Snapshot name", contactEmail: "snapshot@example.test", contactPhone: "5554443333",
+        }, "client");
+        assert.ok([200, 201].includes(response.status), await response.clone().text());
+        const { quote } = await response.json();
+        const stored = await storage.getQuote(quote.id);
+        assert.equal(stored?.contactEmail, "snapshot@example.test");
+        assert.equal(stored?.userId, identities.client.id);
+        assert.equal(stored?.companyId, null);
+        const [association] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, quote.id));
+        assert.equal(association.userId, identities.client.id);
+        assert.equal((await storage.getUser(identities.client.id))?.email, identities.client.email, "contact capture cannot rewrite a verified identity");
       }
     });
     await t.test("concurrent retries across aliases recover one draft; distinct starts get distinct numbers", async () => {
@@ -164,7 +259,7 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       const changed = await call(`${prefixes[0]}/drafts`, "POST", { ...input, customerName: "New identity after reload" });
       assert.equal(changed.status, 409);
       assert.equal((await changed.json()).quoteId, created.quote.id);
-      const next = await call(`${prefixes[0]}/drafts`, "POST", { ...input, startKey: randomUUID(), customerName: "Acknowledged separate start" });
+      const next = await call(`${prefixes[0]}/drafts`, "POST", { ...input, startKey: randomUUID(), customerName: "Acknowledged separate start", confirmNewLead: true });
       assert.equal(next.status, 201);
       assert.notEqual((await next.json()).quote.id, created.quote.id);
       assert.equal(await count(), before + 2);
@@ -188,6 +283,8 @@ test("assisted starts allocate real numbers through the scoped writer, never the
     });
     await t.test("audit failure rolls back the whole start, and raw exception details never reach the user", async () => {
       const before = await count(), input = lead();
+      const profilesBefore = (await setup.select().from(clientProspects)).length;
+      const usersBefore = (await setup.select().from(users)).length;
       const broken = mock.method(storage, "createQuoteActivityLog", async () => { throw new Error("Failed query SELECT private@example.test params secret"); });
       const response = await call(`${prefixes[0]}/drafts`, "POST", input);
       broken.mock.restore();
@@ -196,6 +293,8 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       assert.doesNotMatch(text, /SELECT|params|private@example|secret/);
       assert.ok(JSON.parse(text).supportReference);
       assert.equal(await count(), before);
+      assert.equal((await setup.select().from(clientProspects)).length, profilesBefore);
+      assert.equal((await setup.select().from(users)).length, usersBefore);
       assert.equal((await call(`${prefixes[0]}/drafts`, "POST", input)).status, 201);
     });
     await t.test("detached transaction callbacks lose their writer after the response", async () => {

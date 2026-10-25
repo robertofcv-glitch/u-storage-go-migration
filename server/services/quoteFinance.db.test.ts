@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
@@ -16,7 +17,7 @@ import { respondToAssignment } from "./dispatchService";
 import { getQuoteFunnel } from "./quoteFunnel";
 import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
 import { DefinitiveRejection } from "./durableDelivery";
-import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConfirmation, getPaidHandoff, confirmationMessage, recoverInterruptedServiceConfirmationClaims } from "./paidServiceConfirmation";
+import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConfirmation, getPaidHandoff, confirmationMessage, recoverInterruptedServiceConfirmationClaims, processServiceConfirmations } from "./paidServiceConfirmation";
 import { handoffAcceptedQuote, ensureAcceptedServiceTx } from "./serviceOperations";
 
 test.before(async () => {
@@ -569,6 +570,44 @@ async function pendingConfirmationFixture() {
   });
   return f;
 }
+test("existing-platform worker sends new pending confirmations only after release; migration and pause remain inert", async () => {
+  const f = await pendingConfirmationFixture();
+  // Parent suite is deliberately in migration mode. Even a synthetic ready
+  // release cannot make its worker send or mutate a pending intent.
+  await processServiceConfirmations(async () => { throw new Error("migration must never send"); }, async () => syntheticRelease);
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "pending");
+  // A separate runtime is required because migrationMode is fixed at import.
+  // It inherits only this suite's disposable database; provider is synthetic.
+  execFileSync(process.execPath, ["--import", "tsx", "--import", "./scripts/test-preload.mjs", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    // First verify the disposable DB manifest/marker under the runner's
+    // required migration-safe boot. Only then model the worker's runtime mode.
+    const { pool } = await import("./server/db.ts");
+    process.env.MIGRATION_MODE = "false";
+    const { processServiceConfirmations, getPaidHandoff } = await import("./server/services/paidServiceConfirmation.ts");
+    let calls = 0;
+    const quoteId = ${JSON.stringify(f.q.id)};
+    const release = ${JSON.stringify(syntheticRelease)};
+    const send = async (_to, _subject, _html, _intent, id) => {
+      assert.equal(id, quoteId); calls++;
+      return { id: "synthetic-existing-platform-message", state: "accepted" };
+    };
+    try {
+      assert.equal(process.env.MIGRATION_MODE, "false");
+      assert.equal(process.env.FRESH_LAUNCH_MODE, "false");
+      await processServiceConfirmations(send, async () => ({ ready: false }));
+      assert.equal(calls, 0);
+      assert.equal((await getPaidHandoff(quoteId)).confirmation.status, "pending");
+      await processServiceConfirmations(send, async () => release);
+      assert.equal(calls, 1);
+      assert.equal((await getPaidHandoff(quoteId)).confirmation.status, "provider_accepted");
+      await processServiceConfirmations(send, async () => release);
+      assert.equal(calls, 1);
+    } finally { await pool.end(); }
+  `], { env: { ...process.env, FRESH_LAUNCH_MODE: "false" }, timeout: 30_000, stdio: "pipe" });
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation?.status, "provider_accepted");
+});
+
 test("committed customer confirmation claims serialize, reuse service and send one stable intent", async () => {
   const f = await pendingConfirmationFixture();
   let calls = 0;

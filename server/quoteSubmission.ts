@@ -149,7 +149,8 @@ export function quoteAccessRouter() {
         if (!submission) return null;
         await tx.update(quotes).set({
           userId, updatedAt: new Date(),
-          ...(quote.workflowStatus === "intake" ? { workflowStatus: "solicited" } : {}),
+          ...(quote.workflowStatus === "intake" && quote.quoteOrigin !== "assisted" && quote.quoteOrigin !== "manual_admin"
+            ? { workflowStatus: "solicited" } : {}),
         }).where(and(eq(quotes.id, quote.id), sql`${quotes.userId} IS NULL`));
         await tx.update(guestQuoteSubmissions).set({ claimedAt: new Date() }).where(eq(guestQuoteSubmissions.quoteId, quote.id));
         return quote.id;

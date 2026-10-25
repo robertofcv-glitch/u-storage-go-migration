@@ -19,9 +19,17 @@ import { StaffAccessRequests } from "@/components/admin/StaffAccessRequests";
 import { PlatformAdminInvitations } from "@/components/admin/PlatformAdminInvitations";
 
 const PAGE_SIZE = 10;
-const display = (u: OrganizationUser) => u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "—";
+const contactEmail = (u: OrganizationUser) => u.email || (u.clientAccessState === "review" ? u.intakeEmail : null);
+const contactPhone = (u: OrganizationUser) => u.phone || (u.clientAccessState === "review" ? u.intakePhone : null);
+const display = (u: OrganizationUser) => u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || contactEmail(u) || "—";
 const companyName = (c: Partial<OrganizationCompany>) => c.name || c.companyName || "—";
 const selectClass = "h-10 rounded-md border bg-background px-3 text-sm";
+const clientAccessLabels: Record<string, { es: string; en: string; className: string }> = {
+  unclaimed: { es: "Sin reclamar", en: "Unclaimed", className: "bg-amber-100 text-amber-800" },
+  claimed: { es: "Reclamado", en: "Claimed", className: "bg-sky-100 text-sky-800" },
+  review: { es: "En revisión", en: "Under review", className: "bg-orange-100 text-orange-800" },
+  verified: { es: "Verificado", en: "Verified", className: "bg-emerald-100 text-emerald-800" },
+};
 
 export function AdminCompaniesUsers() {
   const { i18n } = useTranslation();
@@ -70,7 +78,7 @@ export function AdminCompaniesUsers() {
     const roles = (u.platformRoles || u.roles?.map(r => r.role) || []);
     const profiles = u.profiles || (u.userType ? [u.userType] : []);
     const invitation = memberships.some(m => m.membership?.status === "invited" || (!m.membership?.status && !!m.membership?.invitedEmail)) ? "invited" : "none";
-    const haystack = `${display(u)} ${u.email || ""} ${memberships.map(m => companyName(m.company || {})).join(" ")}`.toLowerCase();
+    const haystack = `${display(u)} ${contactEmail(u) || ""} ${contactPhone(u) || ""} ${memberships.map(m => companyName(m.company || {})).join(" ")}`.toLowerCase();
     return (!query.trim() || haystack.includes(query.trim().toLowerCase())) &&
       (filters.status === "all" || (u.status || "active") === filters.status) &&
       (filters.profile === "all" || profiles.includes(filters.profile)) &&
@@ -108,6 +116,33 @@ export function AdminCompaniesUsers() {
     if (tab === "movers" && !canManageCompanies && canManageUsers) setTab("users");
   }, [active.isSuccess, canManageCompanies, canManageUsers, tab]);
   const currentQuery = tab === "users" ? users : companies;
+  const renderUserRow = (user: OrganizationUser) => {
+    const accessLabel = user.clientAccessState ? clientAccessLabels[user.clientAccessState] : null;
+    const accountStatus = user.status || "active";
+    return <div key={user.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+      <div className="min-w-0">
+        <p className="font-medium">{display(user)}</p>
+        <p className="text-sm text-muted-foreground">
+          {[contactEmail(user), contactPhone(user)].filter(Boolean).join(" · ") || "—"}
+          {" · "}{user.memberships?.length || 0} {es ? "relaciones" : "relationships"}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={accountStatus === "active" ? "default" : "secondary"}>
+          {accountStatus === "suspended"
+            ? (es ? "Suspendido" : "Suspended")
+            : accountStatus === "inactive"
+              ? (es ? "Inactivo" : "Inactive")
+              : (es ? "Activo" : "Active")}
+        </Badge>
+        {accessLabel && <Badge className={accessLabel.className}>{es ? accessLabel.es : accessLabel.en}</Badge>}
+        {user.platformRoles?.slice(0, 2).map(r => <Badge key={r} variant="secondary">{label(r)}</Badge>)}
+        {user.memberships?.slice(0, 2).map(m => <Badge variant="outline" key={m.membership?.id || m.company?.id}>{companyName(m.company || {})} · {m.membership?.role || "member"}</Badge>)}
+        <Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/users/${user.id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver usuario" : "View user"}</Button>
+        <SuperAdminDelete kind="users" id={user.id} compact />
+      </div>
+    </div>;
+  };
 
   return <div className="min-w-0 space-y-6">
     <StaffAccessRequests />
@@ -174,10 +209,7 @@ export function AdminCompaniesUsers() {
             <div><p className="font-medium">{companyName(item as OrganizationCompany)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationCompany).memberCount != null ? `${(item as OrganizationCompany).memberCount} ${es ? "miembros" : "members"}` : (item as OrganizationCompany).id}</p></div>
              <div className="flex flex-wrap items-center gap-2"><Badge>{classificationLabel((item as OrganizationCompany).classification || "client")}</Badge><Badge variant="outline">{(item as OrganizationCompany).isActive === false ? (es ? "Inactiva" : "Inactive") : (es ? "Activa" : "Active")}</Badge><Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/companies/${(item as OrganizationCompany).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><SuperAdminDelete kind="companies" id={(item as OrganizationCompany).id} compact /></div>
           </div> :
-          <div key={(item as OrganizationUser).id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
-            <div><p className="font-medium">{display(item as OrganizationUser)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationUser).email} · {(item as OrganizationUser).memberships?.length || 0} {es ? "relaciones" : "relationships"}</p></div>
-             <div className="flex flex-wrap items-center gap-2">{(item as OrganizationUser).platformRoles?.slice(0, 2).map(r => <Badge key={r} variant="secondary">{label(r)}</Badge>)}{(item as OrganizationUser).memberships?.slice(0, 2).map(m => <Badge variant="outline" key={m.membership?.id || m.company?.id}>{companyName(m.company || {})} · {m.membership?.role || "member"}</Badge>)}<Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/users/${(item as OrganizationUser).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver usuario" : "View user"}</Button><SuperAdminDelete kind="users" id={(item as OrganizationUser).id} compact /></div>
-          </div>)}
+           renderUserRow(item as OrganizationUser))}
       {pages > 1 && <div className="flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">{es ? `Página ${page} de ${pages}` : `Page ${page} of ${pages}`}</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>{es ? "Anterior" : "Previous"}</Button><Button size="sm" variant="outline" disabled={page === pages} onClick={() => setPage(page + 1)}>{es ? "Siguiente" : "Next"}</Button></div></div>}
     </CardContent></Card>
     {inviteLinks.map((link, i) => <div key={link} className="space-y-2 rounded border p-3"><p className="text-xs text-muted-foreground">{es ? "Enlace de membresía de empresa · no otorga permisos de plataforma" : "Company membership link · does not grant platform permissions"}</p><div className="flex gap-2"><Input aria-label={`${es ? "Enlace de membresía" : "Membership link"} ${i + 1}`} readOnly value={link} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(link)}>{es ? "Copiar" : "Copy"}</Button></div></div>)}

@@ -157,6 +157,15 @@ const authStyles = `
     font-size: 15px;
     line-height: 1.75;
   }
+  .usg-auth-account-guidance {
+    max-width: 410px;
+    margin-top: 14px;
+    padding-left: 12px;
+    border-left: 2px solid var(--usg-orange);
+    color: var(--usg-muted);
+    font-size: 12px;
+    line-height: 1.65;
+  }
   .usg-auth-caption {
     display: flex;
     align-items: center;
@@ -304,6 +313,7 @@ const authStyles = `
     .usg-auth-back { margin-bottom: 18px; }
     .usg-auth-story h1 { font-size: clamp(27px, 8vw, 34px); }
     .usg-auth-story > p { margin-top: 9px; font-size: 14px; line-height: 1.6; }
+    .usg-auth-account-guidance { margin-top: 11px; font-size: 11px; }
     .usg-auth-caption { display: none; }
     .usg-auth-form { padding: 20px 17px 19px; border-radius: 15px; }
     .usg-auth-form-heading { margin: 0 7px 13px; font-size: 18px; }
@@ -364,6 +374,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         menu: "Abrir menú",
         needHelp: "¿Necesitas ayuda?",
         loading: "Comprobando tu sesión…",
+        accountGuidance: "Los perfiles que solo tienen teléfono requieren que soporte autorizado revise y asocie un correo verificado. Iniciar sesión con otro correo o proporcionar un teléfono no permite reclamarlos.",
       }
     : {
         secureAccess: "Account access",
@@ -385,6 +396,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
         menu: "Open menu",
         needHelp: "Need help?",
         loading: "Checking your session…",
+        accountGuidance: "Phone-only profiles require authorized support to review and associate a verified email. Signing in with a different email or providing a phone number cannot claim them.",
       };
 
   const platformHeader = (
@@ -455,6 +467,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
             <span className="usg-auth-eyebrow">{copy.memberAccess}</span>
             <h1>{signup ? copy.signupHeadline : copy.signinHeadline}</h1>
             <p>{signup ? copy.signupDescription : copy.signinDescription}</p>
+            <p className="usg-auth-account-guidance">{copy.accountGuidance}</p>
             <div className="usg-auth-caption" aria-hidden="true">
               <span className="usg-auth-caption-mark" />
               <span>{copy.secureAccess}</span>

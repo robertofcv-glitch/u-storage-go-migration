@@ -34,7 +34,11 @@ export interface OrganizationMembership {
 
 export interface OrganizationUser {
   id: string;
-  email?: string;
+  email?: string | null;
+  phone?: string | null;
+  clientAccessState?: "unclaimed" | "claimed" | "review" | "verified" | null;
+  intakeEmail?: string | null;
+  intakePhone?: string | null;
   fullName?: string | null;
   firstName?: string | null;
   lastName?: string | null;

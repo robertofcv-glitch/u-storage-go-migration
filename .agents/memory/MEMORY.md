@@ -46,3 +46,4 @@
 - [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.
 - [Vehicle scheduling intent](vehicle-scheduling-intent.md) — explicit partner opt-in; blocks do not promise service fit, and truck capacity never mandates a block count.
 - [Paid service handoff](paid-service-handoff-policy.md) — retain original fleet evidence separately from current assignment; later outbound activation cannot authorize historical confirmation.
+- [Prospect intake test isolation](prospect-intake-testing.md) — independent contacts for unrelated cases; durable lead profiles are not authenticated accounts.

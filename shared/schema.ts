@@ -12,6 +12,7 @@ export * from "./quoteFinanceSchema";
 export * from "./tokuSchema";
 export * from "./assistedDraftClosureSchema";
 export * from "./ancillaryServiceSchema";
+export * from "./clientProspectSchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(

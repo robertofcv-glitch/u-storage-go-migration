@@ -6,9 +6,11 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users } from "@shared/schema";
+import { freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
+import { createHmac } from "node:crypto";
+import { quoteAccessRateLimits } from "@shared/schema";
 
 test("submit first: atomic receipts, no private guest access, verified cross-device claims and ownership isolation", { timeout: 90_000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -80,6 +82,9 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await storage.getQuote(assisted.id))?.isPartial, true);
     });
     const guest = await draft();
+    const [prospect] = await db.select().from(quoteProspects).where(eq(quoteProspects.quoteId, guest.id));
+    assert.ok(prospect.userId, "first public draft persists a durable prospect, not ownership");
+    assert.equal((await db.select().from(clientProspects).where(eq(clientProspects.userId, prospect.userId)))[0].state, "unclaimed");
     assert.equal((await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, guest.id))).length, 0,
       "Saving a draft must not create a pre-quote acknowledgement");
     let reference = "";
@@ -136,6 +141,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       const owner = await storage.getUserByEmail(provider.owner.email);
       const quote = await storage.getQuote(guest.id);
       assert.equal(quote?.userId, owner?.id);
+      assert.equal(owner?.id, prospect.userId, "verified Clerk claim preserves the original local prospect ID");
       assert.equal(quote?.companyId, null, "Claiming a personal quote never creates or selects a client company");
       assert.equal(quote?.workflowStatus, "solicited");
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 200);
@@ -171,11 +177,13 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await storage.getQuote(incomplete.id))?.isPartial, true);
       assert.equal((await storage.getInventoryByQuote(incomplete.id))[0].quantity, 3);
       const failedInventorySave = await request("/api/quotes/partial", {
-        ...incomplete.input, id: incomplete.id,
+        ...incomplete.input, id: incomplete.id, contactEmail: "failed-correction@example.test",
         inventoryItems: [{ name: "Good", quantity: 2 }, { quantity: 1 }],
       });
       assert.equal(failedInventorySave.status, 500);
       assert.equal((await storage.getInventoryByQuote(incomplete.id))[0].quantity, 3, "failed replacement rolls back inventory deletion");
+      assert.equal((await storage.getQuote(incomplete.id))?.contactEmail, "invalid", "failed replacement rolls back contact correction too");
+      assert.equal((await db.select().from(clientProspects).where(eq(clientProspects.email, "failed-correction@example.test"))).length, 0);
     });
     await t.test("signed-in submission preserves ownership and concurrent session creation stays unique", async () => {
       const signedIn = await draft(fields(), "owner");
@@ -187,6 +195,26 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       const records = await db.select().from(quotes).where(eq(quotes.quoteSessionId, input.quoteSessionId));
       assert.equal(records.length, 1);
       assert.equal((await storage.getInventoryByQuote(records[0].id))[0].quantity, 3);
+    });
+    await t.test("embedded email-only and phone-only first capture persists locally; exhausted allocation budget fails atomically", async () => {
+      for (const contact of [{ contactEmail: "embedded@example.test", contactPhone: undefined },
+        { contactEmail: undefined, contactPhone: "5566667777" }]) {
+        const input = { ...fields(), ...contact, partner: "u-storage" };
+        const saved = await draft(input as any);
+        const [link] = await db.select().from(quoteProspects).where(eq(quoteProspects.quoteId, saved.id));
+        assert.ok(link.userId);
+        assert.equal((await storage.getQuote(saved.id))?.userId, null);
+        assert.equal((await storage.getUser(link.userId))?.email, contact.contactEmail || null);
+      }
+      const key = createHmac("sha256", process.env.SESSION_SECRET!).update("prospect-intake:127.0.0.1").digest("hex");
+      const now = new Date();
+      await db.insert(quoteAccessRateLimits).values({ key, attempts: 40, windowStartedAt: now, lastAttemptAt: now })
+        .onConflictDoUpdate({ target: quoteAccessRateLimits.key, set: { attempts: 40, windowStartedAt: now, lastAttemptAt: now } });
+      const input = fields(undefined, "budget-denied@example.test");
+      const response = await request("/api/quotes/partial", input);
+      assert.equal(response.status, 429);
+      assert.equal((await db.select().from(clientProspects).where(eq(clientProspects.email, input.contactEmail))).length, 0);
+      assert.equal((await db.select().from(quotes).where(eq(quotes.quoteSessionId, input.quoteSessionId))).length, 0);
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
