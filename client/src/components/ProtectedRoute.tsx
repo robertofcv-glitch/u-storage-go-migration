@@ -27,7 +27,7 @@ interface ProtectedRouteProps {
   allowClientCompanyMembership?: boolean;
 }
 
-export function ProtectedRoute({ children, allowedRoles, redirectTo = "/sign-in", allowCompanyMembership = false, allowClientCompanyMembership = false }: ProtectedRouteProps) {
+export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allowCompanyMembership = false, allowClientCompanyMembership = false }: ProtectedRouteProps) {
   const [location] = useLocation();
   const company = usePartnerCompany();
   const identity = useCurrentIdentity();
@@ -47,7 +47,7 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/sign-in"
   }
 
   if (!isSignedIn || error || !data?.user) {
-    return isSignedIn ? <IdentityAccessStatus /> : <Redirect to={redirectTo} />;
+    return isSignedIn ? <IdentityAccessStatus /> : <Redirect to={redirectTo} replace />;
   }
 
   if (allowCompanyMembership && company.error) {
@@ -113,7 +113,8 @@ function PartnerMoverAccess({ children }: { children: React.ReactNode }) {
   if (!identity.isLoaded || (identity.isSignedIn && identity.isLoading) || company.loading) {
     return <div className="flex min-h-[60vh] items-center justify-center"><div role="status" className="h-8 w-8 animate-pulse rounded-full bg-[#eadfea]" /></div>;
   }
-  if (!identity.isSignedIn || identity.error || !user) return <Redirect to="/sign-in" />;
+  if (!identity.isSignedIn) return <Redirect to="/" replace />;
+  if (identity.error || !user) return <IdentityAccessStatus />;
   if (partnerProfileAccessRevoked([...(user.roles || []), ...(user.platformRoles || []).map(role => ({ role, isActive: true }))])) {
     return <div role="alert" className="p-8">Mover access was revoked / El acceso de Mover fue revocado.</div>;
   }

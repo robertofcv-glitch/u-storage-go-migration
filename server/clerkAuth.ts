@@ -169,7 +169,7 @@ export async function setupAuth(app: Express) {
   app.get("/api/impersonate/current", isAuthenticated, async (req, res) => {
     const id = (req as any).clerkLocalUserId;
     const user = await storage.getUser(id);
-    if (!user) return res.status(401).json({ message: "Account unavailable" });
+    if (!user) return res.status(401).json({ code: "ACCOUNT_UNAVAILABLE", message: "Account unavailable" });
     const { password: _, ...safe } = user;
     const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
     // Membership-derived eligibility is a projection, never a durable global grant.

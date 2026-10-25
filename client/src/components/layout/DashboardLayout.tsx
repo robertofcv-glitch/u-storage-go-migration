@@ -20,12 +20,11 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { useClerk } from "@clerk/react";
 import { getSwitchableDashboardRoles, groupLinksByWorkspace, isNavigationLinkActive, resolveWorkspaceKey, type WorkspaceKey } from "@/lib/workspaceCatalog";
 import { runGuardedNavigation } from "@/lib/navigationGuard";
 import type { AdminWorkspaceLayoutItem } from "@shared/adminWorkspaces";
 import { canSeeAdminLink } from "@shared/adminPageAccess";
-import { useCurrentIdentity } from "@/hooks/useAuth";
+import { useAuth, useCurrentIdentity } from "@/hooks/useAuth";
 
 import { partnerCan } from "@shared/partnerAccess";
 
@@ -100,7 +99,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const [mobileOpen, setMobileOpen] = useState(false);
   const [selectedAdminWorkspace, setSelectedAdminWorkspace] = useState<WorkspaceKey>();
   const queryClient = useQueryClient();
-  const { signOut } = useClerk();
+  const { logout } = useAuth();
   const companyContext = usePartnerCompany();
   const identity = useCurrentIdentity();
   const operativeOnly = userType === "mover" && companyContext.active?.membership.role === "operative";
@@ -180,9 +179,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   // Logout handler
   const handleLogout = async () => {
     try {
-      queryClient.clear();
-      await signOut({ redirectUrl: "/" });
-      queryClient.clear();
+      await logout();
     } catch (error) {
       console.error("Logout failed:", error);
     }

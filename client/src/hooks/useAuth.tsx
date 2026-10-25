@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth as useClerkAuth, useClerk } from "@clerk/react";
+import { sessionLogout } from "@/lib/sessionRecovery";
 
 export interface UserWithRoles {
   id: string;
@@ -54,7 +55,7 @@ async function fetchCurrentIdentity({ signal }: { signal: AbortSignal }): Promis
     error.status = response.status;
     const requestId = response.headers.get("X-Request-ID");
     if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) error.requestId = requestId;
-    error.code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code) || (response.status === 403 ? "EMAIL_VERIFICATION_REQUIRED" : "IDENTITY_BRIDGE_UNAVAILABLE");
+    error.code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code) || "IDENTITY_REQUEST_FAILED";
     throw error;
   }
 
@@ -103,8 +104,11 @@ export function useAuth() {
   const user = identity.data?.user || null;
 
   const logout = async () => {
+    const recovery = sessionLogout();
+    if (recovery) return recovery;
+    // Isolated consumers without the app-wide boundary still use Clerk.
     queryClient.clear();
-    await signOut({ redirectUrl: "/" });
+    await signOut({ redirectUrl: `${import.meta.env.BASE_URL.replace(/\/$/, "")}/` });
     queryClient.clear();
   };
 

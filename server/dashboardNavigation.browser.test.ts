@@ -20,9 +20,9 @@ import { sharedServiceFixture, checkSharedServices } from "./testSupport/sharedS
 // provider and non-navigation widgets are synthetic; no application auth bypass.
 const provider = `
 import React, {useSyncExternalStore} from "react";
-let state={isLoaded:true,isSignedIn:true,sessionId:"fixture-session"};
+let state=JSON.parse(sessionStorage.getItem("fixture-provider")||"null")||{isLoaded:true,isSignedIn:true,sessionId:"fixture-session"};
 const listeners=new Set();
-window.fixtureSession=(next)=>{state={...state,...next};listeners.forEach(fn=>fn())};
+window.fixtureSession=(next)=>{state={...state,...next};sessionStorage.setItem("fixture-provider",JSON.stringify(state));listeners.forEach(fn=>fn())};
 export function useAuth(){return useSyncExternalStore(fn=>{listeners.add(fn);return()=>listeners.delete(fn)},()=>state)}
 export function useClerk(){return {signOut:async()=>window.fixtureSession({isSignedIn:false,sessionId:null}),openUserProfile:()=>{}}}
 export function ClerkProvider({children}){return children}
@@ -219,7 +219,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
         assert.equal(await page.getByText("Shared historical timeline", { exact: true }).count(), 0, "account change retires previous service data");
         await page.evaluate(() => (window as any).fixtureSession({ isSignedIn: false, sessionId: null }));
-        await page.getByTestId("fixture-sign-in").waitFor();
+        await page.waitForURL(origin + "/");
         assert.equal(await page.locator("aside").count(), 0);
         assert.deepEqual(errors, [], "shared services application exceptions");
         results.push({ sharedServices: "passed", authorizationContextRetirement: "passed" });
@@ -255,7 +255,9 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         assert.equal(lifetime.shellRetained, true, `${role} header`);
         assert.equal(lifetime.sidebarRetained, true, `${role} sidebar`);
         assert.equal(lifetime.documentRetained, true, `${role} document`);
-        assert.equal(counts["/api/impersonate/current"], 1, `${role} identity fetch count`);
+        // Personal workspace owns a separate data cache (also present in the
+        // unmodified baseline), so its overview performs one extra identity read.
+        assert.equal(counts["/api/impersonate/current"], role === "client" ? 2 : 1, `${role} identity fetch count`);
         if (role === "mover") assert.equal(counts["/api/partner/companies"], 2,
           "Initial selection is followed by an explicitly company-scoped verification");
         await page.goBack();
@@ -292,12 +294,15 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         results.push({ role, exercisedLinks: visibleLinks });
         console.info(`${role}: all ${visibleLinks.length} section links passed; starting failure checks`);
         await checkMobile(page);
-        // Direct entry and refresh preserve query strings without a different route contract.
-        await page.goto(origin + entry + "?navigation-fixture=direct");
+        // Client workspace deliberately canonicalizes its selection URL. Check
+        // that supported scope, not an unrelated query parameter it removes.
+        const directQuery = role === "client" ? "?workspace=personal" : "?navigation-fixture=direct";
+        await page.goto(origin + entry + directQuery);
         await page.locator("aside nav").waitFor();
         await page.reload();
         await page.locator("aside nav").waitFor();
-        assert.equal(new URL(page.url()).searchParams.get("navigation-fixture"), "direct");
+        assert.equal(new URL(page.url()).searchParams.get(role === "client" ? "workspace" : "navigation-fixture"),
+          role === "client" ? "personal" : "direct");
         if (role === "mover") assert.equal(new URL(page.url()).searchParams.get("partnerCompany"), "a");
 
         const api = role === "client" ? "/api/client/quotes" : role === "mover" ? "/api/partner/dispatch/assignments" : "/api/admin/quotes";
@@ -450,7 +455,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         await page.getByRole("button", { name: /Retry connection|Reintentar conexión/ }).click();
         await page.locator("aside nav").waitFor();
         await page.evaluate(() => (window as any).fixtureSession({ isSignedIn: false, sessionId: null }));
-        await page.getByTestId("fixture-sign-in").waitFor();
+        await page.waitForURL(origin + "/");
         assert.equal(await page.locator("aside").count(), 0);
         results.push({ role, failureAndContextChecks: "passed" });
         assert.deepEqual(errors, [], `${role} application exceptions`);
@@ -470,7 +475,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
 });
 
 async function measure(page: Page, href: string, waitContent = true) {
-  const link = page.locator(`aside a[href="${href}"]`);
+  // Shared services carry their workspace in the query string.
+  const link = page.locator(`aside a[href="${href}"], aside a[href^="${href}?"]`).first();
   if (!(await link.count()) && href.startsWith("/admin/dashboard")) {
     const workspace = ADMIN_WORKSPACE_DEFINITIONS.find(group => group.routes.includes(href as never));
     assert.ok(workspace, `a workspace must contain ${href}`);

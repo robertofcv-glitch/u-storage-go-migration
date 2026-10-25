@@ -18,7 +18,7 @@ export function IdentityAccessStatus() {
   const supportReference = errorInfo?.requestId && /^[0-9a-f-]{36}$/.test(errorInfo.requestId)
     ? errorInfo.requestId : null;
   const requiresStaffSignup = errorInfo?.code === "STAFF_SIGNUP_REQUIRED";
-  const requiresVerification = !requiresStaffSignup && (errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED" || errorInfo?.status === 403);
+  const requiresVerification = !requiresStaffSignup && errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED";
   const connectionUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
   const copy = isSpanish
@@ -42,14 +42,14 @@ export function IdentityAccessStatus() {
         ? {
             eyebrow: "NO PUDIMOS CONECTAR",
             title: "Tu cuenta no está disponible por ahora.",
-            description: "No pudimos recuperar los datos de tu cuenta. Inténtalo de nuevo en un momento o vuelve a iniciar sesión.",
+            description: "No pudimos recuperar los datos de tu cuenta. Inténtalo de nuevo en un momento. No necesitas cambiar la configuración de tu cuenta.",
             retry: "Reintentar conexión",
             account: "Abrir mi cuenta",
           }
         : {
             eyebrow: "ACCESO A TU CUENTA",
             title: "No pudimos cargar tu perfil.",
-            description: "Tu sesión sigue activa. Vuelve a intentarlo o abre la configuración segura de tu cuenta.",
+            description: "No pudimos validar el acceso. Vuelve a intentarlo o solicita ayuda a soporte. La configuración de tu cuenta no cambia tus permisos.",
             retry: "Volver a intentar",
             account: "Abrir mi cuenta",
           }
@@ -73,14 +73,14 @@ export function IdentityAccessStatus() {
         ? {
             eyebrow: "CONNECTION UNAVAILABLE",
             title: "Your account isn’t available right now.",
-            description: "We couldn’t retrieve your account details. Try again in a moment or sign in again.",
+            description: "We couldn’t retrieve your account details. Try again in a moment. You don’t need to change your account settings.",
             retry: "Retry connection",
             account: "Open my account",
           }
         : {
             eyebrow: "ACCOUNT ACCESS",
             title: "We couldn’t load your profile.",
-            description: "Your session is still active. Try again or open your secure account settings.",
+            description: "We couldn’t verify access. Try again or contact support. Account settings do not change your permissions.",
             retry: "Try again",
             account: "Open my account",
           };
@@ -133,11 +133,11 @@ export function IdentityAccessStatus() {
           </Button>
           <Button asChild variant="outline" className="usg-access-account">
             <a
-              href={requiresStaffSignup ? `${basePath}/` : `${basePath}/account`}
+              href={requiresVerification ? `${basePath}/account` : `${basePath}/`}
               target={isEmbedded ? "_blank" : undefined}
               rel={isEmbedded ? "noreferrer" : undefined}
             >
-              {copy.account}
+              {requiresVerification ? copy.account : (isSpanish ? "Volver al inicio" : "Back to home")}
             </a>
           </Button>
           <Button onClick={handleSignOut} disabled={retrying || signingOut} variant="ghost" className="usg-access-signout">

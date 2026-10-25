@@ -43,3 +43,15 @@ account-management page unexpectedly.
 failures and permission denials. Retire private state and avoid automatic
 landing/login/account redirect loops; preserve intentionally opened account
 settings for valid sessions.
+
+Session recovery must keep managed Clerk's browser cookie/proxy transport rather
+than adding explicit browser bearer tokens.
+
+**Why:** The managed-auth canonical guidance makes the proxy and session cookies
+the browser authentication contract. An API failure alone is not evidence that
+the application needs a different transport.
+
+**How to apply:** Revalidate the current cookie-backed identity before treating an
+API 401 as expiry. Keep local account restrictions and schema/provider/network
+availability failures distinct from session revocation, and never bypass the
+readiness or verified-identity gates to restore login.

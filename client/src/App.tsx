@@ -1,6 +1,8 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { ClerkShell } from "@/components/ClerkShell";
+import { SessionRecoveryBoundary } from "@/components/SessionRecoveryBoundary";
+import { SessionQueries } from "@/components/SessionQueries";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import ManagedSignIn from "@/pages/ManagedSignIn";
 import { AuthenticateWithRedirectCallback } from "@clerk/react";
@@ -8,11 +10,9 @@ import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
-import { createQueryClient } from "./lib/queryClient";
 import { ClientWorkspaceProvider } from "@/components/client/ClientWorkspace";
 import { useAuth } from "@/hooks/useAuth";
-import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useAuth as useClerkAuth } from "@clerk/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { DashboardSection, SectionLoading } from "@/components/DashboardSection";
 import { getClientSidebarLinks } from "@/lib/clientSidebar";
 import { getPartnerSidebarLinks } from "@/lib/partnerSidebar";
@@ -305,20 +305,10 @@ function IdentityGate({ children }: { children: ReactNode }) {
     setReadyScope(scope);
   }, [scope, readyScope, client]);
   const isAccountManagement = location === "/account" || location.startsWith("/account/") || location === "/admin-invitation";
-  if (clerkSignedIn && identityError && !isAccountManagement) return <IdentityAccessStatus />;
+  if (clerkSignedIn && identityError && !isAccountManagement && location !== "/") return <IdentityAccessStatus />;
   if (scope !== readyScope) return <RouteFallback />;
   return <>{children}</>;
 }
-
-function SessionQueries({ children }: { children: ReactNode }) {
-  const { isSignedIn, sessionId } = useClerkAuth();
-  const scope = isSignedIn ? sessionId : null;
-  const client = useMemo(() => createQueryClient(), [scope]);
-  useEffect(() => () => { void client.cancelQueries(); client.clear(); }, [client]);
-  return <QueryClientProvider client={client}><SessionTree key={scope ?? "signed-out"}>{children}</SessionTree></QueryClientProvider>;
-}
-
-function SessionTree({ children }: { children: ReactNode }) { return <>{children}</>; }
 
 function ConditionalAnalytics() {
   const [location] = useLocation();
@@ -331,6 +321,7 @@ function ConditionalAnalytics() {
 function App() {
   return (
     <ClerkShell>
+      <SessionRecoveryBoundary>
       <SessionQueries>
         <TooltipProvider>
           <Toaster />
@@ -342,6 +333,7 @@ function App() {
           </IdentityGate>
         </TooltipProvider>
       </SessionQueries>
+      </SessionRecoveryBoundary>
     </ClerkShell>
   );
 }

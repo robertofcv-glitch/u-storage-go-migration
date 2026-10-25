@@ -340,7 +340,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { clerkSignedIn, identityError, isLoading } = useAuth();
-  const forceRedirectUrl = "/auth/continue";
+  const forceRedirectUrl = `${basePath}/auth/continue`;
   let storedBackPath: string | null = null;
   try {
     storedBackPath = window.sessionStorage.getItem(AUTH_BACK_STORAGE_KEY);

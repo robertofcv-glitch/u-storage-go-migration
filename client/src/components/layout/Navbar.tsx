@@ -4,8 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Globe, Menu, ChevronDown, User, Truck, Shield, LogOut, UserCircle } from "lucide-react";
 import { useState } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { useQueryClient } from "@tanstack/react-query";
-import { useClerk } from "@clerk/react";
 import { useAuth } from "@/hooks/useAuth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -35,9 +33,7 @@ interface CurrentUser {
 export function Navbar() {
   const { t, i18n } = useTranslation();
   const [location, setLocation] = useLocation();
-  const queryClient = useQueryClient();
-  const { signOut } = useClerk();
-  const { user: currentUser, isAuthenticated: isLoggedIn } = useAuth();
+  const { user: currentUser, isAuthenticated: isLoggedIn, logout } = useAuth();
   const dashboardRoles = getDashboardRoles(currentUser?.roles?.map(r => r.role) || []);
 
   const toggleLanguage = () => {
@@ -81,9 +77,7 @@ export function Navbar() {
 
   const handleLogout = async () => {
     try {
-      queryClient.clear();
-      await signOut({ redirectUrl: "/" });
-      queryClient.clear();
+      await logout();
     } catch (error) {
       console.error("Logout failed:", error);
     }

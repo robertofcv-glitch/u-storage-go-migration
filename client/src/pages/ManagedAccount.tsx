@@ -24,7 +24,7 @@ export default function ManagedAccount() {
     );
   }
 
-  if (!clerkSignedIn) return <Redirect to={`${basePath}/sign-in`} />;
+  if (!clerkSignedIn) return <Redirect to="/" replace />;
 
   return (
     <main className="usg-account-page">
