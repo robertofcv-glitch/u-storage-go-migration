@@ -43,7 +43,7 @@ export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard/inventory", label: "Inventory", labelEs: "Inventario", icon: Package, permission: "module:inventory" },
   { href: "/admin/dashboard/pricing", label: "Pricing", labelEs: "Precios", icon: DollarSign, permission: "module:pricing" },
   { href: "/admin/dashboard/ustorage", label: "U-Storage Branches", labelEs: "Sucursales U-Storage", icon: Warehouse, permission: "module:ustorage" },
-  { href: "/admin/dashboard/services", label: "Services", labelEs: "Servicios", icon: ClipboardList, permission: "module:quotes" },
+  { href: "/admin/dashboard/services", label: "Services", labelEs: "Servicios", icon: ClipboardList, permission: "capability:services:read" },
   { href: "/admin/dashboard/partner-documents", label: "Partner documents", labelEs: "Documentos de socios", icon: FileText, permission: "module:companies" },
   { href: "/admin/dashboard/partners", label: "Operations partners", labelEs: "Socios de operaciones", icon: Truck, permission: "module:companies" },
   { href: "/admin/dashboard/payments", label: "Payments · Stripe + Toku", labelEs: "Pagos · Stripe + Toku", icon: CreditCard, permission: "module:payments" },

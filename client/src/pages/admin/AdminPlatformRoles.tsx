@@ -28,6 +28,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SERVICE_CAPABILITIES } from "@shared/platformAdmin";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -73,6 +74,11 @@ const comparableDraft = (draft: RoleDraft) => JSON.stringify({
   modules: [...draft.modules].sort(),
 });
 const labels: Record<string, [string, string]> = {
+  "capability:services:read": ["Shared services · Read", "Servicios compartidos · Consultar"],
+  "capability:services:operations_prepare": ["Services · Operations preparation", "Servicios · Preparación de Operaciones"],
+  "capability:services:operations_execute": ["Services · Operations execution", "Servicios · Ejecución de Operaciones"],
+  "capability:services:cx_prepare": ["Services · CX preparation and follow-up", "Servicios · Preparación y seguimiento de Atención al cliente"],
+  "capability:services:cx_close": ["Services · CX closure", "Servicios · Cierre de Atención al cliente"],
   "module:dashboard": ["Overview", "Resumen"], "module:analytics": ["Analytics", "Analíticas"],
   "module:quotes": ["Quotes", "Cotizaciones"], "module:ratings": ["Ratings", "Calificaciones"],
   "module:activity": ["Activity", "Actividad"], "module:communications": ["Communications", "Comunicaciones"],
@@ -338,11 +344,13 @@ export default function AdminPlatformRoles() {
         .map((item, position) => ({ ...item, position })),
     );
   const moveSectionToWorkspace = (href: string, workspaceKey: AdminWorkspaceKey) => {
+    if (href === "/admin/dashboard/services") return;
     setWorkspaceDraft((current) => normalizeWorkspaceDraft(current.map((item) =>
       item.href === href ? { ...item, workspaceKey, position: Number.MAX_SAFE_INTEGER } : item,
     )));
   };
   const moveSection = (href: string, direction: -1 | 1) => {
+    if (href === "/admin/dashboard/services") return;
     setWorkspaceDraft((current) => {
       const item = current.find((entry) => entry.href === href);
       if (!item) return current;
@@ -358,6 +366,7 @@ export default function AdminPlatformRoles() {
     });
   };
   const dropSection = (href: string, targetWorkspaceKey: AdminWorkspaceKey, targetIndex?: number) => {
+    if (href === "/admin/dashboard/services") return;
     setWorkspaceDraft((current) => {
       const dragged = current.find((entry) => entry.href === href);
       if (!dragged) return current;
@@ -649,7 +658,7 @@ export default function AdminPlatformRoles() {
                               return (
                                 <div
                                   key={section.href}
-                                  draggable
+                                  draggable={section.href !== "/admin/dashboard/services"}
                                   onDragStart={(event) => {
                                     event.dataTransfer.effectAllowed = "move";
                                     event.dataTransfer.setData("text/plain", section.href);
@@ -683,7 +692,7 @@ export default function AdminPlatformRoles() {
                                       size="icon"
                                       className="h-8 w-8"
                                       onClick={() => moveSection(section.href, -1)}
-                                      disabled={index === 0}
+                                      disabled={index === 0 || section.href === "/admin/dashboard/services"}
                                       aria-label={es ? "Mover arriba" : "Move up"}
                                     >
                                       <ArrowUp className="h-4 w-4" />
@@ -694,12 +703,13 @@ export default function AdminPlatformRoles() {
                                       size="icon"
                                       className="h-8 w-8"
                                       onClick={() => moveSection(section.href, 1)}
-                                      disabled={index === sections.length - 1}
+                                      disabled={index === sections.length - 1 || section.href === "/admin/dashboard/services"}
                                       aria-label={es ? "Mover abajo" : "Move down"}
                                     >
                                       <ArrowDown className="h-4 w-4" />
                                     </Button>
                                     <Select
+                                      disabled={section.href === "/admin/dashboard/services"}
                                       value={section.workspaceKey}
                                       onValueChange={(value) => moveSectionToWorkspace(section.href, value as AdminWorkspaceKey)}
                                     >
@@ -842,6 +852,14 @@ export default function AdminPlatformRoles() {
                 </div>
               </section>
 
+              <section aria-label={es ? "Acciones de servicios" : "Service actions"} className="space-y-3 border-t pt-6">
+                <h2 className="text-sm font-semibold">{es ? "Acciones de servicios (independientes del acceso a cotizaciones)" : "Service actions (independent of quote access)"}</h2>
+                {SERVICE_CAPABILITIES.filter(key => modules.includes(key)).map(key =>
+                  <label key={key} className="flex items-center gap-3 text-sm">
+                    <Checkbox checked={selectedModules.includes(key)} disabled={isSuperAdminRole} onCheckedChange={() => toggle(key)} />
+                    {labels[key]?.[es ? 1 : 0] || key}
+                  </label>)}
+              </section>
               <section aria-labelledby="workspace-access-heading" className="space-y-4 border-t pt-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>

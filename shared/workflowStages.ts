@@ -1,3 +1,4 @@
+import { serviceTransitionBlock } from "./serviceLifecycle";
 export const QUOTE_STAGE = {
   DRAFT: "draft",
   SUBMITTED_NEW: "submitted_new",
@@ -70,7 +71,7 @@ export const SERVICE_STAGE_LABELS: Record<ServiceStage, { en: string; es: string
   team_assigned: { en: "Team assigned", es: "Equipo asignado", descriptionEn: "The operating team and resources are assigned.", descriptionEs: "El equipo y los recursos están asignados." },
   en_route: { en: "En route", es: "En camino", descriptionEn: "The team is travelling to the service.", descriptionEs: "El equipo está en camino al servicio." },
   in_progress: { en: "In progress", es: "En curso", descriptionEn: "The service is being performed.", descriptionEs: "El servicio está en ejecución." },
-  finished: { en: "Finished", es: "Finalizado", descriptionEn: "The service is complete.", descriptionEs: "El servicio terminó." },
+  finished: { en: "Service performed (legacy)", es: "Servicio realizado (histórico)", descriptionEn: "Historical physical completion; CX closure is not evidenced.", descriptionEs: "Finalización física histórica; no acredita cierre de Atención al cliente." },
   on_hold: { en: "On hold", es: "En pausa", descriptionEn: "The service is paused pending action.", descriptionEs: "El servicio está pausado a la espera de una acción." },
   cancelled: { en: "Cancelled", es: "Cancelado", descriptionEn: "The service was cancelled.", descriptionEs: "El servicio fue cancelado." },
 };
@@ -128,6 +129,7 @@ export function canTransitionQuoteStage(from: string, to: string): boolean {
 }
 
 export function canTransitionServiceStage(from: string, to: string): boolean {
+  if (serviceTransitionBlock(from, to)) return false;
   const source = normalizeServiceStage(from);
   const target = normalizeServiceStage(to);
   return SERVICE_STAGE_TRANSITIONS[source].includes(target);

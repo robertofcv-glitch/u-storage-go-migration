@@ -32,7 +32,7 @@ import {
   activateCallerPlatformRole,
   requirePlatformPermission,
 } from "./authMiddleware";
-import { PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_ADMIN_ALL_MODULES, validatePlatformRoleModules } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_ADMIN_ALL_PERMISSIONS, validatePlatformRoleModules } from "@shared/platformAdmin";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, isNotNull, inArray } from "drizzle-orm";
 import { 
@@ -9877,7 +9877,12 @@ Return the response as JSON with this exact format:
     const allowedRoutes = new Set(DEFAULT_ADMIN_WORKSPACE_LAYOUT.map((item) => item.href));
     const allowedWorkspaces = new Set<string>(ADMIN_WORKSPACE_DEFINITIONS.map((workspace) => workspace.key));
     const submittedRoutes = new Set(layout.map((item: any) => String(item?.href || "")));
-    const valid = layout.length === allowedRoutes.size
+    const serviceRows = layout.filter((item: any) => item?.href === "/admin/dashboard/services");
+    const serviceWorkspaces = new Set(serviceRows.map((item: any) => item.workspaceKey));
+    const valid = layout.length === allowedRoutes.size + serviceRows.length - 1
+      && serviceRows.length >= 1 && serviceRows.length <= 2
+      && serviceWorkspaces.size === serviceRows.length
+      && serviceRows.every((item: any) => ["admin-operations", "admin-customer-care"].includes(item.workspaceKey))
       && submittedRoutes.size === allowedRoutes.size
       && [...allowedRoutes].every((route) => submittedRoutes.has(route))
       && layout.every((item: any) =>
@@ -9889,7 +9894,7 @@ Return the response as JSON with this exact format:
     if (!valid) return res.status(400).json({ message: "A complete valid workspace layout is required" });
 
     const normalized = ADMIN_WORKSPACE_DEFINITIONS.flatMap((workspace) =>
-      layout
+      reconcileAdminWorkspaceLayout(layout)
         .filter((item: any) => item.workspaceKey === workspace.key)
         .sort((a: any, b: any) => a.position - b.position)
         .map((item: any, position: number) => ({
@@ -9900,7 +9905,11 @@ Return the response as JSON with this exact format:
     );
     await db.transaction(async (tx) => {
       await tx.delete(adminWorkspaceSections);
-      await tx.insert(adminWorkspaceSections).values(normalized.map((item) => ({
+      // The route-keyed legacy table stores one service row. Reconciliation
+      // materializes the required pinned CX membership on every read.
+      await tx.insert(adminWorkspaceSections).values(normalized.filter(item =>
+        item.href !== "/admin/dashboard/services" || item.workspaceKey === "admin-operations"
+      ).map((item) => ({
         ...item,
         updatedBy: getCallerUserId(req),
       })));
@@ -9925,7 +9934,7 @@ Return the response as JSON with this exact format:
       ...role,
       modules: modules.filter((module) => module.roleId === role.id).map((module) => module.moduleKey),
       assignedUsers: assignmentMap.get(role.slug) || 0,
-    })), availableModules: PLATFORM_ADMIN_ALL_MODULES.filter((module) => module !== "module:role_management") });
+    })), availableModules: PLATFORM_ADMIN_ALL_PERMISSIONS.filter((module) => module !== "module:role_management") });
   });
 
   app.post("/api/admin/platform-roles", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {

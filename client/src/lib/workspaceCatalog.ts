@@ -2,6 +2,7 @@ import {
   ADMIN_WORKSPACE_DEFINITIONS,
   reconcileAdminWorkspaceLayout,
   type AdminWorkspaceLayoutItem,
+  SHARED_SERVICE_ROUTE,
 } from "@shared/adminWorkspaces";
 
 export type DashboardAudience = "admin" | "client" | "mover";
@@ -130,12 +131,19 @@ export function resolveWorkspaceKey<T extends WorkspaceLink>(
   location: string,
   selectedKey?: WorkspaceKey,
 ): WorkspaceKey | undefined {
+  const path = location.split("?")[0];
+  if (path === SHARED_SERVICE_ROUTE || path.startsWith(`${SHARED_SERVICE_ROUTE}/`)) {
+    const requested = new URLSearchParams(location.split("?")[1] || "").get("workspace");
+    const matching = groups.filter(group => group.links.some(link => link.href === SHARED_SERVICE_ROUTE));
+    return matching.find(group => group.key === requested)?.key ?? matching[0]?.key;
+  }
   return getWorkspaceForRoute(groups, location)?.key
     ?? groups.find((group) => group.key === selectedKey)?.key
     ?? groups[0]?.key;
 }
 
 export function isNavigationLinkActive(href: string, location: string, links: readonly WorkspaceLink[]): boolean {
+  location = location.split("?")[0];
   if (location === href) return true;
   if (!location.startsWith(`${href}/`)) return false;
   return !links.some((candidate) =>

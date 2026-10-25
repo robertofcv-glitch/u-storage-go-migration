@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { serviceWorkspaceHref } from "@shared/adminWorkspaces";
 import { AlertTriangle, CalendarDays, ClipboardList, Clock3, GitBranch, Search, Truck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +42,7 @@ const dateValue = (s: Service) => s.serviceDate || s.moveDate;
 export default function AdminServices() {
   const { i18n } = useTranslation(); const lang = i18n.language === "es" ? "es" : "en";
   const [, setLocation] = useLocation(); const [filter, setFilter] = useState("all"); const [search, setSearch] = useState("");
+  const workspace = new URLSearchParams(useSearch()).get("workspace");
   const query = useQuery({ queryKey: ["/api/admin/services", filter], queryFn: async () => {
     const r = await fetch(`/api/admin/services?view=${filter}`, { credentials: "include" }); if (!r.ok) throw new Error("services"); return r.json();
   }});
@@ -50,7 +52,7 @@ export default function AdminServices() {
   }), [query.data, search]);
   const title = lang === "es" ? "Servicios" : "Services";
    return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-5">
-    <header><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{lang === "es" ? "Operaciones" : "Operations"}</div><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{lang === "es" ? "Gestiona cada servicio después de la venta y hasta su cierre." : "Manage every service from sale handoff through completion."}</p></header>
+    <header><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</div><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{lang === "es" ? "Gestiona cada servicio después de la venta y hasta su cierre." : "Manage every service from sale handoff through completion."}</p></header>
      <Tabs defaultValue="services" className="w-full">
        <TabsList>
          <TabsTrigger value="services" data-testid="tab-services"><ClipboardList className="mr-2 h-4 w-4" />{lang === "es" ? "Servicios" : "Services"}<Badge variant="secondary" className="ml-2">{services.length}</Badge></TabsTrigger>
@@ -63,7 +65,7 @@ export default function AdminServices() {
        query.isError ? <div className="p-8 text-center text-red-700">{lang === "es" ? "No se pudieron cargar los servicios." : "Services could not be loaded."}</div> :
        services.length === 0 ? <div className="p-8 text-center text-muted-foreground">{lang === "es" ? "No hay servicios para este filtro." : "No services match this filter."}</div> :
        <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/40"><tr>{["Customer","Quote","Branch / company","Date","Collection","Readiness","Resources","Stage","Alerts"].map((x, i) => <th key={x} className="whitespace-nowrap p-3 text-left font-semibold">{lang === "es" ? ["Cliente","Cotización","Sucursal / empresa","Fecha","Cobro","Preparación","Recursos","Etapa","Alertas"][i] : x}</th>)}</tr></thead><tbody>
-         {services.map(s => { const date = dateValue(s); const deadline = s.paymentDeadline && new Date(s.paymentDeadline); const urgent = deadline && !isNaN(deadline.getTime()) && deadline.getTime() < Date.now() + 48 * 3600000; return <tr key={s.id} onClick={() => setLocation(`/admin/dashboard/services/${s.id}`)} className="cursor-pointer border-b hover:bg-muted/30">
+         {services.map(s => { const date = dateValue(s); const deadline = s.paymentDeadline && new Date(s.paymentDeadline); const urgent = deadline && !isNaN(deadline.getTime()) && deadline.getTime() < Date.now() + 48 * 3600000; return <tr key={s.id} onClick={() => setLocation(serviceWorkspaceHref(`/admin/dashboard/services/${s.id}`, workspace))} className="cursor-pointer border-b hover:bg-muted/30">
            <td className="p-3"><div className="font-medium">{s.customerName || s.customerEmail || "—"}</div>{urgent && <div className="mt-1 flex items-center gap-1 text-xs text-amber-700"><Clock3 className="h-3 w-3" />{lang === "es" ? "Plazo cercano" : "Deadline soon"}</div>}</td>
            <td className="p-3 font-medium">{s.quoteNumber || s.quoteId?.slice(0, 8) || "—"}</td><td className="p-3">{s.branchName || s.companyName || "—"}</td>
            <td className="whitespace-nowrap p-3">{date ? <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{new Date(date).toLocaleDateString()}</span> : "—"}</td>

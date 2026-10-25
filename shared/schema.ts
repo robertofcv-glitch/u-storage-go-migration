@@ -268,9 +268,7 @@ export const partnerParticipation = pgTable("partner_participation", {
   reviewedAt: timestamp("reviewed_at").notNull().defaultNow(),
 });
 
-export const PLATFORM_CAPABILITIES = {
-  ASSISTED_QUOTES: "capability:quotes:assisted",
-} as const;
+export { PLATFORM_CAPABILITIES } from "./platformAdmin";
 
 /** Generalized company identity. moverProfileId preserves legacy partner IDs. */
 export const COMPANY_CLASSIFICATIONS = {

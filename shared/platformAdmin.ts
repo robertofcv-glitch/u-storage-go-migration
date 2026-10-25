@@ -34,17 +34,32 @@ export const ADMIN_MODULE_PERMISSIONS = {
 export const PLATFORM_CAPABILITIES = {
   // Legacy stored grant, preserved for compatibility; sales access now uses QUOTES.
   ASSISTED_QUOTES: "capability:quotes:assisted",
+  SERVICE_READ: "capability:services:read",
+  SERVICE_OPERATIONS_PREPARE: "capability:services:operations_prepare",
+  SERVICE_OPERATIONS_EXECUTE: "capability:services:operations_execute",
+  SERVICE_CX_PREPARE: "capability:services:cx_prepare",
+  SERVICE_CX_CLOSE: "capability:services:cx_close",
 } as const;
+export const SERVICE_CAPABILITIES = Object.values(PLATFORM_CAPABILITIES).filter(key => key.startsWith("capability:services:"));
+
+/** Quote readers retain historical read access, never inferred service writes. */
+export function canReadServices(permissions: readonly string[]): boolean {
+  return permissions.includes("*") || permissions.includes(ADMIN_MODULE_PERMISSIONS.QUOTES)
+    || SERVICE_CAPABILITIES.some(key => permissions.includes(key));
+}
 
 export function isAssistedQuotesRole(slug: string | null): boolean {
   return slug === PLATFORM_ADMIN_ROLES.VENTAS || slug === PLATFORM_ADMIN_ROLES.COMMERCIAL;
 }
 
 const ALL_MODULES = Object.values(ADMIN_MODULE_PERMISSIONS);
+export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES];
 
 export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
   super_admin: ["*"],
   operations: [
+    PLATFORM_CAPABILITIES.SERVICE_READ,
+    PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_PREPARE, PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_EXECUTE,
     ADMIN_MODULE_PERMISSIONS.DASHBOARD, ADMIN_MODULE_PERMISSIONS.ANALYTICS,
     ADMIN_MODULE_PERMISSIONS.QUOTES, ADMIN_MODULE_PERMISSIONS.RATINGS,
     ADMIN_MODULE_PERMISSIONS.ACTIVITY, ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS,
@@ -64,6 +79,8 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
     ADMIN_MODULE_PERMISSIONS.PAYMENTS,
   ],
   customer_service: [
+    PLATFORM_CAPABILITIES.SERVICE_READ,
+    PLATFORM_CAPABILITIES.SERVICE_CX_PREPARE, PLATFORM_CAPABILITIES.SERVICE_CX_CLOSE,
     ADMIN_MODULE_PERMISSIONS.DASHBOARD, ADMIN_MODULE_PERMISSIONS.QUOTES,
     ADMIN_MODULE_PERMISSIONS.RATINGS, ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS,
     ADMIN_MODULE_PERMISSIONS.WHATSAPP, ADMIN_MODULE_PERMISSIONS.USERS,
@@ -122,7 +139,7 @@ export function validatePlatformRoleModules(
     return { valid: false, message: "Role management access is reserved for Super Admin" };
   }
   if (modules.some((module) =>
-    !ALL_MODULES.includes(module as typeof ALL_MODULES[number]) &&
+    !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) &&
     !(module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES &&
       options.existingRole && isAssistedQuotesRole(options.existingRole.slug) &&
       options.existingRole.modules.includes(module))

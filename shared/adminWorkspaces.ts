@@ -2,7 +2,7 @@ export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-overview", label: { en: "Overview", es: "Resumen" }, routes: ["/admin/dashboard", "/admin/dashboard/analytics", "/admin/dashboard/activity"] },
   { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/quotes"] },
   { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/partner-documents", "/admin/dashboard/partners", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
-  { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/ratings", "/admin/dashboard/communications", "/admin/dashboard/whatsapp-inbox", "/admin/dashboard/ai-agent"] },
+  { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/services", "/admin/dashboard/ratings", "/admin/dashboard/communications", "/admin/dashboard/whatsapp-inbox", "/admin/dashboard/ai-agent"] },
   { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/blog"] },
   { key: "admin-finance", label: { en: "Finance", es: "Finanzas" }, routes: ["/admin/dashboard/payments", "/admin/dashboard/ancillary-services"] },
   { key: "admin-organization", label: { en: "Organization", es: "Organización" }, routes: ["/admin/dashboard/usuarios", "/admin/dashboard/roles"] },
@@ -10,6 +10,11 @@ export const ADMIN_WORKSPACE_DEFINITIONS = [
 ] as const;
 
 export type AdminWorkspaceKey = typeof ADMIN_WORKSPACE_DEFINITIONS[number]["key"];
+export const SHARED_SERVICE_ROUTE = "/admin/dashboard/services";
+export const SERVICE_WORKSPACES = ["admin-operations", "admin-customer-care"] as const;
+export function serviceWorkspaceHref(href: string, workspace?: string | null): string {
+  return `${href}?workspace=${workspace === "admin-customer-care" ? workspace : "admin-operations"}`;
+}
 
 export interface AdminWorkspaceLayoutItem {
   href: string;
@@ -37,20 +42,25 @@ export function reconcileAdminWorkspaceLayout(
     // Retain the user's chosen workspace and order for legacy partner links.
     const item = { ...savedItem, href: savedItem.href === "/admin/dashboard/movers" ? "/admin/dashboard/partners" : savedItem.href };
     const workspace = ADMIN_WORKSPACE_DEFINITIONS.find(workspace => workspace.key === item.workspaceKey);
+    // Services is the only intentionally shared destination. Keep its two
+    // required memberships; all other customized routes remain singletons.
+    const identity = item.href === SHARED_SERVICE_ROUTE ? `${item.workspaceKey}:${item.href}` : item.href;
     if (
       !validRoutes.has(item.href)
       || !workspace
-      || seenRoutes.has(item.href)
+      || (item.href === SHARED_SERVICE_ROUTE && !(SERVICE_WORKSPACES as readonly string[]).includes(item.workspaceKey))
+      || seenRoutes.has(identity)
     ) continue;
     grouped.get(workspace.key)!.push({ ...item, workspaceKey: workspace.key });
-    seenRoutes.add(item.href);
+    seenRoutes.add(identity);
   }
 
   for (const item of DEFAULT_ADMIN_WORKSPACE_LAYOUT) {
-    if (seenRoutes.has(item.href)) continue;
+    const identity = item.href === SHARED_SERVICE_ROUTE ? `${item.workspaceKey}:${item.href}` : item.href;
+    if (seenRoutes.has(identity)) continue;
     const workspaceItems = grouped.get(item.workspaceKey)!;
     workspaceItems.splice(Math.min(item.position, workspaceItems.length), 0, item);
-    seenRoutes.add(item.href);
+    seenRoutes.add(identity);
   }
 
   return ADMIN_WORKSPACE_DEFINITIONS.flatMap((workspace) =>

@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useRoute } from "wouter";
+import { useLocation, useRoute, useSearch } from "wouter";
+import { serviceWorkspaceHref } from "@shared/adminWorkspaces";
+import { canEditServiceChecklist, serviceTransitionBlock } from "@shared/serviceLifecycle";
+import { PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
+import { useCurrentIdentity } from "@/hooks/useAuth";
 import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, Flag, Loader2, MapPin, PackageCheck, Route, Truck, Upload, Users, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,7 +82,7 @@ function ServiceStageActions({
   return (
     <div className="flex flex-wrap gap-2">
       {primary && (
-        <Button onClick={() => onTransition(primary.next)} disabled={pending}>
+        <Button onClick={() => onTransition(primary.next)} disabled={pending || !!serviceTransitionBlock(stage, primary.next)} title={serviceTransitionBlock(stage, primary.next) || undefined}>
           <CheckCircle2 className="mr-2 h-4 w-4" />
           {lang === "es" ? primary.es : primary.en}
         </Button>
@@ -100,6 +104,11 @@ function ServiceStageActions({
 
 export default function AdminServiceDetails() {
   const { i18n } = useTranslation(); const lang = i18n.language === "es" ? "es" : "en"; const [, setLocation] = useLocation(); const [, params] = useRoute("/admin/dashboard/services/:serviceId"); const id = params?.serviceId; const qc = useQueryClient();
+  const workspace = new URLSearchParams(useSearch()).get("workspace");
+  const identity = useCurrentIdentity();
+  const permissions = (identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user)?.effectivePermissions || [];
+  const canExecute = hasPlatformPermission(permissions, PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_EXECUTE);
+  const canFinance = hasPlatformPermission(permissions, "module:payments");
   const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [evidence, setEvidence] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
   const query = useQuery({ queryKey: [`/api/admin/services/${id}`], enabled: !!id, queryFn: async () => read(await request(`/api/admin/services/${id}`, "GET")) });
   const mutate = useMutation({ mutationFn: ({ url, method, body }: { url: string; method: string; body?: unknown }) => request(url, method, body), onSuccess: () => { qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); setNote(""); setEvidence(""); } });
@@ -138,9 +147,15 @@ export default function AdminServiceDetails() {
   const guidance = STAGE_GUIDANCE[stage];
   const vehicles = Array.isArray(service.resources) ? service.resources.map((item: any) => item.vehicle || item) : (service.resources?.vehicles || []);
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="mx-auto max-w-7xl space-y-5">
-    <header className="flex flex-col gap-3 sm:flex-row sm:items-start"><div className="flex flex-1 items-start gap-3"><Button variant="ghost" size="icon" onClick={() => setLocation("/admin/dashboard/services")}><ArrowLeft className="h-5 w-5" /></Button><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{lang === "es" ? "Operaciones · Servicios" : "Operations · Services"}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{quote.quoteNumber || snapshot.quoteNumber || service.id}</p></div></div><div className="flex items-center gap-2 self-end sm:self-auto"><Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button><Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div></header>
+    <header className="flex flex-col gap-3 sm:flex-row sm:items-start">
+      <div className="flex flex-1 items-start gap-3">
+        <Button aria-label={lang === "es" ? "Volver a servicios" : "Back to services"} variant="ghost" size="icon" onClick={() => setLocation(serviceWorkspaceHref("/admin/dashboard/services", workspace))}><ArrowLeft className="h-5 w-5" /></Button>
+        <div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente · Servicios" : "Customer Care · Services") : (lang === "es" ? "Operaciones · Servicios" : "Operations · Services")}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{quote.quoteNumber || snapshot.quoteNumber || service.id}</p></div>
+      </div>
+      <div className="flex items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, "module:quotes") && <Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
+    </header>
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
-     {service.quoteId && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
+     {service.quoteId && canFinance && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
      {commercialTerms.snapshot && <Card className="overflow-hidden border-[#b9a5be] bg-[#fffdfa]">
        <CardHeader className="border-b border-[#e6dce8] bg-[#f7f1f8]">
          <div className="flex flex-wrap items-start justify-between gap-3">
@@ -212,19 +227,25 @@ export default function AdminServiceDetails() {
       <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-2 sm:grid-cols-3">
-          <div><Label>{lang === "es" ? "Razón (obligatoria para pausa/cancelación)" : "Reason (required for hold/cancellation)"}</Label><Input value={reason} onChange={e => setReason(e.target.value)} /></div>
+          <div><Label htmlFor="service-action-reason">{lang === "es" ? "Razón (obligatoria para pausa/cancelación)" : "Reason (required for hold/cancellation)"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
           <div><Label>{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
         </div>
-        <ServiceStageActions stage={stage} pending={mutate.isPending} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
-         {!["finished", "cancelled"].includes(stage) && service.quoteId && <Button variant="destructive" onClick={() => document.getElementById("quote-finance-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
+        <p className="text-sm text-muted-foreground">{lang === "es" ? "Los avances están deshabilitados hasta implementar la aprobación explícita de Operaciones y Atención al cliente. Asignar recursos no confirma preparación ni cierre." : "Progress commands are disabled until explicit Operations and CX approvals are implemented. Resource assignment is not readiness or closure."}</p>
+        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
+         {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <Button variant="destructive" onClick={() => document.getElementById("quote-finance-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}
       </CardContent>
     </Card>
-    <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>{lang === "es" ? "Lista de preparación" : "Readiness checklist"}</CardTitle></CardHeader><CardContent className="space-y-2">{checklist.length ? checklist.map(item => <div key={item.key} className="flex items-center gap-3 rounded border p-3"><Button size="sm" variant={item.completed ? "default" : "outline"} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/checklist/${encodeURIComponent(item.key)}`, method: "PATCH", body: { completed: !item.completed, notes: note || undefined, evidenceReference: evidence || undefined } })}>{item.completed ? "✓" : "○"}</Button><span className={item.completed ? "line-through text-muted-foreground" : ""}>{lang === "es" ? item.labelEs || item.label || item.key : item.label || item.key}{item.required && !item.completed ? <Badge className="ml-2 bg-amber-100 text-amber-900">{lang === "es" ? "Requerido" : "Required"}</Badge> : null}</span></div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
+    <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>{lang === "es" ? "Lista de preparación" : "Readiness checklist"}</CardTitle></CardHeader>
+      <CardContent className="space-y-2">{checklist.length ? checklist.map(item =>
+        <div key={item.key} className="flex items-center gap-3 rounded border p-3">
+          <Button size="sm" disabled={mutate.isPending || !canEditServiceChecklist(permissions, item.key)} variant={item.completed ? "default" : "outline"} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/checklist/${encodeURIComponent(item.key)}`, method: "PATCH", body: { completed: !item.completed, notes: note || undefined, evidenceReference: evidence || undefined } })}>{item.completed ? "✓" : "○"}</Button>
+          <span className={item.completed ? "line-through text-muted-foreground" : ""}>{lang === "es" ? item.labelEs || item.label || item.key : item.label || item.key}{item.required && !item.completed ? <Badge className="ml-2 bg-amber-100 text-amber-900">{lang === "es" ? "Requerido" : "Required"}</Badge> : null}</span>
+        </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
        <Card><CardHeader><CardTitle className="flex items-center gap-2"><Upload className="h-4 w-4" />{lang === "es" ? "Transferencia bancaria" : "Bank transfer"}</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-3"><fieldset disabled={!canFinance || mutate.isPending} className="space-y-3">
            {hasSnapshotOffer ? <><p className="rounded-lg border border-[#d9c4bd] bg-[#fff8f2] p-3 text-sm text-[#6b4b43]">{lang === "es" ? "Oferta congelada: el registro, verificación, conciliación y reembolso se gestionan en el panel financiero. El historial heredado se conserva solo para consulta." : "Frozen offer: receipt, verification, reconciliation, and refund actions belong in the finance panel. Legacy history remains read-only."}</p>{collections.length ? <div className="space-y-2">{collections.map((item: any) => <div key={item.id} className="rounded border p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><span>{item.method || item.type || "bank_transfer"} · {item.status || item.state || "—"} · {item.amount} {item.currency}</span><span>{item.reference || item.externalReference || "—"}</span></div></div>)}</div> : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin cobros heredados registrados." : "No legacy collection records."}</p>}</> : <>
           {paymentEvidenceLocked && <p role="status" className="text-sm text-muted-foreground">
             {lang === "es" ? "El pago confirmado es inmutable, incluso tras cancelar. Las correcciones y reembolsos requieren el proceso financiero aprobado; no edites la evidencia original."
@@ -256,7 +277,7 @@ export default function AdminServiceDetails() {
             </div>;
           })}
            </>}
-        </CardContent>
+        </fieldset></CardContent>
       </Card></div>
     <Card><CardHeader><CardTitle>{lang === "es" ? "Línea de tiempo y feedback" : "Timeline & feedback"}</CardTitle></CardHeader><CardContent className="space-y-3">{service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="flex gap-3 border-l-2 border-[#d9c4bd] pl-4"><Clock3 className="h-4 w-4 text-[#b85631]" /><div><p className="font-medium">{event.label || event.action || event.actionType || "Update"}</p><p className="text-xs text-muted-foreground">{event.createdAt ? new Date(event.createdAt).toLocaleString() : ""} · {event.actorName || event.actor || ""}</p><p className="text-sm text-muted-foreground">{event.notes || event.description || ""}</p></div></div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}<div className="rounded-lg bg-muted/50 p-3 text-sm"><strong>{lang === "es" ? "Feedback" : "Feedback"}:</strong> {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</div></CardContent></Card>
   </div></DashboardLayout>;

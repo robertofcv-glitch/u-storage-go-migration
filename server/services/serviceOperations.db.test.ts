@@ -581,29 +581,32 @@ test("expired and rejected collections release vehicle and crew holds", async ()
   assert.ok(rejectedCrew.every(row => row.status === "released"));
 });
 
-test("team-assigned transition is blocked until every required checklist item is complete", async () => {
+test("progress remains disabled even with every legacy checklist item complete", async () => {
   const fixture = await createQuote({ priceProposalAmount: "0" });
   await createService(fixture, "0");
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.SCHEDULED, fixture.admin);
-  await assert.rejects(() => transitionService(fixture.service!, SERVICE_STAGE_V2.TEAM_ASSIGNED, fixture.admin), /Required checklist incomplete/);
+  await assert.rejects(() => transitionService(fixture.service!, SERVICE_STAGE_V2.SCHEDULED, fixture.admin), /disabled until dual readiness/);
   for (const key of SERVICE_CHECKLIST_KEYS) await setChecklist(fixture.service!, key, true, fixture.admin);
-  const ready = await transitionService(fixture.service!, SERVICE_STAGE_V2.TEAM_ASSIGNED, fixture.admin);
-  assert.equal(ready.stage, SERVICE_STAGE_V2.TEAM_ASSIGNED);
+  for (const stage of ["team_assigned", "ready_for_service", "en_route", "in_progress", "finished", "closed", "unknown"]) {
+    await assert.rejects(() => transitionService(fixture.service!, stage, fixture.admin, "override"), /disabled until dual readiness/);
+  }
+  const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, fixture.service!) });
+  assert.equal(service?.stage, "confirmed");
 });
 
-test("finished transition issues one feedback request and one timeline event", async () => {
+test("blocked finish does not issue feedback; historical finished work cannot reopen", async () => {
   const fixture = await createQuote({ priceProposalAmount: "0" });
   await createService(fixture, "0");
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.SCHEDULED, fixture.admin);
-  for (const key of SERVICE_CHECKLIST_KEYS) await setChecklist(fixture.service!, key, true, fixture.admin);
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.TEAM_ASSIGNED, fixture.admin);
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.EN_ROUTE, fixture.admin);
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.IN_PROGRESS, fixture.admin);
-  await transitionService(fixture.service!, SERVICE_STAGE_V2.FINISHED, fixture.admin, "Finished");
+  await db.update(operationalServices).set({ stage: "in_progress" }).where(eq(operationalServices.id, fixture.service!));
+  await assert.rejects(() => transitionService(fixture.service!, SERVICE_STAGE_V2.FINISHED, fixture.admin, "Finished"), /disabled until dual readiness/);
   const feedback = await db.select().from(serviceFeedbackRequests).where(eq(serviceFeedbackRequests.serviceId, fixture.service!));
   const timeline = await db.select().from(serviceTimelineEvents).where(and(eq(serviceTimelineEvents.serviceId, fixture.service!), eq(serviceTimelineEvents.type, "service.feedback_issued")));
-  assert.equal(feedback.length, 1);
-  assert.equal(timeline.length, 1);
+  assert.equal(feedback.length, 0);
+  assert.equal(timeline.length, 0);
+  for (const stage of ["finished", "completed"]) {
+    await db.update(operationalServices).set({ stage }).where(eq(operationalServices.id, fixture.service!));
+    await assert.rejects(() => transitionService(fixture.service!, "confirmed", fixture.admin), /cannot be reopened/);
+    await assert.rejects(() => transitionService(fixture.service!, "on_hold", fixture.admin, "reason"), /cannot be reopened/);
+  }
 });
 
 test("collection IDs cannot be used across service ownership boundaries", async () => {

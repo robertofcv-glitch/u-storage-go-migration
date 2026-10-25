@@ -21,6 +21,7 @@ import {
 } from "@shared/workflowStages";
 import { hasCommercialConfirmation, moneyMinor } from "@shared/quoteLifecycle";
 import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quoteLifecycle";
+import { serviceLifecycleForRecord, serviceTransitionBlock } from "@shared/serviceLifecycle";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -460,7 +461,9 @@ export async function transitionService(serviceId: string, toStage: string, acto
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + service.quoteId}, 0))`);
     const lockedService = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (lockedService?.stage === "cancelled") throw new ServiceOperationError("Cancelled services cannot be resumed", 409);
-    const normalizedFromStage = normalizeServiceStage(service.stage);
+    const block = serviceTransitionBlock(lockedService?.stage || "", toStage);
+    if (block) throw new ServiceOperationError(block, 409);
+    const normalizedFromStage = normalizeServiceStage(lockedService?.stage);
     const normalizedToStage = normalizeServiceStage(toStage);
     if (!canTransitionServiceStage(normalizedFromStage, normalizedToStage)) throw new ServiceOperationError(`Cannot transition service from ${service.stage} to ${toStage}`, 409);
     if (normalizedToStage === SERVICE_STAGE_V2.TEAM_ASSIGNED) {
@@ -700,6 +703,7 @@ export async function getServiceDetail(serviceId: string) {
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
+    lifecycle: serviceLifecycleForRecord(service),
     service: { ...service, ...queueFields, quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };

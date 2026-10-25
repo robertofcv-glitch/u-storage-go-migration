@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+import { serviceWorkspaceHref, SHARED_SERVICE_ROUTE } from "@shared/adminWorkspaces";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,7 @@ export function DashboardLayout({ children, links, userType }: DashboardLayoutPr
 function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProps) {
   useNoIndex();
   const [location, setLocation] = useLocation();
+  const search = useSearch();
   const { t, i18n } = useTranslation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -241,7 +243,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const canSwitchRoles = allNavigationOptions.length > 1;
   const workspaceGroups = groupLinksByWorkspace(navLinks, userType, i18n.language, workspaceLayoutData?.layout);
   const resolvedAdminWorkspace = userType === "admin"
-    ? resolveWorkspaceKey(workspaceGroups, location, selectedAdminWorkspace)
+    ? resolveWorkspaceKey(workspaceGroups, `${location}?${search}`, selectedAdminWorkspace)
     : undefined;
   const visibleWorkspaceGroups = userType === "admin"
     ? workspaceGroups.filter((workspace) => workspace.key === resolvedAdminWorkspace)
@@ -257,7 +259,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     const destination = workspace.links[0]?.href;
     if (destination) runGuardedNavigation(() => {
       setSelectedAdminWorkspace(workspaceKey);
-      setLocation(destination);
+      setLocation(destination === SHARED_SERVICE_ROUTE ? serviceWorkspaceHref(destination, workspaceKey) : destination);
       setMobileOpen(false);
     });
   };
@@ -366,11 +368,11 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
                    const isActive = isNavigationLinkActive(link.href, location, navLinks);
                    return <Link
                   key={link.href}
-                href={link.href}
+                href={link.href === SHARED_SERVICE_ROUTE ? serviceWorkspaceHref(link.href, workspace.key) : link.href}
                 onClick={(event) => {
                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                   runGuardedNavigation(() => { setLocation(link.href); setMobileOpen(false); });
+                    runGuardedNavigation(() => { setLocation(link.href === SHARED_SERVICE_ROUTE ? serviceWorkspaceHref(link.href, workspace.key) : link.href); setMobileOpen(false); });
                 }}
                   aria-label={link.label}
                   title={!expanded ? link.label : undefined}

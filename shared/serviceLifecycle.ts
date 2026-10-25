@@ -1,0 +1,79 @@
+import { PLATFORM_CAPABILITIES as C, canReadServices, hasPlatformPermission } from "./platformAdmin";
+
+/** Additive contract, not a replacement for persisted legacy stage keys. */
+export const SERVICE_LIFECYCLE = [
+  { key: "confirmed", es: "Confirmado", en: "Confirmed", owner: "commercial" },
+  { key: "preparing", es: "En preparación", en: "Preparing", owner: "operations_and_cx" },
+  { key: "ready_for_service", es: "Listo para servicio", en: "Ready for service", owner: "operations_and_cx" },
+  { key: "en_route", es: "En camino", en: "En route", owner: "operations" },
+  { key: "in_progress", es: "En curso", en: "In progress", owner: "operations" },
+  { key: "service_performed", es: "Servicio realizado", en: "Service performed", owner: "operations" },
+  { key: "closed", es: "Cerrado", en: "Closed", owner: "cx" },
+  { key: "on_hold", es: "En pausa", en: "On hold", owner: "operations" },
+  { key: "cancelled", es: "Cancelado", en: "Cancelled", owner: "finance" },
+] as const;
+export type ServiceLifecycleStage = typeof SERVICE_LIFECYCLE[number]["key"];
+export const SERVICE_TIMING_CONTRACT = { preparationDays: 7, amberHours: 48, redHours: 24 } as const;
+
+export const SERVICE_CHECKLIST_PERMISSIONS: Record<string, string> = {
+  contact: C.SERVICE_CX_PREPARE, addresses: C.SERVICE_CX_PREPARE,
+  scope: C.SERVICE_CX_PREPARE, access: C.SERVICE_CX_PREPARE,
+  date: C.SERVICE_CX_PREPARE, notes_evidence: C.SERVICE_CX_PREPARE,
+  fleet: C.SERVICE_OPERATIONS_PREPARE, crew: C.SERVICE_OPERATIONS_PREPARE,
+  pricing_payment: "module:payments",
+};
+export function canEditServiceChecklist(permissions: string[], key: string): boolean {
+  const permission = SERVICE_CHECKLIST_PERMISSIONS[key];
+  return !!permission && hasPlatformPermission(permissions, permission);
+}
+
+/** Only these interim commands have implemented guards. No unknown-stage
+ * normalization, checklist completion or superadmin override can enable others. */
+export function serviceTransitionBlock(from: string, to: string): string | null {
+  if (to === "cancelled") return "Use the financially governed quote cancellation workflow";
+  if (["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(from))
+    return "Historical or terminal work cannot be reopened by stage controls";
+  if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "en_route", "in_progress"].includes(from)) return null;
+  if (to === "confirmed" && ["on_hold", "exception"].includes(from)) return null;
+  return "This command is disabled until dual readiness, execution and closure guards are implemented";
+}
+
+export type ServiceCommandContract = {
+  serviceId: string;
+  expectedVersion: number;
+  command: "begin_preparation" | "approve_operations" | "approve_cx" | "depart" | "start" | "perform" | "close" | "hold" | "resume";
+  note?: string;
+  evidenceReference?: string;
+};
+
+/** Read projection never writes or infers team approvals / CX closure. Unknown
+ * records remain explicitly unclassified rather than looking confirmed. */
+export function serviceLifecycleForRecord(record: { stage?: string | null; finishedAt?: unknown; completedAt?: unknown }) {
+  const raw = record.stage || "";
+  const mapping: Record<string, ServiceLifecycleStage> = {
+    confirmed: "confirmed", planning: "confirmed", awaiting_collection: "confirmed",
+    scheduled: "preparing", team_assigned: "preparing", pre_service: "preparing", ready: "preparing",
+    en_route: "en_route", in_progress: "in_progress",
+    finished: "service_performed", completed: "service_performed", post_service: "service_performed",
+    on_hold: "on_hold", exception: "on_hold", cancelled: "cancelled",
+  };
+  return {
+    contractVersion: 1, rawStage: raw, stage: mapping[raw] || null,
+    operationsApproval: null, cxApproval: null, cxClosure: null,
+    physicalCompletionEvidence: record.finishedAt || record.completedAt || null,
+    historicalTerminal: ["finished", "completed", "post_service"].includes(raw),
+    compatibility: ["scheduled", "team_assigned", "finished", "completed", "pre_service", "ready", "post_service"].includes(raw) ? "legacy_evidence_only" : "unreviewed",
+  };
+}
+
+/** Used by real router middleware and focused API boundary tests. */
+export function canAccessServiceRequest(permissions: string[], method: string, path: string): boolean {
+  if (method === "GET") return canReadServices(permissions);
+  if (path.includes("/checklist/")) return canEditServiceChecklist(permissions, decodeURIComponent(path.split("/checklist/")[1] || ""));
+  if (path.endsWith("/transition")) return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_EXECUTE);
+  if (/\/(bank-transfer|hosted-link|collection|collections)(\/|$)/.test(path) || path.endsWith("/expire"))
+    return hasPlatformPermission(permissions, "module:payments");
+  if (/\/(offer|offers|decision)(\/|$)/.test(path) || path.includes("/handoff/"))
+    return hasPlatformPermission(permissions, "module:quotes");
+  return false;
+}

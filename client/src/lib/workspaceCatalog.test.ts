@@ -202,7 +202,28 @@ test("adds new sections to existing saved workspace layouts without discarding c
   assert.equal(operationsRoutes[0], "/admin/dashboard/services");
   assert.ok(operationsRoutes.includes("/admin/dashboard/payments"));
   assert.ok(operationsRoutes.includes("/admin/dashboard/quotes"));
-  assert.equal(new Set(reconciled.map((item) => item.href)).size, reconciled.length);
+  assert.equal(new Set(reconciled.map((item) => item.href)).size, reconciled.length - 1);
+});
+
+test("shared Servicios memberships survive old and customized layouts without duplicating other routes", () => {
+  const href = "/admin/dashboard/services";
+  const saved = [
+    { href, workspaceKey: "admin-system", position: 0 },
+    { href: "/admin/dashboard/payments", workspaceKey: "admin-growth", position: 3 },
+    { href: "/admin/dashboard/payments", workspaceKey: "admin-finance", position: 4 },
+  ];
+  const layout = reconcileAdminWorkspaceLayout(saved);
+  assert.deepEqual(layout.filter(row => row.href === href).map(row => row.workspaceKey), ["admin-operations", "admin-customer-care"]);
+  assert.equal(layout.filter(row => row.href === "/admin/dashboard/payments").length, 1);
+  assert.equal(layout.find(row => row.href === "/admin/dashboard/payments")?.workspaceKey, "admin-growth");
+  assert.deepEqual(reconcileAdminWorkspaceLayout(layout), layout);
+  const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "en", layout);
+  for (const path of [href, href + "/same-service"]) {
+    assert.equal(resolveWorkspaceKey(groups, path), "admin-operations");
+    assert.equal(resolveWorkspaceKey(groups, path, "admin-customer-care"), "admin-operations", "unqualified direct links do not inherit a previous page's workspace");
+    assert.equal(resolveWorkspaceKey(groups, path + "?workspace=admin-customer-care"), "admin-customer-care");
+    assert.equal(resolveWorkspaceKey(groups, path + "?workspace=admin-system"), "admin-operations");
+  }
 });
 
 test("reports partial workspace assignments and preserves protected modules during bulk changes", () => {

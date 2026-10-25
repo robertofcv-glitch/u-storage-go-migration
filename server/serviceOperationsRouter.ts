@@ -3,7 +3,8 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { FinalOfferError } from "./services/finalOffers";
-import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
+import { getActiveUserId, getCallerUserId, getPlatformAdminAccess, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
+import { canAccessServiceRequest } from "@shared/serviceLifecycle";
 import { operationalServices, quoteOfferRevisions, serviceCollections, SERVICE_STAGE, users } from "@shared/schema";
 import {
   ServiceOperationError, expireCollections, getServiceDetail, listOperationalServices, handoffAcceptedQuote,
@@ -20,7 +21,22 @@ import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { getPaidHandoff, retryServiceConfirmation } from "./services/paidServiceConfirmation";
 
-const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
+const admin = [requireAdmin, async (req: any, res: any, next: any) => {
+  if (!req.path.startsWith("/admin/services")) {
+    return requirePlatformPermission("module:quotes")(req, res, () => requireAdminPermission("canManageQuotes")(req, res, next));
+  }
+  try {
+    const caller = getCallerUserId(req);
+    if (!caller) return res.status(401).json({ message: "Authentication required" });
+    const access = await getPlatformAdminAccess(caller, req.session?.activePlatformRole);
+    if (!canAccessServiceRequest(access.effectivePermissions, req.method, req.path))
+      return res.status(403).json({ message: "This action requires the corresponding service or finance capability" });
+    req.platformAdminAccess = access;
+    next();
+  } catch {
+    res.status(500).json({ message: "Server error during authorization" });
+  }
+}] as any;
 const id = z.string().min(1);
 const errors = (res: any, error: any) => {
   if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError || error instanceof FinalOfferError || error instanceof AssistedDraftError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message, ...(error instanceof QuoteLifecycleError ? error.details : {}) });

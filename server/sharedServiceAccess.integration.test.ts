@@ -1,0 +1,116 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { clerkClient } from "@clerk/express";
+import { eq } from "drizzle-orm";
+import { db, pool } from "./db";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { freshLaunchState, users, userRoles, platformRoles, platformRoleModules, quotes, operationalServices, adminWorkspaceSections } from "@shared/schema";
+import { PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
+import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "@shared/adminWorkspaces";
+
+test("shared services enforce real active-role requests and round-trip dual workspace layouts", { timeout: 120_000 }, async () => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_service_test_secret";
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" }).onConflictDoNothing();
+  mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
+  mock.method(clerkClient.users, "getUser", async (subject: string) => ({
+    id: subject, primaryEmailAddressId: "primary",
+    emailAddresses: [{ id: "primary", emailAddress: subject === "root" ? INITIAL_ADMIN_EMAIL : `service-${subject}@u-storagelogistics.com`, verification: { status: "verified" } }],
+  }));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: subject || null, sessionId: subject || null }), { [Symbol.for("@clerk/express.auth")]: true });
+    next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const cookies: Record<string, string> = {};
+  const request = async (actor: string, path: string, method = "GET", body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
+      method, headers: { "Content-Type": "application/json", Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
+    if (cookie) cookies[actor] = cookie.split(";")[0];
+    return response;
+  };
+  try {
+    const policies: Record<string, string[]> = {
+      ops: [C.SERVICE_READ, C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE],
+      cx: [C.SERVICE_READ, C.SERVICE_CX_PREPARE, C.SERVICE_CX_CLOSE],
+      both: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE, C.SERVICE_CX_PREPARE, C.SERVICE_CX_CLOSE],
+      reader: ["module:quotes"], denied: [], finance: ["module:payments"],
+    };
+    for (const actor of ["root", ...Object.keys(policies)]) {
+      const response = await request(actor, "/impersonate/current");
+      assert.equal(response.status, 200, await response.clone().text());
+      if (actor === "root") continue;
+      const user = (await response.json()).user;
+      const [role] = await db.insert(platformRoles).values({ slug: `service_fixture_${actor}`, name: actor }).returning();
+      await db.insert(userRoles).values([{ userId: user.id, role: "admin" }, { userId: user.id, role: role.slug }]);
+      if (policies[actor].length) await db.insert(platformRoleModules).values(policies[actor].map(moduleKey => ({ roleId: role.id, moduleKey })));
+    }
+    const [quote] = await db.insert(quotes).values({ fromAddress: "Origin", toAddress: "Destination", homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning()
+      .catch(error => { throw error.cause || error; });
+    const [service] = await db.insert(operationalServices).values({ quoteId: quote.id, snapshot: {}, stage: "confirmed" }).returning();
+    const path = `/admin/services/${service.id}`;
+    for (const actor of ["root", "ops", "cx", "both", "reader"]) {
+      for (const workspace of ["admin-operations", "admin-customer-care"]) {
+        const detail = await request(actor, `${path}?workspace=${workspace}`);
+        assert.equal(detail.status, 200, `${actor} ${await detail.clone().text()}`);
+        const body = await detail.json();
+        assert.equal(body.service.id, service.id);
+        assert.equal(body.lifecycle.cxApproval, null);
+        assert.equal(body.lifecycle.cxClosure, null);
+        assert.equal((await request(actor, path + "/timeline")).status, 200);
+      }
+    }
+    assert.equal((await request("denied", path)).status, 403);
+    for (const actor of ["reader", "cx", "denied"]) assert.equal((await request(actor, path + "/transition", "POST", { toStage: "on_hold", reason: "test" })).status, 403);
+    for (const actor of ["ops", "cx", "both", "reader"]) assert.equal((await request(actor, path + "/bank-transfer", "POST", {})).status, 403);
+    assert.equal((await request("finance", path + "/bank-transfer", "POST", {})).status, 400, "finance passes policy and reaches payload validation");
+    for (const [actor, key, status] of [
+      ["ops", "fleet", 200], ["ops", "contact", 403],
+      ["cx", "contact", 200], ["cx", "crew", 403],
+      ["both", "contact", 200], ["both", "crew", 200],
+      ["reader", "contact", 403], ["root", "crew", 200],
+    ] as const) assert.equal((await request(actor, `${path}/checklist/${key}`, "PATCH", { completed: true })).status, status, `${actor} ${key}`);
+    for (const actor of ["root", "ops", "both"]) {
+      assert.equal((await request(actor, path + "/transition", "POST", { toStage: "en_route", overrideReason: "bypass" })).status, 409);
+      assert.equal((await request(actor, path + "/transition", "POST", { toStage: "closed" })).status, 409);
+    }
+    assert.equal((await request("ops", path + "/transition", "POST", { toStage: "on_hold", reason: "review" })).status, 200);
+    assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed" })).status, 200);
+    const [both] = await db.select().from(users).where(eq(users.email, "service-both@u-storagelogistics.com"));
+    await db.insert(userRoles).values({ userId: both.id, role: "service_fixture_ops" });
+    assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_ops" })).status, 200);
+    assert.equal((await request("both", path + "/checklist/contact", "PATCH", { completed: true })).status, 403, "assigned roles do not implicitly union");
+    assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_both" })).status, 200);
+    assert.equal((await request("both", path + "/checklist/contact", "PATCH", { completed: true })).status, 200);
+
+    const layout = DEFAULT_ADMIN_WORKSPACE_LAYOUT.map(item =>
+      item.href === "/admin/dashboard/payments" ? { ...item, workspaceKey: "admin-growth", position: 9 } : item);
+    const save = await request("root", "/admin/workspace-layout", "PUT", { layout });
+    assert.equal(save.status, 200, await save.clone().text());
+    const loaded = await (await request("cx", "/admin/workspace-layout")).json();
+    assert.deepEqual(loaded.layout.filter((item: any) => item.href.endsWith("/services")).map((item: any) => item.workspaceKey), ["admin-operations", "admin-customer-care"]);
+    assert.equal(loaded.layout.find((item: any) => item.href.endsWith("/payments")).workspaceKey, "admin-growth");
+    assert.equal((await db.select().from(adminWorkspaceSections)).filter(item => item.href.endsWith("/services")).length, 1);
+    assert.equal((await request("root", "/admin/workspace-layout", "PUT", { layout: loaded.layout })).status, 200, "reconciled layouts can be saved again");
+    assert.equal((await request("ops", "/admin/workspace-layout", "PUT", { layout })).status, 403);
+    const duplicates = [...layout, layout.find(item => item.href.endsWith("/payments"))];
+    assert.equal((await request("root", "/admin/workspace-layout", "PUT", { layout: duplicates })).status, 400);
+  } finally {
+    mock.restoreAll();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end();
+  }
+});

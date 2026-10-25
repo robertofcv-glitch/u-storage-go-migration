@@ -3,7 +3,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { PLATFORM_ADMIN_ALL_MODULES, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission, isAssistedQuotesRole } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission, isAssistedQuotesRole } from "@shared/platformAdmin";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -240,7 +240,7 @@ export async function getPlatformAdminAccess(userId: string, requestedRole?: str
              .where(and(eq(platformRoleDefinitions.slug, activePlatformRole), eq(platformRoleDefinitions.isActive, true)))).map((row) => row.moduleKey)
     : [];
   const validModules = modules.every((module) =>
-    PLATFORM_ADMIN_ALL_MODULES.includes(module as any) ||
+    PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) ||
      (module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES && isAssistedQuotesRole(activePlatformRole)));
   const effectivePermissions = activePlatformRole === "super_admin"
     ? legacySuperAdmin || (modules.length === 1 && modules[0] === "*") ? ["*"] : []

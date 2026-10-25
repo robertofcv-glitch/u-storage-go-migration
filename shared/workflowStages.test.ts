@@ -29,8 +29,9 @@ test("enforces separate quote and service transition graphs", () => {
   assert.equal(canTransitionQuoteStage("draft", "under_review"), true);
   assert.equal(canTransitionQuoteStage("accepted_pending_booking_payment", "closed_won"), true);
   assert.equal(canTransitionQuoteStage("closed_won", "in_progress"), false);
-  assert.equal(canTransitionServiceStage("confirmed", "scheduled"), true);
-  assert.equal(canTransitionServiceStage("team_assigned", "en_route"), true);
+  assert.equal(canTransitionServiceStage("confirmed", "scheduled"), false);
+  assert.equal(canTransitionServiceStage("team_assigned", "en_route"), false);
+  assert.equal(canTransitionServiceStage("confirmed", "on_hold"), true);
   assert.equal(canTransitionServiceStage("confirmed", "in_progress"), false);
   assert.equal(canTransitionServiceStage("finished", "confirmed"), false);
 });

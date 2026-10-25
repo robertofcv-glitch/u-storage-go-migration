@@ -14,6 +14,7 @@ import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { canSeeAdminLink } from "../shared/adminPageAccess";
 import { checkDashboardScroll } from "./dashboardScrollAssertions";
 import { operationsPartnerFixture, checkOperationsPartners } from "./testSupport/operationsPartnersBrowser";
+import { sharedServiceFixture, checkSharedServices } from "./testSupport/sharedServicesBrowser";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -35,6 +36,7 @@ const company = (id: string) => ({ company: { id, companyName: `Synthetic ${id}`
   membership: { id, role: "owner", status: "active" }, permissions: ["*"] });
 const baseline = process.env.NAV_BASELINE === "1";
 const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
+const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
 
 test("production dashboard navigation fixture", { timeout: 300_000 }, async () => {
@@ -81,7 +83,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = partnersOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
     for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
       const counts: Record<string, number> = {};
@@ -138,6 +140,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (p === "/api/client/quotes" || p === "/api/admin/quotes") data = { quotes: [] };
         else if (p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
         else if (p === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout(workspaceLayout) };
+        else if (p === "/api/admin/services") data = { services: [sharedServiceFixture] };
+        else if (p === "/api/admin/services/shared-service") data = { service: sharedServiceFixture, checklist: sharedServiceFixture.checklist, timeline: sharedServiceFixture.timeline };
         else if (p === "/api/admin/addons" && route.request().method() === "GET") data = { addOns: catalogItems, ready: true };
         else if (p.startsWith("/api/admin/addons/") && route.request().method() === "PATCH") {
           const body = route.request().postDataJSON();
@@ -198,6 +202,26 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         await context.close();
         continue;
       }
+      if (servicesOnly) {
+        await checkSharedServices(page, origin, (permissions, layout) => {
+          identityPermissions = permissions;
+          workspaceLayout = layout;
+        });
+        identityPermissions = ["*"];
+        await page.goto(origin + "/admin/dashboard/services/shared-service?workspace=admin-customer-care");
+        await page.getByText("Shared historical timeline", { exact: true }).waitFor();
+        identityPermissions = [];
+        await page.evaluate(() => (window as any).fixtureSession({ sessionId: "replacement-service-session" }));
+        await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+        assert.equal(await page.getByText("Shared historical timeline", { exact: true }).count(), 0, "account change retires previous service data");
+        await page.evaluate(() => (window as any).fixtureSession({ isSignedIn: false, sessionId: null }));
+        await page.getByTestId("fixture-sign-in").waitFor();
+        assert.equal(await page.locator("aside").count(), 0);
+        assert.deepEqual(errors, [], "shared services application exceptions");
+        results.push({ sharedServices: "passed", authorizationContextRetirement: "passed" });
+        await context.close();
+        continue;
+      }
       const base = role === "mover" ? "/mover/dashboard" : role === "client" ? "/dashboard" : "/admin/dashboard";
       const entry = role === "restricted" ? base + "/quotes" : base;
       const start = performance.now();
@@ -227,7 +251,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         assert.equal(lifetime.shellRetained, true, `${role} header`);
         assert.equal(lifetime.sidebarRetained, true, `${role} sidebar`);
         assert.equal(lifetime.documentRetained, true, `${role} document`);
-        assert.equal(counts["/api/impersonate/current"], 1);
+        assert.equal(counts["/api/impersonate/current"], 1, `${role} identity fetch count`);
         if (role === "mover") assert.equal(counts["/api/partner/companies"], 1);
         await page.goBack();
         await page.waitForURL(origin + entry);
@@ -346,6 +370,10 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           slowApi = "";
         }
         if (role === "admin") {
+          await checkSharedServices(page, origin, (permissions, layout) => {
+            identityPermissions = permissions;
+            workspaceLayout = layout;
+          });
           await checkOperationsPartners(page, origin, partnersFixture);
           await checkAncillaryFinancePage(page, origin, catalogItems, catalogWrites, counts, (permissions, layout) => {
             identityPermissions = permissions;

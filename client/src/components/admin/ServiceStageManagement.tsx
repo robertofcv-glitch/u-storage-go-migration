@@ -7,11 +7,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { SERVICE_STAGE_LABELS, SERVICE_STAGE_V2, type ServiceStage } from "@shared/workflowStages";
+import { SERVICE_LIFECYCLE, type ServiceLifecycleStage } from "@shared/serviceLifecycle";
 
 type StagePresentation = {
-  key: ServiceStage;
+  key: ServiceLifecycleStage;
   labelEs: string;
   labelEn: string;
   descriptionEs: string;
@@ -22,27 +21,17 @@ type StagePresentation = {
   isFinal: boolean;
 };
 
-const DEFAULT_PRESENTATION: StagePresentation[] = [
-  [SERVICE_STAGE_V2.CONFIRMED, "#2563eb", "#dbeafe"],
-  [SERVICE_STAGE_V2.SCHEDULED, "#7c3aed", "#ede9fe"],
-  [SERVICE_STAGE_V2.TEAM_ASSIGNED, "#0891b2", "#cffafe"],
-  [SERVICE_STAGE_V2.EN_ROUTE, "#0f766e", "#ccfbf1"],
-  [SERVICE_STAGE_V2.IN_PROGRESS, "#d97706", "#fef3c7"],
-  [SERVICE_STAGE_V2.FINISHED, "#15803d", "#dcfce7"],
-  [SERVICE_STAGE_V2.ON_HOLD, "#b45309", "#fef3c7"],
-  [SERVICE_STAGE_V2.CANCELLED, "#b91c1c", "#fee2e2"],
-].map(([key, color, bgColor]) => {
-  const definition = SERVICE_STAGE_LABELS[key as ServiceStage];
+const DEFAULT_PRESENTATION: StagePresentation[] = SERVICE_LIFECYCLE.map(definition => {
   return {
-    key: key as ServiceStage,
+    key: definition.key,
     labelEs: definition.es,
     labelEn: definition.en,
-    descriptionEs: definition.descriptionEs,
-    descriptionEn: definition.descriptionEn,
-    color,
-    bgColor,
+    descriptionEs: `Responsable: ${definition.owner}`,
+    descriptionEn: `Owner: ${definition.owner}`,
+    color: "#2563eb",
+    bgColor: "#dbeafe",
     isActive: true,
-    isFinal: key === SERVICE_STAGE_V2.FINISHED || key === SERVICE_STAGE_V2.CANCELLED,
+    isFinal: definition.key === "closed" || definition.key === "cancelled",
   };
 });
 
@@ -52,7 +41,23 @@ export function ServiceStageManagement() {
   const [stages, setStages] = useState<StagePresentation[]>(() => {
     try {
       const saved = window.localStorage.getItem("admin-service-stage-presentation");
-      return saved ? JSON.parse(saved) : DEFAULT_PRESENTATION;
+      const parsed = saved ? JSON.parse(saved) : [];
+      // Stored presentation is untrusted and cannot omit canonical stages or
+      // override terminal semantics. Retain cosmetic edits for known keys.
+      const restored = DEFAULT_PRESENTATION.map(stage => {
+        const old = Array.isArray(parsed) ? parsed.find(item => item?.key === stage.key) : undefined;
+        if (!old) return stage;
+        return { ...stage, ...Object.fromEntries(
+          ["labelEs", "labelEn", "descriptionEs", "descriptionEn", "color", "bgColor"]
+            .filter(key => typeof old[key] === "string").map(key => [key, old[key]])),
+        };
+      });
+      // Cosmetic order may persist; the canonical contract is never read from
+      // this storage. New stages are appended if an old layout omitted them.
+      const order = Array.isArray(parsed) ? parsed.map(item => item?.key) : [];
+      return restored.sort((a, b) =>
+        (order.includes(a.key) ? order.indexOf(a.key) : order.length + DEFAULT_PRESENTATION.findIndex(stage => stage.key === a.key))
+        - (order.includes(b.key) ? order.indexOf(b.key) : order.length + DEFAULT_PRESENTATION.findIndex(stage => stage.key === b.key)));
     } catch {
       return DEFAULT_PRESENTATION;
     }
@@ -65,16 +70,7 @@ export function ServiceStageManagement() {
     try { window.localStorage.setItem("admin-service-stage-presentation", JSON.stringify(stages)); } catch { /* storage is optional */ }
   }, [stages]);
 
-  const protectedKeys = useMemo(() => new Set<ServiceStage>([
-    SERVICE_STAGE_V2.CONFIRMED,
-    SERVICE_STAGE_V2.SCHEDULED,
-    SERVICE_STAGE_V2.TEAM_ASSIGNED,
-    SERVICE_STAGE_V2.EN_ROUTE,
-    SERVICE_STAGE_V2.IN_PROGRESS,
-    SERVICE_STAGE_V2.FINISHED,
-    SERVICE_STAGE_V2.ON_HOLD,
-    SERVICE_STAGE_V2.CANCELLED,
-  ]), []);
+  const protectedKeys = useMemo(() => new Set(SERVICE_LIFECYCLE.map(stage => stage.key)), []);
 
   const openEdit = (stage: StagePresentation) => {
     setEditing(stage);
@@ -190,7 +186,7 @@ export function ServiceStageManagement() {
               <div><Label>{lang === "es" ? "Color del texto" : "Text color"}</Label><Input type="color" value={draft.color} onChange={(e) => setDraft({ ...draft, color: e.target.value })} className="h-10 w-16 p-1" /></div>
               <div><Label>{lang === "es" ? "Color de fondo" : "Background color"}</Label><Input type="color" value={draft.bgColor} onChange={(e) => setDraft({ ...draft, bgColor: e.target.value })} className="h-10 w-16 p-1" /></div>
             </div>
-            <div className="flex items-center gap-2"><Switch checked={draft.isActive} onCheckedChange={(checked) => setDraft({ ...draft, isActive: checked })} /><Label>{lang === "es" ? "Activo" : "Active"}</Label></div>
+            <p className="text-sm text-muted-foreground">{lang === "es" ? "La disponibilidad de comandos y las etapas finales están protegidas por reglas del servidor." : "Command availability and terminal stages are protected by server rules."}</p>
           </div>}
           <DialogFooter><Button variant="outline" onClick={() => { setEditing(null); setDraft(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</Button><Button onClick={saveEdit}>{lang === "es" ? "Guardar" : "Save"}</Button></DialogFooter>
         </DialogContent>
