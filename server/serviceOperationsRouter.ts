@@ -21,6 +21,7 @@ import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { getPaidHandoff, retryServiceConfirmation } from "./services/paidServiceConfirmation";
 import { serviceCommand } from "./services/serviceExecution";
+import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -100,9 +101,13 @@ export function registerServiceOperationsRouter() {
     try { res.json({ teamMembers: await eligibleQuoteOwners() }); } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
       const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!quote) return res.status(404).json({ message: "Quote not found" });
+      if (!await commercialReadSchemaReady()) return res.status(503).json({
+        code: "commercial_evidence_schema_unavailable", message: "Commercial evidence schema is unavailable; changes remain blocked",
+      });
       const evidence = await commercialEvidence(db, quote);
       const classification = classifyHistoricalQuote(quote, evidence);
       const audit = await db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quote.id)).orderBy(desc(quoteAuditEvents.createdAt)).limit(100);
@@ -121,7 +126,12 @@ export function registerServiceOperationsRouter() {
           currentSend: evidence.currentSend,
           fullyPaid: evidence.fullyPaid,
           hasFundsOrUncertainty: evidence.hasFundsOrUncertainty,
+          hasSentCommitment: evidence.hasSentCommitment,
+          linkedService: !!evidence.service,
         },
+        intakeBlockedReason: classification.stage === "submitted_new" &&
+          (evidence.service || evidence.hasOutcomeEvidence || evidence.hasFrozenOffer || evidence.hasSentCommitment || evidence.hasFundsOrUncertainty || evidence.fullyPaid)
+          ? "Existing commercial or operational obligations prevent an intake claim" : null,
         reopenBlockedReason: evidence.hasFundsOrUncertainty || evidence.service
           ? "Financial or operational obligations must be resolved before reopening" : null,
         paidCancellationAuthorization: approval ? { id: approval.id, policyVersion: approval.policyVersion } : null,

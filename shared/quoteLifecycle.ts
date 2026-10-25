@@ -61,6 +61,8 @@ export type LifecycleEvidence = {
   reason?: string;
   paidCancellationAuthorized?: boolean;
   successfulServiceCompletion?: boolean;
+  cancelled?: boolean;
+  previouslyConfirmed?: boolean;
 };
 
 export function transitionBlockedReason(from: CommercialState, to: CommercialStage, e: LifecycleEvidence): string | null {
@@ -83,19 +85,20 @@ export function transitionBlockedReason(from: CommercialState, to: CommercialSta
   return null;
 }
 
-/** Read-only migration classification, never infer sending/payment from a label. */
+/** Only call after successful authoritative evidence reads. A fallback is a
+ * workflow classification, never a new submission or evidence of no obligations. */
 export function classifyHistoricalQuote(q: {
   isPartial?: boolean | null; workflowStatus?: string | null; commercialStage?: string | null;
-}, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid" | "successfulServiceCompletion">): { stage: CommercialState; ambiguous: boolean; reason: string } {
+}, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid" | "successfulServiceCompletion" | "cancelled" | "previouslyConfirmed">): { stage: CommercialState; ambiguous: boolean; reason: string; fallback?: boolean } {
   if (q.commercialStage === "completed" && !e.successfulServiceCompletion)
     return { stage: "needs_review", ambiguous: true, reason: "missing_successful_service_completion_evidence" };
   if (q.commercialStage && [...COMMERCIAL_STAGES, "draft"].includes(q.commercialStage as any))
     return { stage: q.commercialStage as CommercialState, ambiguous: false, reason: "explicit_commercial_state" };
   if (q.isPartial) return { stage: "draft", ambiguous: false, reason: "unfinished_draft" };
-  // Even full payment on a historically cancelled record must not silently reopen it.
-  if (e.fullyPaid && !["cancelled", "lost", "closed_lost"].includes(q.workflowStatus || ""))
-    return { stage: "confirmed", ambiguous: false, reason: "verified_full_payment" };
-  if (e.currentSend && ["sent", "price_awaiting_client", "awaiting_decision", "accepted_pending_booking_payment"].includes(q.workflowStatus || ""))
-    return { stage: "sent", ambiguous: false, reason: "current_send_evidence" };
-  return { stage: "needs_review", ambiguous: true, reason: "legacy_label_is_not_business_evidence" };
+  if (e.cancelled) return { stage: "cancelled", ambiguous: false, reason: "authoritative_cancellation" };
+  if (e.successfulServiceCompletion) return { stage: "completed", ambiguous: false, reason: "successful_service_completion" };
+  if (e.previouslyConfirmed || e.fullyPaid)
+    return { stage: "confirmed", ambiguous: false, reason: "verified_confirmation_evidence" };
+  if (e.currentSend) return { stage: "sent", ambiguous: false, reason: "current_send_evidence" };
+  return { stage: "submitted_new", ambiguous: true, fallback: true, reason: "unresolved_workflow_classification" };
 }

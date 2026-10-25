@@ -4,7 +4,7 @@ import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
    quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts, quoteServiceCompletions, quoteCancellations, servicePhysicalCompletions } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
-import { classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
+import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
 import { commercialReadSchemaReady } from "./quoteReadSchema";
 
@@ -22,14 +22,16 @@ export async function commercialQuoteState(quote: any) {
  * or sent. Mutation paths still require the full, authoritative evidence.
  */
 export async function commercialQuoteReadProjection(quote: any, schemaReady?: boolean) {
-   const needsEvidence = (!quote.commercialStage && !quote.isPartial) || quote.commercialStage === "completed";
+   const needsEvidence = quote.commercialStage === "completed" || (!quote.isPartial && quote.commercialStage !== "draft" &&
+     !COMMERCIAL_STAGES.includes(quote.commercialStage));
   const available = !needsEvidence || (schemaReady ?? await commercialReadSchemaReady());
   const evidence = needsEvidence && available
     ? await commercialEvidence(db, quote)
     : { currentSend: false, fullyPaid: false };
   return {
-    commercialState: classifyHistoricalQuote(quote, evidence).stage,
+    commercialState: needsEvidence && !available ? "needs_review" as const : classifyHistoricalQuote(quote, evidence).stage,
     commercialEvidenceUnavailable: needsEvidence && !available,
+    commercialClassificationFallback: needsEvidence && available && !!classifyHistoricalQuote(quote, evidence).fallback,
   };
 }
 
@@ -42,9 +44,16 @@ export async function commercialEvidence(tx: any, quote: any) {
     inArray(quoteCustomerDecisions.decision, ["offer_sent", "offer_resent"]),
   ) }) : null;
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
-  const completion = quote.commercialStage === "completed" ? await tx.query.quoteServiceCompletions.findFirst({
+   const completion = await tx.query.quoteServiceCompletions.findFirst({
     where: eq(quoteServiceCompletions.quoteId, quote.id),
-  }) : null;
+   });
+   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quote.id) });
+   const historicalSend = await tx.query.quoteCustomerDecisions.findFirst({ where: and(
+     eq(quoteCustomerDecisions.quoteId, quote.id), inArray(quoteCustomerDecisions.decision, ["offer_sent", "offer_resent"]),
+   ) });
+   const frozenOffer = await tx.query.quoteOfferRevisions.findFirst({ where: and(
+     eq(quoteOfferRevisions.quoteId, quote.id), sql`${quoteOfferRevisions.snapshot} is not null`,
+   ) });
   const physical = completion ? await tx.query.servicePhysicalCompletions.findFirst({
     where: eq(servicePhysicalCompletions.serviceId, completion.serviceId),
   }) : null;
@@ -61,8 +70,11 @@ export async function commercialEvidence(tx: any, quote: any) {
     fullyPaid: offer?.snapshot ? ledger.fullyPaid : !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
     // A receipt awaiting validation, refunded/reversed money or a partially paid
     // legacy collection is not an unpaid opportunity that sales may discard.
-    hasFundsOrUncertainty: !!additionalFunds || ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
-    offer, collection, service,
+    hasFundsOrUncertainty: !!additionalFunds || ledger.hasReversal || ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),
+    offer, collection, service, hasSentCommitment: !!historicalSend, hasFrozenOffer: !!frozenOffer,
+    hasOutcomeEvidence: !!completion || !!cancellation,
+    cancelled: cancellation?.status === "cancelled",
+    previouslyConfirmed: !!quote.commercialConfirmedAt,
     successfulServiceCompletion: !!completion && !!physical && physical.quoteId === quote.id &&
       physical.actorId === completion.actorId && physical.evidenceReference === completion.evidenceReference &&
       +new Date(physical.completedAt) === +new Date(completion.completedAt) &&
@@ -162,7 +174,7 @@ export async function quoteCommand(input: {
       if (previous.fingerprint !== fingerprint) throw new QuoteLifecycleError("Idempotency key already used for a different action");
       return withOwner(previous.result);
     }
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
+    let quote = (await tx.select().from(quotes).where(eq(quotes.id, input.quoteId)).for("update"))[0];
     if (!quote) throw new QuoteLifecycleError("Quote not found", 404);
     const owner = quote.followUpOwnerId ? await tx.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
       columns: { id: true, fullName: true, email: true } }) : null;
@@ -185,18 +197,33 @@ export async function quoteCommand(input: {
       });
       result = quote;
     } else if (input.command === "claim_review") {
-      if (quote.isPartial || quote.commercialStage !== "submitted_new")
+      const evidence = await commercialEvidence(tx, quote);
+      const classification = classifyHistoricalQuote(quote, evidence);
+      if (quote.isPartial || classification.stage !== "submitted_new")
         throw new QuoteLifecycleError("Only a verified submitted New quote can be claimed for review", 409, {
           currentOwner: owner, commercialVersion: quote.commercialVersion, commercialStage: quote.commercialStage,
         });
-      const evidence = await commercialEvidence(tx, quote);
-      if (evidence.service || evidence.currentSend || evidence.hasFundsOrUncertainty)
+      if (evidence.service || evidence.hasOutcomeEvidence || evidence.hasFrozenOffer || evidence.hasSentCommitment || evidence.currentSend || evidence.fullyPaid || evidence.hasFundsOrUncertainty)
         throw new QuoteLifecycleError("Existing commercial or operational obligations prevent an intake claim");
+      if (classification.fallback) {
+        // Explicit command only: keep the legacy workflow/timestamps intact,
+        // and never append a submission/conversion event.
+        await tx.execute(sql`select set_config('app.quote_initialize_unresolved', ${quote.id}, true)`);
+        const [initialized] = await tx.update(quotes).set({ commercialStage: "submitted_new" })
+          .where(and(eq(quotes.id, quote.id), eq(quotes.commercialVersion, input.expectedVersion))).returning();
+        if (!initialized) throw conflict();
+        await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: input.actorId, actorType: "admin",
+          actionType: "commercial.classification_initialized", description: "Unresolved workflow initialized for intake review",
+          descriptionEs: "Flujo sin resolver inicializado para revisión de entrada",
+          metadata: { originalCommercialStage: quote.commercialStage, originalWorkflowStatus: quote.workflowStatus,
+            classification: "submitted_new", initializedVersion: initialized.commercialVersion, reason: classification.reason } });
+        quote = initialized;
+      }
       // One write preserves a complete before/after audit image.
       [result] = await tx.update(quotes).set({
         followUpOwnerId: input.actorId, commercialStage: "under_review", workflowStatus: "under_review", updatedAt: new Date(),
-      }).where(and(eq(quotes.id, quote.id), eq(quotes.commercialVersion, input.expectedVersion),
-        eq(quotes.commercialStage, "submitted_new"), eq(quotes.isPartial, false))).returning();
+      }).where(and(eq(quotes.id, quote.id), eq(quotes.commercialVersion, quote.commercialVersion),
+        eq(quotes.commercialStage, "submitted_new"), sql`${quotes.isPartial} is not true`)).returning();
       if (!result) throw conflict();
       await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: "submitted_new", toStatus: "under_review",
         actorType: "admin", actorId: input.actorId, note: input.reason });
@@ -235,7 +262,7 @@ export async function quoteCommand(input: {
       throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");
     } else {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
-      if (quote.commercialStage === "submitted_new" && input.toStage === "under_review")
+      if (classifyHistoricalQuote(quote, await commercialEvidence(tx, quote)).stage === "submitted_new" && input.toStage === "under_review")
         throw new QuoteLifecycleError("Use claim-to-review to take responsibility and begin review atomically");
        if (["lost", "cancelled", "confirmed", "completed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured service completion, closure or payment verification workflow");
       result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);

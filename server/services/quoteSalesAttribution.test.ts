@@ -35,3 +35,19 @@ test("an unknown first submission is never overwritten by a later staff event", 
     mine: [], unknown: ["x"], scope: "all_available_history",
   });
 });
+
+test("historical initialization never credits its reviewer/creator, while genuine submission revisions retain credit", () => {
+  const records = [{ id: "historical", quoteOrigin: "manual_admin", createdByAdminId: "reviewer" },
+    { id: "genuine", quoteOrigin: "manual_admin", createdByAdminId: "reviewer" }];
+  const audit = (quoteId: string, revision: number) => ({ id: `${quoteId}-${revision}`, quoteId, revision,
+    actorId: "reviewer", actorType: "user", eventType: "quotes.update", createdAt: "2026-10-01",
+    changes: { commercial_stage: { before: null, after: "submitted_new" } } });
+  const initialization = { id: "initialization", quoteId: "historical", actorId: "reviewer", actorType: "admin",
+    actionType: "commercial.classification_initialized", createdAt: "2026-10-01", metadata: { initializedVersion: 1 } };
+  const audits = [audit("historical", 1), audit("genuine", 1)];
+  assert.deepEqual(projectSalesAttribution(records, [initialization], "reviewer", audits), {
+    mine: ["genuine"], unknown: ["historical"], scope: "all_available_history",
+  }, "the marker is quote-specific even when both audit revisions have the same number");
+  assert.deepEqual(projectSalesAttribution(records, [initialization], "reviewer", [...audits, audit("historical", 3)]).mine,
+    ["historical", "genuine"], "a different genuine submission revision must not be excluded");
+});

@@ -4,7 +4,7 @@ import { quotes, quoteAuditEvents, quoteOfferRevisions, quoteFinalOfferStates, q
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteCancellations, quoteRefunds,
    operationalServices, serviceCollections, users, quoteActivityLog, quoteServiceCompletions, quoteFinanceEvents, quoteAdditionalChargeReceipts, servicePhysicalCompletions } from "@shared/schema";
 import { commercialOutcomeReport, hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
-import { hasFullVerifiedPayment, hasReviewedFullPayment, moneyMinor } from "@shared/quoteLifecycle";
+import { classifyHistoricalQuote, hasFullVerifiedPayment, hasReviewedFullPayment, moneyMinor } from "@shared/quoteLifecycle";
 import { FUNNEL_STAGES, type FunnelFilters, type FunnelStage, type QuoteFunnelReport } from "@shared/quoteFunnel";
 import { z } from "zod";
 
@@ -77,7 +77,9 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     const identities = { creator: q.createdByAdminId || null, current: q.followUpOwnerId || null,
       send: q.ownerAtSendId || null, confirmation: q.ownerAtConfirmationId || null };
     Object.values(identities).forEach(id => owner(id));
-    const history = audits(q.id).filter(a => a.eventType.startsWith("quotes.") && a.changes?.commercial_stage)
+    const initialization = input.activities.find(a => a.quoteId === q.id && a.actionType === "commercial.classification_initialized");
+    const history = audits(q.id).filter(a => a.eventType.startsWith("quotes.") && a.changes?.commercial_stage &&
+      !(initialization && a.changes.commercial_stage.after === "submitted_new" && initialization.metadata?.initializedVersion === a.revision))
       .map(a => ({ stage: a.changes.commercial_stage.after, at: stamp(a.createdAt), before: a.changes.commercial_stage.before, revision: a.revision || 0, actorId: a.actorId }))
       .filter(a => a.at !== null && a.at <= asOf).sort((a, b) => a.at! - b.at! || a.revision - b.revision);
     const submittedAt = history.find(a => a.stage === "submitted_new")?.at ?? null;
@@ -105,10 +107,20 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     const confirmed = !!stamp(q.commercialConfirmedAt) && !!currentOffer && paid(currentOffer);
     if ((q.commercialStage === "confirmed" || q.commercialConfirmedAt) && !confirmed) report.unknownConfirmation++;
     const known = isStage(q.commercialStage);
+    const classification = classifyHistoricalQuote(q, {
+      currentSend: !!currentOffer && sentOffers.includes(currentOffer) &&
+        String(currentOffer.amount) === String(q.priceProposalAmount) && currentOffer.currency === q.priceProposalCurrency,
+      fullyPaid: !!currentOffer && paid(currentOffer) && !input.financeEvents?.some(e => e.quoteId === q.id &&
+        ["toku.refunded", "toku.chargeback", "toku.chargeback_reversed"].includes(e.type)),
+      previouslyConfirmed: !!q.commercialConfirmedAt,
+      cancelled: cancellations(q.id).some(c => c.status === "cancelled"),
+      successfulServiceCompletion: input.completions?.some(c => services(q.id).some(s => hasVerifiedServiceCompletion(q, c, s))),
+    });
     if (!known) report.historical++;
-    if (known) stages.find(s => s.stage === q.commercialStage)!.current++;
+    const currentStage = stages.find(s => s.stage === classification.stage);
+    if (currentStage) currentStage.current++;
     const reached = new Set<FunnelStage>();
-    if (known) reached.add("submitted_new");
+    if (known && !initialization) reached.add("submitted_new");
     if (history.some(a => a.stage === "under_review")) reached.add("under_review");
     if (sentOffers.length) reached.add("sent");
     if (confirmed) reached.add("confirmed");
@@ -179,7 +191,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     const w = currentOffer ? windows(q.id).find(w => w.offerRevisionId === currentOffer.id) : null;
     const deadline = stamp(w?.expiresAt);
     const deadlineState = q.commercialStage !== "sent" ? "not_open" : deadline === null ? "unknown" : deadline <= asOf ? "expired" : deadline - asOf <= 86400000 ? "expiring_24h" : "open";
-    report.opportunities.push({ id: q.id, number: q.quoteNumber || q.id, stage: known ? q.commercialStage : "needs_review", source: sourceOf(q),
+    report.opportunities.push({ id: q.id, number: q.quoteNumber || q.id, stage: classification.stage, classificationFallback: !!classification.fallback || !!initialization, source: sourceOf(q),
       ...identities, deadline: deadline === null ? null : new Date(deadline).toISOString(), deadlineState,
       refundStatus: cancellations(q.id)[0]?.refundStatus || null });
   }

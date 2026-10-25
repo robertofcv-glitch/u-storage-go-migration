@@ -90,7 +90,7 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
     q.userId ? eq(quoteCustomerDecisions.actorId, q.userId) : sql`false`) }) : null;
   const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
     sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
-  return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), totals };
+  return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), hasReversal: !!reversal, totals };
 }
 export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
   const e = await commercialEvidence(tx, q);

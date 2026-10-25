@@ -5182,8 +5182,10 @@ export async function registerRoutes(
       .from(quoteServices).innerJoin(services, eq(quoteServices.serviceId, services.id)).where(eq(quoteServices.quoteId, quoteId));
     const selectedAddOns = await db.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
       .from(quoteAddOns).innerJoin(addOns, eq(quoteAddOns.addOnId, addOns.id)).where(eq(quoteAddOns.quoteId, quoteId));
-    const stage = normalizeQuoteStage(quote.workflowStatus);
-    const editable = ([QUOTE_STAGE.DRAFT, QUOTE_STAGE.UNDER_REVIEW] as string[]).includes(stage) && !service;
+    const stage = await commercialQuoteState(quote);
+    const evidence = await commercialEvidence(db, quote);
+    const editable = (["draft", "under_review"] as string[]).includes(stage) && !service &&
+      !evidence.hasFundsOrUncertainty && !evidence.hasSentCommitment;
     return {
       quote: { ...quote, inventoryItems: items, services: selectedServices, addOns: selectedAddOns },
       editable,
@@ -5220,8 +5222,9 @@ export async function registerRoutes(
         const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
         if (!quote) throw Object.assign(new Error("Quote not found"), { status: 404 });
         const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
-        const stage = normalizeQuoteStage(quote.workflowStatus);
-        if (service || !([QUOTE_STAGE.DRAFT, QUOTE_STAGE.UNDER_REVIEW] as string[]).includes(stage)) {
+        const evidence = await commercialEvidence(tx, quote);
+        const stage = quote.isPartial ? "draft" : quote.commercialStage;
+        if (service || evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || !(["draft", "under_review"] as any[]).includes(stage)) {
           throw Object.assign(new Error(service ? "Quote has an operational service" : `Quote is ${stage} and cannot be edited`), { status: 409 });
         }
         if (quote.quoteReviewVersion !== body.expectedReviewVersion) {

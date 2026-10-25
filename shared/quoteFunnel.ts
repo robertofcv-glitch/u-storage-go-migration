@@ -21,6 +21,6 @@ export interface QuoteFunnelReport {
   sources: string[];
   ownerOptions: Array<{ id: string; name: string }>;
   closures: Array<{ stage: string; reason: string; count: number }>;
-  opportunities: Array<{ id: string; number: string; stage: string; source: string; creator: string | null; current: string | null; send: string | null; confirmation: string | null; deadline: string | null; deadlineState: string; refundStatus: string | null }>;
+  opportunities: Array<{ id: string; number: string; stage: string; classificationFallback?: boolean; source: string; creator: string | null; current: string | null; send: string | null; confirmation: string | null; deadline: string | null; deadlineState: string; refundStatus: string | null }>;
   disclosures: string[];
 }

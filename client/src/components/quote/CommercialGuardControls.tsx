@@ -8,6 +8,7 @@ import { COMMERCIAL_LABELS, type CommercialStage, type CommercialState } from "@
 type State = {
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
   stage: CommercialState; version: number; ambiguous: boolean;
+  fallback?: boolean;
   creatorId: string | null; ownerId: string | null; ownerAtSendId: string | null; ownerAtConfirmationId: string | null;
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
   safeguards?: { currentSend: boolean; fullyPaid: boolean; hasFundsOrUncertainty: boolean };
@@ -81,7 +82,9 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
       <p className="text-sm text-muted-foreground">{lang === "es"
         ? "Confirmada requiere pago verificado del 100% en la moneda cotizada. Anticipos, recibos, aceptación y saldos condonados o diferidos no confirman."
         : "Confirmation requires verified payment of 100% in the quoted currency. Deposits, receipts, acceptance and waived or deferred balances do not confirm."}</p>
-      {data.ambiguous && <p role="status">{lang === "es" ? "Se requiere conciliación de evidencia histórica; no se cambiarán los datos originales." : "Historical evidence requires reconciliation; original records will not be rewritten."}</p>}
+      {data.ambiguous && <p role="status">{data.fallback
+        ? (lang === "es" ? "Nueva corresponde a una clasificación histórica sin resolver, no a una nueva solicitud. El historial y las obligaciones se conservan; la revisión normal depende de sus salvaguardas." : "New represents unresolved historical classification, not a new submission. History and obligations are retained; normal review remains subject to safeguards.")
+        : (lang === "es" ? "Se requiere conciliación de evidencia histórica; no se cambiarán los datos originales." : "Historical evidence requires reconciliation; original records will not be rewritten.")}</p>}
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
         <div><dt>{lang === "es" ? "Creador original" : "Original creator"}</dt><dd>{name(data.creatorId)}</dd></div>
         <div><dt>{lang === "es" ? "Responsable actual" : "Current owner"}</dt><dd>{name(data.ownerId)}</dd></div>

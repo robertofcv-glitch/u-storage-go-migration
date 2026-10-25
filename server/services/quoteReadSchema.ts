@@ -3,6 +3,7 @@ import { db } from "../db";
 import {
   quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   operationalServices, serviceCollections, quotePaymentReceipts, quoteServiceCompletions, servicePhysicalCompletions,
+  quoteCancellations, quoteAdditionalChargeReceipts, quoteFinanceEvents,
 } from "@shared/schema";
 import { logEvent } from "../privateLogging";
 
@@ -12,6 +13,7 @@ export async function commercialReadSchemaReady(): Promise<boolean> {
   const tables = [
     quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
     operationalServices, serviceCollections, quotePaymentReceipts, quoteServiceCompletions, servicePhysicalCompletions,
+    quoteCancellations, quoteAdditionalChargeReceipts, quoteFinanceEvents,
   ];
   const names = tables.map(table => getTableName(table));
   const result = await db.execute(sql`SELECT table_name, column_name

@@ -34,6 +34,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
    let stage: CommercialState = "submitted_new";
   let commercialDelayMs = 0;
   let commercialOverride: CommercialState | null = null;
+  let legacyFallback = false;
+  let intakeBlocked = false;
   let deny = false;
   let conflict = false;
   let commands = 0;
@@ -79,7 +81,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         return route.fulfill({ json: { id: "workspace-fixture", commercialStage: stage, commercialVersion: 2,
           followUpOwnerId: "admin-fixture", owner: { id: "admin-fixture", fullName: "Owner fixture" } } });
       }
-      return route.fulfill({ json: { stage: commercialOverride || stage, version: 1, ambiguous: false, ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
+      return route.fulfill({ json: { stage: commercialOverride || stage, version: 1, fallback: legacyFallback, ambiguous: legacyFallback,
+        intakeBlockedReason: intakeBlocked ? "Existing obligations" : null,
+        ownerId: "admin-fixture", creatorId: "admin-fixture", ownerAtSendId: null, ownerAtConfirmationId: null,
         completion: stage === "completed" ? { serviceId: "service-fixture", actorId: "admin-fixture", completedAt: "2026-10-25T12:00:00Z", evidenceReference: "synthetic-signed-performance" } : null,
         safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
         transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
@@ -374,7 +378,33 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      commands = 0;
       }
     }
-     // 640 CSS pixels models a 1280px desktop at 200% browser zoom;
+      // Raw missing/invalid historical stage uses authoritative server New,
+      // not client inference, in both languages. Its warning does not gate review.
+      for (const lang of ["en", "es"] as const) {
+        stage = "submitted_new";
+        legacyFallback = true;
+        origin = { commercialStage: null, workflowStatus: "unknown_legacy", commercialState: "submitted_new" };
+        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+        await checkLifecycle(lang, "submitted_new");
+        await page.getByTestId("historical-evidence-warning").waitFor();
+        const button = page.getByRole("button", { name: lang === "es" ? "Pasar a Revisión" : "Move to review", exact: true });
+        assert.equal(await button.isEnabled(), true);
+        await button.click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("checkbox").check();
+        await dialog.getByRole("button", { name: lang === "es" ? "Confirmar y reclamar" : "Confirm and claim", exact: true }).click();
+        await checkLifecycle(lang, "under_review");
+        stage = "submitted_new";
+        intakeBlocked = true;
+        await page.reload();
+        await checkLifecycle(lang, "submitted_new");
+        assert.equal(await button.isEnabled(), false, "New classification must not remove obligation-specific restrictions");
+        intakeBlocked = false;
+      }
+      legacyFallback = false;
+      origin = {};
+      commands = 0;
+      // 640 CSS pixels models a 1280px desktop at 200% browser zoom;
      // independently enlarge root text to exercise wrapping, not just scaling.
      stage = "under_review";
      origin = { contactName: "Long customer identity ".repeat(8) };

@@ -233,7 +233,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     },
     enabled: !!quoteId,
   });
-  const commercial = useQuery<{ stage: CommercialState }>({
+  const commercial = useQuery<{ stage: CommercialState; fallback?: boolean }>({
     queryKey: [`/api/admin/quotes/${quoteId}/commercial`],
     queryFn: async () => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/commercial`, { credentials: "include" });
@@ -419,7 +419,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       setTransitionTarget(null); setReason(""); setTransitionNote("");
     },
   });
-  const offerAllowed = quote?.workflowMode === "dispatch" && stage === QUOTE_STAGE.UNDER_REVIEW && service.isSuccess && !service.data?.id;
+  const offerAllowed = commercial.isSuccess && commercial.data?.stage === "under_review" &&
+    quote?.workflowMode === "dispatch" && stage === QUOTE_STAGE.UNDER_REVIEW && service.isSuccess && !service.data?.id;
   // Manual commercial commands live in CommercialGuardControls, where the
   // server supplies evidence/permission-specific blocked reasons.
   const nextStages: QuoteStage[] = [];
@@ -429,7 +430,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     : undefined;
   const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(lang === "es" ? "es-MX" : "en-US", { day: "2-digit", month: "short", year: "numeric" }) : "—";
   const hasSnapshotOffer = !!(quote?.offers || quote?.offerHistory || []).some((offer: any) => !!offer?.snapshot);
-  const editable = workspace.data?.editable === true && !locked && !hasSnapshotOffer && (stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW);
+  const editable = commercial.isSuccess && ["draft", "under_review"].includes(commercial.data?.stage || "") &&
+    workspace.isSuccess && workspace.data?.editable === true && !locked && !hasSnapshotOffer &&
+    (stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW);
   const unavailableSelectedIds = selectedAddOnIds.filter(id => {
     const catalogItem = (addOnCatalog.data?.addOns || []).find((item: any) => item.id === id);
     const snapshotItem = quote?.finalReview?.ancillarySelections?.find(item => item.id === id);
@@ -533,7 +536,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     }
     previousWorkspacePermission.current = workspace.data?.editable;
   }, [workspace.data?.editable]);
-  const commercialStage = commercial.data?.stage || "needs_review";
+  const commercialStage = !commercial.isError && commercial.data?.stage || "needs_review";
   const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
     draft: {
       title: t(lang, "Completar borrador", "Complete draft"),
@@ -581,7 +584,15 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       action: t(lang, "Ver seguimiento y reapertura", "Review follow-up and reopen"),
     },
   };
-  const workspaceStageMessage = stageMessages[commercialStage];
+  const workspaceStageMessage = commercial.isError ? {
+    title: t(lang, "Etapa comercial no verificada", "Commercial stage unverified"),
+    summary: t(lang, "Falló la consulta de evidencia. Reintenta la verificación; esto no clasifica la solicitud como histórica ni como Nueva.", "The evidence request failed. Retry verification; this does not classify the request as historical or New."),
+    action: t(lang, "Ver detalles guardados", "View saved details"),
+  } : commercial.isLoading ? {
+    title: t(lang, "Verificando etapa comercial", "Verifying commercial stage"),
+    summary: t(lang, "Espera la lectura de evidencia antes de iniciar acciones.", "Wait for evidence verification before starting actions."),
+    action: t(lang, "Ver detalles guardados", "View saved details"),
+  } : stageMessages[commercialStage];
   const paymentDeadline = quote?.paymentDeadline ? new Date(quote.paymentDeadline) : null;
   const deadlineExpired = !!quote && quoteDeadlineOverdue({ commercialStage, paymentDeadline: quote.paymentDeadline });
 
@@ -596,11 +607,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 <CardTitle className="mt-1 text-[#24152e]">{workspaceStageMessage.title}</CardTitle>
                 <CardDescription className="mt-1 max-w-2xl">{workspaceStageMessage.summary}</CardDescription>
               </div>
-              <Badge className="bg-[#4e2069] text-white">{commercial.isLoading ? t(lang, "Verificando etapa…", "Checking stage…") : (lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en)}</Badge>
+              <Badge className="bg-[#4e2069] text-white">{commercial.isError ? t(lang, "Etapa no verificada", "Stage unverified") : commercial.isLoading ? t(lang, "Verificando etapa…", "Checking stage…") : COMMERCIAL_LABELS[commercialStage][lang]}</Badge>
             </div>
           </CardHeader>
           <CardContent className="space-y-4 p-4 sm:p-5">
-            {commercial.isError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{t(lang, "No se pudo verificar la etapa comercial. Los cambios permanecen bloqueados.", "Commercial stage could not be verified. Changes remain blocked.")}</div>}
+            {commercial.isError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{t(lang, "No se pudo verificar la etapa comercial. Los cambios permanecen bloqueados.", "Commercial stage could not be verified. Changes remain blocked.")} <Button variant="outline" onClick={() => commercial.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></div>}
+            {!commercial.isError && commercial.data?.fallback && <p role="status" data-testid="historical-evidence-warning" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Nueva clasifica un flujo histórico sin resolver; no es una nueva solicitud ni elimina obligaciones. Puedes iniciar la revisión si no hay compromisos pendientes. El historial original permanece disponible en Actividad.", "New classifies an unresolved historical workflow; it is not a new submission and does not remove obligations. You can start review if there are no outstanding commitments. Original history remains available in Activity.")}</p>}
             {paymentDeadline && ["sent", "confirmed", "cancelled"].includes(commercialStage) && <div role={deadlineExpired ? "alert" : "status"} className={`flex items-start gap-3 rounded-xl border p-3 ${deadlineExpired ? "border-[#e6b4ac] bg-[#fff3f0] text-[#8e352c]" : "border-[#d9d0df] bg-white text-[#514657]"}`}>
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{paymentDeadline.toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div>

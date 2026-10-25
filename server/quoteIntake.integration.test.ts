@@ -13,6 +13,7 @@ import { users, userRoles, adminPermissions, quotes, quoteActivityLog, quoteAudi
 
 test("intake claim is atomic, versioned, permission-bound, audited and isolated from dispatch writes", { timeout: 90_000 }, async () => {
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
   const makeActor = async (name: string, role: string, manage = true) => {
     const [user] = await db.insert(users).values({ fullName: name, userType: "admin", isActive: true }).returning();
     await db.insert(userRoles).values({ userId: user.id, role, isActive: true });
@@ -93,7 +94,8 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
       await db.update(quotes).set({ commercialStage: null }).where(eq(quotes.id, historical.id));
     } finally { await db.execute(sql`alter table quotes enable trigger guard_quote_commercial`); }
     const unverified = (await db.query.quotes.findFirst({ where: eq(quotes.id, historical.id) }))!;
-    await assert.rejects(quoteCommand(command(unverified, alice.id, "unverified-claim")), /Only a verified/);
+    assert.equal((await quoteCommand(command(unverified, alice.id, "unverified-claim"))).commercialStage, "under_review",
+      "successfully verified unresolved legacy requests can enter normal review");
     const headers = (actorId: string) => ({ "Content-Type": "application/json", "x-fixture-user": actorId });
     const dispatchBase = base.replace("/quotes", "/dispatch");
     const dispatchAccessBefore = (await fetch(`${dispatchBase}/fleet`, { headers: headers(sales.id) })).status;

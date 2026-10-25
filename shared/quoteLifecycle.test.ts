@@ -28,10 +28,30 @@ test("every commercial transition checks evidence, terminal and draft boundaries
   assert.match(transitionBlockedReason("sent", "lost", { currentSend: true, fullyPaid: false, hasFundsOrUncertainty: true, reason: "no_reply" })!, /finance/);
   assert.match(transitionBlockedReason("confirmed", "cancelled", { currentSend: true, fullyPaid: true, hasFundsOrUncertainty: true, reason: "customer_request" })!, /policy-aware/);
 });
-test("historical labels never fabricate submission, sending or payment", () => {
+test("unresolved historical workflow defaults to New without fabricating business evidence", () => {
   for (const workflowStatus of ["intake", "pending", "solicited", "bidding_open", "completed", "confirmed", "unknown_custom", "expired"])
-    assert.equal(classifyHistoricalQuote({ workflowStatus }, { currentSend: false, fullyPaid: false }).ambiguous, true);
+    assert.deepEqual(classifyHistoricalQuote({ workflowStatus }, { currentSend: false, fullyPaid: false }),
+      { stage: "submitted_new", ambiguous: true, fallback: true, reason: "unresolved_workflow_classification" });
   assert.equal(classifyHistoricalQuote({ isPartial: true, workflowStatus: "completed" }, { currentSend: true, fullyPaid: true }).stage, "draft");
-  assert.equal(classifyHistoricalQuote({ workflowStatus: "cancelled" }, { currentSend: true, fullyPaid: true }).stage, "needs_review");
+  assert.equal(classifyHistoricalQuote({ workflowStatus: "cancelled" }, { currentSend: true, fullyPaid: true }).stage, "confirmed");
   assert.equal(classifyHistoricalQuote({ workflowStatus: "awaiting_decision" }, { currentSend: true, fullyPaid: false }).stage, "sent");
+});
+test("deterministic explicit, draft, outcome, payment and send precedence", () => {
+  const none = { currentSend: false, fullyPaid: false };
+  for (const commercialStage of [null, "", "needs_review", "invalid"]) {
+    assert.equal(classifyHistoricalQuote({ commercialStage }, none).fallback, true);
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { ...none, currentSend: true }).stage, "sent");
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { ...none, fullyPaid: true }).stage, "confirmed");
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { ...none, previouslyConfirmed: true }).stage, "confirmed");
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { ...none, cancelled: true, fullyPaid: true }).stage, "cancelled");
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { ...none, successfulServiceCompletion: true }).stage, "completed");
+  }
+  for (const commercialStage of COMMERCIAL_STAGES) {
+    assert.equal(classifyHistoricalQuote({ commercialStage }, { currentSend: true, fullyPaid: true, successfulServiceCompletion: true }).stage, commercialStage);
+    assert.equal(classifyHistoricalQuote({ commercialStage, isPartial: true }, { ...none, successfulServiceCompletion: true }).stage, commercialStage,
+      "a stale partial flag cannot erase a valid explicit submission or outcome");
+  }
+  assert.equal(classifyHistoricalQuote({ commercialStage: "invalid", isPartial: true }, none).stage, "draft");
+  assert.equal(classifyHistoricalQuote({ commercialStage: "completed" }, none).stage, "needs_review",
+    "missing required terminal evidence remains a conflict, not New");
 });

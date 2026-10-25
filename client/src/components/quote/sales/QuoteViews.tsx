@@ -17,6 +17,7 @@ export type SalesQuoteRow = {
   commercialStage?: string | null;
   commercialState?: string | null;
   commercialEvidenceUnavailable?: boolean;
+  commercialClassificationFallback?: boolean;
   isPartial?: boolean | null;
   finalPrice?: string | null;
   priceProposalAmount?: string | null;
@@ -140,6 +141,9 @@ function QuoteCard<T extends SalesQuoteRow>({
           </Button>
         </div>
       </div>
+      {quote.commercialClassificationFallback && <p className="mt-2 text-[11px] leading-4 text-[#6d6075]">
+        {spanish ? "Nueva · clasificación histórica; no es una nueva solicitud." : "New · historical classification, not a new submission."}
+      </p>}
       {quote.commercialEvidenceUnavailable && (
         <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-950">
           {spanish ? "Etapa sin verificar · requiere revisión" : "Stage unverified · needs review"}
