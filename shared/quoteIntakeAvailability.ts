@@ -1,4 +1,5 @@
 import { fromZonedTime } from "date-fns-tz";
+import { isValidTimezone } from "./timezone";
 
 export const INTAKE_TIMEZONE = "America/Mexico_City";
 type TimeSpan = { startsAt: Date; endsAt: Date; updatedAt?: Date };
@@ -9,6 +10,7 @@ export type IntakeFleetEvidence = {
   reservations: TimeSpan[]; blackouts: TimeSpan[];
 };
 type QuoteWindow = {
+  originTimezone?: string | null;
   moveDate?: string | Date | null; moveAvailabilityStart?: string | null; moveAvailabilityEnd?: string | null;
   preferredMoveDates?: string[]; blockedMoveDates?: string[];
   requiredVehicleVolumeM3?: string | number | null; requiredVehicleWeightKg?: number | null;
@@ -26,6 +28,8 @@ export function requestedIntakeWindows(quote: QuoteWindow) {
   const start = day(hasRange ? quote.moveAvailabilityStart : quote.moveDate);
   const end = day(hasRange ? quote.moveAvailabilityEnd : quote.moveDate);
   if (!start || !end || start > end) return { windows: [], truncated: false, reason: "missing_or_invalid_dates" };
+  const timezone = quote.originTimezone;
+  if (!timezone || !isValidTimezone(timezone)) return { windows: [], truncated: false, reason: "city_timezone_review" };
   const dates: string[] = [];
   let cursor = Date.parse(start);
   const last = Date.parse(end);
@@ -37,8 +41,8 @@ export function requestedIntakeWindows(quote: QuoteWindow) {
   return { truncated: cursor <= last, reason: dates.length ? undefined : "all_dates_blocked",
     windows: dates.flatMap(date => [[8, 13], [13, 18]].map(([startHour, endHour]) => ({
       date, preferred: (quote.preferredMoveDates || []).includes(date),
-      startsAt: fromZonedTime(`${date}T${String(startHour).padStart(2, "0")}:00:00`, INTAKE_TIMEZONE),
-      endsAt: fromZonedTime(`${date}T${endHour}:00:00`, INTAKE_TIMEZONE),
+      startsAt: fromZonedTime(`${date}T${String(startHour).padStart(2, "0")}:00:00`, timezone),
+      endsAt: fromZonedTime(`${date}T${endHour}:00:00`, timezone),
     }))) };
 }
 
@@ -66,7 +70,7 @@ export function projectIntakeAvailability(quote: QuoteWindow, fleet: IntakeFleet
         evidenceUpdatedAt: timestamps.length ? new Date(Math.max(...timestamps)).toISOString() : null };
     }),
   }));
-  return { checkedAt: checkedAt.toISOString(), timezone: INTAKE_TIMEZONE,
+  return { checkedAt: checkedAt.toISOString(), timezone: quote.originTimezone || null,
     status: !windows.length ? "unknown" as const : !fleet.length ? "no_matching_results" as const : "results" as const,
     reason: requested.reason, truncated: requested.truncated, windows };
 }

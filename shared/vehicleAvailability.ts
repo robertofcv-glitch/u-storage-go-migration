@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { formatDateOnly, isValidTimezone, utcToWallClockInput, wallClockToUTC } from "./timezone";
+import { resolveLocalTime, type Disambiguation } from "./cityTime";
 
 export const schedulePatternSchema = z.object({
   baseline: z.enum(["available", "unavailable"]),
@@ -21,10 +22,10 @@ export function nextDate(value: string, amount = 1) {
   return d.toISOString().slice(0, 10);
 }
 /** Reject nonexistent DST wall-clock boundaries rather than silently moving them. */
-export function localBoundary(date: string, time: string, timezone: string) {
+export function localBoundary(date: string, time: string, timezone: string, disambiguation?: Disambiguation) {
   if (!validDate(date) || !isValidTimezone(timezone)) throw new Error("Invalid date or timezone");
   const value = `${date}T${time}`;
-  const instant = wallClockToUTC(value, timezone);
+  const instant = resolveLocalTime(value, timezone, disambiguation);
   if (utcToWallClockInput(instant, timezone) !== value) throw new Error("This local time does not exist in the company timezone");
   return instant;
 }

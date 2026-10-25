@@ -14,6 +14,7 @@ import { privateHeaders, tokuCsrf } from "./tokuRouter";
 import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter";
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { finalOfferShare } from "@shared/finalOfferDelivery";
+import { configuredAppointmentCity } from "./services/cityAppointments";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -28,6 +29,13 @@ export function registerFinalOfferRouter() {
       if (!q) return res.status(404).json({ message: "Quote not found" });
       const c = await finalReviewContext(db, q);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
+        appointmentSetup: await (async () => {
+          try {
+            const draft = q.finalReview?.preparationDraft;
+            return { pickup: await configuredAppointmentCity(db, draft?.originCityId),
+              destination: await configuredAppointmentCity(db, draft?.destinationCityId), needsReview: false };
+          } catch (e) { return { needsReview: true, message: (e as Error).message }; }
+        })(),
         ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated,
         preparationDraft: q.finalReview?.preparationDraft || {},
         estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id),

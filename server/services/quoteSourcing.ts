@@ -229,11 +229,11 @@ export async function sourcingSummary(quoteId: string) {
   const issue = await sourcingIssue(db, q, current);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
-  const secured = !issue && current?.status === "accepted" && reservation?.status === "confirmed";
+  const secured = reservation?.status === "confirmed";
   return { enabled: await directLaunchEnabled(), required: q.sourcingRequired, version: q.sourcingVersion,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
     editable: q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,
-    current: current || null, activeRoundId: round?.id || null, issue: !current && round ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
+    current: current || null, activeRoundId: round?.id || null, issue: secured || (!current && round) ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
     service: service ? { id: service.id, assignmentId: service.assignmentId, stage: service.stage } : null,
     state: secured ? "secured" : !current ? roundState || "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
     history: await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, quoteId)).orderBy(desc(sourcingCommitments.version)) };

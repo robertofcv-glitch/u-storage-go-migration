@@ -1,3 +1,6 @@
+import { formatAppointment, resolveLocalTime, type Disambiguation } from "@shared/cityTime";
+import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
+import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
@@ -23,9 +26,11 @@ const localDateTime = (date: Date) => {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
-const utcOffset = (value: string) => {
+const browserOffset = (value: string, occurrence?: Disambiguation) => {
   if (!value) return "";
-  const minutes = -new Date(value).getTimezoneOffset();
+  let instant: Date;
+  try { instant = resolveLocalTime(value, Intl.DateTimeFormat().resolvedOptions().timeZone, occurrence); } catch { return "Review local clock / Revisar hora local"; }
+  const minutes = -instant.getTimezoneOffset();
   return `UTC${minutes >= 0 ? "+" : "−"}${String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0")}:${String(Math.abs(minutes) % 60).padStart(2, "0")}`;
 };
 const enumLabels: Record<string, [string, string]> = {
@@ -71,11 +76,7 @@ const labelPreparation = (value: string, es: boolean) => {
   return labels[value.toLowerCase()]?.[es ? 0 : 1] || value.replace(/[_-]/g, " ");
 };
 const dateText = (value: string, zone: string | null, lang: string) => {
-  try {
-    const formatted = new Intl.DateTimeFormat(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: zone || "UTC" }).format(new Date(value));
-    return zone ? formatted : `${formatted} · UTC (${lang === "es" ? "zona del servicio no documentada" : "service timezone not recorded"})`;
-  }
-  catch { return value; }
+  return formatAppointment(value, { timezone: zone }, lang === "es" ? "es" : "en");
 };
 async function asEvidence(file?: File): Promise<EvidenceFile | null> {
   if (!file) return null;
@@ -105,6 +106,8 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
   const [reportKind, setReportKind] = useState<(typeof PARTNER_REPORT_KINDS)[number]>("readiness");
   const [reportNote, setReportNote] = useState("");
   const [reportTime, setReportTime] = useState(() => localDateTime(new Date()));
+  const [clockOccurrence, setClockOccurrence] = useState<Disambiguation | undefined>();
+  const utcOffset = (value: string) => browserOffset(value, clockOccurrence);
   const [reportCategory, setReportCategory] = useState("other");
   const [correctsId, setCorrectsId] = useState("");
   const [reportFile, setReportFile] = useState<File | undefined>();
@@ -193,7 +196,7 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
     if (!job || !canWrite || staleVersion) return;
     try {
       const evidence = await asEvidence(reportFile);
-      const body: Record<string, unknown> = { expectedCompanyId: job.companyId, expectedAssignmentId: job.assignmentId, expectedVersion: loadedVersion || job.version, command: "report", kind: reportKind, occurredAt: new Date(reportTime).toISOString(), note: reportNote.trim(), ...(reportKind === "incident" ? { category: reportCategory } : {}), ...(reportKind === "correction" && correctsId ? { correctsId } : {}) };
+      const body: Record<string, unknown> = { expectedCompanyId: job.companyId, expectedAssignmentId: job.assignmentId, expectedVersion: loadedVersion || job.version, command: "report", kind: reportKind, occurredAt: resolveLocalTime(reportTime, Intl.DateTimeFormat().resolvedOptions().timeZone, clockOccurrence).toISOString(), note: reportNote.trim(), ...(reportKind === "incident" ? { category: reportCategory } : {}), ...(reportKind === "correction" && correctsId ? { correctsId } : {}) };
       mutate.mutate({ body: { ...body, key: requestKey(body, evidence) }, evidence });
     } catch (error) { mutate.reset(); setLocalError(error instanceof Error ? error.message : "Upload failed"); }
   };
@@ -239,8 +242,10 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
   const scope = job.scope;
   const info = (title: string, data: Record<string, unknown> | undefined) => <section className="rounded-xl border bg-card p-4"><h3 className="font-semibold text-[#38213f]">{title}</h3>{data && Object.keys(data).length ? <dl className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2">{Object.entries(data).map(([key, value]) => <div key={key}><dt className="text-xs capitalize text-muted-foreground">{key.replace(/[_-]/g, " ")}</dt><dd className="mt-0.5 break-words text-sm">{typeof value === "boolean" ? (value ? t("Sí", "Yes") : t("No", "No")) : String(value ?? "—")}</dd></div>)}</dl> : <p className="mt-2 text-sm text-muted-foreground">—</p>}</section>;
   return <div className="space-y-5">
+    {canWrite && !historyMode && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     {success && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{success}</p>}
     <PartnerIncidentSummary job={job} es={es} />
+    <AppointmentSummary snapshot={job.appointment} lang={es ? "es" : "en"} />
     <div><Button variant="ghost" className="-ml-3" onClick={() => setLocation("/mover/dashboard/jobs")}><ArrowLeft />{t("Servicios", "Jobs")}</Button></div>
     <header className="rounded-2xl bg-[#38213f] p-5 text-[#fff9f2] sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-xs uppercase tracking-[.18em] text-[#e6b69e]">{job.folio} · {compatibilityLabel(job.compatibility, es)}</p><h2 className="mt-2 text-2xl font-semibold">{labelStage(job, es)}</h2><p className="mt-1 text-sm text-[#e8dce7]">{dateText(job.startsAt, job.timezone, i18n.language)} — {dateText(job.endsAt, job.timezone, i18n.language)} · {job.timezone || "UTC"}</p></div><Badge className="border-white/25 bg-white/10 text-white">{job.rawStage.replace(/[_-]/g, " ")}</Badge></div><div className="mt-5 flex flex-wrap items-center gap-2 text-sm"><span className="rounded-md bg-white/10 px-3 py-2">{job.route.from || "—"}</span><ArrowRight className="h-4 w-4 text-[#e6b69e]" /><span className="rounded-md bg-white/10 px-3 py-2">{job.route.to || "—"}</span></div></header>
     {historyMode && <p className="rounded-lg border border-[#d8c9bd] bg-[#f7f3ee] p-3 text-sm text-[#594e49]">{t("Registro histórico de solo lectura. No se pueden registrar informes, checks ni evidencia.", "Historical record is read-only. Reports, checks and evidence cannot be submitted.")}</p>}

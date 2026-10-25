@@ -14,9 +14,13 @@ import { PartnerDirectProposals } from "@/components/mover/PartnerDirectProposal
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import type { StorageMoveQuoteLike } from "@shared/storageMoveContext";
+import { intervalLabel } from "@shared/quoteDateDisplay";
+import type { AppointmentDisplay } from "@shared/quoteDateDisplay";
+import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
 
 type Assignment = {
-  id: string; status: string; startsAt: string; endsAt: string;
+  id: string; status: string; startsAt: string; endsAt: string; serviceTimezone?: string | null;
+  appointment?: AppointmentDisplay | null;
   quote?: StorageMoveQuoteLike & { quoteNumber?: string; fromAddress?: string; toAddress?: string;
     finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; legacyFlag?: boolean }> } };
   vehicles?: Array<{ vehicle: { id: string; name: string } }>;
@@ -73,8 +77,9 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
           {pending && canRespond && <div className="flex gap-2"><Button disabled={respond.isPending} onClick={() => respond.mutate({ id: a.id, response: "accepted" })} data-testid={`button-accept-assignment-${a.id}`}><Check className="mr-1 h-4 w-4" />{t("Aceptar", "Accept")}</Button><Button variant="outline" disabled={respond.isPending} onClick={() => setDeclineId(a.id)} data-testid={`button-decline-assignment-${a.id}`}><X className="mr-1 h-4 w-4" />{t("Rechazar", "Decline")}</Button></div>}
         </div>
         <div className="mt-4"><StorageMoveContext quote={q} lang={es ? "es" : "en"} compact /></div>
+        {a.appointment && <AppointmentSummary snapshot={a.appointment} lang={es ? "es" : "en"} />}
         {scope.length > 0 && <div className="mt-3 rounded-lg border p-3 text-sm"><p className="font-semibold">{t("Servicios adicionales solicitados", "Requested ancillary services")}</p>{scope.map(item => <p key={item.id}>{es ? item.nameEs || item.name || item.identity : item.name || item.identity}</p>)}</div>}
-        <div className="mt-4 grid gap-3 border-t pt-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-muted-foreground">{t("Horario de la propuesta", "Proposed schedule")}</p><p>{new Date(a.startsAt).toLocaleString(es ? "es-MX" : "en-US", { timeZone: "UTC" })} — {new Date(a.endsAt).toLocaleTimeString(es ? "es-MX" : "en-US", { timeZone: "UTC" })} · UTC</p></div><div><p className="text-xs text-muted-foreground">{t("Vehículos", "Vehicles")}</p><p>{a.vehicles?.map(v => v.vehicle.name).join(", ") || "—"}</p></div></div>
+        <div className="mt-4 grid gap-3 border-t pt-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-muted-foreground">{t("Horario de la propuesta (hora local del origen)", "Proposed schedule (origin-local time)")}</p><p>{intervalLabel(a.startsAt, a.endsAt, a.serviceTimezone, es ? "es" : "en")}</p></div><div><p className="text-xs text-muted-foreground">{t("Vehículos", "Vehicles")}</p><p>{a.vehicles?.map(v => v.vehicle.name).join(", ") || "—"}</p></div></div>
       </CardContent></Card>;
     }) : <Card><CardContent className="py-10 text-center text-muted-foreground"><Truck className="mx-auto mb-2 h-8 w-8" /><p>{t("No hay solicitudes pendientes.", "No pending requests.")}</p></CardContent></Card>}
     <Dialog open={!!declineId} onOpenChange={open => !open && setDeclineId(null)}><DialogContent><DialogHeader><DialogTitle>{t("Rechazar solicitud", "Decline request")}</DialogTitle></DialogHeader>

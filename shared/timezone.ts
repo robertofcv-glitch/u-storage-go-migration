@@ -1,6 +1,7 @@
 import { formatDistanceToNow, parseISO } from 'date-fns';
 import { formatInTimeZone, toZonedTime, fromZonedTime } from 'date-fns-tz';
 import { es, enUS } from 'date-fns/locale';
+import { resolveLocalTime, type Disambiguation } from "./cityTime";
 
 export const TIMEZONE_CONFIG = {
   DEFAULT_TIMEZONE: 'America/Mexico_City',
@@ -36,6 +37,8 @@ export function getTimezoneName(timezone: string, locale?: 'en' | 'es'): string 
 }
 
 export function isValidTimezone(timezone: string): boolean {
+  if (typeof timezone !== "string" || !timezone.trim() || timezone !== timezone.trim() ||
+      (timezone !== "UTC" && !timezone.includes("/"))) return false;
   try {
     Intl.DateTimeFormat(undefined, { timeZone: timezone });
     return true;
@@ -133,8 +136,8 @@ export function toUTC(
 }
 
 /** Convert an HTML date/time wall-clock value in an IANA zone to UTC. */
-export function wallClockToUTC(value: string, timezone?: string): Date {
-  return fromZonedTime(value, timezone || TIMEZONE_CONFIG.DEFAULT_TIMEZONE);
+export function wallClockToUTC(value: string, timezone?: string, disambiguation?: Disambiguation): Date {
+  return resolveLocalTime(value, timezone || TIMEZONE_CONFIG.DEFAULT_TIMEZONE, disambiguation);
 }
 
 /** Render a UTC instant as an HTML date/time wall-clock value in an IANA zone. */
@@ -168,5 +171,7 @@ export function formatDateOnly(
   options?: { timezone?: string }
 ): string {
   if (!date) return '';
+  // Calendar dates must not pass through an instant/timezone conversion.
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
   return formatDate(date, 'yyyy-MM-dd', options);
 }

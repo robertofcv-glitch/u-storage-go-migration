@@ -11,7 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
-import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
+import { formatDateTime, formatTime, wallClockToUTC as resolveClock } from "@shared/timezone";
+import type { Disambiguation } from "@shared/cityTime";
+import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
 
 type CalendarPayload = {
   crews?: Array<{ window: { id: string; startsAt: string; endsAt: string; isAvailable?: boolean; label?: string | null; removedAt?: string | null }; crew: { id: string; name: string } }>;
@@ -26,8 +28,8 @@ type CalendarPayload = {
 type Availability = { timezone: string; vehicles: Array<{ vehicle: { id: string; name: string; isActive: boolean }; intervals: Array<{ startsAt: string; endsAt: string }>; reservations: Array<{ id: string; startsAt: string; endsAt: string; status: "tentative" | "confirmed" }>; windows: Array<{ id: string; startsAt: string; endsAt: string; isAvailable: boolean; label?: string | null }> }> };
 type AgendaRow = { id: string; kind: string; name: string; start: string; end: string; status: string; vehicleId: string; resourceIds?: string[]; personId?: string; personIds?: string[]; personNames?: string[]; missingPersonnel?: boolean; serviceId?: string; unitName?: string; allocationKind?: "regular" | "temporary"; replacesName?: string; day?: string; segmentKey?: string };
 const dateString = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const nextDay = (value: string) => { const [y, m, d] = value.split("-").map(Number); const date = new Date(y, m - 1, d + 1, 12); return dateString(date); };
-const addDays = (value: string, amount: number) => { const [y, m, d] = value.split("-").map(Number); const date = new Date(y, m - 1, d + amount, 12); return dateString(date); };
+const nextDay = (value: string) => addDays(value, 1);
+const addDays = (value: string, amount: number) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + amount); return date.toISOString().slice(0, 10); };
 const dateInZone = (value: string, timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value));
   const part = (type: string) => parts.find(item => item.type === type)?.value || "";
@@ -46,6 +48,8 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
   const resourceRead = (resource: string) => operationsView ? `/api/admin/operations/partners/${encodeURIComponent(companyId)}/resources/${resource}` : `/api/partner/dispatch/${resource}`;
   const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId];
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
+  const [clockOccurrence, setClockOccurrence] = useState<Disambiguation | undefined>();
+  const wallClockToUTC = (value: string, zone: string) => resolveClock(value, zone, clockOccurrence);
   const canManage = can("availability:manage");
   const qc = useQueryClient();
   const today = dateInZone(new Date().toISOString(), timezone);
@@ -182,6 +186,7 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
     setEditingClosure(row.id);
   };
   return <div className="min-w-0 space-y-5 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full [&_button]:whitespace-normal">
+    {canManage && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     {closureError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{closureError}</p>}
     {!!calendar.data?.schedules?.length && <details className="rounded-lg border bg-muted/20 p-3 text-sm">
       <summary className="cursor-pointer font-semibold">{es ? "Consultar horarios de empresa heredados · no abren disponibilidad" : "Review legacy company hours · do not grant availability"}</summary>

@@ -12,6 +12,7 @@ try {
     for (const language of ["es", "en"]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const errors = [];
+      await page.route("**/api/scheduling/cities", route => route.fulfill({ json: [{ id: "synthetic-origin", name: "Synthetic origin", timezone: "America/Mexico_City" }] }));
       page.on("pageerror", error => errors.push(error.message));
       // Stable future dates, including past-date disabling and year boundaries.
       await page.clock.install({ time: new Date(2030, 9, 14, 12) });
@@ -21,6 +22,7 @@ try {
         await page.getByRole("button", { name: /^(Toggle Language\s*)?ES$/ }).filter({ visible: true }).click();
       }
       const spanish = language === "es";
+      await page.getByRole("combobox", { name: spanish ? "Ciudad de origen para el calendario" : "Origin city for this calendar" }).selectOption("synthetic-origin");
       const trigger = page.getByTestId("button-move-availability-calendar");
       const calendar = page.locator(".move-booking-calendar");
       const from = page.getByTestId("move-date-from");
@@ -124,6 +126,7 @@ try {
       const rows = page.locator('[data-testid^="date-row-"]');
       assert.equal(await rows.count(), 4);
       const setStatus = async (index, status) => {
+        await calendar.waitFor({ state: "detached" });
         await rows.nth(index).click();
         await page.locator('[data-radix-popper-content-wrapper] [data-state="open"]')
           .getByRole("button", { name: status, exact: true }).click();

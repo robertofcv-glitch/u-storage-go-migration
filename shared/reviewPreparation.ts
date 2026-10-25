@@ -15,6 +15,9 @@ export const preparationDraftSchema = z.object({
   termsConfirmed: z.boolean(), appliedAncillaryBase: z.string().max(100).nullable(),
   baseAmount: z.string().max(100), maneuverAdjustment: z.string().max(100),
   pricingReason: z.string().max(4000),
+  originCityId: z.string().max(100), destinationCityId: z.string().max(100),
+  serviceDisambiguation: z.enum(["", "earlier", "later"]),
+  deadlineDisambiguation: z.enum(["", "earlier", "later"]),
 }).partial().strict();
 
 export const estimateRange = (q: any) => ({

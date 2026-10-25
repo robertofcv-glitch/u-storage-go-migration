@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formatAppointment, resolveLocalTime, type Disambiguation } from "@shared/cityTime";
 
 type Lang = "es" | "en";
 type Reminder = {
@@ -85,12 +86,6 @@ const localizedStatus = (lang: Lang, value?: string | null) => {
     duplicate_replay: ["Duplicado", "Duplicate replay"],
   };
   return labels[value.toLowerCase()] ? tx(lang, ...labels[value.toLowerCase()]) : humanStatus(value);
-};
-const localDate = (value: string | null | undefined, lang: Lang, timezone = "UTC") => {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (!Number.isFinite(parsed.getTime())) return "—";
-  return new Intl.DateTimeFormat(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(parsed);
 };
 const request = async (path: string, body?: Record<string, unknown>) => {
   const response = await fetch(path, {
@@ -178,15 +173,21 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
   const currentOffer = data?.finance?.offer;
   const currency = currentOffer?.currency || receipt.currency || "MXN";
   const deadline = data?.finance?.deadline || currentOffer?.deadline || null;
-  const expired = deadline ? new Date(deadline).getTime() < Date.now() : false;
-  const date = (value?: string | null) => localDate(value, lang, data?.finance?.timezone || "UTC");
+  const expired = deadline ? new Date(deadline).getTime() <= Date.now() : false;
+  const [receiptDisambiguation, setReceiptDisambiguation] = useState("");
+  const financialZone = data?.finance?.timezone || "";
+  const date = (value?: string | null) => formatAppointment(value, { timezone: financialZone }, lang);
+  const effectiveInstant = (() => {
+    try { return resolveLocalTime(receipt.effectiveAt, financialZone, (receiptDisambiguation || undefined) as Disambiguation | undefined); }
+    catch { return null; }
+  })();
   const receiptValid = /^\d+(\.\d{1,2})?$/.test(receipt.amount) && Number(receipt.amount) > 0
-    && /^[A-Z]{3}$/.test(receipt.currency) && !!receipt.effectiveAt && !!receipt.reference.trim() && !!receipt.evidenceReference.trim();
+    && /^[A-Z]{3}$/.test(receipt.currency) && !!effectiveInstant && !!receipt.reference.trim() && !!receipt.evidenceReference.trim();
   const submitReceipt = () => {
     if (!currentOffer || !receiptValid) return;
     const fields = {
       action: "receipt", source: receipt.source, offerRevisionId: currentOffer.id, amount: receipt.amount,
-      currency: receipt.currency, effectiveAt: new Date(receipt.effectiveAt).toISOString(),
+      currency: receipt.currency, effectiveAt: effectiveInstant!.toISOString(),
       reference: receipt.reference.trim(), evidenceReference: receipt.evidenceReference.trim(),
       transactionFee: "0", feeEvidence: "",
     };
@@ -298,7 +299,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
               <div><Label>{tx(lang, "Origen", "Source")}</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={receipt.source} onChange={event => setReceipt({ ...receipt, source: event.target.value })}><option value="bank_transfer">{tx(lang, "Transferencia bancaria", "Bank transfer")}</option><option value="external_other">{tx(lang, "Otro externo", "Other external")}</option><option value="toku_declaration">Toku · {tx(lang, "declaración", "declaration")}</option></select></div>
               <div><Label>{tx(lang, "Importe", "Amount")}</Label><Input inputMode="decimal" value={receipt.amount} onChange={event => setReceipt({ ...receipt, amount: event.target.value })} /></div>
               <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input maxLength={3} value={receipt.currency} onChange={event => setReceipt({ ...receipt, currency: event.target.value.toUpperCase() })} /></div>
-              <div><Label>{tx(lang, "Fecha efectiva", "Effective at")}</Label><Input type="datetime-local" value={receipt.effectiveAt} onChange={event => setReceipt({ ...receipt, effectiveAt: event.target.value })} /></div>
+              <div><Label>{tx(lang, "Fecha efectiva (zona contractual del origen)", "Effective at (contractual origin timezone)")} · {financialZone || tx(lang, "Revisar zona", "Timezone needs review")}</Label><Input type="datetime-local" value={receipt.effectiveAt} onChange={event => setReceipt({ ...receipt, effectiveAt: event.target.value })} /><select aria-label={tx(lang, "Hora repetida del pago", "Payment repeated hour")} value={receiptDisambiguation} onChange={event => setReceiptDisambiguation(event.target.value)}><option value="">{tx(lang, "Elegir ocurrencia si se repite", "Choose occurrence if repeated")}</option><option value="earlier">{tx(lang, "Primera", "Earlier")}</option><option value="later">{tx(lang, "Segunda", "Later")}</option></select></div>
               <div><Label>{tx(lang, "Referencia", "Reference")}</Label><Input value={receipt.reference} onChange={event => setReceipt({ ...receipt, reference: event.target.value })} /></div>
               <div><Label>{tx(lang, "Referencia de evidencia", "Evidence reference")}</Label><Input value={receipt.evidenceReference} onChange={event => setReceipt({ ...receipt, evidenceReference: event.target.value })} /></div>
             </div>

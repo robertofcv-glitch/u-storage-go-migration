@@ -1,3 +1,4 @@
+import { formatAppointment } from "@shared/cityTime";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { operationalServices, quotes, quotePaymentReceipts, serviceConfirmations, quoteCancellations } from "@shared/schema";
@@ -38,6 +39,7 @@ export async function queueServiceConfirmation(tx: any, q: any, service: any, of
     origin: service.snapshot?.addresses?.from || snapshot?.quote?.fromAddress,
     destination: service.snapshot?.addresses?.to || snapshot?.quote?.toAddress,
     serviceStart: snapshot?.agreedServiceStart, timezone: snapshot?.serviceTimezone,
+    appointmentContext: snapshot?.appointmentContext || null,
     details: snapshot?.details, services: snapshot?.services, addOns: snapshot?.addOns,
     ancillaryBreakdown: snapshot?.ancillaryBreakdown, inventory: snapshot?.inventory,
     storage: service.snapshot?.storage, contact, clientNotes: snapshot?.quote?.clientNotes, release,
@@ -53,8 +55,7 @@ export async function queueServiceConfirmation(tx: any, q: any, service: any, of
 }
 
 export function confirmationMessage(payload: any, reservation: ReservationOutcome) {
-  const localTime = payload.serviceStart && payload.timezone
-    ? new Date(payload.serviceStart).toLocaleString("es-MX", { timeZone: payload.timezone, dateStyle: "full", timeStyle: "short" }) : "—";
+  const localTime = formatAppointment(payload.serviceStart, payload.appointmentContext?.pickup || { timezone: payload.timezone }, "es");
   const text = [
     `Confirmación de servicio / Service confirmation — ${payload.quoteNumber}`,
     `Servicio / Service: ${payload.serviceId}`,
@@ -62,7 +63,8 @@ export function confirmationMessage(payload: any, reservation: ReservationOutcom
     `Pago verificado / Verified payment: ${payload.amount} ${payload.currency}`,
     `Origen / Origin: ${payload.origin || "—"}`,
     `Destino / Destination: ${payload.destination || "—"}`,
-    `Fecha y hora acordadas / Agreed date and time: ${localTime} (${payload.timezone})`,
+    `Recolección (hora local del origen) / Pickup (origin-local time): ${localTime}`,
+    payload.appointmentContext?.destination && `Entrega / Delivery: ${payload.appointmentContext.destination.city} · ${payload.appointmentContext.destination.timezone}. Sin cita acordada / No agreed appointment.`,
     // Never promise a mover based on old enqueue-time evidence. Assignment can
     // change between the claim commit and provider acceptance.
     "La venta y el pago están confirmados; esto no garantiza vehículo o cuadrilla asignados. Operaciones confirmará la coordinación vigente. / Sale and payment are confirmed; this does not guarantee an assigned vehicle or crew. Operations will confirm current coordination.",

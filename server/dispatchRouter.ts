@@ -1,3 +1,4 @@
+import { appointmentDisplay } from "@shared/quoteDateDisplay";
 import { Router } from "express";
 import { z } from "zod";
 import { and, desc, eq, gte, inArray, isNull, lte, notExists, sql } from "drizzle-orm";
@@ -11,6 +12,7 @@ import { toPartnerSafeQuote } from "./services/dispatchDtos";
 import { recordCustomerDecision, rejectDispatchOffer, ServiceOperationError } from "./services/serviceOperations";
 import { QuoteLifecycleError } from "./services/quoteLifecycle";
 import { FinalOfferError } from "./services/finalOffers";
+import { configuredAppointmentCity } from "./services/cityAppointments";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { AvailabilityError, changeClosure, changeWindow, checkedRange, coversInterval, effectiveAvailability, saveOverrides, saveSchedule, schedulePreview, updateVehicle } from "./services/vehicleAvailability";
 import { schedulePatternSchema } from "@shared/vehicleAvailability";
@@ -238,8 +240,14 @@ export function registerDispatchRouter() {
     const vehicles = await db.select({ vehicle: { id: partnerVehicles.id, name: partnerVehicles.name } })
       .from(assignmentVehicles).innerJoin(partnerVehicles, eq(assignmentVehicles.vehicleId, partnerVehicles.id))
       .where(and(eq(assignmentVehicles.assignmentId, row.assignment.id), eq(partnerVehicles.moverProfileId, p.id)));
+    const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.assignmentId, row.assignment.id) });
+    let serviceTimezone = (service?.snapshot as any)?.timezone || null;
+    if (!service) {
+      try { serviceTimezone = (await configuredAppointmentCity(db, row.quote.finalReview?.preparationDraft?.originCityId)).timezone; }
+      catch { /* Proposed legacy schedules require review, never company-zone inference. */ }
+    }
     res.json({ id: row.assignment.id, status: row.assignment.status, startsAt: row.assignment.startsAt,
-      endsAt: row.assignment.endsAt, quote: toPartnerSafeQuote(row.quote), vehicles });
+      endsAt: row.assignment.endsAt, serviceTimezone, appointment: service ? appointmentDisplay(service.snapshot) : null, quote: toPartnerSafeQuote(row.quote), vehicles });
   });
   r.post("/partner/dispatch/assignments/:id/respond", requireCompanyPermission("dispatch:manage"), async (req: any, res) => { try { const p = await partnerForUser(req); const body = z.object({ response: z.enum(["accepted", "declined"]), note: z.string().max(2000).optional() }).parse(req.body); const result = await respondToAssignment({ assignmentId: req.params.id, moverProfileId: p.id, actorId: getActiveUserId(req)!, companyId: req.company.id, membershipId: req.companyMembership.id, ...body } as any); res.json(result); } catch (e) { errors(res, e); } });
 

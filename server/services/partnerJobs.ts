@@ -1,3 +1,4 @@
+import { appointmentDisplay } from "@shared/quoteDateDisplay";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import sharp from "sharp";
@@ -138,6 +139,7 @@ export function projectPartnerJob(c: Awaited<ReturnType<typeof context>>, detail
     id: s.id, folio: string(snapshot.quoteNumber) || s.id.slice(0, 8), assignmentId: a.id, companyId: a.moverProfileId,
     version: c.version, stage: lifecycle.stage, rawStage: s.stage, compatibility: lifecycle.compatibility,
     terminal: terminalPartnerJob(s.stage), startsAt: a.startsAt.toISOString(), endsAt: a.endsAt.toISOString(),
+    appointment: appointmentDisplay(snapshot),
     timezone: string(snapshot.timezone), route: { from: string(snapshot.addresses?.from), to: string(snapshot.addresses?.to) },
     vehicles: c.vehicles.map(({ id, name }: any) => ({ id, name })),
     personnel: c.personnel.map(({ id, name, role }: any) => ({ id, name, role })),

@@ -4,13 +4,18 @@ import { quotes, partnerVehicles, moverProfiles, truckTypes, vehicleAvailability
   assignmentReservations, partnerCalendarExceptions } from "@shared/schema";
 import { projectIntakeAvailability, requestedIntakeWindows } from "@shared/quoteIntakeAvailability";
 import { QuoteLifecycleError } from "./quoteLifecycle";
+import { configuredAppointmentCity } from "./cityAppointments";
 
 /** Minimal quote-scoped read projection; never exposes contact, plates, other
  * quote IDs, reservation IDs or dispatch write capabilities. No external traffic. */
 export async function quoteIntakeAvailability(quoteId: string) {
   return db.transaction(async tx => {
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
-    if (!quote) throw new QuoteLifecycleError("Quote not found", 404);
+    const saved = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+    if (!saved) throw new QuoteLifecycleError("Quote not found", 404);
+    let originTimezone: string | null = null;
+    try { originTimezone = (await configuredAppointmentCity(tx, saved.finalReview?.preparationDraft?.originCityId)).timezone; }
+    catch { /* No fleet suitability claim until a configured origin is reviewed. */ }
+    const quote = { ...saved, originTimezone };
     const requested = requestedIntakeWindows(quote);
     if (!requested.windows.length) return projectIntakeAvailability(quote, []);
     const start = requested.windows[0].startsAt;

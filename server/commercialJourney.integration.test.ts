@@ -31,7 +31,9 @@ import { requireFinanceAuthority } from "./services/quoteFinance";
 
 // Routes, commands, real PostgreSQL guards and injected external providers are
 // connected here. This is deliberately NOT evidence of a published Clerk session.
+import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 test("customer and assisted intake connect to reviewed Toku settlement and one paid service", { timeout: 240_000 }, async t => {
+  await seedCityTimeFixture(pool);
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_commercial_journey";
   process.env.SESSION_SECRET = "synthetic-commercial-session";
@@ -145,7 +147,7 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       assert.equal(q.createdByAdminId, creator, "claim and edits retain original attribution");
       assert.equal((await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, id)))[0].quantity, 3);
       await saveFinalReview(id, { expectedReviewVersion: q.quoteReviewVersion, details,
-        contactOutcome: "Customer confirmed scope and exact price by telephone", validate: ["inventory", "route", "timing", "contact", "scope"] }, root.id);
+        preparationDraft: cityAppointmentFixture, contactOutcome: "Customer confirmed scope and exact price by telephone", validate: ["inventory", "route", "timing", "contact", "scope"] }, root.id);
       q = await load(id);
       await recalculateReviewedQuoteEstimate({ quoteId: id, actorId: root.id, expectedReviewVersion: q.quoteReviewVersion });
       q = await load(id);
@@ -158,7 +160,7 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
         TOKU_ORGANIZATION_ID: "org_synthetic", TOKU_FLOW_NAME: "synthetic",
         TOKU_ENABLED_METHODS: "card,transfer_mx", TOKU_CANONICAL_ORIGIN: "https://payments.example.test",
         TOKU_REDIRECT_ORIGINS: "https://payments.example.test", TOKU_HOSTED_ORIGINS: "https://checkout.example.test" });
-      const offer = await prepareFinalOffer(id, { expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00",
+      const offer = await prepareFinalOffer(id, { ...cityAppointmentFixture, expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00",
         currency: "MXN", subtotal: "1000.00", taxes: "160.00", fees: "0.00", exclusions: "No crane or storage rental",
         pricingAgreement: { baseAmount: "900.00", maneuverAdjustment: "100.00", reason: "Exact stairs and maneuver agreement confirmed by telephone" },
         terms: "Exact revision acknowledgment and full payment required", policyVersion: "approved-commercial-v1",

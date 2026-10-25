@@ -17,7 +17,8 @@ test("final review saves and rehydrates the server preparation draft without loc
     configFile: false,
     root: process.cwd(),
     cacheDir: path.join(directory, "vite-cache"),
-    plugins: [(await import("@vitejs/plugin-react")).default()],
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } },
     appType: "custom",
@@ -40,6 +41,10 @@ test("final review saves and rehydrates the server preparation draft without loc
     baseAmount: "1500.00", maneuverAdjustment: "0", pricingReason: "",
   };
   const patchBodies: Array<Record<string, unknown>> = [];
+  await context.route("**/api/scheduling/cities", route => route.fulfill({ json: [
+    { id: "origin", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
+    { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
+  ] }));
   await context.route("**/api/admin/quotes/review-draft-fixture/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/final-review") && route.request().method() === "PATCH") {
@@ -81,6 +86,40 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");
     assert.deepEqual(runtimeErrors, []);
+    for (const timezoneId of ["UTC", "Asia/Tokyo", "America/Los_Angeles"]) {
+      for (const lang of ["es", "en"]) {
+        const viewer = await browser.newContext({ timezoneId });
+        try {
+          await viewer.route("**/api/**", route => {
+            const url = route.request().url();
+            if (url.endsWith("/cities") || url.endsWith("/scheduling/cities")) return route.fulfill({ json: [
+              { id: "origin", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
+              { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
+            ] });
+            return route.fulfill({ json: { quoteReviewVersion: 4, details: {}, checklist: {}, offers: [], calculated: false, preparationDraft: draft } });
+          });
+          const screen = await viewer.newPage();
+          await screen.clock.install({ time: new Date("2030-07-16T06:30:00Z") });
+          await screen.goto(`${base}?timezoneContract=1&lang=${lang}`);
+          for (const role of ["customer", "admin"]) {
+            const text = await screen.getByTestId(`${role}-appointment`).innerText();
+            assert.match(text, /Tijuana.*15.*23:30.*America\/Tijuana/);
+            assert.match(text, /Cancún.*America\/Cancun/);
+          }
+          assert.match(await screen.getByTestId("partner-interval").innerText(), /15.*23:30.*17.*05:30/);
+          assert.equal(await screen.getByLabel("Contractual pickup edit").inputValue(), "2030-07-15T23:30");
+          await screen.getByLabel("Contractual pickup edit").fill("2030-07-15T23:45");
+          await screen.getByRole("button", { name: "Serialize appointment", exact: true }).click();
+          assert.deepEqual(JSON.parse(await screen.getByTestId("serialized-appointment").innerText()), { instant: "2030-07-16T06:45:00.000Z", day: "2030-07-15" });
+          // Tokyo is already on the 16th. Tijuana is still on the 15th.
+          await screen.getByRole("combobox", { name: lang === "es" ? "Ciudad de origen para el calendario" : "Origin city for this calendar" }).selectOption("origin");
+          await screen.getByTestId("button-move-availability-calendar").click();
+          await screen.locator(".move-booking-calendar").waitFor();
+          assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-15");
+          assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-15");
+        } finally { await viewer.close(); }
+      }
+    }
   } finally {
     await context.close();
     await browser.close();

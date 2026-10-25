@@ -8,12 +8,18 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { intervalLabel } from "@shared/quoteDateDisplay";
+import { formatAppointment } from "@shared/cityTime";
 
-type Job = { id: string; serviceId: string; startsAt: string; endsAt: string; originAddress: string; destinationAddress: string; serviceTimezone: string };
+type Job = { id: string; serviceId: string; startsAt: string; endsAt: string; originAddress: string; destinationAddress: string; serviceTimezone: string | null;
+  agreedServiceStart?: string | null; originCity?: string | null; destinationCity?: string | null; destinationTimezone?: string | null };
 type Profile = { personnel: { id: string; name: string; role: string; isActive: boolean }; membership: { id: string; role: string; status: string } };
 const formatShift = (job: Job, locale: string) => {
-  const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: job.serviceTimezone });
-  return `${formatter.format(new Date(job.startsAt))} – ${new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: job.serviceTimezone }).format(new Date(job.endsAt))}`;
+  const lang = locale.startsWith("es") ? "es" : "en";
+  const pickup = formatAppointment(job.agreedServiceStart, { city: job.originCity || undefined, timezone: job.serviceTimezone }, lang);
+  const delivery = job.destinationTimezone && job.destinationTimezone !== job.serviceTimezone
+    ? ` · ${job.destinationCity || "—"} · ${job.destinationTimezone}` : "";
+  return `${lang === "es" ? "Recolección" : "Pickup"}: ${pickup}. ${lang === "es" ? "Intervalo operativo (no es cita de entrega)" : "Operating interval (not a delivery appointment)"}: ${intervalLabel(job.startsAt, job.endsAt, job.serviceTimezone, lang)}${delivery}`;
 };
 
 export default function OperationalJobs() {

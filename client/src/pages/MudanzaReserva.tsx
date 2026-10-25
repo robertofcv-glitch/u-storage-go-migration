@@ -10,17 +10,21 @@ import { useTranslation } from "react-i18next";
 import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
 import { readQuoteReceipt, rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { calendarDate, dayInZone } from "@shared/cityTime";
+import { isValidTimezone } from "@shared/timezone";
 
 type ExchangeState = "loading" | "ready" | "manual" | "submitted";
 
-function safeDate(value: string | null) {
+function safeDate(value: string | null, timezone?: string, accepted = false) {
   if (!value) return "";
-  const date = new Date(`${value}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const max = new Date(today);
-  max.setDate(max.getDate() + 14);
-  return date >= today && date <= max ? value : "";
+  const day = /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(value) ? value.slice(0, 10) : value;
+  try { calendarDate(day); } catch { return ""; }
+  // A verified provider's calendar commitment is not a new availability request.
+  if (accepted) return day;
+  if (!timezone || !isValidTimezone(timezone)) return "";
+  const today = dayInZone(new Date(), timezone);
+  const max = new Date(`${today}T12:00:00Z`); max.setUTCDate(max.getUTCDate() + 14);
+  return day >= today && day <= max.toISOString().slice(0, 10) ? day : "";
 }
 
 export default function MudanzaReserva() {
@@ -32,6 +36,19 @@ export default function MudanzaReserva() {
   const [manualUnitCode, setManualUnitCode] = useState("");
   const [manualUnitSize, setManualUnitSize] = useState("");
   const [manualRentalStart, setManualRentalStart] = useState("");
+  const [rentalCityId, setRentalCityId] = useState("");
+  const [calendarCities, setCalendarCities] = useState<Array<{ id: string; name: string; timezone: string | null }>>([]);
+  const [calendarError, setCalendarError] = useState(false);
+  const rentalTimezone = calendarCities.find(city => city.id === rentalCityId)?.timezone || "";
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/scheduling/cities", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("city_settings_unavailable");
+      const rows = await response.json();
+      if (Array.isArray(rows) && !controller.signal.aborted) setCalendarCities(rows);
+    }).catch(() => { if (!controller.signal.aborted) setCalendarError(true); });
+    return () => controller.abort();
+  }, []);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionPending = useRef(false);
   const [restoredDraft, setRestoredDraft] = useState<Record<string, unknown> | undefined>();
@@ -98,7 +115,7 @@ export default function MudanzaReserva() {
           usableSizeM2: Number(data.unitSizeM2 || unit.usableSizeM2 || unit.sizeM2) || undefined,
           capacityM3: Number(data.unitCapacityM3 || unit.capacityM3 || unit.capacity) || undefined,
         },
-        rentalStart: safeDate(data.rentalStart || reservation.rentalStart || reservation.startDate),
+        rentalStart: safeDate(data.rentalStart || reservation.rentalStart || reservation.startDate, undefined, true),
         claim: data.claim || reservation.claim,
         exchangeId: data.exchangeId || reservation.exchangeId || data.claim || reservation.claim,
         provenance: data.provenance || reservation.provenance,
@@ -151,7 +168,7 @@ export default function MudanzaReserva() {
   const branchName = context?.destinationBranch?.name || "";
   const manualContext: ReservationContext | undefined = state === "ready" ? context : {
     unit: { code: manualUnitCode || undefined, usableSizeM2: Number(manualUnitSize) || undefined },
-    rentalStart: safeDate(manualRentalStart) || undefined,
+    rentalStart: safeDate(manualRentalStart, rentalTimezone) || undefined,
     campaign: "reserva-confirmada",
   };
 
@@ -161,6 +178,8 @@ export default function MudanzaReserva() {
     sessionStorage.removeItem("ruku_reservation_quote_session_id");
   };
   const finish = async (data: QuoteFormData, resumedContext = manualContext) => {
+    if (state !== "ready" && manualRentalStart && !safeDate(manualRentalStart, rentalTimezone))
+      throw new Error("Revisa la ciudad de la sucursal y elige un inicio de renta dentro de los próximos 14 días locales. No se modificó tu fecha.");
     if (submissionPending.current) return;
     submissionPending.current = true;
     setIsSubmitting(true);
@@ -245,7 +264,10 @@ export default function MudanzaReserva() {
               <div className="mt-4 grid gap-4 sm:grid-cols-3">
                 <label className="text-sm font-medium">Código de unidad<input value={manualUnitCode} onChange={e => setManualUnitCode(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
                 <label className="text-sm font-medium">Tamaño (m²)<input value={manualUnitSize} onChange={e => setManualUnitSize(e.target.value)} inputMode="decimal" className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
-                <label className="text-sm font-medium">Inicio de renta<input type="date" min={new Date().toISOString().slice(0, 10)} value={manualRentalStart} onChange={e => setManualRentalStart(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
+                <label className="text-sm font-medium">Ciudad de la sucursal (calendario de renta)<select value={rentalCityId} onChange={e => setRentalCityId(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal"><option value="">Selecciona la ciudad configurada</option>{calendarCities.map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || "Requiere configuración"}</option>)}</select></label>
+                <label className="text-sm font-medium">Inicio de renta (fecha local; no es cita de mudanza)<input type="date" disabled={!isValidTimezone(rentalTimezone)} min={isValidTimezone(rentalTimezone) ? dayInZone(new Date(), rentalTimezone) : undefined} value={manualRentalStart} onChange={e => setManualRentalStart(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
+                {!isValidTimezone(rentalTimezone) && <p role="status" className="text-xs text-amber-900">Selecciona una ciudad con zona configurada. Si falta, solicita revisar Configuración → Ciudades; no usamos la zona de tu dispositivo.</p>}
+                {calendarError && <p role="alert" className="text-xs text-destructive">No pudimos cargar la configuración de ciudades. Recarga para reintentar; no se modificó ninguna fecha.</p>}
               </div>
               <p className="mt-3 text-xs text-slate-500">Puedes acceder desde el inicio de renta; coordinaremos la entrega de tu mudanza por separado.</p>
             </section>

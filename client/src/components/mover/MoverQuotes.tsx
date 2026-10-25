@@ -1,3 +1,4 @@
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -415,9 +416,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                             <div className="text-center">
                               <Calendar className="h-4 w-4 mx-auto text-slate-400" />
                               <p className="text-xs text-muted-foreground mt-1">
-                                {invitation.quote?.moveDate 
-                                  ? format(new Date(invitation.quote.moveDate), 'dd/MM')
-                                  : '-'}
+                                {requestedDayLabel(invitation.quote || {}, i18n.language.startsWith("es") ? "es" : "en")}
                               </p>
                             </div>
                             <div className="text-center">
@@ -518,9 +517,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                     <div>
                       <p className="font-medium">{t('quotes.mover.moveDate')}</p>
                       <p className="text-sm">
-                        {selectedInvitation.quote?.moveDate 
-                          ? format(new Date(selectedInvitation.quote.moveDate), 'EEEE, dd MMMM yyyy')
-                          : t('quotes.mover.dateNotSet')}
+                        {requestedDayLabel(selectedInvitation.quote || {}, i18n.language.startsWith("es") ? "es" : "en")}
                       </p>
                     </div>
                   </div>

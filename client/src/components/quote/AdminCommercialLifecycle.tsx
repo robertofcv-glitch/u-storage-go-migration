@@ -1,3 +1,5 @@
+import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useEffect, useRef, useState } from "react";
 import { ancillaryBreakdown, canonicalAncillaryIds, fallbackAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -428,7 +430,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const outcomeEntry = terminalStages.includes(stage)
     ? [...statusHistory].reverse().find(entry => normalizeQuoteStage(entry.toStatus) === stage)
     : undefined;
-  const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(lang === "es" ? "es-MX" : "en-US", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+  const date = (value?: string | null) => !value ? "—" : /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? formatCalendarDate(value, lang) : formatAppointment(value, { timezone: "UTC" }, lang);
   const hasSnapshotOffer = !!(quote?.offers || quote?.offerHistory || []).some((offer: any) => !!offer?.snapshot);
   const editable = commercial.isSuccess && ["draft", "under_review"].includes(commercial.data?.stage || "") &&
     workspace.isSuccess && workspace.data?.editable === true && !locked && !hasSnapshotOffer &&
@@ -615,7 +618,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {!commercial.isError && commercial.data?.fallback && <p role="status" data-testid="historical-evidence-warning" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Nueva clasifica un flujo histórico sin resolver; no es una nueva solicitud ni elimina obligaciones. Puedes iniciar la revisión si no hay compromisos pendientes. El historial original permanece disponible en Actividad.", "New classifies an unresolved historical workflow; it is not a new submission and does not remove obligations. You can start review if there are no outstanding commitments. Original history remains available in Activity.")}</p>}
             {paymentDeadline && ["sent", "confirmed", "cancelled"].includes(commercialStage) && <div role={deadlineExpired ? "alert" : "status"} className={`flex items-start gap-3 rounded-xl border p-3 ${deadlineExpired ? "border-[#e6b4ac] bg-[#fff3f0] text-[#8e352c]" : "border-[#d9d0df] bg-white text-[#514657]"}`}>
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{paymentDeadline.toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div>
+              <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{formatAppointment(paymentDeadline, { timezone: [...(quote?.offers || quote?.offerHistory || [])].sort((a: any, b: any) => b.version - a.version).find((o: any) => !o.supersededAt)?.snapshot?.serviceTimezone || (service.data as any)?.snapshot?.timezone }, lang)}</p></div>
             </div>}
             {commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
             {commercialStage === "under_review" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4">

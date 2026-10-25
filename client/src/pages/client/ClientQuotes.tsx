@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { quoteDateLabel } from "@shared/quoteDateDisplay";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Package, Truck, MapPin, Home, Loader2 } from "lucide-react";
@@ -20,6 +21,8 @@ interface Quote {
   fromAddress: string | null;
   toAddress: string | null;
   moveDate: string | null;
+  moveAvailabilityStart?: string | null; moveAvailabilityEnd?: string | null;
+  appointment?: any;
   homeSize: string | null;
   workflowStatus: string | null;
   createdAt: string | null;
@@ -105,7 +108,7 @@ export default function ClientQuotes() {
                       </div>
                       <div className="flex gap-4 text-sm text-slate-500">
                         <span>{quote.homeSize || '-'}</span>
-                        <span>{quote.moveDate ? format(new Date(quote.moveDate), 'MMM dd, yyyy') : t('common.noDate')}</span>
+                        <span>{quoteDateLabel(quote, i18n.language.startsWith("es") ? "es" : "en")}</span>
                       </div>
                     </div>
                     <span 

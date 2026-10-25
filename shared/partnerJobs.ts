@@ -1,3 +1,4 @@
+import type { AppointmentDisplay } from "./quoteDateDisplay";
 import { z } from "zod";
 
 export const PARTNER_REPORT_KINDS = ["readiness", "departure", "arrival", "loading", "transport", "unloading", "completion", "incident", "correction"] as const;
@@ -48,6 +49,7 @@ export type PartnerJob = {
   id: string; folio: string; assignmentId: string; companyId: string; version: string;
   stage: string | null; rawStage: string; compatibility: string; terminal: boolean;
   startsAt: string; endsAt: string; timezone: string | null;
+  appointment?: AppointmentDisplay;
   route: { from: string | null; to: string | null };
   vehicles: Array<{ id: string; name: string | null }>;
   personnel: Array<{ id: string; name: string | null; role: string | null }>;

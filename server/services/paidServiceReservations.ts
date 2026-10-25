@@ -21,7 +21,7 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
   if (quote?.sourcingRequired) {
     const sourcing = await currentSourcing(tx, quote.id);
     if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
-      sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing))
+      sourcing.moverProfileId !== assignment.moverProfileId)
       issues.push("sourcing_requires_operations_review");
   }
   if (assignment.status !== "accepted") issues.push("partner_acceptance_pending");
@@ -46,7 +46,11 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   if (!assignment || assignment.quoteId !== quote.id)
     return { status: "pending_operations", issues: ["unrelated_assignment"] };
   const result = (status: ReservationOutcome["status"]): ReservationOutcome => ({ status, issues, assignmentId: assignment.id });
-  if (quote.sourcingRequired) {
+  // Proposal expiry/eligibility gates new commitments, not an already secured
+  // booking. Still validate actual links, intervals, schedules and resource
+  // conflicts below, including when checking a confirmed booking for departure.
+  const committed = quote.sourcingRequired && (await currentPaidReservation(tx, service)).status === "confirmed";
+  if (quote.sourcingRequired && !committed) {
     const sourcing = await currentSourcing(tx, quote.id);
     if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
       sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing)) {

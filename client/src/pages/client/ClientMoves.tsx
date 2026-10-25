@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { quoteDateLabel } from "@shared/quoteDateDisplay";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,8 @@ interface Quote {
   fromAddress: string | null;
   toAddress: string | null;
   moveDate: string | null;
+  moveAvailabilityStart?: string | null; moveAvailabilityEnd?: string | null;
+  appointment?: any;
   homeSize: string | null;
   workflowStatus: string | null;
   createdAt: string | null;
@@ -539,7 +542,7 @@ export default function ClientMoves() {
                         <div className="flex gap-4 text-sm text-muted-foreground mt-1">
                           <span className="flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
-                            {quote.moveDate ? format(new Date(quote.moveDate), 'dd MMM yyyy', { locale }) : '-'}
+                            {quoteDateLabel(quote, lang === "es" ? "es" : "en")}
                           </span>
                           <span className="flex items-center gap-1">
                             <Home className="h-3 w-3" />
@@ -627,7 +630,7 @@ export default function ClientMoves() {
                         <div className="flex gap-4 text-sm text-muted-foreground mt-1">
                           <span className="flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
-                            {quote.moveDate ? format(new Date(quote.moveDate), 'dd MMM yyyy', { locale }) : '-'}
+                            {quoteDateLabel(quote, lang === "es" ? "es" : "en")}
                           </span>
                           <span className="flex items-center gap-1">
                             <Home className="h-3 w-3" />
@@ -695,7 +698,7 @@ export default function ClientMoves() {
                           <span className="font-medium">{quote.fromAddress || '-'} → {quote.toAddress || '-'}</span>
                         </div>
                         <p className="text-sm text-muted-foreground">
-                          {quote.moveDate ? format(new Date(quote.moveDate), 'dd MMM yyyy', { locale }) : '-'}
+                          {quoteDateLabel(quote, lang === "es" ? "es" : "en")}
                           {quote.assignedMover && ` • ${quote.assignedMover.companyName}`}
                         </p>
                       </div>
@@ -734,7 +737,7 @@ export default function ClientMoves() {
                 <div className="flex items-center gap-4 p-3 bg-slate-50 rounded-lg text-sm">
                   <div className="flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
-                    {selectedQuote.moveDate ? format(new Date(selectedQuote.moveDate), 'dd MMM yyyy', { locale }) : '-'}
+                    {quoteDateLabel(selectedQuote, lang === "es" ? "es" : "en")}
                   </div>
                   <div className="flex items-center gap-2">
                     <Home className="h-4 w-4 text-muted-foreground" />

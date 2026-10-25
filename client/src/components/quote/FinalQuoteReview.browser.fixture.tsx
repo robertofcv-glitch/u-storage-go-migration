@@ -1,13 +1,36 @@
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
+import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
+import { intervalLabel } from "@shared/quoteDateDisplay";
+import { resolveLocalTime, localInput } from "@shared/cityTime";
+import { useState } from "react";
+import { MoveDatePreferences } from "./MoveDatePreferences";
+import "@/index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 export function FinalQuoteReviewBrowserFixture() {
+  const lang = new URLSearchParams(window.location.search).get("lang") === "es" ? "es" : "en";
+  const snapshot = { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana",
+    appointmentContext: { pickup: { city: "Tijuana", timezone: "America/Tijuana" },
+      destination: { city: "Cancún", timezone: "America/Cancun" }, deliveryAppointment: null } };
+  const [local, setLocal] = useState(localInput(snapshot.agreedServiceStart, snapshot.serviceTimezone));
+  const [day, setDay] = useState("2030-07-15");
+  const [end, setEnd] = useState("2030-07-16");
+  const [serialized, setSerialized] = useState("");
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
-      <FinalQuoteReview quoteId="review-draft-fixture" lang="en" canPrepare />
+      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare />
+      {new URLSearchParams(window.location.search).has("timezoneContract") && <section>
+        {["customer", "admin"].map(role => <div data-testid={`${role}-appointment`} key={role}><AppointmentSummary snapshot={snapshot} lang={lang} /></div>)}
+        <div data-testid="partner-interval">{intervalLabel(snapshot.agreedServiceStart, "2030-07-17T12:30:00.000Z", snapshot.serviceTimezone, lang)}</div>
+        <input aria-label="Contractual pickup edit" type="datetime-local" value={local} onChange={e => setLocal(e.target.value)} />
+        <input aria-label="Requested calendar day" type="date" value={day} onChange={e => setDay(e.target.value)} />
+        <button onClick={() => setSerialized(JSON.stringify({ instant: resolveLocalTime(local, snapshot.serviceTimezone).toISOString(), day }))}>Serialize appointment</button>
+        <output data-testid="serialized-appointment">{serialized}</output>
+        <MoveDatePreferences availabilityStart={day} availabilityEnd={end} preferredDates={[]} blockedDates={[]} onAvailabilityStartChange={setDay} onAvailabilityEndChange={setEnd} onPreferredDatesChange={() => {}} onBlockedDatesChange={() => {}} isSpanish={lang === "es"} primaryColor="#4e2069" />
+      </section>}
     </main>
   </QueryClientProvider>;
 }

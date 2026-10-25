@@ -14,8 +14,10 @@ import { useTranslation } from "react-i18next";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ServiceStageManagement } from "@/components/admin/ServiceStageManagement";
 import { normalizeServiceStage, SERVICE_STAGE_LABELS } from "@shared/workflowStages";
+import { pickupLabel } from "@shared/quoteDateDisplay";
 
 type Service = {
+  snapshot?: any;
   id: string; quoteId?: string; quoteNumber?: string | null; customerName?: string | null;
   customerEmail?: string | null; branchName?: string | null; companyName?: string | null;
   serviceDate?: string | null; moveDate?: string | null; collectionStatus?: string | null;
@@ -68,7 +70,7 @@ export default function AdminServices() {
          {services.map(s => { const date = dateValue(s); const deadline = s.paymentDeadline && new Date(s.paymentDeadline); const urgent = deadline && !isNaN(deadline.getTime()) && deadline.getTime() < Date.now() + 48 * 3600000; return <tr key={s.id} onClick={() => setLocation(serviceWorkspaceHref(`/admin/dashboard/services/${s.id}`, workspace))} className="cursor-pointer border-b hover:bg-muted/30">
            <td className="p-3"><div className="font-medium">{s.customerName || s.customerEmail || "—"}</div>{urgent && <div className="mt-1 flex items-center gap-1 text-xs text-amber-700"><Clock3 className="h-3 w-3" />{lang === "es" ? "Plazo cercano" : "Deadline soon"}</div>}</td>
            <td className="p-3 font-medium">{s.quoteNumber || s.quoteId?.slice(0, 8) || "—"}</td><td className="p-3">{s.branchName || s.companyName || "—"}</td>
-           <td className="whitespace-nowrap p-3">{date ? <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{new Date(date).toLocaleDateString()}</span> : "—"}</td>
+           <td className="whitespace-nowrap p-3"><span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{pickupLabel(s.snapshot?.commercialTerms?.snapshot || s.snapshot, lang)}</span></td>
            <td className="p-3"><Badge variant={s.collectionStatus === "verified" || s.collectionStatus === "paid" ? "default" : "outline"}>{s.collectionStatus || "—"}</Badge></td>
            <td className="p-3"><Badge variant={s.readinessStatus === "ready" ? "default" : "outline"}>{s.readinessStatus || "—"}</Badge></td>
     <td className="p-3"><span className="flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{s.resourceStatus || (s.resources ? `${s.resources.vehicles?.length || 0} / ${s.resources.crews?.length || 0}` : "—")}</span></td><td className="p-3"><Badge variant="secondary">{SERVICE_STAGE_LABELS[normalizeServiceStage(s.stage || s.operationalStage)][lang === "es" ? "es" : "en"]}</Badge></td>

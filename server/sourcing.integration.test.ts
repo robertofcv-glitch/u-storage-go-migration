@@ -9,13 +9,14 @@ import { users, userRoles, adminPermissions, companies, moverProfiles, partnerCo
   partnerParticipation, quotes, sourcingLaunch, sourcingCommitments, sourcingCommands,
   dispatchAssignments, assignmentReservations, crewAssignmentReservations, operationalServices,
   inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows } from "@shared/schema";
-import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles } from "@shared/schema";
+import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles, partnerCrews, crewAvailabilityWindows, assignmentCrews } from "@shared/schema";
 import { registerSourcingRouter } from "./sourcingRouter";
 import { selectDirect, respondDirect, cancelDirect, sourcingSummary, requireSourcingForOffer } from "./services/quoteSourcing";
 import { prepareFinalOffer, assertFinalOfferCurrent, finalReviewContext } from "./services/finalOffers";
 import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
 import { financeCommand } from "./services/quoteFinance";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
+import { currentPaidReservation, promotePaidReservations } from "./services/paidServiceReservations";
 
 before(async () => {
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql"])
@@ -131,7 +132,7 @@ test("decline, safe cancellation and expired proposal never leave holds; changed
   await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 6 }), /disabled/);
 });
 
-test("final-offer gate requires selected accepted source; sent finance identity is not erased by supply failure", async () => {
+test("final-offer gate requires selected accepted source; sent finance identity is not erased by supply failure", async (t) => {
   const f = await fixture();
   await assert.rejects(() => requireSourcingForOffer(db, f.q), /missing_selection/);
   // Gate is in the real preparation command, before customer artifacts/providers.
@@ -141,7 +142,7 @@ test("final-offer gate requires selected accepted source; sent finance identity 
     agreedServiceStart: f.body.startsAt.toISOString(), serviceTimezone: f.body.timezone,
     paymentInstructions: "Synthetic", paymentAuthorization: "Synthetic authorization only", deadline: new Date(Date.now() + 86400_000),
   }, f.admin.id), /missing_selection/);
-  const c = await f.select();
+  const c = await f.select({ validUntil: new Date(Date.now() + 3600_000) });
   let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   await assert.rejects(() => requireSourcingForOffer(db, q), /partner_acceptance_pending/);
   await respondDirect(q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id);
@@ -199,6 +200,44 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
   assert.equal(linked.id, service[0].id); assert.equal(linked.assignmentId, assignment.id);
   assert.equal((await sourcingSummary(q.id)).resourceReadiness, "pending_operations", "vehicle only does not invent personnel or claim secured");
+  const [person] = await db.insert(partnerCrews).values({ moverProfileId: f.partner.id,
+    name: "Synthetic committed driver", role: "driver", identityKind: "individual" }).returning();
+  await db.insert(assignmentCrews).values({ assignmentId: assignment.id, crewId: person.id });
+  await db.insert(crewAssignmentReservations).values({ assignmentId: assignment.id, crewId: person.id,
+    startsAt: f.body.startsAt, endsAt: f.body.endsAt, status: "tentative" });
+  await db.insert(crewAvailabilityWindows).values({ crewId: person.id,
+    startsAt: f.body.startsAt, endsAt: f.body.endsAt, isAvailable: true });
+  const validityBoundary = new Date(c.validUntil).getTime();
+  await t.test("expired proposals still cannot promote tentative paid-service holds", async (clockTest) => {
+    clockTest.mock.timers.enable({ apis: ["Date"], now: validityBoundary });
+    const outcome = await db.transaction(tx => promotePaidReservations(tx, q, linked, offer));
+    assert.equal(outcome.status, "pending_operations");
+    assert.ok(outcome.issues.includes("sourcing_requires_operations_review"));
+    for (const table of [assignmentReservations, crewAssignmentReservations])
+      assert.equal((await db.select().from(table).where(eq(table.assignmentId, assignment.id)))[0].status, "tentative");
+  });
+  assert.equal((await db.transaction(tx => promotePaidReservations(tx, q, linked, offer))).status, "confirmed");
+  await t.test("proposal validity does not revoke an already paid, confirmed booking at or after its boundary", async (clockTest) => {
+    clockTest.mock.timers.enable({ apis: ["Date"], now: validityBoundary });
+    for (const elapsed of [0, 1, 60_000]) {
+      clockTest.mock.timers.setTime(validityBoundary + elapsed);
+      await assert.rejects(() => requireSourcingForOffer(db, q), /expired/, "expired terms still cannot authorize new commitments");
+      assert.equal((await currentPaidReservation(db, linked)).status, "confirmed");
+      const summary = await sourcingSummary(q.id);
+      assert.equal(summary.state, "secured");
+      assert.equal(summary.resourceReadiness, "confirmed");
+      assert.equal(summary.issue, null);
+      assert.equal((await db.transaction(tx => promotePaidReservations(tx, q, linked, offer, { validateOnly: true }))).status, "confirmed");
+      for (const table of [assignmentReservations, crewAssignmentReservations]) {
+        const rows = await db.select().from(table).where(eq(table.assignmentId, assignment.id));
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].status, "confirmed");
+        assert.equal(rows[0].releasedAt, null);
+        assert.equal(rows[0].startsAt.toISOString(), f.body.startsAt.toISOString());
+        assert.equal(rows[0].endsAt.toISOString(), f.body.endsAt.toISOString());
+      }
+    }
+  });
 });
 
 test("API scopes reads/responses to company, rejects viewer/outsider and revoked membership", async () => {

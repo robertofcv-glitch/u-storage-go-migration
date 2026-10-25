@@ -7,6 +7,7 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
+import { formatAppointment } from "@shared/cityTime";
 import { useClientFetch } from "@/components/client/ClientWorkspace";
 
 interface Quote {
@@ -180,7 +181,7 @@ export default function ClientOverview() {
                         <ArrowUpRight className="h-4 w-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                       </div>
                       <p className="text-sm text-slate-500">
-                        {quote.createdAt ? format(new Date(quote.createdAt), 'MMM dd, yyyy') : t('common.noDate')}
+                        {quote.createdAt ? formatAppointment(quote.createdAt, { timezone: "UTC" }, i18n.language.startsWith("es") ? "es" : "en") : t('common.noDate')}
                       </p>
                     </div>
                     <div className="ml-auto">

@@ -23,6 +23,8 @@ import {
 import { hasCommercialConfirmation, moneyMinor } from "@shared/quoteLifecycle";
 import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { serviceLifecycleForRecord, serviceTransitionBlock } from "@shared/serviceLifecycle";
+import { dayInZone, explicitInstant } from "@shared/cityTime";
+import { isValidTimezone } from "@shared/timezone";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -96,6 +98,7 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
     services: frozen?.services || [], addOns: frozen?.addOns || [],
     ancillaryBreakdown: frozen?.ancillaryBreakdown || null, attachments: files,
     serviceStart: frozen?.agreedServiceStart || null, timezone: frozen?.serviceTimezone || null,
+    appointmentContext: frozen?.appointmentContext || null,
     ...(frozen ? { commercialTerms: { offerRevisionId: latestOffer.id, offerVersion: latestOffer.version,
       amount: latestOffer.amount, currency: latestOffer.currency, snapshot: frozen },
       price: { amount: latestOffer.amount, currency: latestOffer.currency } } : {}),
@@ -720,6 +723,15 @@ export async function getServiceDetail(serviceId: string) {
     if (reservation.status === "pending_operations") alerts.push("Paid booking: Operations must resolve resource assignment");
     if (confirmation.status !== "provider_accepted") alerts.push(`Customer confirmation: ${confirmation.status}`);
   }
+  const timeEvidence = service.snapshot as any;
+  const frozenTime = timeEvidence?.commercialTerms?.snapshot;
+  const startInstant = timeEvidence?.serviceStart && new Date(timeEvidence.serviceStart).getTime();
+  const conflictingTime = (timeEvidence?.appointmentContext?.pickup?.timezone && timeEvidence.appointmentContext.pickup.timezone !== timeEvidence?.timezone) ||
+    (frozenTime?.agreedServiceStart && frozenTime?.serviceTimezone &&
+    (new Date(frozenTime.agreedServiceStart).getTime() !== startInstant || frozenTime.serviceTimezone !== timeEvidence?.timezone));
+  // Frozen evidence is diagnostic, never a request to rewrite a booking.
+  if (!explicitInstant(timeEvidence?.serviceStart) || !Number.isFinite(startInstant) || !isValidTimezone(timeEvidence?.timezone) || conflictingTime)
+    alerts.push("City-local appointment evidence needs review; original timestamps and frozen offer retained");
   const queueFields = {
     quoteId: service.quoteId, quoteNumber: quote?.quoteNumber || (service.snapshot as any)?.quoteNumber || null,
     customerName: customer?.fullName || (service.snapshot as any)?.contact?.name || null,
@@ -741,16 +753,18 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
     .orderBy(desc(operationalServices.updatedAt));
   const details = await Promise.all(rows.map(row => getServiceDetail(row.id)));
   const now = new Date();
-  const start = new Date(now); start.setHours(0, 0, 0, 0);
-  const end = new Date(start); end.setDate(end.getDate() + 1);
   return details.filter((detail): detail is NonNullable<typeof detail> => !!detail).filter(detail => {
     if (!input.quoteId && normalizeQuoteStage(detail.quote?.workflowStatus) !== QUOTE_STAGE.CLOSED_WON) return false;
     const stage = normalizeServiceStage(detail.service.stage);
-    const date = detail.service.snapshot && (detail.service.snapshot as any).moveDate ? new Date((detail.service.snapshot as any).moveDate) : null;
+    const snapshot = detail.service.snapshot as any;
+    const date = explicitInstant(snapshot?.serviceStart) ? new Date(snapshot.serviceStart) : null;
+    const timezone = snapshot?.timezone;
+    const today = date && timezone && isValidTimezone(timezone) && Number.isFinite(date.getTime())
+      ? dayInZone(date, timezone) === dayInZone(now, timezone) : false;
     const view = input.view || "all";
     const matchView = view === "all"
       || (view === "upcoming" && !!date && date >= now)
-      || (view === "today" && !!date && date >= start && date < end)
+      || (view === "today" && !!today)
       || view === stage;
     const text = JSON.stringify({ snapshot: detail.service.snapshot, customer: detail.customer, quote: detail.quote }).toLowerCase();
     return matchView && (!input.search || text.includes(input.search.toLowerCase()));

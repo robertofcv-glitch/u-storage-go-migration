@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { paymentPolicyText } from "@shared/quoteFinance";
+import { formatAppointment, resolveLocalTime, type Disambiguation } from "@shared/cityTime";
+import { isValidTimezone } from "@shared/timezone";
 
 type Lang = "es" | "en";
 type Receipt = {
@@ -24,13 +26,13 @@ type Offer = {
   id: string; amount: string; currency: string; deadline?: string;
   deliveryState?: string; acceptedAt?: string; supersededAt?: string; sentAt?: string; verifiedAt?: string;
   paymentRequest?: { hostedUrl?: string };
-  snapshot?: { paymentPolicy?: { version?: string }; policyVersion?: string };
+  snapshot?: { paymentPolicy?: { version?: string }; policyVersion?: string; serviceTimezone?: string; appointmentContext?: { financialTimezone?: string; pickup?: { city?: string; timezone?: string } } };
 };
 type Finance = {
   offer?: Offer | null; charges?: Charge[]; canOperate?: boolean; canVerify?: boolean; canApprove?: boolean; canSupervise?: boolean; canCreateCharge?: boolean;
   state?: { deliveryState?: string; acceptedAt?: string; supersededAt?: string }; sentAt?: string; verifiedAt?: string;
   received?: string; verified?: string; balance?: string;
-  payable?: boolean; deadline?: string | null; paymentRequestStatus?: string; providerReversals?: boolean;
+  payable?: boolean; deadline?: string | null; timezone?: string | null; paymentRequestStatus?: string; providerReversals?: boolean;
   additionalFundsReviewRequired?: boolean;
   exceptions?: Array<{ id: string }>;
   refundPreview?: { calculation?: { paid?: string; fee?: string; taxes?: string; eligible?: string | null; currency?: string }; policy?: { version?: string } | null };
@@ -46,9 +48,6 @@ const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN", lang: Lang = "en") => value == null || value === ""
   ? "—"
   : `${Number(value).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-const localDate = (value: string | undefined, lang: Lang) => value
-  ? new Intl.DateTimeFormat(lang === "es" ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "—";
 const validHttpsUrl = (value: string) => {
   try {
     const url = new URL(value);
@@ -118,6 +117,19 @@ export function OfferFinanceWorkspace({
   }, [quoteId]);
 
   const currentOffer = finance?.offer;
+  const financialZone = currentOffer?.snapshot?.appointmentContext?.financialTimezone || currentOffer?.snapshot?.serviceTimezone || finance?.timezone || "";
+  const [financialDisambiguation, setFinancialDisambiguation] = useState("");
+  const localDate = (value: string | undefined, language: Lang) =>
+    formatAppointment(value, { timezone: financialZone }, language);
+  const resolvedInput = (value: string) => {
+    try { return resolveLocalTime(value, financialZone, (financialDisambiguation || undefined) as Disambiguation | undefined); }
+    catch { return null; }
+  };
+  const clockError = (value: string) => {
+    if (!value) return null;
+    try { resolveLocalTime(value, financialZone, (financialDisambiguation || undefined) as Disambiguation | undefined); return null; }
+    catch (error) { return (error as Error).message; }
+  };
   const offerState = finance?.state || currentOffer;
   const offerSentAt = finance?.state?.acceptedAt || currentOffer?.sentAt || finance?.sentAt;
   const offerVerifiedAt = currentOffer?.verifiedAt || finance?.verifiedAt;
@@ -154,7 +166,7 @@ export function OfferFinanceWorkspace({
     onSettled: () => { pendingRequest.current = false; },
   });
   const now = Date.now();
-  const chargeExpired = (item: Charge) => item.status === "expired" || (!!item.expiresAt && new Date(item.expiresAt).getTime() < now);
+  const chargeExpired = (item: Charge) => item.status === "expired" || (!!item.expiresAt && new Date(item.expiresAt).getTime() <= now);
   const remainingRefundable = finance?.remainingRefundable;
   const pendingRefunds = (finance?.refunds || []).filter(item => ["processing", "pending", "pending_approval", "approved_pending_execution"].includes(item.status.toLowerCase()));
   const pendingAmount = pendingRefunds.reduce((total, item) => total + Number(item.amount || 0), 0);
@@ -198,9 +210,11 @@ export function OfferFinanceWorkspace({
     try { await navigator.clipboard.writeText(new URL(value, window.location.origin).href); setCopied(id); window.setTimeout(() => setCopied(""), 1800); }
     catch { setError(tx(lang, "No se pudo copiar el enlace.", "Could not copy the link.")); }
   };
-  const dateToIso = (value: string) => value ? new Date(value).toISOString() : undefined;
+  const dateToIso = (value: string) => value ? resolvedInput(value)?.toISOString() : undefined;
 
   return <section className="space-y-4" aria-label={tx(lang, "Resumen financiero", "Finance overview")}>
+    <p className="text-sm">{tx(lang, "Fechas financieras: zona contractual del origen", "Financial dates: contractual origin timezone")} · {financialZone || tx(lang, "Pendiente de revisión; no se pueden ingresar fechas", "Needs review; date entry unavailable")}</p>
+    {finance?.canOperate && <label className="block text-sm">{tx(lang, "Si una hora se repite por cambio de horario", "If a clock time repeats at a seasonal transition")}<select className="ml-2 rounded border p-2" value={financialDisambiguation} onChange={event => setFinancialDisambiguation(event.target.value)}><option value="">{tx(lang, "Solicitar elección si es necesario", "Require explicit choice when needed")}</option><option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option><option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option></select></label>}
     {finance?.additionalFundsReviewRequired && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Hay dinero adicional registrado que requiere revisión financiera individual. No se puede aprobar la cancelación ni autorizar nuevos reembolsos con la política de la oferta original.", "Additional funds are recorded and need individual finance review. Cancellation approval and new refund authorizations cannot use the original-offer policy.")}</div>}
     {finance?.providerReversals && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Se registró un reverso. El total bruto verificado es histórico y no representa un pago completo vigente; requiere conciliación.", "A reversal is recorded. Gross verified total is historical and does not represent a currently fully paid balance; reconciliation is required.")}</p>}
     {currentOffer && currentOffer.snapshot?.paymentPolicy?.version !== "approved-commercial-v1" && currentOffer.snapshot?.policyVersion !== "approved-commercial-v1" && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Oferta heredada: revisa términos y política antes de operar. La fecha vigente se muestra desde Finanzas.", "Legacy offer: review its terms and policy before operating. The effective deadline is shown from Finance.")}</p>}
@@ -298,9 +312,9 @@ export function OfferFinanceWorkspace({
                 <div><Label>{tx(lang, "Importe recibido", "Receipt amount")}</Label><Input aria-label={tx(lang, "Importe recibido", "Receipt amount")} inputMode="decimal" value={receipt.amount} onChange={event => setReceipt({ ...receipt, amount: event.target.value })} /></div>
                 <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input aria-label={tx(lang, "Moneda del comprobante", "Receipt currency")} maxLength={3} value={receipt.currency} onChange={event => setReceipt({ ...receipt, currency: event.target.value.toUpperCase() })} /></div>
                 <div><Label>{tx(lang, "Referencia", "Reference")}</Label><Input aria-label={tx(lang, "Referencia del comprobante", "Receipt reference")} value={receipt.reference} onChange={event => setReceipt({ ...receipt, reference: event.target.value })} /></div>
-                <div><Label>{tx(lang, "Fecha efectiva", "Effective at")}</Label><Input aria-label={tx(lang, "Fecha efectiva del pago", "Payment effective date")} type="datetime-local" value={receipt.effectiveAt} onChange={event => setReceipt({ ...receipt, effectiveAt: event.target.value })} /></div>
+                <div><Label>{tx(lang, "Fecha efectiva", "Effective at")} · {financialZone}</Label><Input aria-label={tx(lang, "Fecha efectiva del pago", "Payment effective date")} type="datetime-local" value={receipt.effectiveAt} onChange={event => setReceipt({ ...receipt, effectiveAt: event.target.value })} />{clockError(receipt.effectiveAt) && <p role="alert" className="text-xs text-destructive">{clockError(receipt.effectiveAt)}</p>}</div>
                 <div className="sm:col-span-2"><Label>{tx(lang, "Evidencia del pago", "Payment evidence")}</Label><Input aria-label={tx(lang, "Referencia de evidencia del pago", "Payment evidence reference")} value={receipt.evidenceReference} onChange={event => setReceipt({ ...receipt, evidenceReference: event.target.value })} /></div>
-                <Button size="sm" disabled={!finance?.canOperate || !/^\d+(\.\d{1,2})?$/.test(receipt.amount) || Number(receipt.amount) <= 0 || !/^[A-Z]{3}$/.test(receipt.currency) || !receipt.reference.trim() || !receipt.evidenceReference.trim() || !receipt.effectiveAt || mutation.isPending}
+                <Button size="sm" disabled={!finance?.canOperate || !/^\d+(\.\d{1,2})?$/.test(receipt.amount) || Number(receipt.amount) <= 0 || !/^[A-Z]{3}$/.test(receipt.currency) || !receipt.reference.trim() || !receipt.evidenceReference.trim() || !resolvedInput(receipt.effectiveAt) || mutation.isPending}
                   onClick={() => submit({ action: "receipt", chargeId: item.id, ...receipt, effectiveAt: dateToIso(receipt.effectiveAt) }, undefined, true)}>{tx(lang, "Registrar recibido · no verificado", "Record receipt · unverified")}</Button>
                 <p className="self-center text-xs text-[#6d6075]">{tx(lang, "Registrar un comprobante no verifica el pago.", "Recording a receipt does not verify payment.")}</p>
               </div>}
@@ -340,12 +354,12 @@ export function OfferFinanceWorkspace({
           <div><Label>{tx(lang, "Importe", "Amount")}</Label><Input aria-label={tx(lang, "Importe del cargo", "Charge amount")} inputMode="decimal" value={charge.amount} onChange={event => setCharge({ ...charge, amount: event.target.value })} /></div>
           <div><Label>{tx(lang, "Moneda", "Currency")}</Label><Input aria-label={tx(lang, "Moneda del cargo", "Charge currency")} readOnly value={charge.currency} /></div>
           <div className="sm:col-span-2"><Label>{tx(lang, "Concepto", "Concept")}</Label><Input aria-label={tx(lang, "Concepto del cargo", "Charge concept")} value={charge.concept} onChange={event => setCharge({ ...charge, concept: event.target.value })} /></div>
-          <div><Label>{tx(lang, "Vencimiento", "Expiry")}</Label><Input aria-label={tx(lang, "Vencimiento del cargo", "Charge expiry")} type="datetime-local" value={charge.expiresAt} onChange={event => setCharge({ ...charge, expiresAt: event.target.value })} /></div>
+          <div><Label>{tx(lang, "Vencimiento", "Expiry")} · {financialZone}</Label><Input aria-label={tx(lang, "Vencimiento del cargo", "Charge expiry")} type="datetime-local" value={charge.expiresAt} onChange={event => setCharge({ ...charge, expiresAt: event.target.value })} />{clockError(charge.expiresAt) && <p role="alert" className="text-xs text-destructive">{clockError(charge.expiresAt)}</p>}</div>
           <div className="sm:col-span-2"><Label>{tx(lang, "Instrucciones de pago manual", "Manual payment instructions")}</Label><Textarea aria-label={tx(lang, "Instrucciones de pago manual", "Manual payment instructions")} value={charge.paymentInstructions} onChange={event => setCharge({ ...charge, paymentInstructions: event.target.value })} /></div>
         </div>
         <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
           <Button variant="outline" onClick={() => setDialog(null)}>{tx(lang, "Cancelar", "Cancel")}</Button>
-          <Button disabled={!finance?.canCreateCharge || !currentOffer || !/^\d+(\.\d{1,2})?$/.test(charge.amount) || Number(charge.amount) <= 0 || !/^[A-Z]{3}$/.test(charge.currency) || !charge.concept.trim() || !charge.expiresAt || new Date(charge.expiresAt).getTime() <= Date.now() || !charge.paymentInstructions.trim() || mutation.isPending}
+          <Button disabled={!finance?.canCreateCharge || !currentOffer || !/^\d+(\.\d{1,2})?$/.test(charge.amount) || Number(charge.amount) <= 0 || !/^[A-Z]{3}$/.test(charge.currency) || !charge.concept.trim() || !resolvedInput(charge.expiresAt) || (resolvedInput(charge.expiresAt)?.getTime() || 0) <= Date.now() || !charge.paymentInstructions.trim() || mutation.isPending}
             onClick={() => submit({ action: "create", offerRevisionId: currentOffer?.id, amount: charge.amount, currency: charge.currency, concept: charge.concept.trim(), expiresAt: dateToIso(charge.expiresAt), paymentInstructions: charge.paymentInstructions.trim() }, undefined, true)}>{tx(lang, "Guardar como preparado", "Save as prepared")}</Button>
         </DialogFooter>
       </DialogContent>

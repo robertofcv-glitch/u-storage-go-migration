@@ -3,6 +3,7 @@ import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, in
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { isValidTimezone } from "./timezone";
 export * from "./releaseOperations";
 export * from "./adminDeletionSchema";
 export * from "./freshLaunch";
@@ -1446,7 +1447,7 @@ export const cities = pgTable("cities", {
   baseCostPerItem: decimal("base_cost_per_item", { precision: 10, scale: 2 }),
   laborCostPerHour: decimal("labor_cost_per_hour", { precision: 10, scale: 2 }),
   // General pricing - applies to all trucks in this city
-  timezone: text("timezone"), // City's timezone for scheduling and display (null = use country default)
+  timezone: text("timezone"), // Null requires setup/review before city appointments; never infer a country zone.
   extraMoverRate: decimal("extra_mover_rate", { precision: 10, scale: 2 }).default('200.00'), // Cost per additional mover
   moverHourlyRate: decimal("mover_hourly_rate", { precision: 10, scale: 2 }).default('150.00'), // Fee per hour per mover
   complicatedMoveMultiplier: decimal("complicated_move_multiplier", { precision: 4, scale: 2 }).default('1.30'), // Multiplier for stairs, difficult access (e.g., 1.30 = 30% extra)
@@ -2324,7 +2325,7 @@ export const insertCitySchema = createInsertSchema(cities).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
-});
+}).extend({ timezone: z.string().refine(isValidTimezone, "A valid IANA city timezone is required").nullable().optional() });
 
 export const insertQuoteDocumentSchema = createInsertSchema(quoteDocuments).omit({
   id: true,

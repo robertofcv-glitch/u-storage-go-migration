@@ -1,7 +1,9 @@
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import PDFDocument from "pdfkit";
 import path from "node:path";
 import { paymentPolicyText } from "@shared/quoteFinance";
 import { PLATFORM_PHONE } from "@shared/platformContact";
+import { formatAppointment } from "@shared/cityTime";
 
 /** No live quote/catalog reads: the customer gets exactly the approved revision. */
 export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
@@ -27,12 +29,16 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Estado actual" : "Current status", es
       ? "Consulta tu cotización en línea para conocer la etapa y el pago actuales. Este PDF conserva la oferta preparada y no acredita pago ni confirmación."
       : "View your quote online for the current stage and payment status. This PDF preserves the prepared offer and is not payment or confirmation evidence.");
-    line(es ? "Vence" : "Expires", new Date(offer.deadline).toISOString());
+    line(es ? "Vence (hora local del origen)" : "Expires (origin-local time)", formatAppointment(offer.deadline, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
     if (s.paymentPolicy) {
       line(es ? "Zona horaria del servicio" : "Service timezone", s.serviceTimezone);
-      line(es ? "Inicio acordado (UTC)" : "Agreed start (UTC)", s.agreedServiceStart);
+      line(es ? "Recolección acordada (hora local del origen)" : "Agreed pickup (origin-local time)", formatAppointment(s.agreedServiceStart, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
+      if (s.appointmentContext?.destination) {
+        line(es ? "Zona de entrega" : "Delivery timezone", `${s.appointmentContext.destination.city} · ${s.appointmentContext.destination.timezone}`);
+        line(es ? "Cita de entrega" : "Delivery appointment", es ? "No acordada; la duración no es una cita de entrega" : "Not agreed; duration is not a delivery appointment");
+      }
       line(es ? "Política comercial aprobada" : "Approved commercial policy", paymentPolicyText(language));
-      if (s.deadlineOverride) line(es ? "Excepción autorizada de vigencia" : "Authorized validity exception", new Date(offer.deadline).toISOString());
+      if (s.deadlineOverride) line(es ? "Excepción autorizada de vigencia" : "Authorized validity exception", formatAppointment(offer.deadline, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
     }
     line(es ? "Cliente" : "Customer", s.quote.contactName);
     line("Email", s.quote.contactEmail);
@@ -41,7 +47,7 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Acceso origen (piso, elevador, estacionamiento)" : "Origin access (floor, elevator, parking)", s.details.originAccess);
     line(es ? "Destino" : "Destination", s.quote.toAddress);
     line(es ? "Acceso destino (piso, elevador, estacionamiento)" : "Destination access (floor, elevator, parking)", s.details.destinationAccess);
-    line(es ? "Fecha acordada" : "Agreed date", s.quote.moveDate);
+    line(es ? "Día solicitado (no es cita)" : "Requested day (not an appointment)", requestedDayLabel(s.quote, es ? "es" : "en"));
     line(es ? "Horario acordado" : "Agreed hours", s.details.agreedHours);
     line(es ? "Disponibilidad" : "Availability", `${s.quote.moveAvailabilityStart || "—"} / ${s.quote.moveAvailabilityEnd || "—"}`);
     line(es ? "Fechas en orden de preferencia" : "Ranked dates", s.quote.preferredMoveDates?.join(", ") || "—");

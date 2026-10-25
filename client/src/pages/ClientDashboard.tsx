@@ -1,3 +1,4 @@
+import { quoteDateLabel } from "@shared/quoteDateDisplay";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -71,7 +72,7 @@ const getStatusLabel = (status: string | null, t: any) => {
 };
 
 export default function ClientDashboard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user: authUser } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -274,7 +275,7 @@ export default function ClientDashboard() {
                     <div key={quote.id} className="flex items-center justify-between p-4 border rounded-lg">
                       <div>
                         <h4 className="font-semibold">{quote.fromAddress || t('common.noAddress')} → {quote.toAddress || t('common.noAddress')}</h4>
-                        <p className="text-sm text-slate-500">{quote.moveDate ? format(new Date(quote.moveDate), 'MMM dd, yyyy') : t('common.noDate')}</p>
+                        <p className="text-sm text-slate-500">{quoteDateLabel(quote, i18n.language.startsWith("es") ? "es" : "en")}</p>
                       </div>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusBadge(quote.workflowStatus)}`}>
                         {getStatusLabel(quote.workflowStatus, t)}
@@ -306,7 +307,7 @@ export default function ClientDashboard() {
                         <h4 className="font-semibold">{quote.fromAddress || t('common.noAddress')} → {quote.toAddress || t('common.noAddress')}</h4>
                         <div className="flex gap-4 text-sm text-slate-500">
                           <span>{quote.homeSize || '-'}</span>
-                          <span>{quote.moveDate ? format(new Date(quote.moveDate), 'MMM dd, yyyy') : t('common.noDate')}</span>
+                          <span>{quoteDateLabel(quote, i18n.language.startsWith("es") ? "es" : "en")}</span>
                         </div>
                       </div>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusBadge(quote.workflowStatus)}`}>

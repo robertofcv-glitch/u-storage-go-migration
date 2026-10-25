@@ -18,11 +18,11 @@ const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/).refine(v => moneyMinor(
 const chargeId = z.string().min(1);
 export const additionalChargeInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), key, offerRevisionId: chargeId, amount,
-    currency: z.string().regex(/^[A-Z]{3}$/), concept: text, paymentInstructions: text, expiresAt: z.coerce.date() }).strict(),
+    currency: z.string().regex(/^[A-Z]{3}$/), concept: text, paymentInstructions: text, expiresAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]) }).strict(),
   z.object({ action: z.literal("link"), key, chargeId, hostedUrl: z.string().url().max(2000).optional(),
     authorization: text, evidenceReference: text }).strict(),
   z.object({ action: z.literal("receipt"), key, chargeId, amount, currency: z.string().regex(/^[A-Z]{3}$/),
-    reference: text, evidenceReference: text, effectiveAt: z.coerce.date() }).strict(),
+    reference: text, evidenceReference: text, effectiveAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]) }).strict(),
   z.object({ action: z.literal("verify"), chargeId, receiptId: z.string().min(1), reason: text, evidenceReference: text }).strict(),
   z.object({ action: z.literal("sent"), key, chargeId, reference: text, evidenceReference: text }).strict(),
 ]);

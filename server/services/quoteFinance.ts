@@ -21,7 +21,7 @@ const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
 export const financeInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("receipt"), key, offerRevisionId: id, amount, currency: z.string().regex(/^[A-Z]{3}$/),
     source: z.enum(["bank_transfer", "external_other", "toku_declaration"]).default("bank_transfer"),
-    reference: required, evidenceReference: required, effectiveAt: z.coerce.date(), transactionFee: amount,
+    reference: required, evidenceReference: required, effectiveAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]), transactionFee: amount,
     feeEvidence: z.string().trim().max(2000).default("") }).strict(),
   z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required }).strict(),
   z.object({ action: z.literal("followup"), key, offerRevisionId: id, channel: z.enum(["email", "phone", "sms", "whatsapp"]),
@@ -415,7 +415,7 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
           eligible: null, eligibility: "pending_finance_review" },
     authorized: false,
   } : null;
-  return { offer: o, commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || "America/Mexico_City",
+  return { offer: o, commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
     canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
       !!await db.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, q.id),
         sql`${operationalServices.stage} not in ('in_progress','finished','completed','cancelled')`) }),

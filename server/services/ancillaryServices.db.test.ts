@@ -14,7 +14,9 @@ import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
 import { storage } from "../storage";
 import { ancillaryReadiness } from "./ancillaryReadiness";
 
+import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/cityTimeFixture";
 before(async () => {
+  await seedCityTimeFixture(pool);
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
@@ -203,7 +205,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
       specialRequirements: "Reviewed insurance and boxes" };
     const validate = async (keys: any) => {
       q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
-      await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed by telephone", validate: keys }, actor);
+      await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, preparationDraft: cityAppointmentFixture, contactOutcome: "Customer confirmed by telephone", validate: keys }, actor);
       q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     };
     await validate(["inventory", "route", "timing", "contact", "scope"]);
@@ -213,6 +215,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.equal((await storage.getQuote(q.id))!.estimatedCost, firstBase);
     await validate(["pricing"]);
     const offerInput = {
+      ...cityAppointmentFixture,
       expectedReviewVersion: q.quoteReviewVersion, amount: "1175.28", currency: "MXN", subtotal: "1175.28",
       baseSubtotal: "1000.00", addOnAmounts: {}, taxes: "0", fees: "0",
       pricingAgreement: { baseAmount: "1000.00", maneuverAdjustment: "0", reason: "Exact base confirmed with synthetic customer during review call" },

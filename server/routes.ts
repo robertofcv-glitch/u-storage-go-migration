@@ -1,3 +1,4 @@
+import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
@@ -1170,6 +1171,17 @@ export async function registerRoutes(
 
   // Sanitize quote data for client - only expose safe fields
   const sanitizeQuoteForClient = async (quote: any) => ({
+    appointment: await (async () => {
+      if (!["sent", "confirmed", "completed", "cancelled", "lost"].includes(quote.commercialStage)) return null;
+      const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
+      if (!quote.priceProposalVersion || !await commercialReadSchemaReady()) return { needsReview: true };
+      const { quoteOfferRevisions, quoteFinalOfferStates } = await import("@shared/schema");
+      const offer = await db.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quote.id), eq(quoteOfferRevisions.version, quote.priceProposalVersion)) });
+      const state = offer && await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offer.id) });
+      if (!state?.acceptedAt || !offer?.snapshot) return { needsReview: true };
+      const s = offer.snapshot as any;
+      return appointmentDisplay(s);
+    })(),
     id: quote.id,
     quoteNumber: quote.quoteNumber,
     workflowMode: quote.workflowMode,
@@ -4553,12 +4565,8 @@ export async function registerRoutes(
         if (moverUser?.email) {
           const baseUrl = `${req.protocol}://${req.get('host')}`;
           const dashboardLink = `${baseUrl}/partner/invitations/${invitation.id}`;
-          const moveDate = quote.moveDate ? new Date(quote.moveDate).toLocaleDateString('es-ES', { 
-            year: 'numeric', month: 'long', day: 'numeric' 
-          }) : 'Por confirmar';
-          const bidDeadline = dueAt ? new Date(dueAt).toLocaleDateString('es-ES', { 
-            year: 'numeric', month: 'long', day: 'numeric' 
-          }) : 'Sin fecha límite';
+          const moveDate = requestedDayLabel(quote, "es") + " (días solicitados; no es cita)";
+          const bidDeadline = dueAt ? new Date(dueAt).toISOString() + " · UTC (límite de invitación)" : 'Sin fecha límite';
           
           sendQuoteInvitationEmail(
             moverUser.email,
@@ -4631,9 +4639,7 @@ export async function registerRoutes(
           if (moverUser?.email) {
             const baseUrl = `${req.protocol}://${req.get('host')}`;
             const dashboardLink = `${baseUrl}/partner/jobs/${quoteId}`;
-            const moveDate = quote.moveDate ? new Date(quote.moveDate).toLocaleDateString('es-ES', { 
-              year: 'numeric', month: 'long', day: 'numeric' 
-            }) : 'Por confirmar';
+            const moveDate = requestedDayLabel(quote, "es") + " (días solicitados; no es cita)";
             const formattedAmount = new Intl.NumberFormat('es-MX', { 
               style: 'currency', currency: 'USD' 
             }).format(Number(bid.amount) || 0);
@@ -7084,7 +7090,10 @@ ONLY return valid JSON, no explanations.`;
 
   app.post("/api/admin/cities", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const city = await storage.createCity(req.body);
+      const { insertCitySchema } = await import("@shared/schema");
+      const parsed = insertCitySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues.map(x => x.message).join("; ") });
+      const city = await storage.createCity(parsed.data);
       res.json(city);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -7093,7 +7102,10 @@ ONLY return valid JSON, no explanations.`;
 
   app.put("/api/admin/cities/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const city = await storage.updateCity(req.params.id, req.body);
+      const { insertCitySchema } = await import("@shared/schema");
+      const parsed = insertCitySchema.partial().safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues.map(x => x.message).join("; ") });
+      const city = await storage.updateCity(req.params.id, parsed.data);
       res.json(city);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -7149,6 +7161,15 @@ ONLY return valid JSON, no explanations.`;
   // ---------- TIMEZONE MANAGEMENT ----------
   
   // Get active timezones from cities (public endpoint for timezone pickers)
+  app.get("/api/scheduling/cities", async (_req: Request, res: Response) => {
+    try {
+      const { cities, countries } = await import("@shared/schema");
+      const rows = await db.select({ id: cities.id, name: cities.name, timezone: cities.timezone })
+        .from(cities).innerJoin(countries, eq(cities.countryId, countries.id))
+        .where(and(eq(cities.isActive, true), eq(countries.isActive, true)));
+      res.json(rows);
+    } catch { res.status(503).json({ message: "City timezone settings are unavailable. Contact support or retry." }); }
+  });
   app.get("/api/timezones/active", async (req: Request, res: Response) => {
     try {
       const timezones = await storage.getActiveTimezones();

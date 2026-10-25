@@ -1,3 +1,4 @@
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -352,7 +353,7 @@ export function QuotesManagement() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          {quote.moveDate ? format(new Date(quote.moveDate), 'dd/MM/yyyy') : '-'}
+                          {requestedDayLabel(quote, lang)}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">
@@ -453,9 +454,7 @@ export function QuotesManagement() {
                     <div>
                       <p className="font-medium">{t('quotes.admin.moveDate')}</p>
                       <p className="text-sm">
-                        {selectedQuote.moveDate 
-                          ? format(new Date(selectedQuote.moveDate), 'EEEE, dd MMMM yyyy')
-                          : t('quotes.admin.dateNotSet')}
+                        {requestedDayLabel(selectedQuote, lang)}
                       </p>
                     </div>
                   </div>

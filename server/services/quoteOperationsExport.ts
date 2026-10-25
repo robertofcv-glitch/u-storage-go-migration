@@ -7,6 +7,8 @@ type OperationsQuote = StorageMoveQuoteLike & {
   fromAddress?: string | null;
   toAddress?: string | null;
   moveDate?: Date | string | null;
+  moveAvailabilityStart?: string | null; moveAvailabilityEnd?: string | null;
+  preferredMoveDates?: string[]; blockedMoveDates?: string[];
   createdAt?: Date | string | null;
 };
 
@@ -29,6 +31,10 @@ export function toQuoteOperationsRow(quote: OperationsQuote) {
     origin_address: quote.fromAddress ?? "",
     destination_address: quote.toAddress ?? "",
     move_date: quote.moveDate ? new Date(quote.moveDate).toISOString().slice(0, 10) : "",
+    availability_start: quote.moveAvailabilityStart || "",
+    availability_end: quote.moveAvailabilityEnd || "",
+    preferred_calendar_dates: quote.preferredMoveDates?.join("; ") || "",
+    blocked_calendar_dates: quote.blockedMoveDates?.join("; ") || "",
     eligibility_checked_at: context.eligibilityCheckedAt
       ? new Date(context.eligibilityCheckedAt).toISOString()
       : "",

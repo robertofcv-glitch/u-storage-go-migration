@@ -21,6 +21,8 @@ import { moneyMinor } from "@shared/quoteLifecycle";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
 import { mailboxStatus } from "./supportMailboxControl";
 import { requireSourcingForOffer, SourcingError } from "./quoteSourcing";
+import { configuredAppointmentCity, resolveAppointmentInput } from "./cityAppointments";
+import { formatAppointment } from "@shared/cityTime";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -43,14 +45,20 @@ async function context(tx: any, q: any, frozen?: any) {
     .from(quoteAddOns).innerJoin(addOns, eq(addOns.id, quoteAddOns.addOnId)).where(eq(quoteAddOns.quoteId, q.id)).orderBy(addOns.id);
   const details = q.finalReview?.details || { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
   const modern = (frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) >= 2;
+  const cityScoped = (frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) >= 3;
+  const reviewedCities = cityScoped ? {
+    originCityId: q.finalReview?.preparationDraft?.originCityId || null,
+    destinationCityId: q.finalReview?.preparationDraft?.destinationCityId || null,
+  } : {};
   const pick = (...keys: string[]) => Object.fromEntries(keys.map(k => [k, q[k]]));
   const groups = {
     inventory: inventory.map(({ id, quoteId, ...item }: any) => item),
     route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"),
+      ...(cityScoped ? { appointmentCities: reviewedCities } : {}),
       ...(modern ? { ...pick("storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"),
         endpointIdentities: q.finalReview?.endpointIdentities } : {}),
       originAccess: details.originAccess, destinationAccess: details.destinationAccess },
-    timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours },
+    timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours, ...(cityScoped ? { appointmentCities: reviewedCities } : {}) },
     contact: { ...pick("contactName", "contactEmail", "contactPhone"), ...(modern ? { contactOutcome: q.finalReview?.contactOutcome } : {}) },
     scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao,
       ...(ancillary.selected.length ? { ancillary: ancillary.selected } : {}) },
@@ -106,7 +114,8 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     editable(q, body.expectedReviewVersion);
     const e = await commercialEvidence(tx, q);
     if (e.service) fail("Resolve the linked service before reviewing");
-    const finalReview = { ...q.finalReview, fingerprintVersion: 2, details: body.details, contactOutcome: body.contactOutcome,
+    const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
+    const finalReview = { ...q.finalReview, fingerprintVersion: selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : Math.max(2, q.finalReview?.fingerprintVersion || 1), details: body.details, contactOutcome: body.contactOutcome,
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
     const materialDetails = Object.keys(body.details).filter(key => body.details[key as keyof typeof body.details] !== q.finalReview?.details?.[key]);
     if (materialDetails.length) {
@@ -190,9 +199,27 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     await supersedeFinalOffers(tx, q);
     if (b.policyVersion !== COMMERCIAL_POLICY.version || !b.agreedServiceStart || !b.serviceTimezone)
       fail("Select the approved commercial policy and explicitly agreed service instant/timezone");
-    try { new Intl.DateTimeFormat("en", { timeZone: b.serviceTimezone }).format(); }
-    catch { fail("A valid IANA service timezone is required"); }
-    const serviceStart = new Date(b.agreedServiceStart!);
+    let pickup: Awaited<ReturnType<typeof configuredAppointmentCity>>;
+    let destination: Awaited<ReturnType<typeof configuredAppointmentCity>>;
+    let serviceStart!: Date;
+    try {
+      const reviewed = q.finalReview?.preparationDraft;
+      if (!reviewed?.originCityId || !reviewed?.destinationCityId)
+        fail("Save and validate both configured cities in the review before preparing an appointment. Check Settings → Cities if needed.");
+      if (b.originCityId && reviewed?.originCityId && b.originCityId !== reviewed.originCityId ||
+          b.destinationCityId && reviewed?.destinationCityId && b.destinationCityId !== reviewed.destinationCityId)
+        fail("Save and review the changed origin/destination city selection before preparing an offer");
+      pickup = await configuredAppointmentCity(tx, b.originCityId || reviewed?.originCityId);
+      destination = await configuredAppointmentCity(tx, b.destinationCityId || q.finalReview?.preparationDraft?.destinationCityId);
+      if (b.serviceTimezone !== pickup.timezone) fail("Pickup timezone must match the configured origin city; reload city settings");
+      serviceStart = resolveAppointmentInput({ local: b.agreedServiceLocal, instant: b.agreedServiceStart,
+        timezone: pickup.timezone, disambiguation: b.serviceDisambiguation });
+      if (b.deadlineLocal) {
+        const deadline = resolveAppointmentInput({ local: b.deadlineLocal, timezone: pickup.timezone,
+          disambiguation: b.deadlineDisambiguation });
+        if (deadline.getTime() !== b.deadline.getTime()) fail("Deadline and origin-local deadline disagree");
+      }
+    } catch (error) { fail((error as Error).message); }
     if (sourcing && (serviceStart < sourcing.startsAt || serviceStart >= sourcing.endsAt))
       fail("Agreed customer service start must fall within the selected partner's proposed window");
     const dayProblem = serviceDayProblem(q, serviceStart, b.serviceTimezone!);
@@ -227,6 +254,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
+      appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
+        disambiguation: b.serviceDisambiguation || null }, destination: destination!,
+        deliveryAppointment: null, financialTimezone: pickup!.timezone },
       ...(b.deadline.getTime() > expires ? { deadlineOverride: { reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence, actorId } } : {}),
       ...(previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
         ? { renewalAuthorization: { actorId, reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence } } : {}),
@@ -277,7 +307,8 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
   const es = language === "es";
   return `<h1>U-Storage Go — ${es ? "Cotización final" : "Final quote"}</h1>
     <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
-    <p>${es ? "Vence" : "Expires"}: ${escape(new Date(o.deadline).toISOString())}</p>
+    <p>${es ? "Recolección (hora local del origen)" : "Pickup (origin-local time)"}: ${escape(formatAppointment(o.snapshot.agreedServiceStart, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
+    <p>${es ? "Vence (hora local del origen)" : "Expires (origin-local time)"}: ${escape(formatAppointment(o.deadline, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
     <p>${escape(paymentPolicyText(language))}</p>
     <p><strong>${es ? "Términos aprobados" : "Approved terms"}:</strong> ${escape(o.snapshot.terms).replace(/\n/g, "<br>")}</p>
     <p><strong>${es ? "Exclusiones" : "Exclusions"}:</strong> ${escape(o.snapshot.exclusions).replace(/\n/g, "<br>")}</p>

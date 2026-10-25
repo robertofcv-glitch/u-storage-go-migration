@@ -7,11 +7,13 @@ import { db, pool, closeAccountDatabase } from "./db";
 import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { seedCityTimeFixture, cityAppointmentFixture } from "./testSupport/cityTimeFixture";
 import { users, userRoles, adminPermissions, quotes, quoteActivityLog, quoteAuditEvents, quoteStatusHistory,
   quoteBusinessActions, moverProfiles, partnerVehicles, truckTypes, vehicleAvailabilityWindows, dispatchAssignments,
   assignmentReservations } from "@shared/schema";
 
 test("intake claim is atomic, versioned, permission-bound, audited and isolated from dispatch writes", { timeout: 90_000 }, async () => {
+  await seedCityTimeFixture(pool);
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
   await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
   const makeActor = async (name: string, role: string, manage = true) => {
@@ -112,6 +114,8 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
     assert.equal((await stale.json()).currentOwner.id, sales.id);
     assert.equal((await post(sales.id, { ...payload, actorId: alice.id, key: "http-spoofed-actor" })).status, 400);
     // Commercial access permits only this minimal read, not dispatch APIs.
+    const freshSaved = (await db.query.quotes.findFirst({ where: eq(quotes.id, fresh.id) }))!;
+    await db.update(quotes).set({ finalReview: { ...freshSaved.finalReview, preparationDraft: cityAppointmentFixture } }).where(eq(quotes.id, fresh.id));
     const [partnerUser] = await db.insert(users).values({ fullName: "Synthetic partner" }).returning();
     const [partner] = await db.insert(moverProfiles).values({ userId: partnerUser.id, companyName: "Synthetic mover", partnerStatus: "active" }).returning();
     const type = (await db.select().from(truckTypes))[0];

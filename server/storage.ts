@@ -177,6 +177,8 @@ import {
   type QuoteEndpointSelection,
 } from "./services/quoteEligibilityService";
 
+import { isValidTimezone } from "@shared/timezone";
+
 type QuoteStep4DecisionInput = Pick<Quote,
   | "storageContractStatus"
   | "storageRentalIntent"
@@ -3270,11 +3272,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createCity(city: InsertCity): Promise<City> {
+    if (city.timezone != null && !isValidTimezone(city.timezone)) throw Object.assign(new Error("City timezone must be a valid IANA identifier"), { status: 400 });
     const [created] = await db.insert(cities).values(city).returning();
     return created;
   }
 
   async updateCity(id: string, data: Partial<City>): Promise<City> {
+    if (data.timezone != null && !isValidTimezone(data.timezone)) throw Object.assign(new Error("City timezone must be a valid IANA identifier"), { status: 400 });
     const [updated] = await db
       .update(cities)
       .set({ ...data, updatedAt: new Date() })
@@ -3299,10 +3303,10 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(cities.isActive, true), eq(countries.isActive, true)));
     
     const uniqueTimezones = new Map<string, { timezone: string; cityName: string; countryName: string }>();
-    const defaultTimezone = 'America/Mexico_City';
     
     for (const city of activeCities) {
-      const tz = city.timezone || defaultTimezone;
+      const tz = city.timezone;
+      if (!tz || !isValidTimezone(tz)) continue;
       if (!uniqueTimezones.has(tz)) {
         uniqueTimezones.set(tz, {
           timezone: tz,
@@ -3312,13 +3316,6 @@ export class DatabaseStorage implements IStorage {
       }
     }
     
-    if (uniqueTimezones.size === 0) {
-      uniqueTimezones.set(defaultTimezone, {
-        timezone: defaultTimezone,
-        cityName: 'Ciudad de México',
-        countryName: 'México',
-      });
-    }
     
     return Array.from(uniqueTimezones.values()).sort((a, b) => a.timezone.localeCompare(b.timezone));
   }

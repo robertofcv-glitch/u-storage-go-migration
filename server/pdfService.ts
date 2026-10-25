@@ -9,6 +9,7 @@ import { db } from "./db";
 import { quoteOfferRevisions } from "@shared/schema";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { ancillarySummarySelections, type AncillaryService } from "@shared/ancillaryServices";
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 
 export async function assertLegacyPdfAvailable(quoteId: string) {
   const offer = await db.query.quoteOfferRevisions.findFirst({ where: and(
@@ -234,12 +235,12 @@ function addHeader(doc: PDFKit.PDFDocument, quote: Quote, t: Translations, logo:
     .fontSize(10)
     .text(`${t.quoteNumber}: ${quote.quoteNumber || quote.id}`, 400, 35, { align: 'right' });
   
-  const dateStr = quote.createdAt ? new Date(quote.createdAt).toLocaleDateString('es-MX') : new Date().toLocaleDateString('es-MX');
+  const dateStr = (quote.createdAt ? new Date(quote.createdAt) : new Date()).toLocaleDateString('es-MX', { timeZone: "UTC" }) + " · UTC";
   doc.text(`${t.date}: ${dateStr}`, 400, 50, { align: 'right' });
   
   const validDate = new Date();
-  validDate.setDate(validDate.getDate() + 30);
-  doc.text(`${t.validUntil}: ${validDate.toLocaleDateString('es-MX')}`, 400, 65, { align: 'right' });
+  validDate.setUTCDate(validDate.getUTCDate() + 30);
+  doc.text(`${t.validUntil}: ${validDate.toLocaleDateString('es-MX', { timeZone: "UTC" })} · UTC`, 400, 65, { align: 'right' });
 
   doc.moveDown(3);
 }
@@ -304,6 +305,8 @@ function addLocationInfo(doc: PDFKit.PDFDocument, quote: Quote, context: Storage
   
   y += 30;
   doc.text(`${t.homeSize}: ${quote.homeSize || '-'}`, 50, y);
+  y += 20;
+  doc.font('Helvetica').fillColor(BRAND_COLORS.deepOcean).text(`${language === "es" ? "Días solicitados (no son citas)" : "Requested days (not appointments)"}: ${requestedDayLabel(quote, language)}`, 50, y, { width: 512 });
   y += 20;
   doc.font('Helvetica-Bold').fillColor(BRAND_COLORS.deepOcean)
     .text(`${t.serviceType}: ${language === 'es' ? context.labels.serviceEs : context.labels.serviceEn}`, 50, y, { width: 512 });

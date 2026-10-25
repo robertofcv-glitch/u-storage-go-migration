@@ -24,8 +24,11 @@ import { reconcileFinalOffer } from "./finalOffers";
 import express from "express";
 import { registerFinalOfferRouter } from "../finalOfferRouter";
 import { financeCommand } from "./quoteFinance";
+import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/cityTimeFixture";
+import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTime";
 
 before(async () => {
+  await seedCityTimeFixture(pool);
   // Only injected transports below can send: module-level migration isolation
   // remains active. Dynamic runtime gates are exercised explicitly per test.
   process.env.MIGRATION_MODE = "false";
@@ -55,14 +58,14 @@ async function fixture() {
 }
 async function ready(f: Awaited<ReturnType<typeof fixture>>) {
   await saveFinalReview(f.q.id, { expectedReviewVersion: f.q.quoteReviewVersion, details,
-    contactOutcome: "Customer confirmed all details by phone at review", validate: ["inventory", "route", "timing", "contact", "scope"] }, f.actor);
+    preparationDraft: cityAppointmentFixture, contactOutcome: "Customer confirmed all details by phone at review", validate: ["inventory", "route", "timing", "contact", "scope"] }, f.actor);
   let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed all details by phone at review", validate: ["pricing"] }, f.actor);
   return (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
 }
 function input(q: any, extra: any = {}) {
-  return { expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00", currency: "MXN",
+  return { ...cityAppointmentFixture, expectedReviewVersion: q.quoteReviewVersion, amount: "1160.00", currency: "MXN",
     subtotal: "1000.00", taxes: "160.00", fees: "0.00", exclusions: "No crane or storage rental",
     pricingAgreement: { baseAmount: "1000.00", maneuverAdjustment: "0", reason: "Base and scope confirmed with the customer by telephone during review" },
     terms: "Reviewed full-payment terms. Customer acknowledgment required.", policyVersion: "approved-commercial-v1",
@@ -133,7 +136,7 @@ test("exact maneuver agreements must reconcile to the base once and retain taxes
   assert.equal(offer.snapshot?.taxes, "160.00");
   assert.equal(offer.snapshot?.fees, "0.00");
   assert.equal(offer.snapshot?.pricingAgreement.maneuverAdjustment, "100");
-  assert.equal(offer.snapshot?.fingerprintVersion, 2);
+  assert.equal(offer.snapshot?.fingerprintVersion, 3);
 });
 
 test("a final service instant cannot bypass blocked dates or the customer's saved window", async () => {
@@ -169,12 +172,49 @@ test("prepared snapshots contain exact total, scope, timing, expiry and quote-sc
   try {
     const { text } = await parser.getText();
     for (const expected of ["1160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
-      o.deadline!.toISOString(), "100%", "approved-commercial-v1", "bank transfer"]) assert.ok(text.includes(expected), expected);
+      "America/Mexico_City", localInput(o.deadline!, "America/Mexico_City").slice(11), "100%", "approved-commercial-v1", "bank transfer"]) assert.ok(text.includes(expected), expected);
   } finally { await parser.destroy(); }
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
   await assert.rejects(db.update(quoteOfferRevisions).set({ amount: "1.00" }).where(eq(quoteOfferRevisions.id, o.id)), rejectDb(/append-only/));
   await assert.rejects(db.update(quoteFinalOfferStates).set({ pdfEs: "fake" }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id)), rejectDb(/immutable/));
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "under_review");
+});
+test("new offers enforce configured city ownership and freeze it without rewriting existing instants", async () => {
+  const f = await fixture(); const q = await ready(f);
+  await assert.rejects(prepareFinalOffer(q.id, input(q, { originCityId: "unknown-city" }), f.actor), /Save and review/);
+  await assert.rejects(prepareFinalOffer(q.id, input(q, { serviceTimezone: "Asia/Tokyo" }), f.actor), /configured origin city/);
+  const instant = new Date(q.moveDate!);
+  const local = localInput(instant, "America/Mexico_City");
+  const rounded = resolveLocalTime(local, "America/Mexico_City").toISOString();
+  await assert.rejects(prepareFinalOffer(q.id, input(q, {
+    agreedServiceLocal: local, agreedServiceStart: new Date(Date.parse(rounded) + 60_000).toISOString(),
+  }), f.actor), /disagree/);
+  const offer = await prepareFinalOffer(q.id, input(q, { agreedServiceLocal: local, agreedServiceStart: rounded }), f.actor);
+  assert.equal(offer.snapshot!.appointmentContext.pickup.cityId, cityAppointmentFixture.originCityId);
+  assert.equal(offer.snapshot!.appointmentContext.destination.timezone, "America/Cancun");
+  assert.equal(offer.snapshot!.appointmentContext.deliveryAppointment, null);
+  await pool.query("UPDATE cities SET timezone='America/Hermosillo' WHERE id='city-time-origin'");
+  try {
+    const saved = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) }))!;
+    assert.equal(saved.snapshot!.agreedServiceStart, rounded);
+    assert.equal(saved.snapshot!.serviceTimezone, "America/Mexico_City");
+    await assert.rejects(prepareFinalOffer(q.id, input(q, { terms: "A newly changed revision with stale origin zone" }), f.actor), /configured origin city/);
+  } finally { await pool.query("UPDATE cities SET timezone='America/Mexico_City' WHERE id='city-time-origin'"); }
+});
+test("reviewed city changes invalidate route/timing and pricing without rewriting the prior snapshot", async () => {
+  const f = await fixture(); const q = await ready(f);
+  const prepared = await prepareFinalOffer(q.id, input(q), f.actor);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    contactOutcome: "Customer is reviewing a different origin city",
+    preparationDraft: { ...cityAppointmentFixture, originCityId: cityAppointmentFixture.destinationCityId }, validate: [] }, f.actor);
+  const current = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const review = await finalReviewContext(db, current);
+  assert.equal(review.checklist.route, false);
+  assert.equal(review.checklist.timing, false);
+  assert.equal(review.calculated, false);
+  const retained = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, prepared.id) }))!;
+  assert.equal(retained.snapshot!.serviceTimezone, "America/Mexico_City");
+  assert.equal(retained.snapshot!.appointmentContext.pickup.cityId, cityAppointmentFixture.originCityId);
 });
 test("concurrent sends use one transport, immutable PDF and recipient; provider accepted is not delivery/read", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
@@ -186,7 +226,7 @@ test("concurrent sends use one transport, immutable PDF and recipient; provider 
   const s = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
   assert.equal(payload![0], q.contactEmail);
   assert.equal(payload![3].data, s.pdfEn);
-  assert.ok(payload![2].includes(o.deadline!.toISOString()));
+  assert.ok(payload![2].includes(formatAppointment(o.deadline!, o.snapshot!.appointmentContext.pickup, "en")));
   assert.ok(payload![2].includes(o.amount));
   assert.ok(s.acceptedAt);
   const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;

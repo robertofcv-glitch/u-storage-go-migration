@@ -1,3 +1,5 @@
+import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
+import type { Disambiguation } from "@shared/cityTime";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -24,9 +26,8 @@ type Effective = { timezone: string; from: string; to: string; vehicles: Array<{
 type Preview = { before: Interval[]; after: Interval[]; commitments: Reservation[]; revision: number };
 
 const isoDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const shiftDate = (date: string, amount: number) => { const [y, m, d] = date.split("-").map(Number); const next = new Date(y, m - 1, d + amount, 12); return isoDate(next); };
-const weekStart = (date: string) => { const [y, m, d] = date.split("-").map(Number); const local = new Date(y, m - 1, d, 12); return shiftDate(date, -local.getDay()); };
-const localStamp = (date: string, time: string, timezone: string) => wallClockToUTC(`${date}T${time}`, timezone).toISOString();
+const shiftDate = (date: string, amount: number) => { const next = new Date(`${date}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + amount); return next.toISOString().slice(0, 10); };
+const weekStart = (date: string) => shiftDate(date, -new Date(`${date}T12:00:00Z`).getUTCDay());
 const dateInZone = (value: string, timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value));
   const part = (type: string) => parts.find(item => item.type === type)?.value || "";
@@ -46,6 +47,8 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const resourceRead = (resource: string) => operationsView ? `/api/admin/operations/partners/${encodeURIComponent(companyId)}/resources/${resource}` : `/api/partner/dispatch/${resource}`;
   const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId];
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
+  const [clockOccurrence, setClockOccurrence] = useState<Disambiguation | undefined>();
+  const localStamp = (date: string, time: string, zone: string) => wallClockToUTC(`${date}T${time}`, zone, clockOccurrence).toISOString();
   // Today/highlights follow the company, not the browser's current timezone.
   const isoDate = (instant: Date) => dateInZone(instant.toISOString(), timezone);
   const canMutate = can("fleet:manage");
@@ -245,6 +248,7 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   if (fleet.isError || truckTypes.isError) return <Card className="border-rose-200"><CardContent className="flex flex-col items-center gap-3 py-12 text-center"><ShieldAlert className="h-8 w-8 text-rose-600" /><p>{labels.loadError}</p><Button variant="outline" onClick={() => { void fleet.refetch(); void truckTypes.refetch(); }}>{labels.retry}</Button></CardContent></Card>;
 
   return <div className="w-full min-w-0 max-w-full space-y-5 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full [&_button]:whitespace-normal">
+    {canAvailability && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     <header className="relative overflow-hidden rounded-2xl bg-[#382443] px-5 py-6 text-white shadow-sm sm:px-7">
       <div className="absolute -right-10 -top-16 h-56 w-56 rounded-full border-[32px] border-white/5" /><div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
         <div><p className="text-[11px] font-bold uppercase tracking-[.22em] text-[#ffb26e]">U-Storage Go · Dispatch desk</p><h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{tab === "fleet" ? labels.fleet : labels.availability}</h2><p className="mt-1 max-w-xl text-sm text-white/70">{labels.help} <span className="text-white/50">· {timezone}</span></p></div>

@@ -10,6 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { accessIsDocumented, canonical } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
+import { resolveLocalTime, formatAppointment, type Disambiguation } from "@shared/cityTime";
+import { AppointmentSummary } from "./AppointmentSummary";
+import { isValidTimezone } from "@shared/timezone";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -22,6 +25,7 @@ type FinalOffer = {
   deactivationEvidence?: string | null;
 };
 type ReviewPayload = {
+  appointmentSetup?: { pickup?: { city: string; timezone: string }; destination?: { city: string; timezone: string }; needsReview: boolean; message?: string };
   delivery?: DeliveryReadiness;
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
@@ -47,32 +51,6 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
 const money = (amount?: string, currency = "MXN") => amount ? `${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}` : "—";
 const validDecimal = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
-const localDateTimeToIso = (value: string, timezone: string) => {
-  const [datePart, timePart] = value.split("T");
-  if (!datePart || !timePart) return "";
-  const [year, month, day] = datePart.split("-").map(Number);
-  const [hour, minute] = timePart.split(":").map(Number);
-  const desired = Date.UTC(year, month - 1, day, hour, minute);
-  let candidate = desired;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }).formatToParts(new Date(candidate));
-    const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
-    const represented = Date.UTC(Number(fields.year), Number(fields.month) - 1, Number(fields.day), Number(fields.hour), Number(fields.minute));
-    candidate += desired - represented;
-  }
-  const localKey = (instant: number) => new Intl.DateTimeFormat("sv-SE", {
-    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(new Date(instant)).replace(" ", "T");
-  const intended = `${datePart}T${timePart.slice(0, 5)}`;
-  if (localKey(candidate) !== intended) throw new Error("This local time does not exist in the service timezone");
-  if ([candidate - 3600_000, candidate + 3600_000, candidate - 1800_000, candidate + 1800_000].some(x => localKey(x) === intended))
-    throw new Error("This local time is ambiguous. Agree an unambiguous service time before preparing the offer");
-  return new Date(candidate).toISOString();
-};
 
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -118,7 +96,26 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [deadlineOverrideReason, setDeadlineOverrideReason] = useState("");
   const [deadlineOverrideEvidence, setDeadlineOverrideEvidence] = useState("");
   const [agreedServiceStart, setAgreedServiceStart] = useState("");
-  const [serviceTimezone, setServiceTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [serviceTimezone, setServiceTimezone] = useState("");
+  const [originCityId, setOriginCityId] = useState("");
+  const [destinationCityId, setDestinationCityId] = useState("");
+  const [serviceDisambiguation, setServiceDisambiguation] = useState("");
+  const [deadlineDisambiguation, setDeadlineDisambiguation] = useState("");
+  const cityQuery = useQuery<Array<{ id: string; name: string; timezone: string | null; isActive: boolean }>>({
+    queryKey: ["/api/scheduling/cities"],
+    queryFn: async () => {
+      const rows = await request("/api/scheduling/cities");
+      if (!Array.isArray(rows)) throw new Error("City settings are unavailable. Retry or review Settings → Cities.");
+      return rows.map(city => ({ ...city, isActive: true }));
+    }, enabled: canPrepare,
+  });
+  const originCity = cityQuery.data?.find(city => city.id === originCityId);
+  const destinationCity = cityQuery.data?.find(city => city.id === destinationCityId);
+  const originZone = originCity?.timezone || review.data?.appointmentSetup?.pickup?.timezone || "";
+  const destinationZone = destinationCity?.timezone || review.data?.appointmentSetup?.destination?.timezone || "";
+  useEffect(() => {
+    if (originZone && originZone !== serviceTimezone) setServiceTimezone(originZone);
+  }, [originZone]);
   const [policyVersion, setPolicyVersion] = useState("approved-commercial-v1");
   const [termsConfirmed, setTermsConfirmed] = useState(false);
   const [baseAmount, setBaseAmount] = useState("");
@@ -139,6 +136,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     deadlineOverrideEvidence, agreedServiceStart, serviceTimezone, policyVersion, termsConfirmed,
     appliedAncillaryBase: appliedAncillaryBase ?? "", baseAmount, maneuverAdjustment,
     pricingReason: `${maneuverReason.trim()}${maneuverEvidence.trim() ? ` | Contact evidence: ${maneuverEvidence.trim()}` : ""}`,
+    originCityId, destinationCityId, serviceDisambiguation, deadlineDisambiguation,
   };
   const preparationDirty = canonical(preparationDraft) !== canonical(savedPreparationDraft.current);
   const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
@@ -164,7 +162,9 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     setPaymentAuthorization(value("paymentAuthorization")); setHostedUrl(value("hostedUrl")); setLinkVerification(value("linkVerification"));
     setDeadline(value("deadline")); setDeadlineOverrideReason(value("deadlineOverrideReason"));
     setDeadlineOverrideEvidence(value("deadlineOverrideEvidence")); setAgreedServiceStart(value("agreedServiceStart"));
-    setServiceTimezone(value("serviceTimezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+    setServiceTimezone(review.data.appointmentSetup?.pickup?.timezone || value("serviceTimezone"));
+    setOriginCityId(value("originCityId")); setDestinationCityId(value("destinationCityId"));
+    setServiceDisambiguation(value("serviceDisambiguation")); setDeadlineDisambiguation(value("deadlineDisambiguation"));
     setPolicyVersion(value("policyVersion") || "approved-commercial-v1");
     setTermsConfirmed(draft.termsConfirmed === true);
     setBaseAmount(value("baseAmount")); setManeuverAdjustment(value("maneuverAdjustment"));
@@ -180,7 +180,9 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       paymentInstructions: value("paymentInstructions"), paymentAuthorization: value("paymentAuthorization"), paymentProvider: value("paymentProvider") || "existing",
       hostedUrl: value("hostedUrl"), linkVerification: value("linkVerification"), deadline: value("deadline"),
       deadlineOverrideReason: value("deadlineOverrideReason"), deadlineOverrideEvidence: value("deadlineOverrideEvidence"),
-      agreedServiceStart: value("agreedServiceStart"), serviceTimezone: value("serviceTimezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      agreedServiceStart: value("agreedServiceStart"), serviceTimezone: review.data.appointmentSetup?.pickup?.timezone || value("serviceTimezone"),
+      originCityId: value("originCityId"), destinationCityId: value("destinationCityId"),
+      serviceDisambiguation: value("serviceDisambiguation"), deadlineDisambiguation: value("deadlineDisambiguation"),
       policyVersion: value("policyVersion") || "approved-commercial-v1", termsConfirmed: draft.termsConfirmed === true,
       appliedAncillaryBase: value("appliedAncillaryBase"), baseAmount: value("baseAmount"),
       maneuverAdjustment: value("maneuverAdjustment"), pricingReason: value("pricingReason"),
@@ -235,8 +237,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         ...(ancillaryItems.length ? { baseSubtotal: exactBaseSubtotal, addOnAmounts: {} } : {}),
       ...(paymentProvider !== "toku" && !hostedUrl.trim() ? { paymentAuthorization } : {}),
       ...(linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
-      deadline: localDateTimeToIso(deadline, serviceTimezone), policyVersion,
-      agreedServiceStart: localDateTimeToIso(agreedServiceStart, serviceTimezone), serviceTimezone,
+      deadline: resolveLocalTime(deadline, serviceTimezone, (deadlineDisambiguation || undefined) as Disambiguation | undefined).toISOString(), policyVersion,
+      agreedServiceStart: resolveLocalTime(agreedServiceStart, serviceTimezone, (serviceDisambiguation || undefined) as Disambiguation | undefined).toISOString(), serviceTimezone,
+      agreedServiceLocal: agreedServiceStart, deadlineLocal: deadline, originCityId, destinationCityId,
+      ...(serviceDisambiguation ? { serviceDisambiguation } : {}),
+      ...(deadlineDisambiguation ? { deadlineDisambiguation } : {}),
       ...(deadlineOverrideReason.trim() && deadlineOverrideEvidence.trim()
         ? { deadlineOverrideReason: deadlineOverrideReason.trim(), deadlineOverrideEvidence: deadlineOverrideEvidence.trim() }
         : {}),
@@ -308,7 +313,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
-    deadline && agreedServiceStart && serviceTimezoneValid && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
+    deadline && agreedServiceStart && serviceTimezoneValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
     (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
@@ -343,6 +348,24 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
+      <section className="space-y-3 rounded-xl border p-4" aria-label={tx(lang, "Horario local de la ciudad", "City-local scheduling")}>
+        <p className="text-sm">{tx(lang, "Recolección: hora local del origen. Entrega: hora local del destino; no hay una cita de entrega acordada en este formulario.", "Pickup uses the origin's local time. Delivery uses the destination's local time; this form does not agree a delivery appointment.")}</p>
+        {cityQuery.isError && <p role="alert">{tx(lang, "No se pudo cargar la configuración de ciudades.", "City settings could not be loaded.")}<Button variant="outline" onClick={() => cityQuery.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
+        <div className="grid gap-3 md:grid-cols-2">
+          <label>{tx(lang, "Ciudad de recolección", "Pickup city")}<select className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict} value={originCityId} onChange={event => {
+            setOriginCityId(event.target.value);
+            setServiceTimezone(cityQuery.data?.find(city => city.id === event.target.value)?.timezone || "");
+            setServiceDisambiguation(""); setDeadlineDisambiguation("");
+          }}><option value="">{tx(lang, "Seleccionar ciudad configurada", "Select configured city")}</option>{cityQuery.data?.filter(city => city.isActive).map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || tx(lang, "Configurar zona horaria", "Timezone setup required")}</option>)}</select></label>
+          <label>{tx(lang, "Ciudad de entrega", "Delivery city")}<select className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict} value={destinationCityId} onChange={event => setDestinationCityId(event.target.value)}><option value="">{tx(lang, "Seleccionar ciudad configurada", "Select configured city")}</option>{cityQuery.data?.filter(city => city.isActive).map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || tx(lang, "Configurar zona horaria", "Timezone setup required")}</option>)}</select></label>
+        </div>
+        {(!originCityId || !destinationCityId || !isValidTimezone(serviceTimezone) || !isValidTimezone(destinationZone)) && <p role="alert" className="text-sm text-amber-900">{tx(lang, "Revisa las ciudades y configura zonas IANA válidas en Configuración → Ciudades antes de preparar.", "Review both cities and configure valid IANA zones in Settings → Cities before preparing.")}</p>}
+        <p className="text-sm">{tx(lang, "Recolección y vigencia", "Pickup and deadline")}: {originCity?.name || review.data?.appointmentSetup?.pickup?.city || "—"} · {serviceTimezone || "—"}{destinationZone && destinationZone !== serviceTimezone ? ` · ${tx(lang, "Entrega", "Delivery")}: ${destinationCity?.name || review.data?.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {([{ label: tx(lang, "Recolección: hora repetida", "Pickup: repeated hour"), value: serviceDisambiguation, change: setServiceDisambiguation },
+            { label: tx(lang, "Vigencia: hora repetida", "Deadline: repeated hour"), value: deadlineDisambiguation, change: setDeadlineDisambiguation }]).map(field => <label key={field.label} className="text-sm">{field.label}<select className="mt-1 block w-full rounded border p-2" value={field.value} disabled={!canPrepare || versionConflict} onChange={event => field.change(event.target.value)}><option value="">{tx(lang, "Sin selección (se solicita si es necesario)", "No selection (required only for repeated hours)")}</option><option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option><option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option></select></label>)}
+        </div>
+      </section>
       {!!data?.estimateHistory && <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
         {[
           [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory.original],
@@ -440,9 +463,9 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <div><Label>{tx(lang, "Subtotal", "Subtotal")}</Label><Input inputMode="decimal" value={subtotal} onChange={event => setSubtotal(event.target.value)} /></div>
           <div><Label>{tx(lang, "Impuestos", "Taxes")}</Label><Input inputMode="decimal" value={taxes} onChange={event => setTaxes(event.target.value)} /></div>
           <div><Label>{tx(lang, "Cargos", "Fees")}</Label><Input inputMode="decimal" value={fees} onChange={event => setFees(event.target.value)} /></div>
-          <div><Label>{tx(lang, "Vence", "Expires")}</Label><Input type="datetime-local" value={deadline} onChange={event => setDeadline(event.target.value)} /></div>
-          <div><Label>{tx(lang, "Inicio acordado del servicio", "Agreed service start")}</Label><Input type="datetime-local" value={agreedServiceStart} onChange={event => setAgreedServiceStart(event.target.value)} /></div>
-          <div><Label>{tx(lang, "Zona horaria del servicio (IANA)", "Service timezone (IANA)")}</Label><Input value={serviceTimezone} onChange={event => setServiceTimezone(event.target.value)} placeholder="America/Mexico_City" /></div>
+          <div><Label>{tx(lang, "Vence (hora local del origen)", "Expires (origin-local time)")} · {originCity?.name} · {serviceTimezone}</Label><Input type="datetime-local" value={deadline} onChange={event => setDeadline(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Recolección acordada (hora local del origen)", "Agreed pickup (origin-local time)")} · {originCity?.name} · {serviceTimezone}</Label><Input type="datetime-local" value={agreedServiceStart} onChange={event => setAgreedServiceStart(event.target.value)} /></div>
+          <div><Label>{tx(lang, "Zona horaria de recolección y vigencia (ciudad de origen)", "Pickup and deadline timezone (origin city)")}</Label><Input value={serviceTimezone} readOnly placeholder={tx(lang, "Selecciona la ciudad de origen", "Select the origin city")} /></div>
           <div><Label>{tx(lang, "Versión de política", "Policy version")}</Label><Input value={policyVersion} onChange={event => setPolicyVersion(event.target.value)} /></div>
           {paymentProvider !== "toku" && <div><Label>{tx(lang, "Liga de pago (opcional)", "Hosted payment link (optional)")}</Label><Input type="url" value={hostedUrl} onChange={event => setHostedUrl(event.target.value)} /></div>}
           {!hostedUrl.trim() && <div className="sm:col-span-2"><Label>{tx(lang, "Autorización del método de pago existente", "Existing payment method authorization")}</Label><Input value={paymentAuthorization} onChange={event => setPaymentAuthorization(event.target.value)} placeholder={tx(lang, "Quién autorizó el método y cómo se verificaron las instrucciones", "Who authorized this method and how instructions were verified")} /></div>}
@@ -480,7 +503,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {!canPrepare && <p className="text-xs text-[#6d6075]">{tx(lang, "La preparación está bloqueada por la etapa actual.", "Preparation is locked at the current stage.")}</p>}
       </section>
       {currentOffer && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-[#6d6075]">{tx(lang, "Instantánea de oferta", "Offer snapshot")} · v{currentOffer.version}</p><p className="mt-1 text-2xl font-bold text-[#4e2069]">{money(currentOffer.amount, currentOffer.currency)}</p><p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Vence", "Expires")} {currentOffer.deadline ? new Date(currentOffer.deadline).toLocaleString(lang === "es" ? "es-MX" : "en-US") : "—"}</p></div><Badge className={lifecycle(currentOffer).color}>{lifecycle(currentOffer).label}</Badge></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-[#6d6075]">{tx(lang, "Instantánea de oferta", "Offer snapshot")} · v{currentOffer.version}</p><p className="mt-1 text-2xl font-bold text-[#4e2069]">{money(currentOffer.amount, currentOffer.currency)}</p><p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Vence", "Expires")} {formatAppointment(currentOffer.deadline, currentOffer.snapshot?.appointmentContext?.pickup || { timezone: currentOffer.snapshot?.serviceTimezone }, lang)}</p></div><Badge className={lifecycle(currentOffer).color}>{lifecycle(currentOffer).label}</Badge></div>
+        {currentOffer.snapshot && <AppointmentSummary snapshot={currentOffer.snapshot} lang={lang} />}
         {currentOffer.snapshot && <div className="grid gap-2 border-t border-[#eee8ef] pt-3 text-sm sm:grid-cols-2">
           <p><b>{tx(lang, "Términos", "Terms")}:</b> {currentOffer.snapshot.terms || "—"}</p><p><b>{tx(lang, "Exclusiones", "Exclusions")}:</b> {currentOffer.snapshot.exclusions || "—"}</p>
           <p><b>{tx(lang, "Política", "Policy")}:</b> {currentOffer.snapshot.policyVersion || "—"}</p><p><b>{tx(lang, "Pago", "Payment")}:</b> {tx(lang, "Pago completo", "Full payment")}</p>

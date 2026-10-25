@@ -1,3 +1,4 @@
+import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -969,8 +970,8 @@ export default function AdminQuoteDetails() {
               <p className="break-words text-xs text-muted-foreground">→ {quote.toAddress || '—'}</p>
             </div>
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Fecha del servicio' : 'Service date'}</p>
-              <p className="mt-1 font-semibold text-[#24152e]">{quote.moveDate ? format(new Date(quote.moveDate), 'PP', { locale }) : (lang === 'es' ? 'Por definir' : 'To be defined')}</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Días solicitados (no son citas)' : 'Requested days (not appointments)'}</p>
+              <p className="mt-1 font-semibold text-[#24152e]">{requestedDayLabel(quote, lang)}</p>
               <p className="text-xs text-muted-foreground">{homeLabel} · {quote.storageOption || (lang === 'es' ? 'Sin almacenaje' : 'No storage')}</p>
             </div>
             <div>
@@ -1156,7 +1157,7 @@ export default function AdminQuoteDetails() {
                   <p className="mt-1 font-medium">
                     {quote.moveAvailabilityStart && quote.moveAvailabilityEnd
                       ? `${quote.moveAvailabilityStart} — ${quote.moveAvailabilityEnd}`
-                      : quote.moveDate ? format(new Date(quote.moveDate), 'PPP', { locale }) : '-'}
+                      : requestedDayLabel(quote, lang)}
                   </p>
                   {quote.preferredMoveDates?.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2">

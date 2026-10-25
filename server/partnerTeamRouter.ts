@@ -271,7 +271,11 @@ async function assignedJobs(req: any, assignmentId?: string) {
     endsAt: dispatchAssignments.endsAt,
     originAddress: sql<string>`coalesce(${operationalServices.snapshot}->'addresses'->>'from', ${operationalServices.snapshot}->>'fromAddress')`,
     destinationAddress: sql<string>`coalesce(${operationalServices.snapshot}->'addresses'->>'to', ${operationalServices.snapshot}->>'toAddress')`,
-    serviceTimezone: sql<string>`coalesce(nullif(${operationalServices.snapshot}->>'timezone', ''), ${moverProfiles.operatingTimezone}, 'America/Mexico_City')`,
+    serviceTimezone: sql<string>`nullif(${operationalServices.snapshot}->>'timezone', '')`,
+    agreedServiceStart: sql<string>`${operationalServices.snapshot}->>'serviceStart'`,
+    originCity: sql<string>`${operationalServices.snapshot}->'appointmentContext'->'pickup'->>'city'`,
+    destinationCity: sql<string>`${operationalServices.snapshot}->'appointmentContext'->'destination'->>'city'`,
+    destinationTimezone: sql<string>`${operationalServices.snapshot}->'appointmentContext'->'destination'->>'timezone'`,
   }).from(dispatchAssignments)
     .innerJoin(assignmentCrews, eq(assignmentCrews.assignmentId, dispatchAssignments.id))
     .innerJoin(partnerCrews, eq(partnerCrews.id, assignmentCrews.crewId))

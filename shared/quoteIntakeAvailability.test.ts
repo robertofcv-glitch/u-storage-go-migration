@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { projectIntakeAvailability, requestedIntakeWindows, type IntakeFleetEvidence } from "./quoteIntakeAvailability";
 
-const quote = { moveAvailabilityStart: "2027-01-01", moveAvailabilityEnd: "2027-01-03",
+const quote = { originTimezone: "America/Mexico_City", moveAvailabilityStart: "2027-01-01", moveAvailabilityEnd: "2027-01-03",
   preferredMoveDates: ["2027-01-02"], blockedMoveDates: ["2027-01-03"],
   requiredVehicleVolumeM3: "10", requiredVehicleWeightKg: 500 };
 const window = requestedIntakeWindows(quote).windows[0];
@@ -41,6 +41,8 @@ test("unknown, unavailable, insufficient and no matching fleet are distinct", ()
 test("malformed, incomplete and excessive ranges stay explicit and bounded", () => {
   assert.equal(requestedIntakeWindows({ moveAvailabilityStart: "2027-02-30", moveAvailabilityEnd: "2027-03-02" }).reason, "missing_or_invalid_dates");
   assert.equal(requestedIntakeWindows({ moveAvailabilityStart: "2027-01-01", moveDate: "2027-01-01" }).windows.length, 0);
-  assert.equal(requestedIntakeWindows({ moveAvailabilityStart: "2027-01-01", moveAvailabilityEnd: "2028-01-01" }).truncated, true);
-  assert.equal(requestedIntakeWindows({ moveDate: "2027-01-01", blockedMoveDates: ["2027-01-01"] }).reason, "all_dates_blocked");
+  assert.equal(requestedIntakeWindows({ originTimezone: "America/Tijuana", moveAvailabilityStart: "2027-01-01", moveAvailabilityEnd: "2028-01-01" }).truncated, true);
+  assert.equal(requestedIntakeWindows({ originTimezone: "America/Tijuana", moveDate: "2027-01-01", blockedMoveDates: ["2027-01-01"] }).reason, "all_dates_blocked");
+  assert.equal(requestedIntakeWindows({ moveDate: "2027-01-01" }).reason, "city_timezone_review");
+  assert.equal(requestedIntakeWindows({ originTimezone: "America/Cancun", moveDate: "2027-01-01" }).windows[0].startsAt.toISOString(), "2027-01-01T13:00:00.000Z");
 });
