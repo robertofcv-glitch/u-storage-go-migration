@@ -73,9 +73,11 @@ test("isolated partner configuration, authorization, migration, sourcing and com
     assert.equal((await request(`${base}/missing`, "operator")).status, 404);
     assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, bidding: "yes" })).status, 400);
     await assert.rejects(() => assertPartnerEligibility(partner.id, "directAllocation"), /not reviewed/);
-    await assert.rejects(() => storage.createQuoteInvitation({ quoteId: "none", moverProfileId: partner.id }), /not reviewed/);
-    await assert.rejects(() => proposeAssignment({ quoteId: "none", moverProfileId: partner.id, vehicleIds: ["fake"], startsAt: new Date("2040-01-01"), endsAt: new Date("2040-01-02"), actorId: actors.operator }), /not reviewed/);
-    assert.equal((await request("/admin/dispatch/quotes/none/assignments", "operator", "POST", {
+    await assert.rejects(() => storage.createQuoteInvitation({ quoteId: "none", moverProfileId: partner.id }), /read-only/);
+    const [unreviewedQuote] = await db.insert(quotes).values({ fromAddress: "Unreviewed origin", toAddress: "Unreviewed destination",
+      homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning();
+    await assert.rejects(() => proposeAssignment({ quoteId: unreviewedQuote.id, moverProfileId: partner.id, vehicleIds: ["fake"], startsAt: new Date("2040-01-01"), endsAt: new Date("2040-01-02"), actorId: actors.operator }), /not reviewed/);
+    assert.equal((await request(`/admin/dispatch/quotes/${unreviewedQuote.id}/assignments`, "operator", "POST", {
       moverProfileId: partner.id, vehicleIds: ["fake"], startsAt: "2040-01-01", endsAt: "2040-01-02",
     })).status, 409, "allocation API enforces reviewed participation");
     const saved = await ok(await request(`${base}/${partner.id}/participation`, "operator", "PUT", settings));
@@ -96,9 +98,11 @@ test("isolated partner configuration, authorization, migration, sourcing and com
     await assert.rejects(() => proposeAssignment({ quoteId: "none", moverProfileId: partner.id, vehicleIds: ["fake"], startsAt: new Date("2040-01-01"), endsAt: new Date("2040-01-02"), actorId: actors.operator }), /Quote not found/);
     await configurePartnerParticipation(partner.id, actors.root, { ...settings, bidding: true, version: 1 });
     const [quote] = await db.insert(quotes).values({ fromAddress: "Origin", toAddress: "Destination", homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "bidding" }).returning();
-    const invitation = await storage.createQuoteInvitation({ quoteId: quote.id, moverProfileId: partner.id, status: "invited" });
-    const bid = await storage.createQuoteBid({ quoteId: quote.id, moverProfileId: partner.id, invitationId: invitation.id, amount: "1000", status: "submitted" });
-    await storage.clientSelectBid(quote.id, bid.id);
+    // Historical rows are fixture data, not permission to reopen retired bidding
+    // adapters. Production mutations remain restricted to reviewed new rounds.
+    const [invitation] = await db.insert(quoteInvitations).values({ quoteId: quote.id, moverProfileId: partner.id, status: "invited" }).returning();
+    const [bid] = await db.insert(quoteBids).values({ quoteId: quote.id, moverProfileId: partner.id, invitationId: invitation.id, amount: "1000", status: "submitted" }).returning();
+    await assert.rejects(storage.clientSelectBid(quote.id, bid.id), /read-only/);
     const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: quote.id, moverProfileId: partner.id, status: "accepted", startsAt: new Date("2040-01-01"), endsAt: new Date("2040-01-02"), proposedBy: actors.operator }).returning();
     const [pendingAssignment] = await db.insert(dispatchAssignments).values({ quoteId: quote.id, moverProfileId: partner.id, status: "proposed", startsAt: new Date("2040-01-03"), endsAt: new Date("2040-01-04"), proposedBy: actors.operator }).returning();
     const [service] = await db.insert(operationalServices).values({ quoteId: quote.id, assignmentId: assignment.id, stage: "confirmed", snapshot: {} }).returning();
@@ -116,7 +120,7 @@ test("isolated partner configuration, authorization, migration, sourcing and com
       () => storage.acceptBid(bid.id, quote.id),
       () => storage.adminFinalApproval(quote.id, actors.operator),
       () => respondToAssignment({ assignmentId: pendingAssignment.id, moverProfileId: partner.id, actorId: actors.owner, response: "accepted" }),
-    ]) await assert.rejects(command, /not reviewed/);
+    ]) await assert.rejects(command, /read-only|not reviewed/);
     const detail = await ok(await request(`${base}/${partner.id}`));
     assert.equal(detail.commitments.bids[0].id, bid.id);
     assert.equal(detail.commitments.assignments[0].status, "accepted");

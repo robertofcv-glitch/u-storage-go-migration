@@ -31,17 +31,18 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
     css: { postcss: { plugins: [] } }, resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get("/__sourcing", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-    `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/sourcingBrowser.tsx")}"></script></body></html>`)));
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/sourcingBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   try {
-    for (const lang of ["en", "es"]) {
-      const page = await browser.newPage({ viewport: lang === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+    for (const lang of ["en", "es"]) for (const width of [1280, 390]) for (const internal of [true, false]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
-      let current: any = null, failed = false, operation: any = null;
+      let current: any = null, failed = false, operation: any = null, staleSelection = true, holdSummary = true;
+      let releaseSummary!: () => void;
       const writes: any[] = [];
       const packet = { quote: { quoteNumber: "SYNTHETIC-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination" },
         inventory: [{ itemName: "Synthetic sofa", quantity: 2 }], preliminaryRange: { low: "1000", high: "1500", currency: "MXN" },
@@ -56,17 +57,25 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         if (p.endsWith("/sourcing/bidding")) return route.fulfill({ json: p.startsWith("/api/partner")
           ? { invitations: [] } : { enabled: false, rounds: [] } });
         if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [
-          { id: "partner-a", companyName: "Internal fleet", isInternal: true, operatingTimezone: "America/Mexico_City" },
+          { id: "partner-a", companyName: internal ? "Internal fleet" : "External Mover", isInternal: internal, operatingTimezone: "America/Mexico_City" },
           { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun" }] } });
         if (p.endsWith("/sourcing/select")) {
-          const body = request.postDataJSON(); writes.push(body);
+          const body = request.postDataJSON();
+          if (staleSelection) {
+            staleSelection = false;
+            return route.fulfill({ status: 409, json: { message: "Quote or sourcing changed. Reload and compare before continuing." } });
+          }
+          writes.push(body);
           current = { ...proposal(), ...body, id: "commitment-a", version: 1, status: "pending" };
           return route.fulfill({ json: current });
         }
-        if (p.endsWith("/sourcing")) return route.fulfill(failed ? { status: 503, json: { message: "Could not verify sourcing" } }
+        if (p.endsWith("/sourcing")) {
+          if (holdSummary) await new Promise<void>(resolve => { releaseSummary = resolve; });
+          return route.fulfill(failed ? { status: 503, json: { message: "Could not verify sourcing" } }
           : { json: { enabled: true, required: true, version: current ? 1 : 0, reviewVersion: 0, commercialVersion: 0,
             editable: true, current, issue: current?.issue || null, holdsEnabled: false, resourceReadiness: "not_reserved",
             state: current ? "direct_pending" : "not_started", history: current ? [current] : [] } });
+        }
         if (p === "/api/partner/sourcing/proposals") {
           const company = request.headers()["x-partner-company"];
           assert.ok(company);
@@ -114,7 +123,12 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await page.goto(root);
       const panel = page.getByTestId("quote-sourcing-synthetic");
       await panel.waitFor();
+      await page.getByLabel(lang === "es" ? "Cargando asignación" : "Loading sourcing", { exact: true }).waitFor();
+      assert.equal(await panel.locator("select").count(), 0, "loading cannot expose a mutation default");
+      holdSummary = false; releaseSummary();
       // Labels are tested in both translations, including keyboard-usable form fields.
+      await panel.locator("select").focus();
+      assert.equal(await panel.locator("select").evaluate(el => el === document.activeElement), true);
       await panel.locator("select").selectOption("partner-a");
       const labels = lang === "es" ? {
         reason: "Motivo de selección", terms: "Términos acordados", compensation: "Compensación explícita al socio",
@@ -131,7 +145,12 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await panel.locator("#end-synthetic").fill("2035-02-01T12:00");
       await panel.locator("#valid-synthetic").fill("2035-02-02T12:00");
       await panel.locator("#valid-evidence-synthetic").fill("Explicit agreed validity");
-      await panel.getByRole("button", { name: lang === "es" ? "Registrar selección y enviar propuesta" : "Record selection and send proposal", exact: true }).click();
+      const submit = panel.getByRole("button", { name: lang === "es" ? "Registrar selección y enviar propuesta" : "Record selection and send proposal", exact: true });
+      await submit.focus(); await page.keyboard.press("Enter");
+      await panel.getByRole("alert").filter({ hasText: "Quote or sourcing changed" }).waitFor();
+      assert.equal(writes.length, 0, "a stale selection never claims success");
+      assert.equal(await panel.locator("#comp-synthetic").inputValue(), "800.00", "comparison input survives a version conflict");
+      await submit.click();
       await page.getByText("Synthetic origin", { exact: false }).first().waitFor();
       assert.equal(writes[0].startsAt, "2035-02-01T15:00:00.000Z");
       assert.equal(writes[0].compensation, "800.00");
@@ -175,6 +194,10 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       failed = true;
       await page.goto(root);
       await page.getByRole("alert").filter({ hasText: "Could not verify sourcing" }).waitFor();
+      assert.equal(await panel.locator("select").count(), 0, "a failed read is not an empty editable source");
+      failed = false;
+      await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
+      await panel.locator("select").waitFor();
       assert.deepEqual(errors, []);
       await page.close();
     }

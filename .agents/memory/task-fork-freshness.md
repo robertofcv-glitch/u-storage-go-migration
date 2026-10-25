@@ -14,3 +14,15 @@ already-running task's working tree.
 workspace before implementing an integration. Preserve its guards, evidence and
 newer behavior when resolving overlap; task status alone is not evidence that
 the integration has been built or verified.
+
+Recheck the current source when completion validation contradicts an earlier
+local pass: completion can synchronize an overlapping, newly merged prerequisite.
+
+**Why:** City-local appointment requirements reached the task's working tree at
+completion, after older offer fixtures had already passed. Earlier passing
+evidence did not measure that updated contract.
+
+**How to apply:** Inspect the merged implementation before changing a failing
+assertion, adapt fixtures to its real requirements without weakening guards, and
+rerun the affected integrated packet against the current tree. Do not combine
+pre-merge passes with post-merge passes as if they measured one revision.

@@ -1,5 +1,10 @@
 # Direct pre-sale allocation
 
+Current integrated release packet:
+[Shared partner sourcing verification](shared-partner-sourcing-verification.md).
+It separates direct-only technical readiness from optional bidding and lists
+missing policy, real-account and provider evidence without enabling either path.
+
 See [direct-allocation-evidence.md](direct-allocation-evidence.md) for the
 independently disabled launch control, reviewed eligibility, immutable proposal
 responses, explicit validity, no-holds boundary, exact-offer gates and linkage

@@ -219,8 +219,17 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
     // Agenda uses the same effective endpoint and retains crew/service operations.
     await page.goto(`${origin}/mover/dashboard/calendar`);
     await page.getByText("Operations agenda").waitFor();
-    await page.getByText("Crew Norte", { exact: true }).last().waitFor();
-    await page.getByText("Atlas · B", { exact: true }).last().waitFor();
+    // The agenda now clips entries to its selected local week. Select the
+    // fixture date instead of relying on today's date to expose historical rows.
+    await page.locator('input[type="date"]').first().fill(date);
+    assert.equal(await page.locator('input[type="date"]').first().inputValue(), date);
+    try {
+      await page.locator("article").filter({ hasText: "Crew Norte" }).first().waitFor();
+      await page.locator("article").filter({ hasText: "Atlas · B" }).first().waitFor();
+    } catch (error) {
+      console.error("Selected agenda:", await page.locator("body").innerText());
+      throw error;
+    }
     await page.getByRole("button", { name: "Add closure" }).click();
     await page.getByRole("button", { name: "Confirm closure" }).click();
     assert.ok(writes.some(write => write.path === "/api/partner/dispatch/calendar/exceptions" && write.body.kind === "blackout"));

@@ -258,6 +258,11 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
     assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "owner")).status, 403);
     assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "missing")).status, 401);
     assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing`, "admin")).status, 200);
+    for (const action of ["open", "close", "select", "fallback"]) {
+      assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing/bidding/${action}`, "owner", {})).status, 403,
+        "partner authority cannot open, close, award or switch Commercial sourcing");
+      assert.equal((await request(`/admin/quotes/${f.q.id}/sourcing/bidding/${action}`, "outsider", {})).status, 403);
+    }
     const other = await (await request("/partner/sourcing/proposals", "outsider", undefined, f.other.id)).json();
     assert.equal(other.proposals.length, 0);
     assert.equal((await request(`/partner/sourcing/proposals/${c.id}/respond`, "outsider",

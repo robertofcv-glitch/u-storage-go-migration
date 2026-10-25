@@ -26,14 +26,14 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
     css: { postcss: { plugins: [] } }, resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get("/__bidding", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-    `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/biddingBrowser.tsx")}"></script></body></html>`)));
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/biddingBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   try {
-    for (const lang of ["en", "es"]) {
-      const page = await browser.newPage({ viewport: lang === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+    for (const lang of ["en", "es"]) for (const width of [1280, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
       const packet = { quote: { id: "synthetic", quoteNumber: "SYN-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
@@ -89,7 +89,8 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       await page.getByLabel("Mover A").check();
       await page.getByLabel(lang === "es" ? "Zona IANA explícita" : "Explicit IANA timezone").fill("America/Mexico_City");
       await page.getByLabel(lang === "es" ? "Cierre en esa zona" : "Deadline in that timezone").fill("2035-01-31T12:00");
-      await page.getByRole("button", { name: lang === "es" ? "Abrir ronda con este trabajo revisado" : "Open round with this reviewed job" }).click();
+      await page.getByRole("button", { name: lang === "es" ? "Abrir ronda con este trabajo revisado" : "Open round with this reviewed job" }).focus();
+      await page.keyboard.press("Enter");
       await page.getByRole("timer").waitFor();
       assert.equal(writes[0].body.deadline, "2035-01-31T18:00:00.000Z");
       assert.equal(await page.getByRole("button", { name: /Close after deadline|Cerrar al vencer/ }).isDisabled(), true);

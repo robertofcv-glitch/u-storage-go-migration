@@ -75,5 +75,7 @@ server/sourcingBidding.browser.test.ts server/sourcing.integration.test.ts
 server/sourcing.browser.test.ts server/services/dispatchService.integration.test.ts
 server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts`.
 These use disposable synthetic databases, system Chromium and injected transports,
-not restored data or live providers. The shared downstream sourcing-verification
-task covers approved real-account/provider rollout evidence.
+not restored data or live providers. See
+[shared verification and rollout checklist](shared-partner-sourcing-verification.md)
+for the integrated synthetic evidence and the real-account/provider evidence
+still missing. That verification does not authorize live testing or activation.
