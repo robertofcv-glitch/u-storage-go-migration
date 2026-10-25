@@ -278,11 +278,11 @@ export const COMPANY_CLASSIFICATIONS = {
 export const partnerCompanies = moverProfiles;
 
 export const COMPANY_MEMBER_ROLES = {
-  OWNER: "owner", ADMIN: "admin", DISPATCHER: "dispatcher",
+  OWNER: "owner", ADMIN: "admin", OPERATIVE: "operative", DISPATCHER: "dispatcher",
   FLEET_MANAGER: "fleet_manager", ACCOUNTANT: "accountant", VIEWER: "viewer",
 } as const;
 export const COMPANY_MEMBER_STATUSES = {
-  INVITED: "invited", ACTIVE: "active", SUSPENDED: "suspended",
+  INVITED: "invited", ACTIVE: "active", SUSPENDED: "suspended", REVOKED: "revoked",
 } as const;
 
 export const partnerCompanyMemberships = pgTable("partner_company_memberships", {
@@ -294,6 +294,7 @@ export const partnerCompanyMemberships = pgTable("partner_company_memberships", 
   status: text("status").notNull().default(COMPANY_MEMBER_STATUSES.INVITED),
   invitationTokenHash: text("invitation_token_hash"),
   invitationExpiresAt: timestamp("invitation_expires_at"),
+  personnelId: varchar("personnel_id"),
   invitedAt: timestamp("invited_at").defaultNow().notNull(),
   acceptedAt: timestamp("accepted_at"),
   invitedBy: varchar("invited_by").references(() => users.id),
@@ -306,6 +307,8 @@ export const partnerCompanyMemberships = pgTable("partner_company_memberships", 
   uniqueIndex("uq_company_memberships_company_user").on(table.companyId, table.userId).where(sql`${table.userId} IS NOT NULL`),
   uniqueIndex("uq_company_memberships_company_invited_email").on(table.companyId, table.invitedEmail).where(sql`${table.invitedEmail} IS NOT NULL`),
   uniqueIndex("uq_company_memberships_invitation_token").on(table.invitationTokenHash).where(sql`${table.invitationTokenHash} IS NOT NULL`),
+  uniqueIndex("uq_partner_pending_personnel").on(table.companyId, table.personnelId)
+    .where(sql`${table.personnelId} IS NOT NULL AND ${table.status} = 'invited'`),
 ]);
 
 // Partner status history - tracks all status changes like quote_status_history
@@ -678,10 +681,16 @@ export const partnerCrews = pgTable("partner_crews", {
   operationalNotes: text("operational_notes"),
   weeklyHours: jsonb("weekly_hours").$type<Array<{ day: number; start: string; end: string }>>(),
   memberUserId: varchar("member_user_id").references(() => users.id, { onDelete: "set null" }),
+  // Non-FK tombstone prevents a deleted account's personnel history being claimed.
+  accountBindingId: varchar("account_binding_id"),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-}, (table) => [index("idx_partner_crews_partner").on(table.moverProfileId)]);
+}, (table) => [
+  index("idx_partner_crews_partner").on(table.moverProfileId),
+  uniqueIndex("uq_partner_individual_account").on(table.moverProfileId, table.memberUserId)
+    .where(sql`${table.memberUserId} IS NOT NULL AND ${table.identityKind} = 'individual'`),
+]);
 export const personnelAllocations = pgTable("personnel_allocations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => moverProfiles.id, { onDelete: "cascade" }),

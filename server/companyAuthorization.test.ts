@@ -13,7 +13,8 @@ test("company roles expose only their intended capabilities", () => {
   assert.deepEqual(permissionsForRole("owner"), [
     "company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage",
   ]);
-  assert.deepEqual(permissionsForRole("admin"), permissionsForRole("owner"));
+  assert.deepEqual(permissionsForRole("admin"), permissionsForRole("owner").filter(p => p !== "members:manage"));
+  assert.deepEqual(permissionsForRole("operative"), ["own:read", "assigned-jobs:read"]);
   assert.deepEqual(permissionsForRole("dispatcher"), ["company:read", "availability:manage", "dispatch:manage"]);
   assert.deepEqual(permissionsForRole("fleet_manager"), ["company:read", "fleet:manage", "availability:manage"]);
   assert.deepEqual(permissionsForRole("accountant"), ["company:read"]);
@@ -21,7 +22,7 @@ test("company roles expose only their intended capabilities", () => {
   assert.deepEqual(permissionsForRole("unknown"), []);
 });
 
-test("active company selection is membership-scoped and falls back safely", async () => {
+test("active company selection is membership-scoped and never falls back after revocation", async () => {
   const userId = randomUUID();
   const companyIds: string[] = [];
   try {
@@ -54,8 +55,7 @@ test("active company selection is membership-scoped and falls back safely", asyn
 
     await db.update(partnerCompanyMemberships).set({ status: "suspended" }).where(eq(partnerCompanyMemberships.id, memberships[1].id));
     const fallback = await resolveActiveCompany({ clerkLocalUserId: userId, session: { activePartnerCompanyId: companyIds[1] } } as any);
-    assert.equal(fallback?.company.id, companyIds[0]);
-    assert.equal(fallback?.membership.role, "owner");
+    assert.equal(fallback, undefined);
   } finally {
     if (companyIds.length) await db.delete(companies).where(inArray(companies.id, companyIds));
     if (companyIds.length) await db.delete(moverProfiles).where(inArray(moverProfiles.id, companyIds));

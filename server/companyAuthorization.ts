@@ -1,23 +1,14 @@
 import type { Request, Response, NextFunction } from "express";
 import { and, asc, eq, or } from "drizzle-orm";
 import { db } from "./db";
-import { moverProfiles, partnerCompanyMemberships, companies, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
+import { moverProfiles, partnerCompanyMemberships, companies, users, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
 import { getActiveUserId } from "./authMiddleware";
+import { partnerPermissionsForRole, type PartnerPermission } from "@shared/partnerAccess";
 
-export type CompanyPermission = "company:read" | "company:manage" | "members:manage" |
-  "fleet:manage" | "availability:manage" | "dispatch:manage";
-
-const permissions: Record<string, CompanyPermission[]> = {
-  owner: ["company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage"],
-  admin: ["company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage"],
-  dispatcher: ["company:read", "availability:manage", "dispatch:manage"],
-  fleet_manager: ["company:read", "fleet:manage", "availability:manage"],
-  accountant: ["company:read"],
-  viewer: ["company:read"],
-};
+export type CompanyPermission = PartnerPermission;
 
 export function permissionsForRole(role: string): CompanyPermission[] {
-  return permissions[role] || [];
+  return partnerPermissionsForRole(role);
 }
 
 export async function getCompanyMemberships(userId: string) {
@@ -25,8 +16,10 @@ export async function getCompanyMemberships(userId: string) {
     .from(partnerCompanyMemberships)
     .innerJoin(moverProfiles, eq(partnerCompanyMemberships.companyId, moverProfiles.id))
     .innerJoin(companies, eq(companies.id, moverProfiles.id))
+    .innerJoin(users, eq(users.id, partnerCompanyMemberships.userId))
     .where(and(
       eq(partnerCompanyMemberships.userId, userId),
+      eq(users.isActive, true),
       eq(partnerCompanyMemberships.status, COMPANY_MEMBER_STATUSES.ACTIVE),
       eq(companies.isActive, true),
       or(eq(companies.classification, "partner"), eq(companies.classification, "both")),
@@ -40,7 +33,8 @@ export async function resolveActiveCompany(req: Request) {
   const memberships = await getCompanyMemberships(userId);
   if (!memberships.length) return undefined;
   const selected = (req as any).session?.activePartnerCompanyId;
-  return memberships.find(x => x.company.id === selected) || memberships[0];
+  // A revoked selected company must not silently resolve to another company.
+  return selected ? memberships.find(x => x.company.id === selected) : memberships[0];
 }
 
 export function requireCompanyPermission(permission: CompanyPermission) {
@@ -53,11 +47,13 @@ export function requireCompanyPermission(permission: CompanyPermission) {
       if (["suspended", "inactive"].includes(active.company.partnerStatus || "")) {
         return res.status(403).json({ message: "This company is not active" });
       }
+      if (["own:read", "assigned-jobs:read"].includes(permission) && active.company.partnerStatus !== "active")
+        return res.status(403).json({ message: "Operational access requires an active approved company" });
       if (["pending", "documents_review"].includes(active.company.partnerStatus || "") &&
           !["company:read", "company:manage"].includes(permission)) {
         return res.status(403).json({ message: "This company must be approved before using operational tools" });
       }
-      if (["fleet:manage", "availability:manage", "dispatch:manage"].includes(permission) &&
+      if (["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission) &&
           active.company.onboardingComplete !== true) {
         return res.status(403).json({ message: "Complete the company onboarding profile before using operational tools" });
       }

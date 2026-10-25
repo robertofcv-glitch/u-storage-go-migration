@@ -88,7 +88,23 @@ function requireCallerRole(...allowedRoles: string[]) {
 }
 
 export const requireAdmin = requireCallerRole('admin', ...PLATFORM_ADMIN_ROLE_VALUES);
-export const requireMover = requireRole('mover', 'admin');
+export const requireMover = async (req: Request, res: Response, next: NextFunction) => {
+  const userId = getActiveUserId(req);
+  if (!userId) return res.status(401).json({ message: "Authentication required" });
+  try {
+    const [user, roles] = await Promise.all([storage.getUser(userId), storage.getUserRoles(userId)]);
+    if (!user || user.isActive === false) return res.status(403).json({ message: "Active account required" });
+    if (roles.some(r => r.isActive && ["mover", "admin"].includes(r.role))) return next();
+    // Joining a partner does not provision a business or a second platform
+    // profile. Explicit profile revocation remains authoritative.
+    if (roles.some(r => r.role === "mover" && !r.isActive)) return res.status(403).json({ message: "Partner profile access was revoked" });
+    const { getCompanyMemberships } = await import("./companyAuthorization");
+    if ((await getCompanyMemberships(userId)).length) return next();
+    return res.status(403).json({ message: "Active partner membership required" });
+  } catch {
+    res.status(500).json({ message: "Could not verify partner access" });
+  }
+};
 export const requireClient = requireRole('client', 'admin');
 
 export function verifyResourceOwnership(getResourceUserId: (req: Request) => Promise<string | null>) {

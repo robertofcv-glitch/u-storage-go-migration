@@ -1,8 +1,8 @@
 /** Canonical, transport-safe organization contracts shared by server guards and consumers. */
 export type OrganizationClassification = "client" | "partner" | "both";
 export type OrganizationStatus = "active" | "suspended" | "inactive" | "pending" | "documents_review";
-export type OrganizationMembershipRole = "owner" | "admin" | "dispatcher" | "fleet_manager" | "accountant" | "member" | "viewer";
-export type OrganizationMembershipStatus = "invited" | "active" | "suspended";
+export type OrganizationMembershipRole = "owner" | "admin" | "operative" | "dispatcher" | "fleet_manager" | "accountant" | "member" | "viewer";
+export type OrganizationMembershipStatus = "invited" | "active" | "suspended" | "revoked";
 
 export interface CanonicalOrganization {
   id: string;

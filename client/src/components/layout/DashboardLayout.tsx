@@ -27,6 +27,8 @@ import type { AdminWorkspaceLayoutItem } from "@shared/adminWorkspaces";
 import { canSeeAdminLink } from "@shared/adminPageAccess";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 
+import { partnerCan } from "@shared/partnerAccess";
+
 function useNoIndex() {
   useEffect(() => {
     let robotsMeta = document.querySelector('meta[name="robots"][data-dashboard]') as HTMLMetaElement;
@@ -101,6 +103,8 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const { signOut } = useClerk();
   const companyContext = usePartnerCompany();
   const identity = useCurrentIdentity();
+  const operativeOnly = userType === "mover" && companyContext.active?.membership.role === "operative";
+  const partnerRole = companyContext.active?.membership.role || "";
   useEffect(() => { setMobileOpen(false); }, [location]);
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
@@ -203,14 +207,35 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const permissionFilteredLinks = userType === "admin"
     ? links.filter((link) => canSeeAdminLink(link, adminPermissions))
     : links;
-  const navLinks: SidebarLink[] = userType === "mover" && !permissionFilteredLinks.some((link) => link.href === "/mover/dashboard/company")
-    ? [...permissionFilteredLinks, { href: "/mover/dashboard/company", label: i18n.language === "es" ? "Empresa y equipo" : "Company & team", icon: Users }]
-    : userType === "client" && !permissionFilteredLinks.some((link) => link.href === "/dashboard/company")
-      ? [...permissionFilteredLinks, { href: "/dashboard/company", label: i18n.language === "es" ? "Empresa y equipo" : "Company & team", icon: Users }]
-      : permissionFilteredLinks;
+  const companyCapabilities = userType === "mover"
+    ? partnerRole ? permissionFilteredLinks.filter(link => {
+      const permission = link.href.endsWith("/company") ? "company:read"
+        : link.href.endsWith("/jobs") ? "dispatch:manage"
+          : link.href.endsWith("/fleet") || link.href.endsWith("/drivers") ? "fleet:manage"
+            : link.href.endsWith("/calendar") ? "availability:manage"
+              : link.href.endsWith("/documents") || link.href.endsWith("/profile") ? "company:manage"
+                : "company:read";
+      return partnerCan(partnerRole, permission) && companyContext.can(permission);
+    }) : []
+    : permissionFilteredLinks;
+  const navLinks: SidebarLink[] = operativeOnly
+    ? [
+      { href: "/mover/dashboard/my-jobs", label: i18n.language.startsWith("es") ? "Mis trabajos" : "My jobs", icon: Truck },
+      { href: "/mover/dashboard/my-profile", label: i18n.language.startsWith("es") ? "Mi perfil" : "My profile", icon: UserCircle },
+    ].filter(link => companyContext.can(link.href.endsWith("my-jobs") ? "assigned-jobs:read" : "own:read"))
+    : userType === "mover" && !companyContext.active
+      ? []
+      : userType === "mover" && !companyCapabilities.some((link) => link.href === "/mover/dashboard/company")
+      ? [...companyCapabilities, { href: "/mover/dashboard/company", label: i18n.language === "es" ? "Empresa y equipo" : "Company & team", icon: Users }]
+      : userType === "client" && !permissionFilteredLinks.some((link) => link.href === "/dashboard/company")
+        ? [...permissionFilteredLinks, { href: "/dashboard/company", label: i18n.language === "es" ? "Empresa y equipo" : "Company & team", icon: Users }]
+        : companyCapabilities;
 
   // Get current user's roles for role switcher
-  const currentUserRoles = currentUser?.roles?.map(r => r.role) || [];
+  const currentUserRoles = [...(currentUser?.roles?.map(r => r.role) || [])];
+  if (userType !== "admin" && userType !== "mover" && companyContext.companies.length > 0 && !currentUserRoles.includes("mover")) {
+    currentUserRoles.push("mover");
+  }
 
   const getRoleLabel = (role: string) => {
     if (role === 'home') return i18n.language === 'es' ? 'INICIO' : 'HOME';
@@ -351,7 +376,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </DropdownMenu>
          </div>
        )}
-       {userType === "mover" && companyContext && expanded && companyContext.companies.length > 1 && <div className="border-b border-border px-3 py-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{i18n.language === "es" ? "Empresa activa" : "Active company"}</p><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="h-auto w-full justify-between gap-2 px-3 py-2 text-left"><span className="min-w-0 truncate">{companyContext.active?.company.companyName || (i18n.language === "es" ? "Sin empresa" : "No company")}</span><ChevronDown className="h-4 w-4 shrink-0" /></Button></DropdownMenuTrigger><DropdownMenuContent className="w-56">{companyContext.companies.map((item) => <DropdownMenuItem key={item.company.id} onClick={() => companyContext.switchCompany(item.company.id)} className="cursor-pointer">{item.company.companyName}{item.company.id === companyContext.active?.company.id && <span className="ml-auto text-action">{i18n.language === "es" ? "Activa" : "Active"}</span>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>}
+        {userType === "mover" && companyContext && expanded && (companyContext.companies.length > 1 || (!companyContext.active && companyContext.companies.length > 0)) && <div className="border-b border-border px-3 py-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{i18n.language === "es" ? "Empresa activa" : "Active company"}</p><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="h-auto w-full justify-between gap-2 px-3 py-2 text-left"><span className="min-w-0 truncate">{companyContext.active?.company.companyName || (i18n.language === "es" ? "Seleccionar empresa" : "Select a company")}</span><ChevronDown className="h-4 w-4 shrink-0" /></Button></DropdownMenuTrigger><DropdownMenuContent className="w-56">{companyContext.companies.map((item) => <DropdownMenuItem key={item.company.id} onClick={() => companyContext.switchCompany(item.company.id)} className="cursor-pointer">{item.company.companyName}{item.company.id === companyContext.active?.company.id && <span className="ml-auto text-action">{i18n.language === "es" ? "Activa" : "Active"}</span>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>}
        <div className="flex-1 py-4">
          <nav aria-label={i18n.language === "es" ? "Navegación del panel" : "Dashboard navigation"} className="grid gap-3 px-2">
             {visibleWorkspaceGroups.map((workspace) => {
@@ -446,7 +471,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           </Sheet>
           
            <div className="min-w-0 flex-1 flex items-center">
-             {userType === "mover" && companyContext?.active && <div className="hidden rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/90 md:block"><span className="text-white/50">{i18n.language === "es" ? "Empresa" : "Company"} · </span>{companyContext.active.company.companyName}</div>}
+             {userType === "mover" && !operativeOnly && companyContext?.active && <div className="hidden rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/90 md:block"><span className="text-white/50">{i18n.language === "es" ? "Empresa" : "Company"} · </span>{companyContext.active.company.companyName}</div>}
             {/* Page Title or Breadcrumbs could go here if needed */}
           </div>
 

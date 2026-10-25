@@ -10,9 +10,10 @@ import { buildOrganizationReconciliationReport } from "./services/organizationRe
 import { applyRelationship, previewRelationship, RelationshipReviewError } from "./services/organizationRelationships";
 import { getPlatformAdminAccess, isAdminImpersonating } from "./authMiddleware";
 import { prospectAdminMetadata } from "./services/clientProspects";
+import { registerPartnerTeamRouter } from "./partnerTeamRouter";
 
-const roles = ["owner", "admin", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
-const statuses = ["invited", "active", "suspended"] as const;
+const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
+const statuses = ["invited", "active", "suspended", "revoked"] as const;
 const safeCompany = (c: any) => {
   if (!c) return c;
   const { userId: _legacyOwnerId, ...company } = c;
@@ -120,6 +121,9 @@ function requirePermission(permission: any) {
 
 export function registerCompanyRouter() {
   const r = Router();
+  // Dedicated owner-only lifecycle supersedes the legacy access-management
+  // handlers below. Keeping compatibility routes does not expose old grants.
+  r.use(registerPartnerTeamRouter());
   r.use("/client", requireAuth, requireClient);
   // An invitation can be accepted before a mover profile is granted, but an
   // existing membership must not bypass profile revocation on operational APIs.
@@ -263,6 +267,8 @@ export function registerCompanyRouter() {
     const user = await db.query.users.findFirst({ where: eq(users.id, actor(req)) });
     const hash = crypto.createHash("sha256").update(req.params.token).digest("hex");
     const [row] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.invitationTokenHash, hash), eq(companyMemberships.status, "invited")));
+    if (row && (await db.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.id, row.id))).length)
+      return res.status(403).json({ message: "Use the partner invitation acceptance flow" });
     if (!row || !user?.email || user.email.toLowerCase() !== row.invitedEmail?.toLowerCase()) return res.status(403).json({ message: "Invitation does not match authenticated email" });
     if (!row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) return res.status(410).json({ message: "Invitation has expired" });
     const [invitedCompany] = await db.select().from(companies).where(eq(companies.id, row.companyId));
@@ -277,6 +283,8 @@ export function registerCompanyRouter() {
     const user = await db.query.users.findFirst({ where: eq(users.id, actor(req)) });
     const hash = crypto.createHash("sha256").update(req.params.token).digest("hex");
     const [row] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.invitationTokenHash, hash), eq(companyMemberships.status, "invited")));
+    if (row && (await db.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.id, row.id))).length)
+      return res.status(403).json({ message: "Use the partner invitation acceptance flow" });
     if (!row || !user?.email || user.email.toLowerCase() !== row.invitedEmail?.toLowerCase()) return res.status(403).json({ message: "Invitation does not match authenticated email" });
     if (!row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) return res.status(410).json({ message: "Invitation has expired" });
     const [company] = await db.select().from(companies).where(eq(companies.id, row.companyId));
@@ -641,7 +649,13 @@ export function registerCompanyRouter() {
   r.get("/partner/companies", async (req: any, res) => {
     const rows = await getCompanyMemberships(actor(req));
     const active = await resolveActiveCompany(req);
-    res.json({ companies: rows.map(x => ({ company: safeCompany(x.company), membership: membershipView(x.membership), permissions: permissionsForRole(x.membership.role) })), activeCompanyId: active?.company.id || null });
+    res.set("Cache-Control", "no-store").json({ companies: rows.map(x => ({
+      company: x.membership.role === "operative" ? {
+        id: x.company.id, companyName: x.company.companyName, operatingTimezone: x.company.operatingTimezone,
+        partnerStatus: x.company.partnerStatus,
+      } : safeCompany(x.company),
+      membership: membershipView(x.membership), permissions: permissionsForRole(x.membership.role),
+    })), activeCompanyId: active?.company.id || null });
   });
   r.put("/partner/companies/active", async (req: any, res) => {
     const companyId = String(req.body?.companyId || "");
