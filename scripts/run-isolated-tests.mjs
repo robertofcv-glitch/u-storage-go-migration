@@ -60,7 +60,7 @@ async function findTests(dir) {
   return nested.flat();
 }
 try {
-  const allTests = (await Promise.all(["server", "shared"].map(findTests))).flat().sort();
+  const allTests = (await Promise.all(["server", "shared", "client/src/components/quote"].map(findTests))).flat().sort();
   const args = process.argv.slice(2);
   const productionSmoke = args.includes("--production-smoke");
   const preview = args.includes("--preview");
@@ -68,7 +68,7 @@ try {
   const requested = args.filter(arg => !["--fixture-profile=missing-platform-roles", "--production-smoke", "--preview"].includes(arg));
   if (productionSmoke && (requested.length || missingRoles)) throw new Error("Production smoke uses its own standard fixture only");
   if (preview && !productionSmoke) throw new Error("--preview requires --production-smoke");
-  if (requested.some(file => !allTests.includes(file))) throw new Error("Pass existing server/shared .test.ts paths only");
+  if (requested.some(file => !allTests.includes(file))) throw new Error("Pass existing server/shared or client quote-component .test.ts paths only");
   const tests = productionSmoke ? ["scripts/production-smoke.mjs"] : requested.length ? requested : allTests;
   const port = await new Promise((resolve, reject) => {
     const server = createServer();

@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { accessIsDocumented } from "@shared/finalOffer";
+import { accessIsDocumented, canonical } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
 
@@ -140,7 +140,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     appliedAncillaryBase: appliedAncillaryBase ?? "", baseAmount, maneuverAdjustment,
     pricingReason: `${maneuverReason.trim()}${maneuverEvidence.trim() ? ` | Contact evidence: ${maneuverEvidence.trim()}` : ""}`,
   };
-  const preparationDirty = JSON.stringify(preparationDraft) !== JSON.stringify(savedPreparationDraft.current);
+  const preparationDirty = canonical(preparationDraft) !== canonical(savedPreparationDraft.current);
   const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
     || contactOutcome !== savedContactOutcome.current || validate.length > 0;
   const versionConflict = !!review.data && savedVersion.current !== null && review.data.quoteReviewVersion !== savedVersion.current;

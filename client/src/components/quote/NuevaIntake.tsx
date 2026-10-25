@@ -103,6 +103,7 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
       queryClient.setQueryData([path], (old: any) => old ? { ...old, stage: result.commercialStage, version: result.commercialVersion, owner: result.owner, ownerId: result.followUpOwnerId } : old);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
+         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
         queryClient.invalidateQueries({ queryKey: [path] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),

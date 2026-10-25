@@ -25,7 +25,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ reducedMotion: "reduce" });
   let permission = ["module:quotes"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
   let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0;
   let holdAttribution = false, holdQuotes = false;
@@ -147,11 +147,12 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         const region = document.querySelector('[role="region"][tabindex="0"]');
         return region instanceof HTMLElement && region.scrollLeft > 10;
       });
+      const advancedOffset = await scroller.evaluate(element => element.scrollLeft);
       await page.getByRole("button", { name: es ? "Etapas anteriores" : "Previous stages", exact: true }).click();
-      await page.waitForFunction(() => {
+      await page.waitForFunction(previous => {
         const region = document.querySelector('[role="region"][tabindex="0"]');
-        return region instanceof HTMLElement && region.scrollLeft < 3;
-      });
+        return region instanceof HTMLElement && region.scrollLeft < previous - 10;
+      }, advancedOffset);
       assert.equal(await scroller.getAttribute("tabindex"), "0", "Board remains keyboard scrollable");
       await page.getByTestId("input-search-quotes").fill("Synthetic team");
       assert.deepEqual(await ids(), ["team"]);

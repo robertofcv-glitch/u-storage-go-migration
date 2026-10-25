@@ -67,6 +67,8 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-total") as HTMLInputElement | null)?.value === "1835.00");
     await page.getByText("Current estimate", { exact: true }).waitFor();
+     assert.equal(await page.getByRole("button", { name: "Changes saved", exact: true }).isDisabled(), true,
+       "hydrated preparation is clean regardless of object-key insertion order");
     await page.getByLabel("Explicitly reviewed terms").fill("Confirmed revised scope by phone");
     await page.getByRole("button", { name: "Save review and preparation" }).click();
     await page.getByText("Changes saved", { exact: true }).waitFor();

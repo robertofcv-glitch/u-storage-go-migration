@@ -23,6 +23,7 @@ import { DefinitiveRejection } from "./durableDelivery";
 import { reconcileFinalOffer } from "./finalOffers";
 import express from "express";
 import { registerFinalOfferRouter } from "../finalOfferRouter";
+import { financeCommand } from "./quoteFinance";
 
 before(async () => {
   // Only injected transports below can send: module-level migration isolation
@@ -263,6 +264,31 @@ test("estimate-only offers and caller-asserted sends cannot bypass final review"
   const f = await fixture();
   await assert.rejects(recordOfferRevision({ quoteId: f.q.id, amount: "100", actorId: f.actor }), /final review/);
   await assert.rejects(markQuoteOfferDelivered({ quoteId: f.q.id, actorId: f.actor, recipient: "other@example.test" }), /provider acceptance/);
+});
+test("receipt racing a revision preserves money on its original offer without confirming or moving debt", async () => {
+  const f = await fixture(), q = await ready(f);
+  const offer = await prepareFinalOffer(q.id, input(q), f.actor);
+  await sendFinalOffer(q.id, offer.id, f.actor, "es", acceptedTransport);
+  const current = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const outcomes = await Promise.allSettled([
+    financeCommand(q.id, { action: "receipt", key: "synthetic-receipt-versus-revision", offerRevisionId: offer.id,
+      amount: offer.amount, currency: offer.currency, reference: "synthetic-bank-racing-revision",
+      evidenceReference: "synthetic-statement", effectiveAt: new Date().toISOString(),
+      transactionFee: "0.00", feeEvidence: "synthetic-zero-fee-evidence" }, f.actor),
+    reopenQuoteForInventoryRevision({ quoteId: q.id, actorId: f.actor,
+      expectedReviewVersion: current.quoteReviewVersion, reason: "Customer requested a scope correction" }),
+  ]);
+  assert.equal(outcomes[0].status, "fulfilled", "incoming money is retained whichever command obtains the lock first");
+  const { quotePaymentReceipts } = await import("@shared/schema");
+  const receipts = await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id));
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].offerRevisionId, offer.id);
+  assert.equal(receipts[0].amount, offer.amount);
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.notEqual(saved.commercialStage, "confirmed");
+  if (outcomes[1].status === "fulfilled") assert.equal(receipts[0].exception, "superseded_revision");
+  else assert.equal(saved.commercialStage, "sent", "funds lock the original revision against reopening");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
 });
 test("definitive rejection can retry only its original intent; uncertainty cannot be manually accepted", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);

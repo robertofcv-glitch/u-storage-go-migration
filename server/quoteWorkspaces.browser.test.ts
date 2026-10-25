@@ -30,7 +30,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
-  const context = await browser.newContext();
+   const context = await browser.newContext({ reducedMotion: "reduce" });
    let stage: CommercialState = "submitted_new";
   let commercialDelayMs = 0;
   let commercialOverride: CommercialState | null = null;
@@ -64,6 +64,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   });
   await context.route("**/*", async route => {
     const url = new URL(route.request().url());
+     if (url.hostname !== "127.0.0.1") return route.abort("blockedbyclient");
     if (url.pathname === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const p = url.pathname;
@@ -98,6 +99,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       refunds: [], canVerify: false, canApprove: false,
       cancellation: stage === "cancelled" ? { status: "cancelled", reason: "Fixture cancellation", refundStatus: "pending", calculation: { paid: "10000", eligible: "4700", currency: "MXN" } } : null,
     } });
+     if (p.endsWith("/paid-handoff")) return route.fulfill({ json: {
+       service: null, confirmation: null, receipts: [], verified: stage === "confirmed" ? "10000.00" : "0.00",
+     } });
     if (p.endsWith("/final-review")) return route.fulfill({ json: { details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" }, contactOutcome: "contact_confirmed", quoteReviewVersion: quote().quoteReviewVersion, checklist: {}, missing: ["pricing"], calculated: false, offers: [] } });
     if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { ready: true, addOns: [] } });
     if (p.endsWith("/review-workspace")) {
@@ -150,7 +154,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors: string[] = [];
-  page.on("pageerror", e => errors.push(e.message));
+   page.on("pageerror", e => errors.push(e.stack || e.message));
   const base = `http://127.0.0.1:${address.port}`;
   const guidanceByStage: Record<CommercialState, { en: string; es: string }> = {
     draft: { en: "Complete and submit request", es: "Completar y enviar solicitud" },
@@ -211,8 +215,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       for (const lang of ["en", "es"] as const) {
          for (stage of [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
           await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
-          const tabs = page.getByRole("tablist");
-          await tabs.waitFor();
+           const tabs = page.locator('nav[role="tablist"]');
+           await tabs.getByRole("tab").nth(3).waitFor();
           assert.equal(await tabs.getByRole("tab").count(), 4);
            const stageTab = tabs.getByRole("tab").nth(0);
            const stageLabel = stageTab.locator("span").nth(1);
@@ -365,8 +369,36 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      commands = 0;
       }
     }
-    stage = "submitted_new";
-    for (const width of [1440, 390, 320]) {
+     // 640 CSS pixels models a 1280px desktop at 200% browser zoom;
+     // independently enlarge root text to exercise wrapping, not just scaling.
+     stage = "under_review";
+     origin = { contactName: "Long customer identity ".repeat(8) };
+     for (const width of [1440, 640, 390]) for (const lang of ["en", "es"] as const) {
+       await page.setViewportSize({ width, height: 900 });
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+       const tabs = page.locator('nav[role="tablist"]');
+       await tabs.getByRole("tab").nth(3).waitFor();
+       await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+       for (const index of [0, 1, 2, 3]) {
+         const tab = tabs.getByRole("tab").nth(index);
+         await tab.focus();
+         await page.keyboard.press("Enter");
+         await tab.scrollIntoViewIfNeeded();
+         assert.equal(await tab.getAttribute("aria-selected"), "true");
+         assert.ok(await tab.evaluate(element => {
+           const box = element.getBoundingClientRect();
+           const summary = document.querySelector('[data-testid="quote-lifecycle-tracker"]')!.closest("section")!;
+           return box.left >= 0 && box.right <= innerWidth + 1 &&
+             box.top >= 0 && box.bottom <= innerHeight &&
+             (getComputedStyle(summary).position !== "sticky" || box.top >= summary.getBoundingClientRect().bottom - 1) &&
+             element.scrollHeight <= element.clientHeight + 1;
+         }), `${width}/${lang}: enlarged-text tab ${index} is reachable and not covered`);
+       }
+       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+     }
+     origin = {};
+     stage = "submitted_new";
+     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
         for (const scenario of [

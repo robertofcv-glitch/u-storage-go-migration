@@ -111,3 +111,14 @@ the application's explicit Vite/Tailwind build worked.
 the app. Verify mobile and desktop zoom separately; do not model a viewport
 below an existing global minimum and attribute that unrelated constraint to
 the component being tested.
+
+Do not assume opposite horizontal-scroll commands return to an exact starting
+pixel when CSS scroll snapping is active.
+
+**Why:** Browsers can settle each direction at different nearby snap points;
+a working previous-stage control failed an exact-zero assertion despite moving
+back to earlier columns.
+
+**How to apply:** Respect reduced-motion preferences in deterministic fixtures,
+wait for the relevant direction of movement, and verify the intended content is
+reachable. Test exact pixel positions only when they are part of the UI contract.
