@@ -17,6 +17,8 @@ import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { StaffAccessRequests } from "@/components/admin/StaffAccessRequests";
 import { PlatformAdminInvitations } from "@/components/admin/PlatformAdminInvitations";
+import { AccountIdentity } from "@/components/AccountIdentity";
+import { accountIdentityLabel } from "@shared/accountIdentity";
 
 const PAGE_SIZE = 10;
 const contactEmail = (u: OrganizationUser) => u.email || (u.clientAccessState === "review" ? u.intakeEmail : null);
@@ -46,14 +48,17 @@ export function AdminCompaniesUsers() {
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [name, setName] = useState(""); const [kind, setKind] = useState("client"); const [ownerUserId, setOwnerUserId] = useState("");
+  const [ownerSearch, setOwnerSearch] = useState("");
   const [email, setEmail] = useState(""); const [memberRole, setMemberRole] = useState("member"); const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
   const [inviteLinks, setInviteLinks] = useState<string[]>([]);
+  const [inviteResult, setInviteResult] = useState<{ email: string; user: OrganizationUser | null; companyIds: string[] } | null>(null);
   const active = useCurrentIdentity();
   const activeUser = active.data?.user;
   const permissions = active.data?.operatorAccess?.effectivePermissions || activeUser?.effectivePermissions || [];
   const superAdmin = permissions.includes("*") || active.data?.operatorAccess?.platformRoles?.includes("super_admin") || activeUser?.platformRoles?.includes("super_admin") || false;
   const canManageCompanies = superAdmin || permissions.includes("module:companies");
   const canManageUsers = superAdmin || permissions.includes("module:users");
+  const canManageInvite = canManageCompanies && canManageUsers;
   const { companies, users } = useOrganizationQueries(query, {
     companies: active.isSuccess && canManageCompanies,
     users: active.isSuccess && canManageUsers,
@@ -70,7 +75,7 @@ export function AdminCompaniesUsers() {
   const create = useCreateOrganization();
   const invite = useInviteOrganizationUser();
   const companyList = normalizeCompanies(companies.data).filter(c =>
-    (!query.trim() || `${companyName(c)} ${c.id}`.toLowerCase().includes(query.trim().toLowerCase())) &&
+    (!query.trim() || `${companyName(c)} ${c.id} ${c.accountSearch || ""}`.toLowerCase().includes(query.trim().toLowerCase())) &&
     (filters.classification === "all" || (c.classification || "client") === filters.classification) &&
     (filters.status === "all" || (c.status || (c.isActive === false ? "inactive" : "active")) === filters.status));
   const userList = normalizeUsers(users.data).filter(u => {
@@ -95,7 +100,7 @@ export function AdminCompaniesUsers() {
   const setFilter = (key: keyof typeof filters, value: string) => { setPage(1); setFilters(current => ({ ...current, [key]: value })); };
   const reset = () => { setQuery(""); setPage(1); setFilters({ status: "all", profile: "all", platformRole: "all", classification: "all", membershipRole: "all", invitation: "all" }); };
   const label = (value: string) => value.replaceAll("_", " ");
-  const classificationLabel = (value: string) => value === "both" ? (es ? "Ambas" : "Both") : value === "partner" ? (es ? "Socio" : "Partner") : (es ? "Cliente" : "Client");
+  const classificationLabel = (value: string) => value === "both" ? (es ? "Cliente y Mover" : "Client & Mover") : value === "partner" ? "Mover" : (es ? "Cliente" : "Client");
   useEffect(() => {
     if (currentView.includes("profile=admin")) {
       setTab("users");
@@ -121,9 +126,10 @@ export function AdminCompaniesUsers() {
     const accountStatus = user.status || "active";
     return <div key={user.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
       <div className="min-w-0">
-        <p className="font-medium">{display(user)}</p>
+        <AccountIdentity account={user} />
+        {!user.email && user.intakeEmail && <p className="text-sm [overflow-wrap:anywhere]">{es ? "Contacto de captura (no es correo de cuenta): " : "Intake contact (not account email): "}{user.intakeEmail}</p>}
         <p className="text-sm text-muted-foreground">
-          {[contactEmail(user), contactPhone(user)].filter(Boolean).join(" · ") || "—"}
+          {contactPhone(user) || "—"}
           {" · "}{user.memberships?.length || 0} {es ? "relaciones" : "relationships"}
         </p>
       </div>
@@ -152,13 +158,13 @@ export function AdminCompaniesUsers() {
       {canManageUsers && <Button role="tab" aria-selected={tab === "users"} variant={tab === "users" ? "default" : "outline"} onClick={() => { setTab("users"); setPage(1); }}><Users className="mr-2 h-4 w-4" />{es ? "Usuarios" : "Users"}</Button>}
       {canManageCompanies && <Button role="tab" aria-selected={tab === "movers"} variant={tab === "movers" ? "default" : "outline"} onClick={() => { setTab("movers"); setPage(1); }}><Users className="mr-2 h-4 w-4" />Movers</Button>}
       {canManageUsers && <Button variant="outline" onClick={() => { setTab("users"); setFilter("profile", "admin"); setLocation("/admin/dashboard/usuarios?profile=admin"); }}><Shield className="mr-2 h-4 w-4" />{es ? "Administradores" : "Administrators"}</Button>}
-      {tab === "movers" && canManageCompanies ? <Button onClick={() => setCreateOpen(true)}>{es ? "Crear empresa socia" : "Create partner company"}</Button> : tab === "users" && canManageUsers && canManageCompanies ? <Button onClick={() => setInviteOpen(true)}>{es ? "Crear enlace de membresía" : "Create company membership link"}</Button> : null}
+      {tab === "movers" && canManageCompanies ? <Button onClick={() => setCreateOpen(true)}>{es ? "Crear Mover" : "Create Mover"}</Button> : tab === "users" && canManageUsers && canManageCompanies ? <Button onClick={() => setInviteOpen(true)}>{es ? "Crear enlace de membresía" : "Create company membership link"}</Button> : null}
       <div className="relative ml-auto min-w-[220px]"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label={es ? "Buscar organizaciones" : "Search organizations"} className="pl-9" value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder={es ? "Buscar..." : "Search..."} /></div>
     </div>
     <div className="flex flex-wrap gap-2">
       <select aria-label={es ? "Estado" : "Status"} className={selectClass} value={filters.status} onChange={e => setFilter("status", e.target.value)}><option value="all">{es ? "Todos los estados" : "All statuses"}</option><option value="active">{es ? "Activo" : "Active"}</option><option value="inactive">{es ? "Inactivo" : "Inactive"}</option><option value="suspended">{es ? "Suspendido" : "Suspended"}</option></select>
        {tab !== "users" ? <select aria-label={es ? "Clasificación" : "Classification"} className={selectClass} value={filters.classification} onChange={e => setFilter("classification", e.target.value)}><option value="all">{es ? "Todas las clasificaciones" : "All classifications"}</option>{["client", "partner", "both"].map(v => <option key={v} value={v}>{classificationLabel(v)}</option>)}</select> : <>
-         <select aria-label={es ? "Perfil" : "Profile"} className={selectClass} value={filters.profile} onChange={e => setFilter("profile", e.target.value)}><option value="all">{es ? "Todos los perfiles" : "All profiles"}</option><option value="client">{es ? "Usuario" : "User"}</option><option value="mover">{es ? "Socio" : "Partner"}</option><option value="admin">{es ? "Administrador" : "Admin"}</option></select>
+         <select aria-label={es ? "Perfil" : "Profile"} className={selectClass} value={filters.profile} onChange={e => setFilter("profile", e.target.value)}><option value="all">{es ? "Todos los perfiles" : "All profiles"}</option><option value="client">{es ? "Usuario" : "User"}</option><option value="mover">Mover</option><option value="admin">{es ? "Administrador" : "Admin"}</option></select>
         <select aria-label={es ? "Rol de plataforma" : "Platform role"} className={selectClass} value={filters.platformRole} onChange={e => setFilter("platformRole", e.target.value)}><option value="all">{es ? "Todos los roles de plataforma" : "All platform roles"}</option>{["super_admin", "operations", "commercial", "accounting", "customer_service"].map(v => <option key={v} value={v}>{label(v)}</option>)}</select>
         <select aria-label={es ? "Rol de membresía" : "Membership role"} className={selectClass} value={filters.membershipRole} onChange={e => setFilter("membershipRole", e.target.value)}><option value="all">{es ? "Todos los roles de empresa" : "All company roles"}</option>{["owner", "admin", "member", "viewer", "dispatcher", "fleet_manager", "accountant"].map(v => <option key={v} value={v}>{label(v)}</option>)}</select>
         <select aria-label={es ? "Invitación" : "Invitation"} className={selectClass} value={filters.invitation} onChange={e => setFilter("invitation", e.target.value)}><option value="all">{es ? "Todas las invitaciones" : "All invitations"}</option><option value="invited">{es ? "Pendiente" : "Pending"}</option><option value="none">{es ? "Sin invitación" : "No invitation"}</option></select>
@@ -200,21 +206,44 @@ export function AdminCompaniesUsers() {
           })}
         </div>}
      </CardContent></Card>}
-     <Card><CardHeader><CardTitle>{rows.length} {tab === "companies" ? (es ? "empresas cliente" : "client companies") : tab === "movers" ? (es ? "empresas socias" : "partner companies") : (es ? "usuarios" : "users")}</CardTitle></CardHeader><CardContent className="space-y-2 overflow-x-auto">
+     <Card><CardHeader><CardTitle>{rows.length} {tab === "companies" ? (es ? "empresas cliente" : "client companies") : tab === "movers" ? "Movers" : (es ? "usuarios" : "users")}</CardTitle></CardHeader><CardContent className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
       {(active.isLoading || currentQuery.isLoading) ? <p className="py-10 text-center text-muted-foreground" role="status">{es ? "Cargando..." : "Loading..."}</p> :
         (!canManageCompanies && !canManageUsers) ? <p className="py-10 text-center text-muted-foreground">{es ? "Tu rol activo no tiene acceso a Empresas ni Usuarios." : "Your active role does not have access to Companies or Users."}</p> :
         currentQuery.isError ? <div className="py-10 text-center text-destructive"><p>{es ? "No se pudieron cargar los datos de esta vista." : "Could not load data for this view."}</p><Button variant="outline" className="mt-3" onClick={() => currentQuery.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> :
          !paged.length ? <p className="py-10 text-center text-muted-foreground">{es ? "No se encontraron resultados." : "No results found."}</p> : paged.map(item => tab !== "users" ?
           <div key={(item as OrganizationCompany).id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
-            <div><p className="font-medium">{companyName(item as OrganizationCompany)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationCompany).memberCount != null ? `${(item as OrganizationCompany).memberCount} ${es ? "miembros" : "members"}` : (item as OrganizationCompany).id}</p></div>
+            <div className="min-w-0 [overflow-wrap:anywhere]"><p className="font-medium">{companyName(item as OrganizationCompany)}</p><p className="text-sm text-muted-foreground">{(item as OrganizationCompany).memberCount != null ? `${(item as OrganizationCompany).memberCount} ${es ? "miembros" : "members"}` : (item as OrganizationCompany).id}</p><p className="text-xs">{es ? "Cuenta propietaria" : "Owner account"}</p><AccountIdentity account={(item as OrganizationCompany).owner} /></div>
              <div className="flex flex-wrap items-center gap-2"><Badge>{classificationLabel((item as OrganizationCompany).classification || "client")}</Badge><Badge variant="outline">{(item as OrganizationCompany).isActive === false ? (es ? "Inactiva" : "Inactive") : (es ? "Activa" : "Active")}</Badge><Button size="sm" variant="outline" onClick={() => setLocation(`/admin/dashboard/companies/${(item as OrganizationCompany).id}`)}><Eye className="mr-1 h-4 w-4" />{es ? "Ver" : "View"}</Button><SuperAdminDelete kind="companies" id={(item as OrganizationCompany).id} compact /></div>
           </div> :
            renderUserRow(item as OrganizationUser))}
       {pages > 1 && <div className="flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">{es ? `Página ${page} de ${pages}` : `Page ${page} of ${pages}`}</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>{es ? "Anterior" : "Previous"}</Button><Button size="sm" variant="outline" disabled={page === pages} onClick={() => setPage(page + 1)}>{es ? "Siguiente" : "Next"}</Button></div></div>}
     </CardContent></Card>
-    {inviteLinks.map((link, i) => <div key={link} className="space-y-2 rounded border p-3"><p className="text-xs text-muted-foreground">{es ? "Enlace de membresía de empresa · no otorga permisos de plataforma" : "Company membership link · does not grant platform permissions"}</p><div className="flex gap-2"><Input aria-label={`${es ? "Enlace de membresía" : "Membership link"} ${i + 1}`} readOnly value={link} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(link)}>{es ? "Copiar" : "Copy"}</Button></div></div>)}
-     <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent><DialogHeader><DialogTitle>{es ? "Crear empresa socia" : "Create partner company"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "La creación administrativa está reservada a empresas socias. Las empresas cliente se crean desde el flujo de cliente." : "Admin creation is reserved for partner companies. Client companies are created through the client workflow."}</p></DialogHeader><div className="space-y-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name} onChange={e => setName(e.target.value)} placeholder={es ? "Nombre de empresa" : "Company name"} /><select aria-label={es ? "Propietario" : "Owner"} className="h-10 w-full rounded-md border px-3" value={ownerUserId} onChange={e => setOwnerUserId(e.target.value)}><option value="">{es ? "Selecciona propietario" : "Select owner"}</option>{normalizeUsers(users.data).map(u => <option key={u.id} value={u.id}>{display(u)}</option>)}</select></div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button><Button disabled={!name.trim() || !ownerUserId || create.isPending} onClick={() => create.mutate({ name, classification: "partner", ownerUserId }, { onSuccess: () => { setCreateOpen(false); setName(""); toast({ title: es ? "Empresa socia creada" : "Partner company created" }); }, onError: e => toast({ title: e.message, variant: "destructive" }) })}>{es ? "Crear empresa socia" : "Create partner company"}</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={inviteOpen} onOpenChange={setInviteOpen}><DialogContent><DialogHeader><DialogTitle>{es ? "Crear enlace de membresía de empresa" : "Create company membership link"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "Esto crea un enlace para incorporarse a una empresa. No envía un correo ni concede permisos de plataforma." : "This creates a link to join a company. It does not send an email or grant platform permissions."}</p></DialogHeader><div className="space-y-3"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="email@example.com" aria-label={es ? "Correo de la persona" : "Person's email"} /><select aria-label={es ? "Rol de membresía" : "Membership role"} className="h-10 w-full rounded-md border px-3" value={memberRole} onChange={e => setMemberRole(e.target.value)}><option value="owner">Owner</option><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option></select>{normalizeCompanies(companies.data).map(c => <label className="flex gap-2 text-sm" key={c.id}><input type="checkbox" checked={selectedCompanies.includes(c.id)} onChange={e => setSelectedCompanies(e.target.checked ? [...selectedCompanies, c.id] : selectedCompanies.filter(id => id !== c.id))} />{companyName(c)}</label>)}</div><DialogFooter><Button variant="outline" onClick={() => setInviteOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button><Button disabled={!email || !selectedCompanies.length || invite.isPending} onClick={() => invite.mutate({ email, memberships: selectedCompanies.map(companyId => ({ companyId, role: memberRole })) }, { onSuccess: (data: any) => { setInviteOpen(false); setEmail(""); setSelectedCompanies([]); setInviteLinks((data?.inviteTokens || []).map((item: any) => `${window.location.origin}/accept-company-invitation/${item.token || item}`)); toast({ title: es ? "Enlace de membresía creado" : "Membership link created", description: es ? "Comparte el enlace manualmente. No se envió ningún correo." : "Share the link manually. No email was sent." }); }, onError: e => toast({ title: e.message, variant: "destructive" }) })}>{es ? "Crear enlace" : "Create link"}</Button></DialogFooter></DialogContent></Dialog>
+    {canManageInvite && inviteResult && <div className="min-w-0 space-y-2 rounded border p-3 [overflow-wrap:anywhere]" role="status">
+      <AccountIdentity account={inviteResult.user} pending={!inviteResult.user} invitedEmail={inviteResult.email} />
+      <p>{inviteResult.companyIds.map(id => { const company = normalizeCompanies(companies.data).find(company => company.id === id); return company ? companyName(company) : id; }).join(" · ")}</p>
+    </div>}
+    {canManageInvite && inviteLinks.map((link, i) => <div key={link} className="min-w-0 space-y-2 rounded border p-3"><p className="text-xs text-muted-foreground">{es ? "Enlace de membresía de empresa · no otorga permisos de plataforma" : "Company membership link · does not grant platform permissions"}</p><div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" aria-label={`${es ? "Enlace de membresía" : "Membership link"} ${i + 1}`} readOnly value={link} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(link)}>{es ? "Copiar" : "Copy"}</Button></div></div>)}
+     <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="min-w-0 [overflow-wrap:anywhere]"><DialogHeader><DialogTitle>{es ? "Crear Mover" : "Create Mover"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "La creación administrativa está reservada a Movers. Las empresas cliente se crean desde el flujo de cliente." : "Admin creation is reserved for Movers. Client companies are created through the client workflow."}</p></DialogHeader>
+       <div className="min-w-0 space-y-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name} onChange={e => setName(e.target.value)} placeholder={es ? "Nombre de empresa" : "Company name"} />
+         <Input aria-label={es ? "Buscar propietario por nombre o correo" : "Search owner by name or email"} value={ownerSearch} onChange={event => setOwnerSearch(event.target.value)} />
+         <select aria-label={es ? "Propietario" : "Owner"} className="h-10 w-full min-w-0 rounded-md border px-3" value={ownerUserId} onChange={e => setOwnerUserId(e.target.value)}><option value="">{es ? "Selecciona propietario" : "Select owner"}</option>{normalizeUsers(users.data).filter(u => u.id === ownerUserId || accountIdentityLabel(u, es).toLowerCase().includes(ownerSearch.toLowerCase())).map(u => <option key={u.id} value={u.id}>{accountIdentityLabel(u, es)}</option>)}</select>
+         {ownerUserId && <AccountIdentity account={normalizeUsers(users.data).find(u => u.id === ownerUserId)} />}
+         {users.isError && <p role="alert">{es ? "No se pudieron cargar las cuentas." : "Accounts could not be loaded."}</p>}
+       </div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button><Button disabled={!name.trim() || !ownerUserId || create.isPending || users.isError} onClick={() => create.mutate({ name, classification: "partner", ownerUserId }, { onSuccess: () => { setCreateOpen(false); setName(""); toast({ title: es ? "Mover creado" : "Mover created" }); }, onError: e => toast({ title: e.message, variant: "destructive" }) })}>{es ? "Crear Mover" : "Create Mover"}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={inviteOpen} onOpenChange={setInviteOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"><DialogHeader><DialogTitle>{es ? "Crear enlace de membresía de empresa" : "Create company membership link"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "Esto crea un enlace para incorporarse a una empresa. No envía un correo ni concede permisos de plataforma." : "This creates a link to join a company. It does not send an email or grant platform permissions."}</p></DialogHeader>
+      <div className="min-w-0 space-y-3"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="email@example.com" aria-label={es ? "Correo de invitación" : "Invitation email"} />
+        <select aria-label={es ? "Rol de membresía" : "Membership role"} className="h-10 w-full min-w-0 rounded-md border px-3" value={memberRole} onChange={e => setMemberRole(e.target.value)}><option value="owner">Owner</option><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option></select>
+        {normalizeCompanies(companies.data).map(c => <label className="flex min-w-0 gap-2 text-sm" key={c.id}><input type="checkbox" checked={selectedCompanies.includes(c.id)} onChange={e => setSelectedCompanies(e.target.checked ? [...selectedCompanies, c.id] : selectedCompanies.filter(id => id !== c.id))} />{companyName(c)}</label>)}
+      </div><DialogFooter><Button variant="outline" onClick={() => setInviteOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
+        <Button disabled={!email || !selectedCompanies.length || invite.isPending} onClick={() => invite.mutate({ email, memberships: selectedCompanies.map(companyId => ({ companyId, role: memberRole })) }, {
+          onSuccess: (data: any, variables: any) => {
+            setInviteResult({ user: data?.user || null, email: variables.email, companyIds: variables.memberships.map((membership: any) => membership.companyId) });
+            setInviteOpen(false); setEmail(""); setSelectedCompanies([]);
+            setInviteLinks((data?.inviteTokens || []).map((item: any) => `${window.location.origin}/accept-company-invitation/${item.token || item}`));
+            toast({ title: data?.user ? (es ? "Membresía creada" : "Membership created") : (es ? "Enlace de membresía creado" : "Membership link created"), description: es ? "No se envió ningún correo." : "No email was sent." });
+          }, onError: e => toast({ title: e.message, variant: "destructive" }),
+        })}>{es ? "Crear enlace" : "Create link"}</Button>
+      </DialogFooter></DialogContent></Dialog>
     {tab === "users" && filters.profile === "admin" && permissions.includes("*") && active.data?.isImpersonated !== true && <PlatformAdminInvitations />}
   </div>;
 }

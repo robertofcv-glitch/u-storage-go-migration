@@ -1,3 +1,4 @@
+import { accountIdentityLabel } from "@shared/accountIdentity";
 import type { PoolClient } from "pg";
 import type { DeletionDependency } from "@shared/adminDeletion";
 import { ident, tableSql } from "./policy";
@@ -5,27 +6,27 @@ import { companyDeletionIdentity } from "./companyIdentity";
 
 const labels: Record<string, [string, string]> = {
   users: ["Cuenta de usuario", "User account"], companies: ["Empresa", "Business"],
-  mover_profiles: ["Perfil de socio (misma empresa)", "Partner profile (same business)"],
+  mover_profiles: ["Perfil de Mover (misma empresa)", "Mover profile (same business)"],
   company_memberships: ["Membresías de empresa", "Business memberships"],
-  partner_company_memberships: ["Membresías de socio", "Partner memberships"],
+  partner_company_memberships: ["Membresías de Mover", "Mover memberships"],
   platform_invitations: ["Invitaciones de plataforma", "Platform invitations"],
   quote_invitations: ["Invitaciones a cotizar", "Quote invitations"],
-  quote_bids: ["Propuestas del socio", "Partner bids"], quotes: ["Cotizaciones", "Quotes"],
+  quote_bids: ["Propuestas del Mover", "Mover bids"], quotes: ["Cotizaciones", "Quotes"],
   operational_services: ["Servicios operativos protegidos", "Protected operational services"],
   partner_vehicles: ["Vehículos", "Vehicles"], partner_crews: ["Equipo de trabajo", "Crews"],
-  partner_documents: ["Documentos de socio", "Partner documents"],
+  partner_documents: ["Documentos de Mover", "Mover documents"],
   partner_document_events: ["Historial de documentos protegido", "Protected document history"],
   document_type_events: ["Historial de requisitos documentales", "Document requirement history"],
   ratings: ["Evaluaciones protegidas", "Protected ratings"],
   rating_requests: ["Solicitudes de evaluación", "Rating requests"],
   stripe_profiles: ["Configuración de pagos protegida", "Protected payment configuration"],
-  partner_participation: ["Participación del socio", "Partner participation"],
+  partner_participation: ["Participación del Mover", "Mover participation"],
   vehicle_schedule_events: ["Historial de agenda protegido", "Protected schedule history"],
   partner_operating_schedules: ["Horarios", "Operating schedules"],
   partner_calendar_exceptions: ["Excepciones de calendario", "Calendar exceptions"],
   crew_availability_windows: ["Disponibilidad de equipo", "Crew availability"],
   vehicle_availability_windows: ["Disponibilidad de vehículos", "Vehicle availability"],
-  partner_status_history: ["Historial de estado del socio", "Partner status history"],
+  partner_status_history: ["Historial de estado del Mover", "Mover status history"],
   saved_addresses: ["Direcciones guardadas", "Saved addresses"],
   user_roles: ["Roles de usuario", "User roles"], admin_permissions: ["Permisos administrativos", "Administrative permissions"],
   auth_identities: ["Acceso vinculado a Clerk", "Mapped Clerk sign-in"],
@@ -93,8 +94,8 @@ export function relationshipReason(table: string, column: string) {
     acting_employee_id: ["empleado asistente", "assisting employee"], lead_customer_id: ["cliente prospecto", "lead customer"],
     created_by_admin_id: ["administrador creador", "creating administrator"], follow_up_owner_id: ["responsable de seguimiento", "follow-up owner"],
     owner_at_send_id: ["responsable al enviar", "owner at send"], owner_at_confirmation_id: ["responsable al confirmar", "owner at confirmation"],
-    price_proposed_by: ["autor del precio", "price author"], assigned_mover_profile_id: ["socio asignado", "assigned partner"],
-    mover_profile_id: ["perfil del socio", "partner profile"], member_user_id: ["miembro del equipo", "crew member"],
+    price_proposed_by: ["autor del precio", "price author"], assigned_mover_profile_id: ["Mover asignado", "assigned Mover"],
+    mover_profile_id: ["perfil del Mover", "Mover profile"], member_user_id: ["miembro del equipo", "crew member"],
     vehicle_id: ["vehículo asignado", "assigned vehicle"], crew_id: ["equipo asignado", "assigned crew"],
     customer_id: ["cliente del servicio", "service customer"], reviewed_by: ["revisor", "reviewer"],
     actor_id: ["autor del evento", "event author"], completed_by: ["autor de verificación", "checklist author"],
@@ -141,13 +142,15 @@ export async function describeRelationship(client: PoolClient, schema: string, t
   const { rows } = await client.query(`SELECT ${fields.map(ident).join(",")}${quoteExpression ? `,${quoteExpression} AS linked_quote_id` : ""}
     FROM ${tableSql(schema, table)} WHERE ${scope}`, [id]);
   for (const row of rows) {
-    let person = "", business = "", href: string | undefined;
+    let person = "", personEs = "", business = "", href: string | undefined;
     // Membership effects must name the affected member, not merely repeat the
     // inviter/updater whose deletion prompted this preview.
     const personId = row.user_id || row.member_user_id || (personColumns.includes(column) && row[column]) || row.actor_id;
     if (personId) {
-      const { rows: [user] } = await client.query("SELECT full_name,email FROM users WHERE id=$1", [personId]);
-      person = user?.full_name || user?.email || personId;
+      const { rows: [user] } = await client.query("SELECT full_name,first_name,last_name,email FROM users WHERE id=$1", [personId]);
+      const identity = { fullName: user?.full_name, firstName: user?.first_name, lastName: user?.last_name, email: user?.email };
+      person = `${accountIdentityLabel(identity)} · ${personId}`;
+      personEs = `${accountIdentityLabel(identity, true)} · ${personId}`;
       href = `/admin/dashboard/users/${encodeURIComponent(personId)}`;
     }
     let profileId = table === "partner_company_memberships" ? row.company_id
@@ -179,13 +182,17 @@ export async function describeRelationship(client: PoolClient, schema: string, t
       const { rows: [q] } = await client.query("SELECT id,quote_number FROM quotes WHERE id=$1", [row.linked_quote_id]);
       if (q) { quote = q.quote_number || q.id; href = `/admin/dashboard/quotes/${encodeURIComponent(q.id)}`; }
     }
+    const recordName = table === "companies" || table === "mover_profiles"
+      ? companyDeletionIdentity(row.id, table === "companies" ? row.name : row.company_name).label
+      : [row.name, row.full_name, row.company_name, row.file_name, row.label]
+        .find(value => typeof value === "string" && value.trim());
+    const displayFields = (personLabel: string, es = false) => [recordName,
+      row.invited_email ? `${es ? "Correo de invitación" : "Invitation email"}: ${row.invited_email}` :
+        row.email ? `${es ? "Correo de contacto (no es identidad de cuenta)" : "Contact email (not account identity)"}: ${row.email}` : "",
+      personLabel, business, resource, quote, row.role, row.status, row.action].filter(Boolean).join(" · ") || String(row.id || personId || profileId || companyId);
     dependency.records.push({ id: String(row.id || personId || profileId || companyId),
-      label: [table === "companies" || table === "mover_profiles"
-        ? companyDeletionIdentity(row.id, table === "companies" ? row.name : row.company_name).label
-        : [row.name, row.full_name, row.company_name, row.file_name, row.label, row.email, row.invited_email]
-          .find(value => typeof value === "string" && value.trim()),
-        person, business, resource, quote, row.role, row.status, row.action]
-        .filter(value => value != null && String(value).trim()).join(" · ") || String(row.id || personId || profileId || companyId), href });
+      labelEs: displayFields(personEs, true),
+      label: displayFields(person), href });
   }
   dependency.records.sort((a, b) => a.id.localeCompare(b.id) || a.label.localeCompare(b.label));
   return dependency;

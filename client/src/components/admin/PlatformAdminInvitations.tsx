@@ -250,7 +250,7 @@ export function PlatformAdminInvitations() {
                       {canSend && <Button size="sm" onClick={() => lifecycleMutation.mutate({ item, action: "send" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Enviar invitación" : "Send invitation"}</Button>}
                       {canResend && <Button size="sm" variant="outline" onClick={() => lifecycleMutation.mutate({ item, action: "resend" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Reemplazar enlace y reenviar" : "Replace link & resend"}</Button>}
                       {(item.status === "pending" || item.status === "draft") && <Button size="sm" variant="destructive" onClick={() => {
-                        if (window.confirm(es ? `¿Revocar la invitación de ${item.email}?` : `Revoke the invitation for ${item.email}?`)) lifecycleMutation.mutate({ item, action: "revoke" });
+                        if (window.confirm(es ? `¿Revocar la invitación de ${item.fullName} · ${item.email}?` : `Revoke the invitation for ${item.fullName} · ${item.email}?`)) lifecycleMutation.mutate({ item, action: "revoke" });
                       }} disabled={lifecycleMutation.isPending}>{es ? "Revocar" : "Revoke"}</Button>}
                     </div>
                   </div>

@@ -1,3 +1,4 @@
+import { AccountIdentity } from "@/components/AccountIdentity";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -191,7 +192,7 @@ export default function AdminMoverDetails() {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/movers/${moverId}`] });
       setIsEditing(false);
       toast({
-        title: lang === 'es' ? 'Socio actualizado' : 'Partner updated',
+        title: lang === 'es' ? 'Mover actualizado' : 'Mover updated',
         description: lang === 'es' ? 'Los cambios se guardaron correctamente' : 'Changes saved successfully',
       });
     },
@@ -241,7 +242,7 @@ export default function AdminMoverDetails() {
       setStatusNote('');
       toast({
         title: lang === 'es' ? 'Estado actualizado' : 'Status updated',
-        description: lang === 'es' ? 'El estado del socio se actualizó correctamente' : 'Partner status updated successfully',
+        description: lang === 'es' ? 'El estado del Mover se actualizó correctamente' : 'Mover status updated successfully',
       });
     },
     onError: (error: any) => {
@@ -301,11 +302,11 @@ export default function AdminMoverDetails() {
       <DashboardLayout links={sidebarLinks} userType="admin">
         <div className="text-center py-12">
           <p className="text-muted-foreground">
-            {lang === 'es' ? 'El socio solicitado no existe' : 'The requested partner does not exist'}
+            {lang === 'es' ? 'El Mover solicitado no existe' : 'The requested Mover does not exist'}
           </p>
           <Button variant="outline" className="mt-4" onClick={() => setLocation('/admin/dashboard/movers')}>
             <ArrowLeft className="h-4 w-4 mr-2" />
-            {lang === 'es' ? 'Volver a socios' : 'Back to partners'}
+            {lang === 'es' ? 'Volver a Movers' : 'Back to Movers'}
           </Button>
         </div>
       </DashboardLayout>
@@ -318,11 +319,11 @@ export default function AdminMoverDetails() {
         <div className="flex items-center justify-between">
           <Button variant="ghost" onClick={() => setLocation('/admin/dashboard/movers')} data-testid="button-back-movers">
             <ArrowLeft className="h-4 w-4 mr-2" />
-            {lang === 'es' ? 'Volver a socios' : 'Back to partners'}
+            {lang === 'es' ? 'Volver a Movers' : 'Back to Movers'}
           </Button>
           {!isEditing ? (
             <Button onClick={startEditing} data-testid="button-edit-mover">
-              {lang === 'es' ? 'Editar socio' : 'Edit partner'}
+              {lang === 'es' ? 'Editar Mover' : 'Edit Mover'}
             </Button>
           ) : (
             <div className="flex gap-2">
@@ -585,7 +586,7 @@ export default function AdminMoverDetails() {
                   </div>
                   <Separator />
                   <div className="flex items-center justify-between">
-                    <span>{lang === 'es' ? 'Verificar socio' : 'Verify partner'}</span>
+                    <span>{lang === 'es' ? 'Verificar Mover' : 'Verify Mover'}</span>
                     <Switch
                       checked={mover.verified || false}
                       onCheckedChange={(checked) => verifyMutation.mutate(checked)}
@@ -603,7 +604,7 @@ export default function AdminMoverDetails() {
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-lg">
               <Shield className="h-5 w-5" />
-              {lang === 'es' ? 'Estado del Socio' : 'Partner Status'}
+              {lang === 'es' ? 'Estado del Mover' : 'Mover Status'}
             </CardTitle>
             <CardDescription>
               {getStatusDescription(mover.partnerStatus)}
@@ -838,12 +839,12 @@ export default function AdminMoverDetails() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <FileCheck className="h-5 w-5 text-action" />
-              {lang === 'es' ? 'Documentos del Socio' : 'Partner Documents'}
+              {lang === 'es' ? 'Documentos del Mover' : 'Mover Documents'}
             </CardTitle>
             <CardDescription>
               {lang === 'es' 
-                ? 'Revisa y aprueba los documentos requeridos del socio' 
-                : 'Review and approve required partner documents'}
+                ? 'Revisa y aprueba los documentos requeridos del Mover'
+                : 'Review and approve required Mover documents'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -998,8 +999,7 @@ export default function AdminMoverDetails() {
                 onClick={() => setLocation(`/admin/dashboard/users/${mover.user?.id}`)}
               >
                 <div>
-                  <p className="font-medium">{mover.user.fullName || mover.user.email}</p>
-                  <p className="text-sm text-muted-foreground">{mover.user.email}</p>
+                  <AccountIdentity account={mover.user} />
                 </div>
                 <Badge variant={mover.user.isActive ? 'default' : 'secondary'}>
                   {mover.user.isActive ? (lang === 'es' ? 'Activo' : 'Active') : (lang === 'es' ? 'Inactivo' : 'Inactive')}

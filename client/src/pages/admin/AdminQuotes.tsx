@@ -301,7 +301,7 @@ export default function AdminQuotes() {
               <div>
                 <p className="workspace-kicker">{spanish ? "Oportunidades enviadas" : "Submitted opportunities"}</p>
                 <h2 className="text-xl font-semibold">{t("dashboard.admin.allQuotes")}</h2>
-                <p className="text-xs text-muted-foreground">{spanish ? "Las cotizaciones enviadas incluyen origen público, socios y ventas asistidas." : "Submitted quotes include public, partner and assisted origins."}</p>
+                <p className="text-xs text-muted-foreground">{spanish ? "Las cotizaciones enviadas incluyen origen público, Movers y ventas asistidas." : "Submitted quotes include public, Mover and assisted origins."}</p>
               </div>
               <div className="inline-flex rounded-lg border bg-card p-1" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
                 <Button type="button" size="sm" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>

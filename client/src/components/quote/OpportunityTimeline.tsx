@@ -48,7 +48,7 @@ const categoryPresentation = {
 const actorKindLabels: Record<TimelineEvent["actor"]["kind"], { es: string; en: string }> = {
   staff: { es: "Equipo", en: "Staff" },
   customer: { es: "Cliente", en: "Customer" },
-  partner: { es: "Socio", en: "Partner" },
+  partner: { es: "Mover", en: "Mover" },
   system: { es: "Sistema", en: "System" },
   user: { es: "Usuario", en: "User" },
   unknown: { es: "Desconocido", en: "Unknown" },

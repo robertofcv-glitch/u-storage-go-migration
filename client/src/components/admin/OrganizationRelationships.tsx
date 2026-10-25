@@ -10,6 +10,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { normalizeCompanies, normalizeUsers, useOrganizationQueries, invalidateOrganizationQueries } from "@/lib/organization";
 import type { OrganizationCompany, OrganizationUser } from "@/lib/organization";
+import { AccountIdentity } from "@/components/AccountIdentity";
+import { accountIdentityLabel } from "@shared/accountIdentity";
+import { Input } from "@/components/ui/input";
 
 type Operation = "add" | "remove" | "move" | "transfer";
 type Context = "company" | "user";
@@ -28,7 +31,9 @@ interface RelationshipPreview {
   operation: Operation;
   source: { id: string; name: string };
   destination: { id: string; name: string };
-  user: { id: string; name: string };
+  user: { id: string; name: string | null; email?: string | null };
+  previousOwner?: OrganizationUser | null;
+  invitedEmail?: string | null;
   membershipId: string;
   warnings: string[];
   readOnly: true;
@@ -49,6 +54,7 @@ interface OrganizationRelationshipsProps {
   companyClassification?: string;
   userId?: string;
   userName?: string;
+  userEmail?: string | null;
   onApplied?: () => void;
 }
 
@@ -67,16 +73,16 @@ const requestJson = async <T,>(url: string, body: unknown): Promise<T> => {
 const memberOf = (entry: MembershipEntry) => entry.membership || entry;
 const companyOf = (entry: MembershipEntry) => entry.company || memberOf(entry).company || {};
 const userOf = (entry: MembershipEntry) => entry.user || {};
-const personName = (user: Partial<OrganizationUser> | Record<string, any>) =>
-  user.fullName || [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email || "—";
 const companyTitle = (company: Partial<OrganizationCompany> | Record<string, any>) => company.name || company.companyName || "—";
 
 export function OrganizationRelationships({
   context, memberships, companyId, companyName, companyClassification = "client",
-  userId, userName, onApplied,
+  userId, userName, userEmail, onApplied,
 }: OrganizationRelationshipsProps) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
+  const personName = (user: Partial<OrganizationUser>) => accountIdentityLabel(user, es);
+  const [accountSearch, setAccountSearch] = useState("");
   const identity = useCurrentIdentity();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -114,9 +120,9 @@ export function OrganizationRelationships({
       user: linkedUser,
       userId: member.userId || linkedUser.id,
       companyId: member.companyId || linkedCompany.id,
-      label: `${personName(linkedUser) === "—" ? member.invitedEmail || userName || "—" : personName(linkedUser)} · ${companyTitle(linkedCompany)}`,
+      label: `${member.userId || linkedUser.id ? personName(context === "user" ? { fullName: userName, email: userEmail } : linkedUser) : `${es ? "Invitación pendiente" : "Pending invitation"} · ${member.invitedEmail || (es ? "Correo no disponible" : "Email unavailable")}`} · ${companyTitle(linkedCompany)}`,
     };
-  }).filter((row) => row.membership.id), [memberships]);
+  }).filter((row) => row.membership.id), [memberships, userName, userEmail, es, context]);
 
   const selectedMembership = membershipRows.find((entry) => entry.membership.id === membershipId);
   const eligibleOwners = membershipRows.filter((entry) =>
@@ -214,6 +220,7 @@ export function OrganizationRelationships({
 
   const setOperationDraft = (next: Operation) => {
     setOperation(next);
+    setAccountSearch("");
     setMembershipId("");
     setChosenUserId("");
     setTargetCompanyId("");
@@ -233,6 +240,7 @@ export function OrganizationRelationships({
           : "Every operation is previewed and confirmed before it is applied. Relationship changes do not delete history."}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <Input aria-label={es ? "Buscar cuenta por nombre o correo" : "Search account by name or email"} value={accountSearch} onChange={event => setAccountSearch(event.target.value)} />
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Operación" : "Operation"}</span>
@@ -248,8 +256,9 @@ export function OrganizationRelationships({
             <span>{es ? "Usuario existente" : "Existing user"}</span>
             <select className={selectClass + " w-full"} value={chosenUserId} onChange={(event) => { setChosenUserId(event.target.value); clearPreview(); }}>
               <option value="">{es ? "Seleccionar usuario" : "Select a user"}</option>
-              {users.filter((item) => !membershipRows.some((entry) => entry.userId === item.id)).map((item) => <option key={item.id} value={item.id}>{personName(item)}</option>)}
+              {users.filter((item) => !membershipRows.some((entry) => entry.userId === item.id) && (item.id === chosenUserId || personName(item).toLowerCase().includes(accountSearch.toLowerCase()))).map((item) => <option key={item.id} value={item.id}>{personName(item)}</option>)}
             </select>
+            {chosenUserId && <AccountIdentity account={users.find(item => item.id === chosenUserId)} />}
           </label>}
 
           {operation === "add" && context === "user" && <label className="space-y-1 text-sm font-medium">
@@ -270,16 +279,18 @@ export function OrganizationRelationships({
             <span>{es ? "Relación existente" : "Existing relationship"}</span>
             <select className={selectClass + " w-full"} value={membershipId} onChange={(event) => { setMembershipId(event.target.value); clearPreview(); }}>
               <option value="">{es ? "Seleccionar relación" : "Select a relationship"}</option>
-              {membershipRows.filter((entry) => operation !== "move" || !!entry.userId).map((entry) => <option key={entry.membership.id} value={entry.membership.id}>{entry.label} · {entry.membership.role || "member"}</option>)}
+              {membershipRows.filter((entry) => (operation !== "move" || !!entry.userId) && (entry.membership.id === membershipId || entry.label.toLowerCase().includes(accountSearch.toLowerCase()))).map((entry) => <option key={entry.membership.id} value={entry.membership.id}>{entry.label} · {entry.membership.role || "member"}</option>)}
             </select>
+            {selectedMembership && <p className="[overflow-wrap:anywhere]">{selectedMembership.label}</p>}
           </label>}
 
           {operation === "transfer" && <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Propietario actual" : "Current owner"}</span>
             <select className={selectClass + " w-full"} value={membershipId} onChange={(event) => { setMembershipId(event.target.value); setReplacementOwnerId(""); clearPreview(); }}>
               <option value="">{es ? "Seleccionar propietario" : "Select an owner"}</option>
-              {membershipRows.filter((entry) => entry.membership.role === "owner" && entry.membership.status === "active").map((entry) => <option key={entry.membership.id} value={entry.membership.id}>{entry.label}</option>)}
+              {membershipRows.filter((entry) => entry.membership.role === "owner" && entry.membership.status === "active" && (entry.membership.id === membershipId || entry.label.toLowerCase().includes(accountSearch.toLowerCase()))).map((entry) => <option key={entry.membership.id} value={entry.membership.id}>{entry.label}</option>)}
             </select>
+            {selectedMembership && <p className="[overflow-wrap:anywhere]">{selectedMembership.label}</p>}
           </label>}
 
           {operation === "move" && <label className="space-y-1 text-sm font-medium">
@@ -294,8 +305,9 @@ export function OrganizationRelationships({
             <span>{es ? "Nuevo propietario (miembro activo)" : "New owner (active member)"}</span>
             <select className={selectClass + " w-full"} value={replacementOwnerId} onChange={(event) => { setReplacementOwnerId(event.target.value); clearPreview(); }}>
               <option value="">{es ? "Seleccionar miembro activo" : "Select an active member"}</option>
-              {eligibleOwners.filter((entry) => entry.companyId === membershipRows.find((row) => row.membership.id === membershipId)?.companyId).map((entry) => <option key={entry.userId} value={entry.userId}>{personName(entry.user)}</option>)}
+              {eligibleOwners.filter((entry) => entry.companyId === membershipRows.find((row) => row.membership.id === membershipId)?.companyId && (entry.userId === replacementOwnerId || personName(entry.user).toLowerCase().includes(accountSearch.toLowerCase()))).map((entry) => <option key={entry.userId} value={entry.userId}>{personName(entry.user)}</option>)}
             </select>
+            {replacementOwnerId && <AccountIdentity account={eligibleOwners.find(entry => entry.userId === replacementOwnerId)?.user} />}
           </label>}
 
           {operation === "add" && <label className="space-y-1 text-sm font-medium">
@@ -313,7 +325,7 @@ export function OrganizationRelationships({
         </div>}
         {context === "company" && !membershipRows.length && operation !== "add" && <p className="text-sm text-muted-foreground">{es ? "No hay relaciones existentes aptas para esta operación." : "There are no existing relationships available for this operation."}</p>}
         {context === "company" && <p className="text-xs text-muted-foreground">{companyName}</p>}
-        {context === "user" && <p className="text-xs text-muted-foreground">{userName}</p>}
+        {context === "user" && <AccountIdentity account={{ fullName: userName, email: userEmail }} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -334,7 +346,8 @@ export function OrganizationRelationships({
 
         {preview && <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-medium">{preview.user?.name || userName || (es ? "Usuario" : "User")}</span>
+            <AccountIdentity account={preview.user?.id ? preview.user : null} pending={!!preview.invitedEmail} invitedEmail={preview.invitedEmail} />
+            {preview.previousOwner && <span>{es ? "Propietario anterior: " : "Previous owner: "}<AccountIdentity account={preview.previousOwner} /></span>}
             {preview.source?.name && <><span className="text-muted-foreground">{preview.source.name}</span><span aria-hidden="true">→</span></>}
             <span className="font-medium">{preview.destination?.name || (es ? "Sin destino" : "No destination")}</span>
           </div>
@@ -348,7 +361,7 @@ export function OrganizationRelationships({
     </Card>
 
     <AlertDialog open={confirmationOpen} onOpenChange={setConfirmationOpen}>
-      <AlertDialogContent>
+      <AlertDialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto [overflow-wrap:anywhere] [&_*]:min-w-0 [&_button]:h-auto [&_button]:whitespace-normal">
         <AlertDialogHeader>
           <AlertDialogTitle>{es ? "¿Aplicar este cambio de relación?" : "Apply this relationship change?"}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -357,6 +370,11 @@ export function OrganizationRelationships({
               : "Only the previewed relationship will change. This does not delete an account or create a movement history."}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {preview && <div className="space-y-2 [overflow-wrap:anywhere]">
+          <AccountIdentity account={preview.user?.id ? preview.user : null} pending={!!preview.invitedEmail} invitedEmail={preview.invitedEmail} />
+          {preview.previousOwner && <p>{es ? "Propietario anterior: " : "Previous owner: "}<AccountIdentity account={preview.previousOwner} /></p>}
+          <p>{preview.source?.name} → {preview.destination?.name}</p>
+        </div>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={applyMutation.isPending}>{es ? "Volver" : "Back"}</AlertDialogCancel>
           <AlertDialogAction disabled={!preview || !changeDraft || applyMutation.isPending} onClick={(event) => {

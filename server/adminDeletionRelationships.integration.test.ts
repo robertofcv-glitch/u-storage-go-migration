@@ -105,6 +105,33 @@ test("dependency warnings follow actual reviewed ownership transfer, memberships
       const quote = await preview("quotes", "service-quote");
       assert.equal(quote.canDelete, false);
     });
+    await t.test("same-name and incomplete account identities remain distinct from business and invitation contacts", async () => {
+      await db.execute(sql`INSERT INTO users(id,email,full_name) VALUES
+        ('same-one','same-one@example.test','Same Name'),('same-two','same-two@example.test','Same Name'),
+        ('same-noemail',null,'Same Name')`);
+      await db.execute(sql`INSERT INTO companies(id,name,classification,owner_user_id)
+        VALUES('identity-business','Separate business name','client','same-one')`);
+      await db.execute(sql`INSERT INTO company_memberships(id,company_id,user_id,role,status,invited_email) VALUES
+        ('same-owner','identity-business','same-one','owner','active',null),
+        ('same-member','identity-business','same-two','member','active',null),
+        ('same-missing','identity-business','same-noemail','member','active',null),
+        ('same-pending','identity-business',null,'viewer','invited','pending-person@example.test')`);
+      const company = await preview("companies", "identity-business");
+      const members = company.dependencies?.find(entry => entry.key === "member-accounts")?.records || [];
+      assert.ok(members.some(member => member.label.includes("Same Name · same-one@example.test")));
+      assert.ok(members.some(member => member.label.includes("Same Name · same-two@example.test")));
+      assert.ok(members.some(member => member.label.includes("Same Name · Account email unavailable")
+        && member.labelEs?.includes("Correo de cuenta no disponible")));
+      assert.equal(company.label, "Separate business name");
+      assert.ok(company.dependencies?.some(entry => entry.records.some(record =>
+        record.label.includes("Invitation email: pending-person@example.test"))));
+      const account = await preview("users", "same-two");
+      assert.deepEqual(account.account, { fullName: "Same Name", firstName: null, lastName: null, email: "same-two@example.test" });
+      assert.equal(account.confirmationText, "DELETE same-two@example.test");
+      const missing = await preview("users", "same-noemail");
+      assert.equal(missing.account?.email, null);
+      assert.equal(missing.confirmationText, "DELETE Same Name");
+    });
   } finally {
     await service.close();
     await pool.end();

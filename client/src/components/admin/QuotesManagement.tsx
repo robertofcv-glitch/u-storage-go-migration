@@ -100,7 +100,7 @@ export function QuotesManagement() {
     queryKey: ['admin-partners'],
     queryFn: async () => {
       const response = await fetch('/api/admin/partners');
-      if (!response.ok) throw new Error('Failed to fetch partners');
+      if (!response.ok) throw new Error('Failed to fetch Movers');
       const data = await response.json();
       return data.partners as (MoverProfile & { user: any })[];
     },
@@ -147,7 +147,7 @@ export function QuotesManagement() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ moverProfileId }),
       });
-      if (!response.ok) throw new Error('Failed to invite partner');
+      if (!response.ok) throw new Error('Failed to invite Mover');
       return response.json();
     },
     onSuccess: () => {

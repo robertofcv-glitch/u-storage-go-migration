@@ -115,9 +115,9 @@ function PartnerMoverAccess({ children }: { children: React.ReactNode }) {
   }
   if (!identity.isSignedIn || identity.error || !user) return <Redirect to="/sign-in" />;
   if (partnerProfileAccessRevoked([...(user.roles || []), ...(user.platformRoles || []).map(role => ({ role, isActive: true }))])) {
-    return <div role="alert" className="p-8">Partner access was revoked / El acceso de socio fue revocado.</div>;
+    return <div role="alert" className="p-8">Mover access was revoked / El acceso de Mover fue revocado.</div>;
   }
-  if (company.error) return <div role="alert" className="p-8">{location.startsWith("/mover/dashboard") ? "Could not verify partner access. Please try again." : "Partner access could not be verified."}<button type="button" className="ml-3 underline" onClick={() => company.refetch()}>Retry</button></div>;
+  if (company.error) return <div role="alert" className="p-8">{location.startsWith("/mover/dashboard") ? "Could not verify Mover access. Please try again." : "Mover access could not be verified."}<button type="button" className="ml-3 underline" onClick={() => company.refetch()}>Retry</button></div>;
   if (company.active && (directPartner || company.active.membership.status === "active")) {
     const role = company.active.membership.role;
     return partnerPathAllowed(role, location) ? <>{children}</> : <Redirect to={partnerLanding(role)} />;

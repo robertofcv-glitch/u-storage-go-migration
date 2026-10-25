@@ -191,8 +191,8 @@ export default function AdminRatings() {
             </h1>
             <p className="text-muted-foreground">
               {isSpanish 
-                ? 'Ver y administrar calificaciones de clientes y socios' 
-                : 'View and manage ratings from clients and partners'}
+                ? 'Ver y administrar calificaciones de clientes y Movers'
+                : 'View and manage ratings from clients and Movers'}
             </p>
           </div>
         </div>
@@ -221,7 +221,7 @@ export default function AdminRatings() {
           </Card>
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{isSpanish ? 'Cliente → Socio' : 'Client → Partner'}</CardTitle>
+              <CardTitle className="text-sm font-medium">{isSpanish ? 'Cliente → Mover' : 'Client → Mover'}</CardTitle>
               <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
@@ -230,7 +230,7 @@ export default function AdminRatings() {
           </Card>
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{isSpanish ? 'Socio → Cliente' : 'Partner → Client'}</CardTitle>
+              <CardTitle className="text-sm font-medium">{isSpanish ? 'Mover → Cliente' : 'Mover → Client'}</CardTitle>
               <ArrowUpDown className="h-4 w-4 text-muted-foreground rotate-180" />
             </CardHeader>
             <CardContent>
@@ -258,8 +258,8 @@ export default function AdminRatings() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{isSpanish ? 'Todas' : 'All'}</SelectItem>
-                  <SelectItem value="client_to_partner">{isSpanish ? 'Cliente → Socio' : 'Client → Partner'}</SelectItem>
-                  <SelectItem value="partner_to_client">{isSpanish ? 'Socio → Cliente' : 'Partner → Client'}</SelectItem>
+                  <SelectItem value="client_to_partner">{isSpanish ? 'Cliente → Mover' : 'Client → Mover'}</SelectItem>
+                  <SelectItem value="partner_to_client">{isSpanish ? 'Mover → Cliente' : 'Mover → Client'}</SelectItem>
                 </SelectContent>
               </Select>
               <Select value={starFilter} onValueChange={setStarFilter}>
@@ -293,8 +293,8 @@ export default function AdminRatings() {
                             <StarRating rating={rating.starRating} size="md" showLabel />
                             <Badge variant="outline" className={rating.direction === 'client_to_partner' ? 'bg-blue-50' : 'bg-green-50'}>
                               {rating.direction === 'client_to_partner' 
-                                ? (isSpanish ? 'Cliente → Socio' : 'Client → Partner')
-                                : (isSpanish ? 'Socio → Cliente' : 'Partner → Client')}
+                                ? (isSpanish ? 'Cliente → Mover' : 'Client → Mover')
+                                : (isSpanish ? 'Mover → Cliente' : 'Mover → Client')}
                             </Badge>
                             {rating.aiTags?.sentiment && (
                               <Badge className={sentimentColors[rating.aiTags.sentiment]}>

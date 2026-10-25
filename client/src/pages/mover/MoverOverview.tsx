@@ -58,7 +58,7 @@ export default function MoverOverview() {
           <div className="relative z-10">
             <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-orange-200">
               <Sparkles className="h-4 w-4" />
-              {i18n.language === 'es' ? 'Espacio de socios' : 'Partner workspace'}
+              {i18n.language === 'es' ? 'Espacio de Movers' : 'Mover workspace'}
             </div>
             <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{t('dashboard.mover.title')}</h1>
             <p className="mt-2 text-sm text-white/75">

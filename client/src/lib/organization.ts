@@ -13,6 +13,8 @@ export type MembershipRole = "owner" | "admin" | "member" | "viewer" | "dispatch
 
 export interface OrganizationCompany {
   id: string;
+  owner?: Pick<OrganizationUser, "id" | "fullName" | "firstName" | "lastName" | "email"> | null;
+  accountSearch?: string;
   name?: string;
   companyName?: string;
   classification?: CompanyClassification;

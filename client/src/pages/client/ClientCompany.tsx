@@ -1,3 +1,5 @@
+import { AccountIdentity } from "@/components/AccountIdentity";
+import { accountIdentityLabel } from "@shared/accountIdentity";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -23,6 +25,7 @@ export default function ClientCompany() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const [inviteLink, setInviteLink] = useState("");
+  const [inviteRecipient, setInviteRecipient] = useState<{ companyId: string; email: string } | null>(null);
   const personal = !workspace || workspace.id === "personal";
   const canManage = !personal && ["owner", "admin"].includes(workspace.role);
   const request = async (url: string, method = "GET", body?: unknown, signal?: AbortSignal) => {
@@ -48,9 +51,13 @@ export default function ClientCompany() {
     onError: fail,
   });
   const invite = useMutation({
-    mutationFn: () => request("/api/client/companies/memberships", "POST", { email, role }),
+    mutationFn: async () => ({
+      ...await request("/api/client/companies/memberships", "POST", { email, role }),
+      invitationContext: { companyId: workspace?.id, email },
+    }),
     onSuccess: data => {
       workspace?.markClean();
+      setInviteRecipient(data.invitationContext);
       setEmail("");
       setInviteLink(`${window.location.origin}/accept-company-invitation/${data.inviteToken}`);
       void qc.invalidateQueries({ queryKey: ["/api/client/companies/memberships"] });
@@ -78,15 +85,18 @@ export default function ClientCompany() {
         <CardContent className="space-y-4">
           {members.isLoading ? <p role="status">{es ? "Cargando…" : "Loading…"}</p> : members.isError ? <div role="alert"><p>{es ? "No se pudo cargar el equipo" : "Could not load team"}</p><Button onClick={() => members.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> : <>
             {canManage && <div className="flex flex-wrap gap-2"><Input className="min-w-48 flex-1" type="email" aria-label={es ? "Correo del miembro" : "Member email"} value={email} onChange={event => setEmail(event.target.value)} /><select className="rounded-md border bg-background px-3" aria-label={es ? "Rol de empresa" : "Company role"} value={role} onChange={event => setRole(event.target.value)}><option value="admin">Admin</option><option value="member">{es ? "Miembro" : "Member"}</option><option value="viewer">{es ? "Solo lectura" : "Viewer"}</option></select><Button disabled={!email || invite.isPending} onClick={() => invite.mutate()}>{es ? "Crear invitación" : "Create invitation"}</Button></div>}
-            {inviteLink && <div className="flex flex-wrap gap-2"><Input readOnly aria-label={es ? "Enlace de invitación" : "Invitation link"} value={inviteLink} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar" : "Copy"}</Button></div>}
+            {inviteLink && inviteRecipient?.companyId === workspace?.id && <div className="min-w-0 space-y-2">
+              <AccountIdentity pending invitedEmail={inviteRecipient?.email} />
+              <div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" readOnly aria-label={es ? "Enlace de invitación" : "Invitation link"} value={inviteLink} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar" : "Copy"}</Button></div>
+            </div>}
             {(members.data?.memberships || []).map((entry: any) => {
               const m = entry.membership;
               const editable = canManage && m.role !== "owner";
               return <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 border-b py-3">
-                <div><p>{entry.user?.fullName || entry.user?.email || m.invitedEmail}</p><Badge variant="outline">{m.role} · {m.status}</Badge></div>
+                <div className="min-w-0"><AccountIdentity account={entry.user} invitedEmail={m.invitedEmail} pending={m.status === "invited"} /><Badge variant="outline">{m.role} · {m.status}</Badge></div>
                 {editable && <div className="flex flex-wrap gap-2"><select disabled={update.isPending} className="rounded border bg-background px-2" aria-label={es ? "Cambiar rol" : "Change role"} value={m.role} onChange={event => update.mutate({ id: m.id, data: { role: event.target.value } })}><option value="admin">Admin</option><option value="member">{es ? "Miembro" : "Member"}</option><option value="viewer">{es ? "Solo lectura" : "Viewer"}</option></select>
                   {m.status !== "invited" && <Button size="sm" variant="outline" disabled={update.isPending} onClick={() => update.mutate({ id: m.id, data: { status: m.status === "active" ? "suspended" : "active" } })}>{m.status === "active" ? (es ? "Suspender" : "Suspend") : (es ? "Reactivar" : "Reactivate")}</Button>}
-                  <Button size="sm" variant="destructive" disabled={update.isPending} onClick={() => { if (window.confirm(es ? "¿Quitar esta membresía? No se elimina la cuenta ni su historial." : "Remove this membership? The account and its history will not be deleted.")) update.mutate({ id: m.id, method: "DELETE" }); }}>{es ? "Quitar" : "Remove"}</Button>
+                  <Button size="sm" variant="destructive" disabled={update.isPending} onClick={() => { const who = entry.user ? accountIdentityLabel(entry.user, es) : `${es ? "Invitación pendiente" : "Pending invitation"} · ${m.invitedEmail || (es ? "Correo no disponible" : "Email unavailable")}`; if (window.confirm(es ? `¿Quitar la membresía de ${who}? No se elimina la cuenta ni su historial.` : `Remove membership for ${who}? The account and its history will not be deleted.`)) update.mutate({ id: m.id, method: "DELETE" }); }}>{es ? "Quitar" : "Remove"}</Button>
                 </div>}
               </div>;
             })}

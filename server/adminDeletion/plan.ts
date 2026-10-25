@@ -1,3 +1,4 @@
+import { accountIdentityLabel } from "@shared/accountIdentity";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
@@ -232,7 +233,7 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     : { rows: [] };
   const recovery = operations.some(row => row.state !== "completed");
   if (kind === "companies") {
-    const { rows } = await client.query(`SELECT DISTINCT u.id,u.full_name,u.email FROM users u WHERE
+    const { rows } = await client.query(`SELECT DISTINCT u.id,u.full_name,u.first_name,u.last_name,u.email FROM users u WHERE
       u.id IN (SELECT user_id FROM company_memberships WHERE company_id=$1)
       OR u.id IN (SELECT user_id FROM partner_company_memberships WHERE company_id IN
         (SELECT mover_profile_id FROM companies WHERE id=$1))
@@ -244,7 +245,8 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       label: bilingual("Cuentas y acceso de miembros", "Member accounts and sign-in"),
       reason: bilingual("Las personas conservan sus cuentas y acceso a otras empresas. Solo se eliminan las asociaciones de esta empresa.",
         "People keep their accounts and access to other businesses. Only this business's associations are deleted."),
-      records: rows.map(row => ({ id: row.id, label: row.full_name || row.email || row.id,
+      records: rows.map(row => ({ id: row.id, label: accountIdentityLabel({ fullName: row.full_name, firstName: row.first_name, lastName: row.last_name, email: row.email }),
+        labelEs: accountIdentityLabel({ fullName: row.full_name, firstName: row.first_name, lastName: row.last_name, email: row.email }, true),
         href: `/admin/dashboard/users/${encodeURIComponent(row.id)}` })),
     });
   }
@@ -267,7 +269,7 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
   const label = kind === "quotes" ? root.quote_number || root.id
     : kind === "companies" ? companyDeletionIdentity(root.id, root.name).label : root.email || root.full_name || root.id;
   const preview: Omit<DeletionPreview, "previewToken"> = {
-    kind, id, label, canDelete: !blockers.length, blockers, linkedQuotes, linkedCompanies, affected,
+    kind, id, label, ...(kind === "users" ? { account: { fullName: root.full_name, firstName: root.first_name, lastName: root.last_name, email: root.email } } : {}), canDelete: !blockers.length, blockers, linkedQuotes, linkedCompanies, affected,
     retainedAudit: true, removesSignInAccount: subjects.length > 0, recovery,
     confirmationText: kind === "companies" ? companyDeletionIdentity(root.id, root.name).confirmationText : `DELETE ${label}`,
     dependencies: [...dependencies, {

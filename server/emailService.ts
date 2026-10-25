@@ -371,8 +371,8 @@ export async function sendQuoteConfirmationEmail(
           ${renderStorageMoveContext(moveContext, language)}
           <h2>${isSpanish ? `¡Hola ${fullName}!` : `Hello ${fullName}!`}</h2>
           <p>${isSpanish 
-            ? 'Hemos recibido tu solicitud de cotización. Nuestros socios de mudanza revisarán tu solicitud y te enviarán ofertas pronto.' 
-            : 'We have received your quote request. Our moving partners will review your request and send you offers soon.'}</p>
+            ? 'Hemos recibido tu solicitud de cotización. Nuestros Movers revisarán tu solicitud y te enviarán ofertas pronto.'
+            : 'We have received your quote request. Our Movers will review your request and send you offers soon.'}</p>
           
           <div class="quote-box">
             <p class="quote-number">${quoteNumber}</p>
@@ -391,8 +391,8 @@ export async function sendQuoteConfirmationEmail(
           </div>
           
           <p>${isSpanish 
-            ? 'Te notificaremos cuando recibas ofertas de nuestros socios de mudanza.' 
-            : 'We will notify you when you receive offers from our moving partners.'}</p>
+            ? 'Te notificaremos cuando recibas ofertas de nuestros Movers.'
+            : 'We will notify you when you receive offers from our Movers.'}</p>
           
           <p style="text-align: center;">
             <a href="${dashboardLink}" class="button">${isSpanish ? 'Ver Mi Cotización' : 'View My Quote'}</a>

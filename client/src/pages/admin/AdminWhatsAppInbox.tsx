@@ -625,7 +625,7 @@ export default function AdminWhatsAppInbox() {
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <h4 className="text-xs font-semibold uppercase text-muted-foreground">
-                            {isEs ? "Socio vinculado" : "Linked Partner"}
+                            {isEs ? "Mover vinculado" : "Linked Mover"}
                           </h4>
                           {convDetail?.linkedMoverProfile ? (
                             <Button data-testid="button-unlink-partner" variant="ghost" size="icon" className="h-6 w-6" onClick={() => handleUnlink("partner")}>
@@ -712,7 +712,7 @@ export default function AdminWhatsAppInbox() {
           <DialogHeader>
             <DialogTitle>
               {linkType === "user" && (isEs ? "Vincular usuario" : "Link User")}
-              {linkType === "partner" && (isEs ? "Vincular socio" : "Link Partner")}
+              {linkType === "partner" && (isEs ? "Vincular Mover" : "Link Mover")}
               {linkType === "quote" && (isEs ? "Vincular cotización" : "Link Quote")}
             </DialogTitle>
           </DialogHeader>

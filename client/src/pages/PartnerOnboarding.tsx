@@ -395,7 +395,7 @@ export default function PartnerOnboarding() {
           <div className="space-y-5">
             <div className="text-center mb-6">
               <h3 className="text-xl font-bold text-[#24152e]">
-                {t('onboarding.account.title', { defaultValue: 'Your partner application' })}
+                {t('onboarding.account.title', { defaultValue: 'Your Mover application' })}
               </h3>
               <p className="text-slate-500 text-sm">
                 {t('onboarding.account.subtitle', { defaultValue: 'Review the signed-in profile connected to this application.' })}
@@ -449,7 +449,7 @@ export default function PartnerOnboarding() {
             {t('onboarding.account.signInFirst', { defaultValue: 'Start with your U-Storage Go account.' })}
           </h1>
           <p className="mt-4 max-w-lg text-[#6d6075]">
-            {t('onboarding.account.signInDescription', { defaultValue: 'Sign in or create an account to submit a moving-partner application. Your verified profile will be attached automatically.' })}
+            {t('onboarding.account.signInDescription', { defaultValue: 'Sign in or create an account to submit a Mover application. Your verified profile will be attached automatically.' })}
           </p>
           <div className="mt-8 flex w-full max-w-sm flex-col gap-3 sm:flex-row">
             <Button className="h-12 flex-1 bg-[#4e2069] text-white hover:bg-[#3f1957]" onClick={() => openAuth("/sign-up")}>

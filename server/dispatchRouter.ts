@@ -268,7 +268,7 @@ export function registerDispatchRouter() {
   r.patch("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {
       const p = await partnerForUser(req);
-      if (!p) return res.status(403).json({ message: "Partner profile required" });
+      if (!p) return res.status(403).json({ message: "Mover profile required" });
       const body = z.object({
         startsAt: z.coerce.date().optional(),
         endsAt: z.coerce.date().optional(),

@@ -100,7 +100,7 @@ export default function AdminPartnerDocuments() {
 
   return <main className="mx-auto max-w-7xl space-y-6">
     <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">{es ? "Operaciones · Biblioteca" : "Operations · Library"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos de socios" : "Partner documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Configura el catálogo y revisa únicamente las copias compartidas por los socios." : "Configure the catalogue and review only copies partners have explicitly shared."}</p></div>
+      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">{es ? "Operaciones · Biblioteca" : "Operations · Library"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos de Movers" : "Mover documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Configura el catálogo y revisa únicamente las copias compartidas por los Movers." : "Configure the catalogue and review only copies Movers have explicitly shared."}</p></div>
       {tab === "catalogue" && <Button variant="outline" onClick={() => templates.mutate()} disabled={templates.isPending}>{templates.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}{es ? "Instalar ejemplos opcionales" : "Install optional starters"}</Button>}
     </header>
     <div className="flex gap-2 border-b">

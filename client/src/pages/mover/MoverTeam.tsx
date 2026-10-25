@@ -1,3 +1,5 @@
+import { AccountIdentity } from "@/components/AccountIdentity";
+import { accountIdentityLabel } from "@shared/accountIdentity";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -32,7 +34,7 @@ type Person = {
   retiredIdentity?: boolean;
   email?: string | null;
 };
-type TeamMember = { membership: Membership; user: { id: string; email: string; fullName: string | null } | null };
+type TeamMember = { membership: Membership; user: { id: string; email: string | null; fullName: string | null; firstName?: string | null; lastName?: string | null } | null };
 type Commitment = { crewId: string; assignmentId: string; startsAt: string; endsAt: string };
 type TeamData = { members: TeamMember[]; personnel: Person[]; commitments: Commitment[] };
 
@@ -103,7 +105,7 @@ export default function MoverTeam() {
       const { membership, user } = member;
       const person = data.personnel.find(row => row.id === membership.personnelId
         || (row.memberUserId && row.memberUserId === (user?.id || membership.userId)));
-      const searchable = [user?.fullName, user?.email, membership.invitedEmail, person?.name, person?.role, membership.role, membership.status]
+      const searchable = [user?.fullName, user?.firstName, user?.lastName, user?.email, membership.invitedEmail, person?.name, person?.role, membership.role, membership.status]
         .filter(Boolean).join(" ").toLocaleLowerCase();
       return !term || searchable.includes(term);
     };
@@ -190,11 +192,9 @@ export default function MoverTeam() {
   const memberPerson = (member: TeamMember) => team.data?.personnel.find(person =>
     person.id === member.membership.personnelId
     || (!!person.memberUserId && person.memberUserId === (member.user?.id || member.membership.userId)));
-  const memberDisplayName = (member: TeamMember) => member.user?.fullName || member.user?.email
-    || member.membership.invitedEmail
-    || (pendingInviteStatus(member.membership.status)
-      ? (es ? "Invitación pendiente" : "Pending invitation")
-      : (es ? "Cuenta de miembro" : "Company member"));
+  const memberDisplayName = (member: TeamMember) => member.user ? accountIdentityLabel(member.user, es)
+    : `${es ? "Sin cuenta vinculada" : "No linked account"}${pendingInviteStatus(member.membership.status)
+      ? ` · ${es ? "Invitación pendiente" : "Pending invitation"} · ${member.membership.invitedEmail || (es ? "Correo de invitación no disponible" : "Invitation email unavailable")}` : ""}`;
   const confirmWithCommitments = (member: TeamMember, action: "suspend" | "revoke" | "restore" | "cancel") => {
     const person = memberPerson(member);
     const commitments = commitmentsFor(person?.id);
@@ -251,8 +251,8 @@ export default function MoverTeam() {
         <div className="flex min-w-0 items-start gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#f0e8f1] text-[#684a70]"><CircleUserRound className="h-5 w-5" /></div>
           <div className="min-w-0">
-            <p className="truncate font-semibold text-[#382443]">{memberDisplayName(member)}{isCurrent && <span className="ml-2 text-xs font-normal text-muted-foreground">{es ? "Tú" : "You"}</span>}</p>
-            <p className="truncate text-sm text-muted-foreground">{user?.email || membership.invitedEmail || (es ? "Correo pendiente" : "Email pending")}</p>
+            <AccountIdentity account={user} pending={pendingInvitation} invitedEmail={membership.invitedEmail} />
+            {isCurrent && <span className="ml-2 text-xs text-muted-foreground">{es ? "Tú" : "You"}</span>}
             <div className="mt-2 flex flex-wrap gap-2">
               <Badge variant="outline">{labelRole(membership.role, es)}</Badge>
               <Badge className={membership.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : isPendingExpired ? "border-rose-200 bg-rose-50 text-rose-800" : "border-amber-200 bg-amber-50 text-amber-900"}>{accessLabel(membership, es)}</Badge>

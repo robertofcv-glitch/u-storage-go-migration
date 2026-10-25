@@ -13,7 +13,7 @@ export function DeletionDependencies({ dependencies, origin, es }: {
 }) {
   const lang = es ? "es" : "en";
   const returnTo = deletionReturnPath(new URLSearchParams(window.location.search).get("cleanupReturn")) || origin;
-  return <div className="space-y-4">
+  return <div className="min-w-0 space-y-4 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_button]:h-auto [&_button]:whitespace-normal">
     {(["block", "effects", "retain"] as const).map(group => {
       const entries = dependencies.filter(entry => group === "effects"
         ? entry.disposition === "delete" || entry.disposition === "unlink" : entry.disposition === group);
@@ -46,15 +46,16 @@ function DependencyEntry({ entry, es, lang, origin }: {
   entry: DeletionDependency; es: boolean; lang: "es" | "en"; origin: string;
 }) {
   const [visible, setVisible] = useState(10);
-  return <div className="rounded-md border p-3 text-sm">
+  return <div className="min-w-0 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
     <p className="font-medium">{entry.label[lang]}{entry.count != null ? ` · ${entry.count}` : ""}</p>
     <p className="mt-1 text-muted-foreground">{entry.reason[lang]}</p>
     {!!entry.records.length && <>
       <p className="mt-2 text-xs">{es ? "Registros mostrados" : "Records shown"}: {Math.min(visible, entry.records.length)} / {entry.count ?? entry.records.length}</p>
       <ul className="mt-1 space-y-1 break-words">{entry.records.slice(0, visible).map((record, index) => {
         const href = record.href && dependencyHref(record.href, origin);
+        const label = es ? record.labelEs || record.label : record.label;
         return <li key={`${record.id}:${index}`}>{href
-          ? <a href={href} className="text-primary underline underline-offset-2">{record.label}</a> : record.label}</li>;
+          ? <a href={href} className="text-primary underline underline-offset-2">{label}</a> : label}</li>;
       })}</ul>
       {visible < entry.records.length && <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setVisible(n => n + 10)}>
         {es ? "Ver más registros" : "Show more records"}

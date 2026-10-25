@@ -115,7 +115,7 @@ export default function AdminDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
-      if (!response.ok) throw new Error('Failed to create partner');
+      if (!response.ok) throw new Error('Failed to create Mover');
       return response.json();
     },
     onSuccess: () => {
@@ -136,7 +136,7 @@ export default function AdminDashboard() {
     queryKey: ['admin-partners'],
     queryFn: async () => {
       const response = await fetch('/api/admin/partners');
-      if (!response.ok) throw new Error('Failed to fetch partners');
+      if (!response.ok) throw new Error('Failed to fetch Movers');
       const data = await response.json();
       return data.partners as Partner[];
     },

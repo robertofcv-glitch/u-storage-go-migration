@@ -25,7 +25,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
     headless: true, args: ["--no-sandbox"] });
-  let authorized = true, failCapability = false, conflict = false;
+  let authorized = true, failCapability = false, conflict = false, stress = false;
   let companyCase: { name: string | null; blocked?: boolean } | undefined;
   const deletes: any[] = [], errors: string[] = [];
   const context = await browser.newContext();
@@ -57,6 +57,22 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
         linkedQuotes: companyCase.blocked ? preview.linkedQuotes : [],
       });
     }
+    if (stress) {
+      const long = "unbroken".repeat(70);
+      preview.label = long;
+      preview.id = `synthetic-${kind}`;
+      preview.account = { fullName: `Same Name ${long}`, email: `${long}@example.test` };
+      preview.businessClassification = "both";
+      preview.confirmationText = `DELETE ${long}`;
+      preview.dependencies = Array.from({ length: 12 }, (_, group) => ({
+        key: `dependency-${group}`, disposition: group % 2 ? "retain" : "block",
+        label: { en: `Long dependency ${long}`, es: `Dependencia ${long}` },
+        reason: { en: long, es: long }, count: 12,
+        records: Array.from({ length: 12 }, (_, i) => ({ id: `${long}-${i}`,
+          label: `Same Name · ${i === 1 ? "Account email unavailable" : `same-name-${i}@example.test`} · ${long}`,
+          href: `/admin/dashboard/users/account-${i}` })),
+      }));
+    }
     return route.fulfill({ json: preview });
   });
   const page = await context.newPage();
@@ -86,7 +102,32 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       await page.getByTestId("deleted-kind").getByText("quotes", { exact: true }).waitFor();
       assert.equal(deletes.at(-1).confirmation, "DELETE TEST-QUOTE-001");
     }
+    stress = true;
+    for (const width of [320, 390, 1280, 640]) {
+      for (const lang of ["es", "en"]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${base}?lang=${lang}`);
+        if (width === 640 || width === 320) await page.addStyleTag({ content: "html{font-size:32px!important}" });
+        for (const kind of ["users", "companies"]) {
+          await page.locator(`[data-delete-kind="${kind}"] button`).click();
+          const populated = page.getByRole("dialog");
+          await populated.getByText(/Long dependency|Dependencia/).first().waitFor();
+          const moreRecords = populated.getByRole("button", { name: /^(Show more records|Ver más registros)$/ });
+          while (await moreRecords.count()) await moreRecords.first().click();
+          assert.ok(await populated.getByRole("link", { name: /same-name-11@example.test/ }).count());
+          const overflowing = await populated.evaluate(dialog => [dialog, ...dialog.querySelectorAll("div,section,ul,li,p,button,a,h2,h3")]
+            .filter(node => node.scrollWidth > node.clientWidth + 2 && node.clientWidth > 0)
+            .map(node => `${node.tagName}:${node.className}:${node.scrollWidth}/${node.clientWidth}`));
+          assert.deepEqual(overflowing, [], `no horizontal scrolling: ${width}px ${lang} ${kind}`);
+          await populated.locator("textarea").scrollIntoViewIfNeeded();
+          assert.equal(await populated.locator("textarea").isVisible(), true);
+          await populated.getByRole("button", { name: /^(Cancel|Cancelar)$/ }).click();
+        }
+      }
+    }
+    stress = false;
     conflict = true;
+    await page.goto(`${base}?lang=es`);
     await page.reload();
     await page.locator('[data-delete-kind="quotes"] button').click();
     const dialog = page.getByRole("dialog");

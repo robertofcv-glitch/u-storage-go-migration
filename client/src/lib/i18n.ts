@@ -11,7 +11,7 @@ const resources = {
         services: "Services",
         about: "About Us",
         login: "Clients",
-        partners: "Partners",
+        partners: "Movers",
         admin: "Admin",
         moverLogin: "Mover Portal",
         adminLogin: "Admin Portal",
@@ -88,19 +88,19 @@ const resources = {
           badge: "For Moving Professionals",
           title: "Grow your moving business with U-Storage Go",
           subtitle: "Work with U-Storage Go. Get high-quality moving jobs, manage your work efficiently, and get paid faster.",
-          cta: "Become a Partner",
-          existing: "Already a partner?"
+          cta: "Become a Mover",
+          existing: "Already a Mover?"
         },
         login: {
-          button: "Partner Login",
+          button: "Mover Login",
           link: "Log in here",
-          welcome: "Welcome Back, Partner",
-          subtitle: "Access your partner dashboard"
+          welcome: "Welcome Back, Mover",
+          subtitle: "Access your Mover dashboard"
         },
         signup: {
           title: "Join Our Network",
           subtitle: "Start growing your moving business",
-          button: "Create Partner Account"
+          button: "Create Mover Account"
         },
         benefits: {
           title: "Why partner with us?",
@@ -115,12 +115,12 @@ const resources = {
           },
           3: {
             title: "Clear payment tracking",
-            desc: "Review service and payment status from your partner dashboard."
+            desc: "Review service and payment status from your Mover dashboard."
           }
         },
         cta: {
           title: "Ready to scale your business?",
-          subtitle: "Join the U-Storage Go partner network and receive moving opportunities that match your coverage."
+          subtitle: "Join the U-Storage Go Mover network and receive moving opportunities that match your coverage."
         }
       },
       clients: {
@@ -159,7 +159,7 @@ const resources = {
       adminLanding: {
         badge: "Administration",
         title: "Platform Control Center",
-        subtitle: "Secure access for U-Storage Go administrators. Manage users, partners, and platform settings.",
+        subtitle: "Secure access for U-Storage Go administrators. Manage users, Movers, and platform settings.",
         features: {
           analytics: "Real-time Analytics",
           management: "Platform Management"
@@ -284,7 +284,7 @@ const resources = {
         }
       },
       onboarding: {
-        title: "Become a Partner",
+        title: "Become a Mover",
         subtitle: "Complete your profile to start receiving move requests",
         success: "Account created successfully! Welcome to U-Storage Go.",
         back: "Back",
@@ -618,7 +618,7 @@ const resources = {
           activeUsers: "Active Users",
           activeUsersSub: "+5% growth",
           activeMovers: "Active Movers",
-          activeMoversSub: "Verified partners",
+          activeMoversSub: "Verified Movers",
           revenue: "Revenue",
           revenueSub: "+8.2% from last month",
           recentQuotes: "Recent Quotes",
@@ -629,13 +629,13 @@ const resources = {
           allUsers: "All Users",
           usersPlaceholder: "User management interface",
           allMovers: "All Movers",
-          moversPlaceholder: "Mover partners management",
+          moversPlaceholder: "Movers management",
           settingsDesc: "Platform configuration",
           settingsPlaceholder: "Platform settings and configuration",
           nav: {
             overview: "Overview",
             quotes: "Quotes",
-            partners: "Partners",
+            partners: "Movers",
             movers: "Movers",
             users: "Users",
             verification: "Verification",
@@ -666,18 +666,18 @@ const resources = {
             }
           },
           partners: {
-            title: "Partners Management",
-            subtitle: "Partner Companies",
+            title: "Movers Management",
+            subtitle: "Movers",
             description: "View and manage all registered moving companies and their onboarding status",
-            empty: "No partners registered yet",
+            empty: "No Movers registered yet",
             vehicles: "vehicles",
             crew: "crew members",
-            add: "New Partner",
-            newPartnerTitle: "Register New Partner",
-            newPartnerDescription: "Add a new moving company partner to the platform",
-            create: "Create Partner",
-            createSuccess: "Partner created successfully",
-            createError: "Error creating partner",
+            add: "New Mover",
+            newPartnerTitle: "Register New Mover",
+            newPartnerDescription: "Add a new Mover to the platform",
+            create: "Create Mover",
+            createSuccess: "Mover created successfully",
+            createError: "Error creating Mover",
             form: {
               userInfo: "Contact Person",
               companyInfo: "Company Information",
@@ -764,9 +764,9 @@ const resources = {
           bidsReceived: "bids",
           invited: "invited",
           updateSuccess: "Quote updated successfully",
-          biddingOpened: "Bidding opened for partners",
-          partnerInvited: "Partner invited successfully",
-          bidAccepted: "Bid accepted, partner assigned",
+          biddingOpened: "Bidding opened for Movers",
+          partnerInvited: "Mover invited successfully",
+          bidAccepted: "Bid accepted, Mover assigned",
           quoteDetails: "Quote Details",
           createdAt: "Created",
           customer: "Customer",
@@ -787,22 +787,22 @@ const resources = {
           noBids: "No bids submitted yet",
           crew: "crew",
           acceptBid: "Accept",
-          invitedPartners: "Invited Partners",
-          noInvitations: "No partners invited yet",
-          invitePartner: "Invite Partner",
+          invitedPartners: "Invited Movers",
+          noInvitations: "No Movers invited yet",
+          invitePartner: "Invite Mover",
           alreadyInvited: "Invited",
           invite: "Invite",
           vehicles: "vehicles",
-          noVerifiedPartners: "No verified partners available",
-          assignedPartner: "Assigned Partner",
+          noVerifiedPartners: "No verified Movers available",
+          assignedPartner: "Assigned Mover",
           startReview: "Start Review",
           openBidding: "Open Bidding",
           closeBidding: "Close Bidding",
           openBiddingTitle: "Open Bidding",
-          openBiddingDescription: "Set a suggested price to guide partner bids for this quote",
+          openBiddingDescription: "Set a suggested price to guide Mover bids for this quote",
           startBidding: "Start Bidding",
-          invitePartnerTitle: "Invite Partner",
-          invitePartnerDescription: "Select a verified partner to invite to bid on this quote",
+          invitePartnerTitle: "Invite Mover",
+          invitePartnerDescription: "Select a verified Mover to invite to bid on this quote",
           table: {
             customer: "Customer",
             route: "Route",
@@ -923,7 +923,7 @@ const resources = {
         services: "Servicios",
         about: "Nosotros",
         login: "Clientes",
-        partners: "Socios",
+        partners: "Movers",
         admin: "Admin",
         moverLogin: "Portal Transportista",
         adminLogin: "Portal Admin",
@@ -998,7 +998,7 @@ const resources = {
       adminLanding: {
         badge: "Administración",
         title: "Centro de Control de Plataforma",
-        subtitle: "Acceso seguro para administradores de U-Storage Go. Gestiona usuarios, socios y configuraciones de la plataforma.",
+        subtitle: "Acceso seguro para administradores de U-Storage Go. Gestiona usuarios, Movers y configuraciones de la plataforma.",
         features: {
           analytics: "Analíticas en Tiempo Real",
           management: "Gestión de Plataforma"
@@ -1123,7 +1123,7 @@ const resources = {
         }
       },
       onboarding: {
-        title: "Conviértete en Socio",
+        title: "Conviértete en Mover",
         subtitle: "Completa tu perfil para empezar a recibir solicitudes de mudanza",
         success: "¡Cuenta creada exitosamente! Bienvenido a U-Storage Go.",
         back: "Atrás",
@@ -1203,19 +1203,19 @@ const resources = {
           badge: "Para Profesionales de Mudanzas",
           title: "Haz crecer tu negocio con U-Storage Go",
           subtitle: "Trabaja con U-Storage Go. Obtén trabajos de mudanza de alta calidad, gestiona tu operación eficientemente y recibe pagos más rápido.",
-          cta: "Convertirse en Socio",
-          existing: "¿Ya eres socio?"
+          cta: "Convertirse en Mover",
+          existing: "¿Ya eres Mover?"
         },
         login: {
-          button: "Acceso Socios",
+          button: "Acceso Movers",
           link: "Inicia sesión aquí",
-          welcome: "Bienvenido de Nuevo, Socio",
-          subtitle: "Accede a tu panel de socio"
+          welcome: "Bienvenido de Nuevo, Mover",
+          subtitle: "Accede a tu panel de Mover"
         },
         signup: {
           title: "Únete a Nuestra Red",
           subtitle: "Comienza a hacer crecer tu negocio de mudanzas",
-          button: "Crear Cuenta de Socio"
+          button: "Crear Cuenta de Mover"
         },
         benefits: {
           title: "¿Por qué asociarse con nosotros?",
@@ -1230,12 +1230,12 @@ const resources = {
           },
           3: {
             title: "Seguimiento claro de pagos",
-            desc: "Consulta el estado de tus servicios y pagos desde tu panel de socio."
+            desc: "Consulta el estado de tus servicios y pagos desde tu panel de Mover."
           }
         },
         cta: {
           title: "¿Listo para escalar tu negocio?",
-          subtitle: "Únete a la red de socios U-Storage Go y recibe oportunidades de mudanza acordes con tu cobertura."
+          subtitle: "Únete a la red de Movers U-Storage Go y recibe oportunidades de mudanza acordes con tu cobertura."
         }
       },
       clients: {
@@ -1529,26 +1529,26 @@ const resources = {
           totalQuotesSub: "+12 desde la semana pasada",
           activeUsers: "Usuarios Activos",
           activeUsersSub: "+5% de crecimiento",
-          activeMovers: "Socios Activos",
-          activeMoversSub: "Socios verificados",
+          activeMovers: "Movers Activos",
+          activeMoversSub: "Movers verificados",
           revenue: "Ingresos",
           revenueSub: "+8.2% desde el mes pasado",
           recentQuotes: "Cotizaciones Recientes",
           pendingApprovals: "Aprobaciones Pendientes",
           quotesPlaceholder: "Todas las cotizaciones aparecerán aquí",
-          approvalsPlaceholder: "Solicitudes de verificación de socios",
+          approvalsPlaceholder: "Solicitudes de verificación de Movers",
           allQuotes: "Todas las Cotizaciones",
           allUsers: "Todos los Usuarios",
           usersPlaceholder: "Interfaz de gestión de usuarios",
-          allMovers: "Todos los Socios",
-          moversPlaceholder: "Gestión de socios transportistas",
+          allMovers: "Todos los Movers",
+          moversPlaceholder: "Gestión de Movers",
           settingsDesc: "Configuración de la plataforma",
           settingsPlaceholder: "Ajustes y configuración de la plataforma",
           nav: {
             overview: "Resumen",
             quotes: "Cotizaciones",
-            partners: "Socios",
-            movers: "Socios",
+            partners: "Movers",
+            movers: "Movers",
             users: "Usuarios",
             verification: "Verificación",
             settings: "Configuración"
@@ -1578,18 +1578,18 @@ const resources = {
             }
           },
           partners: {
-            title: "Gestión de Socios",
+            title: "Gestión de Movers",
             subtitle: "Empresas Asociadas",
             description: "Ver y gestionar todas las empresas de mudanzas registradas y su estado de incorporación",
-            empty: "No hay socios registrados aún",
+            empty: "No hay Movers registrados aún",
             vehicles: "vehículos",
             crew: "miembros del equipo",
-            add: "Nuevo Socio",
-            newPartnerTitle: "Registrar Nuevo Socio",
+            add: "Nuevo Mover",
+            newPartnerTitle: "Registrar Nuevo Mover",
             newPartnerDescription: "Agregar una nueva empresa de mudanzas a la plataforma",
-            create: "Crear Socio",
-            createSuccess: "Socio creado exitosamente",
-            createError: "Error al crear socio",
+            create: "Crear Mover",
+            createSuccess: "Mover creado exitosamente",
+            createError: "Error al crear Mover",
             form: {
               userInfo: "Persona de Contacto",
               companyInfo: "Información de la Empresa",
@@ -1661,7 +1661,7 @@ const resources = {
           intake: "Recibida",
           triage: "En Revisión",
           bidding_open: "Recibiendo Ofertas",
-          selection: "Seleccionando Socio",
+          selection: "Seleccionando Mover",
           confirmed: "Confirmada",
           scheduled: "Programada",
           completed: "Completada",
@@ -1676,9 +1676,9 @@ const resources = {
           bidsReceived: "ofertas",
           invited: "invitados",
           updateSuccess: "Cotización actualizada exitosamente",
-          biddingOpened: "Licitación abierta para socios",
-          partnerInvited: "Socio invitado exitosamente",
-          bidAccepted: "Oferta aceptada, socio asignado",
+          biddingOpened: "Licitación abierta para Movers",
+          partnerInvited: "Mover invitado exitosamente",
+          bidAccepted: "Oferta aceptada, Mover asignado",
           quoteDetails: "Detalles de la Cotización",
           createdAt: "Creada",
           customer: "Cliente",
@@ -1699,22 +1699,22 @@ const resources = {
           noBids: "Aún no hay ofertas enviadas",
           crew: "equipo",
           acceptBid: "Aceptar",
-          invitedPartners: "Socios Invitados",
-          noInvitations: "Aún no hay socios invitados",
-          invitePartner: "Invitar Socio",
+          invitedPartners: "Movers Invitados",
+          noInvitations: "Aún no hay Movers invitados",
+          invitePartner: "Invitar Mover",
           alreadyInvited: "Invitado",
           invite: "Invitar",
           vehicles: "vehículos",
-          noVerifiedPartners: "No hay socios verificados disponibles",
-          assignedPartner: "Socio Asignado",
+          noVerifiedPartners: "No hay Movers verificados disponibles",
+          assignedPartner: "Mover Asignado",
           startReview: "Iniciar Revisión",
           openBidding: "Abrir Licitación",
           closeBidding: "Cerrar Licitación",
           openBiddingTitle: "Abrir Licitación",
-          openBiddingDescription: "Establecer un precio sugerido para guiar las ofertas de socios",
+          openBiddingDescription: "Establecer un precio sugerido para guiar las ofertas de Movers",
           startBidding: "Iniciar Licitación",
-          invitePartnerTitle: "Invitar Socio",
-          invitePartnerDescription: "Seleccionar un socio verificado para invitar a ofertar en esta cotización",
+          invitePartnerTitle: "Invitar Mover",
+          invitePartnerDescription: "Seleccionar un Mover verificado para invitar a ofertar en esta cotización",
           table: {
             customer: "Cliente",
             route: "Ruta",

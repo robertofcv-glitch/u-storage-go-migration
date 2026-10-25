@@ -584,21 +584,21 @@ export default function AdminQuoteDetails() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });
-      if (!res.ok) throw new Error('Failed to finalize partner');
+      if (!res.ok) throw new Error('Failed to finalize Mover');
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
       toast({
-        title: lang === 'es' ? 'Socio finalizado' : 'Partner finalized',
-        description: lang === 'es' ? 'El socio de mudanza ha sido confirmado' : 'The moving partner has been confirmed',
+        title: lang === 'es' ? 'Mover finalizado' : 'Mover finalized',
+        description: lang === 'es' ? 'El Mover ha sido confirmado' : 'The Mover has been confirmed',
       });
     },
     onError: () => {
       toast({
         title: lang === 'es' ? 'Error' : 'Error',
-        description: lang === 'es' ? 'No se pudo finalizar el socio' : 'Could not finalize the partner',
+        description: lang === 'es' ? 'No se pudo finalizar el Mover' : 'Could not finalize the Mover',
         variant: 'destructive',
       });
     },
@@ -625,8 +625,8 @@ export default function AdminQuoteDetails() {
       toast({
         title: lang === 'es' ? 'Invitaciones enviadas' : 'Invitations sent',
         description: lang === 'es' 
-          ? `Se enviaron ${data.count} invitaciones a socios`
-          : `${data.count} partner invitations sent`,
+          ? `Se enviaron ${data.count} invitaciones a Movers`
+          : `${data.count} Mover invitations sent`,
       });
       setInviteDialogOpen(false);
       setSelectedPartners([]);
@@ -659,15 +659,15 @@ export default function AdminQuoteDetails() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note }),
       });
-      if (!res.ok) throw new Error('Failed to remove partner');
+      if (!res.ok) throw new Error('Failed to remove Mover');
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
       toast({
-        title: lang === 'es' ? 'Socio removido' : 'Partner removed',
-        description: lang === 'es' ? 'El socio ha sido removido de la licitación' : 'The partner has been removed from bidding',
+        title: lang === 'es' ? 'Mover removido' : 'Mover removed',
+        description: lang === 'es' ? 'El Mover ha sido removido de la licitación' : 'The Mover has been removed from bidding',
       });
       setRemoveInvitationId(null);
       setRemoveNote('');
@@ -675,7 +675,7 @@ export default function AdminQuoteDetails() {
     onError: () => {
       toast({
         title: lang === 'es' ? 'Error' : 'Error',
-        description: lang === 'es' ? 'No se pudo remover el socio' : 'Could not remove the partner',
+        description: lang === 'es' ? 'No se pudo remover el Mover' : 'Could not remove the Mover',
         variant: 'destructive',
       });
     },
@@ -1248,7 +1248,7 @@ export default function AdminQuoteDetails() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Gavel className="h-5 w-5" />
-                {lang === 'es' ? 'Ofertas de Partners' : 'Partner Bids'}
+                {lang === 'es' ? 'Ofertas de Movers' : 'Mover Bids'}
                 <Badge variant="secondary" className="ml-2">{quote.bids.length}</Badge>
               </CardTitle>
               {(quote.biddingOpensAt || (quote.workflowStatus === 'bidding_open' || quote.workflowStatus === 'bidding')) && (
@@ -1496,11 +1496,11 @@ export default function AdminQuoteDetails() {
               <Dialog open={!!removeInvitationId} onOpenChange={(open) => !open && setRemoveInvitationId(null)}>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>{lang === 'es' ? 'Remover Socio' : 'Remove Partner'}</DialogTitle>
+                    <DialogTitle>{lang === 'es' ? 'Remover Mover' : 'Remove Mover'}</DialogTitle>
                     <DialogDescription>
                       {lang === 'es' 
-                        ? 'Esta acción removerá al socio de la licitación. Puedes agregar una nota explicando el motivo.'
-                        : 'This will remove the partner from the bidding process. You can add a note explaining why.'}
+                        ? 'Esta acción removerá al Mover de la licitación. Puedes agregar una nota explicando el motivo.'
+                        : 'This will remove the Mover from the bidding process. You can add a note explaining why.'}
                     </DialogDescription>
                   </DialogHeader>
                   <div className="space-y-4">
@@ -1510,7 +1510,7 @@ export default function AdminQuoteDetails() {
                         id="remove-note"
                         value={removeNote}
                         onChange={(e) => setRemoveNote(e.target.value)}
-                        placeholder={lang === 'es' ? 'Razón para remover al socio...' : 'Reason for removing the partner...'}
+                        placeholder={lang === 'es' ? 'Razón para remover al Mover...' : 'Reason for removing the Mover...'}
                         className="mt-1"
                       />
                     </div>
@@ -1540,8 +1540,8 @@ export default function AdminQuoteDetails() {
                     <DialogTitle>{lang === 'es' ? 'Editar Fecha Límite' : 'Edit Bidding Deadline'}</DialogTitle>
                     <DialogDescription>
                       {lang === 'es' 
-                        ? 'Actualiza la fecha límite para que los socios envíen sus ofertas.'
-                        : 'Update the deadline for partners to submit their bids.'}
+                        ? 'Actualiza la fecha límite para que los Movers envíen sus ofertas.'
+                        : 'Update the deadline for Movers to submit their bids.'}
                     </DialogDescription>
                   </DialogHeader>
                   <div className="space-y-4">
@@ -1592,8 +1592,8 @@ export default function AdminQuoteDetails() {
                     <DialogTitle>{lang === 'es' ? 'Cerrar Licitación' : 'Close Bidding'}</DialogTitle>
                     <DialogDescription>
                       {lang === 'es' 
-                        ? 'Esta acción cerrará la licitación y cambiará el estado a "Selección". Los socios ya no podrán enviar ofertas.'
-                        : 'This will close bidding and change the status to "Selection". Partners will no longer be able to submit bids.'}
+                        ? 'Esta acción cerrará la licitación y cambiará el estado a "Selección". Los Movers ya no podrán enviar ofertas.'
+                        : 'This will close bidding and change the status to "Selection". Movers will no longer be able to submit bids.'}
                     </DialogDescription>
                   </DialogHeader>
                   <div className="space-y-4">
@@ -1644,18 +1644,18 @@ export default function AdminQuoteDetails() {
                   <DialogTrigger asChild>
                     <Button className="w-full bg-action hover:bg-action/90" data-testid="invite-partners-btn">
                       <Send className="h-4 w-4 mr-2" />
-                      {lang === 'es' ? 'Invitar Partners' : 'Invite Partners'}
+                      {lang === 'es' ? 'Invitar Movers' : 'Invite Movers'}
                     </Button>
                   </DialogTrigger>
                   <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
                     <DialogHeader>
                       <DialogTitle>
-                        {lang === 'es' ? 'Invitar Partners a Ofertar' : 'Invite Partners to Bid'}
+                        {lang === 'es' ? 'Invitar Movers a Ofertar' : 'Invite Movers to Bid'}
                       </DialogTitle>
                       <DialogDescription>
                         {lang === 'es' 
-                          ? 'Selecciona los socios que deseas invitar a ofertar por esta cotización.'
-                          : 'Select the partners you want to invite to bid on this quote.'}
+                          ? 'Selecciona los Movers que deseas invitar a ofertar por esta cotización.'
+                          : 'Select the Movers you want to invite to bid on this quote.'}
                       </DialogDescription>
                     </DialogHeader>
 
@@ -1667,8 +1667,8 @@ export default function AdminQuoteDetails() {
                         </p>
                         <p className="text-sm text-muted-foreground">
                           {lang === 'es' 
-                            ? 'Este precio se mostrará a los partners como referencia'
-                            : 'This price will be shown to partners as a reference'}
+                            ? 'Este precio se mostrará a los Movers como referencia'
+                            : 'This price will be shown to Movers as a reference'}
                         </p>
                       </div>
 
@@ -1703,7 +1703,7 @@ export default function AdminQuoteDetails() {
                           id="invite-message"
                           value={inviteMessage}
                           onChange={(e) => setInviteMessage(e.target.value)}
-                          placeholder={lang === 'es' ? 'Mensaje adicional para los partners...' : 'Additional message for partners...'}
+                          placeholder={lang === 'es' ? 'Mensaje adicional para los Movers...' : 'Additional message for Movers...'}
                           className="mt-1"
                           rows={2}
                           data-testid="invite-message-input"
@@ -1712,11 +1712,11 @@ export default function AdminQuoteDetails() {
 
                       <div>
                         <Label className="mb-2 block">
-                          {lang === 'es' ? 'Seleccionar Partners' : 'Select Partners'}
+                          {lang === 'es' ? 'Seleccionar Movers' : 'Select Movers'}
                         </Label>
                         {moverProfiles.length === 0 ? (
                           <p className="text-sm text-muted-foreground py-4 text-center">
-                            {lang === 'es' ? 'No hay partners verificados disponibles' : 'No verified partners available'}
+                            {lang === 'es' ? 'No hay Movers verificados disponibles' : 'No verified Movers available'}
                           </p>
                         ) : (
                           <div className="space-y-3">
@@ -1728,7 +1728,7 @@ export default function AdminQuoteDetails() {
                               }}
                             >
                               <SelectTrigger data-testid="partner-select-dropdown">
-                                <SelectValue placeholder={lang === 'es' ? 'Selecciona un socio...' : 'Select a partner...'} />
+                                <SelectValue placeholder={lang === 'es' ? 'Selecciona un Mover...' : 'Select a Mover...'} />
                               </SelectTrigger>
                               <SelectContent>
                                 {moverProfiles
@@ -1745,7 +1745,7 @@ export default function AdminQuoteDetails() {
                             {selectedPartners.length > 0 && (
                               <div className="space-y-2">
                                 <p className="text-sm font-medium text-muted-foreground">
-                                  {lang === 'es' ? 'Partners seleccionados:' : 'Selected partners:'}
+                                  {lang === 'es' ? 'Movers seleccionados:' : 'Selected Movers:'}
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                   {selectedPartners.map((partnerId) => {
@@ -1809,7 +1809,7 @@ export default function AdminQuoteDetails() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Truck className="h-5 w-5" />
-                {lang === 'es' ? 'Partner Asignado' : 'Assigned Partner'}
+                {lang === 'es' ? 'Mover Asignado' : 'Assigned Mover'}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -1829,7 +1829,7 @@ export default function AdminQuoteDetails() {
               ) : (
                 <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
                   <XCircle className="h-12 w-12 mb-2" />
-                  <p>{lang === 'es' ? 'Aún no hay partner asignado' : 'No partner assigned yet'}</p>
+                  <p>{lang === 'es' ? 'Aún no hay Mover asignado' : 'No Mover assigned yet'}</p>
                 </div>
               )}
             </CardContent>
@@ -1997,8 +1997,8 @@ export default function AdminQuoteDetails() {
               </CardTitle>
               <CardDescription>
                 {lang === 'es'
-                  ? 'Estado del envío de este lead al CRM del socio'
-                  : 'Delivery status of this lead to the partner CRM'}
+                  ? 'Estado del envío de este lead al CRM del Mover'
+                  : 'Delivery status of this lead to the Mover CRM'}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -2085,8 +2085,8 @@ export default function AdminQuoteDetails() {
             </CardTitle>
             <CardDescription>
               {lang === 'es' 
-                ? 'Calificaciones entre cliente y socio para esta mudanza'
-                : 'Ratings between client and partner for this move'}
+                ? 'Calificaciones entre cliente y Mover para esta mudanza'
+                : 'Ratings between client and Mover for this move'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -2120,8 +2120,8 @@ export default function AdminQuoteDetails() {
                         <div className="flex items-center gap-2">
                           <Badge variant={isClientToPartner ? 'default' : 'secondary'}>
                             {isClientToPartner 
-                              ? (lang === 'es' ? 'Cliente → Socio' : 'Client → Partner')
-                              : (lang === 'es' ? 'Socio → Cliente' : 'Partner → Client')}
+                              ? (lang === 'es' ? 'Cliente → Mover' : 'Client → Mover')
+                              : (lang === 'es' ? 'Mover → Cliente' : 'Mover → Client')}
                           </Badge>
                           <div className="flex items-center gap-1">
                             {[1, 2, 3, 4, 5].map((star) => (

@@ -29,6 +29,7 @@ import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { DeletionReturn, useDeletionReturn } from "@/components/admin/DeletionReturn";
 import { invalidateOrganizationQueries } from "@/lib/organization";
 import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
+import { AccountIdentity } from "@/components/AccountIdentity";
 
 interface UserDetails {
   id: string;
@@ -223,7 +224,7 @@ export default function AdminUserDetails() {
 
   const user = userError ? undefined : userData?.user;
   const reviewContactFallback = user?.clientAccessState === 'review';
-  const displayEmail = user?.email || (reviewContactFallback ? user?.intakeEmail : null);
+  const displayEmail = user?.email;
   const displayPhone = user?.phone || (reviewContactFallback ? user?.intakePhone : null);
   const clientAccessLabel = user?.clientAccessState ? clientAccessLabels[user.clientAccessState] : null;
   const roles = rolesData?.roles || [];
@@ -494,13 +495,13 @@ export default function AdminUserDetails() {
         </div>
          <Card className="border-primary/20 bg-primary/5" data-testid="card-user-identity-summary">
            <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
-             <div>
+             <div className="min-w-0">
                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl font-semibold">{user.fullName || displayEmail || (lang === 'es' ? 'Usuario sin nombre' : 'Unnamed user')}</h1>
+                  <h1 className="text-xl font-semibold"><AccountIdentity account={user} /></h1>
                  <Badge variant={user.isActive === false ? 'secondary' : 'default'}>{user.isActive === false ? (lang === 'es' ? 'Suspendido' : 'Suspended') : (lang === 'es' ? 'Activo' : 'Active')}</Badge>
                   {clientAccessLabel && <Badge className={clientAccessLabel.className}>{lang === 'es' ? clientAccessLabel.es : clientAccessLabel.en}</Badge>}
                </div>
-                <p className="text-sm text-muted-foreground">{displayEmail || '—'} · {lang === 'es' ? 'Identidad de usuario' : 'User identity'}</p>
+                {!user.email && user.intakeEmail && <p className="text-sm [overflow-wrap:anywhere]">{lang === 'es' ? 'Contacto de captura (no es correo de cuenta): ' : 'Intake contact (not account email): '}{user.intakeEmail}</p>}
                <p className="mt-1 text-xs text-muted-foreground">{assignedPlatformRoles.length} {lang === 'es' ? 'rol(es) de plataforma' : 'platform role(s)'} · {memberships.length} {lang === 'es' ? 'membresía(s) de empresa' : 'company membership(s)'}</p>
              </div>
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
@@ -533,7 +534,7 @@ export default function AdminUserDetails() {
               aria-selected={activeProfile === 'mover'}
             >
               <Truck className="mr-2 h-4 w-4" />
-              {lang === 'es' ? 'Socio' : 'Partner'}
+              Mover
             </Button>
           )}
           {hasAdminProfile && (
@@ -553,8 +554,8 @@ export default function AdminUserDetails() {
         {(activeProfile !== 'client' || !hasClientProfile) && (
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />{lang === 'es' ? 'Perfiles de usuario y socio' : 'User & partner profiles'}</CardTitle>
-              <CardDescription>{lang === 'es' ? 'Los perfiles de cliente y socio son roles de identidad, separados de los roles de empresa y plataforma.' : 'Client and partner profiles are identity roles, separate from company memberships and platform roles.'}</CardDescription>
+              <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />{lang === 'es' ? 'Perfiles de usuario y Mover' : 'User & Mover profiles'}</CardTitle>
+              <CardDescription>{lang === 'es' ? 'Los perfiles de cliente y Mover son roles de identidad, separados de los roles de empresa y plataforma.' : 'Client and Mover profiles are identity roles, separate from company memberships and platform roles.'}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               {(['client', 'mover'] as const).map((role) => {
@@ -709,7 +710,7 @@ export default function AdminUserDetails() {
                           {role === 'client' 
                             ? (lang === 'es' ? 'Cliente' : 'Client')
                             : role === 'mover'
-                            ? (lang === 'es' ? 'Socio' : 'Partner')
+                            ? 'Mover'
                             : 'Admin'}
                         </Badge>
                         {role === 'admin' && (
@@ -771,7 +772,7 @@ export default function AdminUserDetails() {
                 const company = entry.company || membership.company;
                 return (
                   <div key={membership.id} id={`membership-${membership.id}`} className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0"><p className="font-medium">{company?.companyName || company?.name || membership.companyName || '—'}</p><p className="text-xs text-muted-foreground">{company?.classification === 'both' ? (lang === 'es' ? 'Cliente y socio' : 'Client & partner') : company?.classification === 'partner' ? (lang === 'es' ? 'Empresa socia' : 'Partner company') : (lang === 'es' ? 'Empresa cliente' : 'Client company')}</p></div>
+                  <div className="min-w-0 [overflow-wrap:anywhere]"><p className="font-medium">{company?.companyName || company?.name || membership.companyName || '—'}</p><p className="text-xs text-muted-foreground">{company?.classification === 'both' ? (lang === 'es' ? 'Cliente y Mover' : 'Client & Mover') : company?.classification === 'partner' ? 'Mover' : (lang === 'es' ? 'Empresa cliente' : 'Client company')}</p><AccountIdentity account={user} /></div>
                   <div className="flex flex-wrap gap-2"><select aria-label={lang === 'es' ? 'Rol de membresía' : 'Membership role'} className="rounded border px-2 py-2 text-sm" value={membership.role} disabled={membership.role === 'owner' || membershipMutation.isPending} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { role: e.target.value } })}><option value="owner" disabled>Owner</option><option value="admin">Admin</option>{(company?.classification === 'client' || company?.classification === 'both') && <><option value="member">Member</option><option value="viewer">Viewer</option></>}{(company?.classification === 'partner' || company?.classification === 'both') && <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option>{company?.classification === 'partner' && <option value="viewer">Viewer</option>}</>}</select><select aria-label={lang === 'es' ? 'Estado de membresía' : 'Membership status'} className="rounded border px-2 py-2 text-sm" value={membership.status} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { status: e.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select></div>
                 </div>
                 );
@@ -782,7 +783,8 @@ export default function AdminUserDetails() {
         <OrganizationRelationships
           context="user"
           userId={user.id}
-          userName={user.fullName || user.email || undefined}
+          userName={user.fullName || [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined}
+          userEmail={user.email}
           memberships={memberships}
         />
 

@@ -53,24 +53,24 @@ function usePartnersDirectory() {
 
 const copy = {
   en: {
-    eyebrow: "OPERATIONS / PARTNERS", title: "Operations partners", intro: "Manage which companies can receive new sourcing opportunities. Existing commitments stay intact.",
-    search: "Search company or service area", all: "All partners", active: "Enabled", inactive: "Disabled", internal: "Internal fleet", external: "External company", setup: "Setup needed",
-    noResults: "No companies match this view.", back: "All partners", loading: "Loading partner directory", error: "Partner directory could not be loaded.", retry: "Try again",
+    eyebrow: "OPERATIONS / MOVERS", title: "Operations Movers", intro: "Manage which companies can receive new sourcing opportunities. Existing commitments stay intact.",
+    search: "Search company or service area", all: "All Movers", active: "Enabled", inactive: "Disabled", internal: "Internal fleet", external: "External company", setup: "Setup needed",
+    noResults: "No companies match this view.", back: "All Movers", loading: "Loading Mover directory", error: "Mover directory could not be loaded.", retry: "Try again",
     participation: "Sourcing participation", enabled: "Eligible for new sourcing", direct: "Direct allocation", bidding: "Bidding", internalFleet: "Internal fleet", save: "Save configuration", saving: "Saving…", cancel: "Discard changes",
-    note: "These settings only restrict new sourcing. They do not cancel bids, assignments, or services already in progress.", setupNote: "Review these settings and save to record the first participation review. Internal fleet still requires real resources and partner acceptance.",
-    status: "Partner status", areas: "Service areas", profile: "Partner profile", documents: "Documents", history: "Status history", membership: "Company membership",
+    note: "These settings only restrict new sourcing. They do not cancel bids, assignments, or services already in progress.", setupNote: "Review these settings and save to record the first participation review. Internal fleet still requires real resources and Mover acceptance.",
+    status: "Mover status", areas: "Service areas", profile: "Mover profile", documents: "Documents", history: "Status history", membership: "Company membership",
     commitments: "Commitment history", bids: "Bids", assignments: "Assignments", services: "Services", none: "No records yet.", quote: "Quote", statusLabel: "Status",
     saveError: "Configuration was not saved.", conflict: "Another administrator changed these settings. Reload this record before saving.", permissionHint: "Membership management requires the users permission.",
     updated: "Configuration saved", filter: "Filter by participation", allStates: "Every state", needsSetup: "Needs setup", enabledState: "Enabled", disabledState: "Disabled",
     companyInactive: "Company inactive",
   },
   es: {
-    eyebrow: "OPERACIONES / SOCIOS", title: "Socios de operaciones", intro: "Administra qué empresas pueden recibir nuevas oportunidades. Los compromisos existentes permanecen intactos.",
-    search: "Buscar empresa o zona de servicio", all: "Todos los socios", active: "Habilitados", inactive: "Deshabilitados", internal: "Flota interna", external: "Empresa externa", setup: "Configuración pendiente",
-    noResults: "Ninguna empresa coincide con esta vista.", back: "Todos los socios", loading: "Cargando directorio de socios", error: "No se pudo cargar el directorio.", retry: "Intentar de nuevo",
+    eyebrow: "OPERACIONES / MOVERS", title: "Movers de operaciones", intro: "Administra qué empresas pueden recibir nuevas oportunidades. Los compromisos existentes permanecen intactos.",
+    search: "Buscar empresa o zona de servicio", all: "Todos los Movers", active: "Habilitados", inactive: "Deshabilitados", internal: "Flota interna", external: "Empresa externa", setup: "Configuración pendiente",
+    noResults: "Ninguna empresa coincide con esta vista.", back: "Todos los Movers", loading: "Cargando directorio de Movers", error: "No se pudo cargar el directorio.", retry: "Intentar de nuevo",
     participation: "Participación en asignaciones", enabled: "Elegible para nuevas asignaciones", direct: "Asignación directa", bidding: "Cotización competitiva", internalFleet: "Flota interna", save: "Guardar configuración", saving: "Guardando…", cancel: "Descartar cambios",
-    note: "Estos ajustes solo restringen nuevas asignaciones. No cancelan ofertas, asignaciones ni servicios en curso.", setupNote: "Revisa y guarda estos ajustes para registrar la primera revisión de participación. La flota interna también requiere recursos reales y aceptación del socio.",
-    status: "Estado del socio", areas: "Zonas de servicio", profile: "Perfil del socio", documents: "Documentos", history: "Historial de estado", membership: "Membresía de empresa",
+    note: "Estos ajustes solo restringen nuevas asignaciones. No cancelan ofertas, asignaciones ni servicios en curso.", setupNote: "Revisa y guarda estos ajustes para registrar la primera revisión de participación. La flota interna también requiere recursos reales y aceptación del Mover.",
+    status: "Estado del Mover", areas: "Zonas de servicio", profile: "Perfil del Mover", documents: "Documentos", history: "Historial de estado", membership: "Membresía de empresa",
     commitments: "Historial de compromisos", bids: "Ofertas", assignments: "Asignaciones", services: "Servicios", none: "Aún no hay registros.", quote: "Cotización", statusLabel: "Estado",
     saveError: "No se guardó la configuración.", conflict: "Otro administrador modificó estos ajustes. Recarga este registro antes de guardar.", permissionHint: "La gestión de membresías requiere permiso de usuarios.",
     updated: "Configuración guardada", filter: "Filtrar por participación", allStates: "Todos los estados", needsSetup: "Pendiente", enabledState: "Habilitado", disabledState: "Deshabilitado",
@@ -215,7 +215,7 @@ function PartnerDetail() {
   ] : [];
   const cancel = () => setLocation("/admin/dashboard/partners");
   if (detail.isLoading) return <div className="mx-auto w-full max-w-5xl space-y-5"><div className="h-9 w-48 animate-pulse rounded bg-[#e9e6dd]" /><div className="h-64 animate-pulse rounded-3xl bg-[#e9e6dd]" /><div className="h-44 animate-pulse rounded-3xl bg-[#e9e6dd]" /></div>;
-  if (detail.isError || !row || !draft) return <div className="mx-auto max-w-3xl rounded-3xl border border-[#dfdbd0] bg-[#fbfaf6] p-8"><p role="alert" className="text-[#754b3d]">{detail.isError ? text.error : (es ? "No se encontró este socio." : "This partner could not be found.")}</p><div className="mt-5 flex gap-3"><Button variant="outline" onClick={() => void detail.refetch()}>{text.retry}</Button><Button onClick={cancel}>{text.back}</Button></div></div>;
+  if (detail.isError || !row || !draft) return <div className="mx-auto max-w-3xl rounded-3xl border border-[#dfdbd0] bg-[#fbfaf6] p-8"><p role="alert" className="text-[#754b3d]">{detail.isError ? text.error : (es ? "No se encontró este Mover." : "This Mover could not be found.")}</p><div className="mt-5 flex gap-3"><Button variant="outline" onClick={() => void detail.refetch()}>{text.retry}</Button><Button onClick={cancel}>{text.back}</Button></div></div>;
   const dirty = draft.enabled !== row.participation.enabled || draft.directAllocation !== row.participation.directAllocation || draft.bidding !== row.participation.bidding || draft.isInternal !== row.isInternal;
   const setDraftValue = (keyName: "enabled" | "directAllocation" | "bidding" | "isInternal", value: boolean) => setDraft((current) => current ? { ...current, [keyName]: value } : current);
   return <main className="mx-auto w-full max-w-6xl space-y-6">
@@ -229,7 +229,7 @@ function PartnerDetail() {
          {allowUsers && row.companyId && <Link className="inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm hover:bg-accent" href={`/admin/dashboard/companies/${encodeURIComponent(row.companyId)}`}>{text.membership}<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
       </div></div>
     </header>
-    <nav aria-label={es ? "Recursos del socio" : "Partner resources"} className="flex flex-wrap gap-2">
+    <nav aria-label={es ? "Recursos del Mover" : "Mover resources"} className="flex flex-wrap gap-2">
       {([["fleet", es ? "Flota" : "Fleet"], ["personnel", es ? "Personal" : "Personnel"], ["calendar", es ? "Disponibilidad efectiva" : "Effective availability"]] as const).map(([view, label]) => <Link key={view} href={`/admin/dashboard/partners/${encodeURIComponent(row.id)}?resource=${view}`} className="rounded-md border px-3 py-2 text-sm hover:bg-accent">{label}</Link>)}
     </nav>
     {resource && <section key={`${scope}:${row.id}:${resource}`} className="space-y-3 rounded-xl border p-4">

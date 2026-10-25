@@ -216,7 +216,7 @@ export default function MoverDocuments() {
 
   return <DashboardLayout links={sidebarLinks} userType="mover"><main className="mx-auto max-w-6xl space-y-6">
     <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">U-Storage Go · {es ? "Documentación de socios" : "Partner documentation"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos" : "Documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Consulta los documentos que U-Storage requiere para tu empresa y flota, y tus archivos internos." : "View U-Storage's required documents for your company and fleet, alongside your internal records."}</p></div>
+      <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">U-Storage Go · {es ? "Documentación de Movers" : "Mover documentation"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos" : "Documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Consulta los documentos que U-Storage requiere para tu empresa y flota, y tus archivos internos." : "View U-Storage's required documents for your company and fleet, alongside your internal records."}</p></div>
       {active && <Badge variant="outline" className="w-fit"><Building2 className="mr-1.5 h-3.5 w-3.5" />{active.company.companyName}</Badge>}
     </header>
 

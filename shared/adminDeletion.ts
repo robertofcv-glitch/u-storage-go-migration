@@ -5,12 +5,13 @@ export type DeletionDependency = {
   label: { es: string; en: string };
   reason: { es: string; en: string };
   count?: number;
-  records: Array<{ id: string; label: string; href?: string }>;
+  records: Array<{ id: string; label: string; labelEs?: string; href?: string }>;
 };
 export type DeletionPreview = {
   kind: DeletionKind;
   id: string;
   label: string;
+  account?: { fullName?: string | null; firstName?: string | null; lastName?: string | null; email?: string | null };
   canDelete: boolean;
   blockers: Array<{ code: string; count?: number; table?: string }>;
   linkedQuotes: Array<{ id: string; reference: string; href: string }>;

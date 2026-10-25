@@ -848,8 +848,8 @@ export default function ClientMoves() {
                     <Gavel className="h-12 w-12 mb-4" />
                     <p className="text-center">
                       {lang === 'es' 
-                        ? 'Aún no hay ofertas. Los socios están revisando tu solicitud.' 
-                        : 'No offers yet. Partners are reviewing your request.'}
+                        ? 'Aún no hay ofertas. Los Movers están revisando tu solicitud.'
+                        : 'No offers yet. Movers are reviewing your request.'}
                     </p>
                   </div>
                 )}

@@ -63,7 +63,7 @@ export function PartnerDocumentReviews({ documents, isSpanish, queryKey, admin =
         {admin && ["submitted", "pending"].includes(doc.status) && isCurrent && <Button variant="outline" size="sm" onClick={() => setReviewId(reviewId === doc.id ? null : doc.id)}>{isSpanish ? "Revisar" : "Review"}</Button>}
       </div>
       {reviewId === doc.id && <div className="mt-3 space-y-2">
-        <Textarea value={notes[doc.id] || ""} onChange={e => setNotes({ ...notes, [doc.id]: e.target.value })} placeholder={isSpanish ? "Nota para el socio; motivo obligatorio al rechazar" : "Note for partner; reason required to reject"} />
+        <Textarea value={notes[doc.id] || ""} onChange={e => setNotes({ ...notes, [doc.id]: e.target.value })} placeholder={isSpanish ? "Nota para el Mover; motivo obligatorio al rechazar" : "Note for Mover; reason required to reject"} />
         {review.isError && <p role="alert" className="text-sm text-destructive">{review.error.message}</p>}
         <div className="flex gap-2">
           <Button size="sm" onClick={() => review.mutate({ id: doc.id, status: "approved" })} disabled={review.isPending}><Check className="mr-1 h-4 w-4" />{isSpanish ? "Aprobar" : "Approve"}</Button>

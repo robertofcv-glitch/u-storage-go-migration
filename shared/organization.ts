@@ -12,6 +12,9 @@ export interface CanonicalOrganization {
   ownerUserId: string | null;
   moverProfileId: string | null;
   memberCount: number;
+  /** Present only on existing authorized administration projections. */
+  owner?: { id: string; fullName: string | null; firstName: string | null; lastName: string | null; email: string | null } | null;
+  accountSearch?: string;
 }
 
 export interface CanonicalOrganizationMembership {

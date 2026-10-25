@@ -35,7 +35,7 @@ export default function PartnersLanding() {
   return (
     <div className="min-h-screen bg-white font-sans">
       <SEO
-        title={isSpanish ? "Únete como Socio de Mudanzas" : "Join as a Moving Partner"}
+        title={isSpanish ? "Únete como Mover" : "Join as a Mover"}
         description={isSpanish 
           ? "Trabaja con U-Storage Go. Recibe trabajos de mudanza, aumenta tus ingresos y haz crecer tu negocio."
           : "Work with U-Storage Go. Receive moving jobs, increase your income, and grow your business."}
@@ -122,7 +122,7 @@ export default function PartnersLanding() {
                   {t('partners.login.welcome', { defaultValue: 'Grow your moving business with us.' })}
                 </h2>
                 <p className="mt-3 text-sm leading-relaxed text-[#6d6075]">
-                  {t('partners.login.subtitle', { defaultValue: 'Sign in or create an account to complete your verified partner application.' })}
+                  {t('partners.login.subtitle', { defaultValue: 'Sign in or create an account to complete your verified Mover application.' })}
                 </p>
                 <div className="mt-7 grid gap-3">
                   <Button className="h-12 bg-go-orange font-bold text-go-ink hover:bg-go-orange/85" onClick={() => openPartnerAuth("/sign-up")}>

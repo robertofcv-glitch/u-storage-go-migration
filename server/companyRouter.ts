@@ -4,6 +4,7 @@ import { db } from "./db";
 import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin, requireClient, requireMover, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { companyPermission, getCompanyMemberships, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
 import { and, eq, sql, ilike, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { activityLogs, moverProfiles, partnerCompanyMemberships, users, userRoles, companies, companyMemberships, quotes, COMPANY_CLASSIFICATIONS } from "@shared/schema";
 import { storage } from "./storage";
 import { buildOrganizationReconciliationReport } from "./services/organizationReconciliation";
@@ -269,7 +270,7 @@ export function registerCompanyRouter() {
     const hash = crypto.createHash("sha256").update(req.params.token).digest("hex");
     const [row] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.invitationTokenHash, hash), eq(companyMemberships.status, "invited")));
     if (row && (await db.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.id, row.id))).length)
-      return res.status(403).json({ message: "Use the partner invitation acceptance flow" });
+      return res.status(403).json({ message: "Use the Mover invitation acceptance flow" });
     if (!row || !user?.email || user.email.toLowerCase() !== row.invitedEmail?.toLowerCase()) return res.status(403).json({ message: "Invitation does not match authenticated email" });
     if (!row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) return res.status(410).json({ message: "Invitation has expired" });
     const [invitedCompany] = await db.select().from(companies).where(eq(companies.id, row.companyId));
@@ -285,7 +286,7 @@ export function registerCompanyRouter() {
     const hash = crypto.createHash("sha256").update(req.params.token).digest("hex");
     const [row] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.invitationTokenHash, hash), eq(companyMemberships.status, "invited")));
     if (row && (await db.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.id, row.id))).length)
-      return res.status(403).json({ message: "Use the partner invitation acceptance flow" });
+      return res.status(403).json({ message: "Use the Mover invitation acceptance flow" });
     if (!row || !user?.email || user.email.toLowerCase() !== row.invitedEmail?.toLowerCase()) return res.status(403).json({ message: "Invitation does not match authenticated email" });
     if (!row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) return res.status(410).json({ message: "Invitation has expired" });
     const [company] = await db.select().from(companies).where(eq(companies.id, row.companyId));
@@ -324,7 +325,7 @@ export function registerCompanyRouter() {
     });
     if (result.error === "not_found") return res.status(404).json({ message: "Membership not found" });
     if (result.error === "forbidden") return res.status(403).json({ message: "Admins cannot modify owners" });
-    if (result.error === "partner_scoped") return res.status(403).json({ message: "Partner-scoped memberships cannot be changed from client company tools" });
+    if (result.error === "partner_scoped") return res.status(403).json({ message: "Mover-scoped memberships cannot be changed from client company tools" });
     if (result.error === "self_role") return res.status(403).json({ message: "You cannot change your own role" });
     if (result.error === "owner_only") return res.status(403).json({ message: "Only a current owner may grant owner role" });
     if (result.error === "invalid") return res.status(400).json({ message: "Invalid client role or status" });
@@ -347,13 +348,28 @@ export function registerCompanyRouter() {
   // unchanged for deep links and integrations during the parity window.
   r.get("/admin/organization/companies", ...generalizedAdmin, async (req: any, res) => {
     const q = typeof req.query.search === "string" ? req.query.search.trim() : "";
-    const rows = await db.select({
-      company: companies,
-      memberCount: sql<number>`count(${companyMemberships.id})`,
+    const owners = alias(users, "organization_owner");
+    // Same module guard as company details, which already exposes member identity.
+    // Never fetch the broader user directory to enrich a company.
+    const rows = await db.select({ company: companies, membership: companyMemberships,
+      user: { id: users.id, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName, email: users.email },
+      owner: { id: owners.id, fullName: owners.fullName, firstName: owners.firstName, lastName: owners.lastName, email: owners.email },
     }).from(companies).leftJoin(companyMemberships, eq(companyMemberships.companyId, companies.id))
-      .where(q ? or(ilike(companies.name, `%${q}%`), ilike(companies.id, `%${q}%`)) : undefined)
-      .groupBy(companies.id).orderBy(companies.name);
-    res.json({ organizations: rows.map((row) => canonicalCompany(row.company, Number(row.memberCount || 0))), contractVersion: 1 });
+      .leftJoin(users, eq(users.id, companyMemberships.userId))
+      .leftJoin(owners, eq(owners.id, companies.ownerUserId)).orderBy(companies.name);
+    const grouped = new Map<string, any>();
+    for (const row of rows) {
+      const value = grouped.get(row.company.id) || { ...canonicalCompany(row.company), owner: row.owner,
+        accountSearch: [row.owner?.fullName, row.owner?.firstName, row.owner?.lastName, row.owner?.email].filter(Boolean).join(" ") };
+      if (row.membership) value.memberCount++;
+      if (row.user?.id) {
+        value.accountSearch += ` ${row.user.fullName || ""} ${row.user.firstName || ""} ${row.user.lastName || ""} ${row.user.email || ""}`;
+        if (row.user.id === row.company.ownerUserId) value.owner = row.user;
+      }
+      grouped.set(row.company.id, value);
+    }
+    res.json({ organizations: [...grouped.values()].filter(row =>
+      !q || `${row.name} ${row.id} ${row.accountSearch}`.toLowerCase().includes(q.toLowerCase())), contractVersion: 1 });
   });
   r.get("/admin/organization/users", ...generalizedUsers, async (_req: any, res) => {
     const [rows, roleRows] = await Promise.all([
@@ -467,7 +483,7 @@ export function registerCompanyRouter() {
   r.post("/admin/companies", ...generalizedAdmin, async (req: any, res) => {
     const name = String(req.body?.name || req.body?.companyName || "").trim();
     const classification = String(req.body?.classification || "client");
-    if (classification !== "partner") return res.status(403).json({ message: "Client companies can only be created explicitly by the client. Use partner onboarding for a new mover." });
+    if (classification !== "partner") return res.status(403).json({ message: "Client companies can only be created explicitly by the client. Use Mover onboarding for a new Mover." });
     if (!name || name.length > 200 || !classifications.includes(classification as any)) {
       return res.status(400).json({ message: "name and a valid classification (client, partner, or both) are required" });
     }
@@ -510,14 +526,14 @@ export function registerCompanyRouter() {
       if (!before) return null;
       if ((data.classification === "partner" || data.classification === "both") && !before.moverProfileId) {
         const ownerId = req.body?.ownerUserId || before.ownerUserId;
-        if (!ownerId) throw new Error("Partner classification requires an owner user");
+        if (!ownerId) throw new Error("Mover classification requires an owner user");
         const [ownerMembership] = await tx.select().from(companyMemberships).where(and(
           eq(companyMemberships.companyId, before.id),
           eq(companyMemberships.userId, ownerId),
           eq(companyMemberships.role, "owner"),
           eq(companyMemberships.status, "active"),
         ));
-        if (!ownerMembership) throw new Error("Partner classification requires an active company owner");
+        if (!ownerMembership) throw new Error("Mover classification requires an active company owner");
         const [profile] = await tx.insert(moverProfiles).values({ id: before.id, userId: ownerId, companyName: data.name || before.name, partnerStatus: "active" }).returning();
         data.moverProfileId = profile.id; data.ownerUserId = ownerId;
         await tx.insert(partnerCompanyMemberships).values({
@@ -591,8 +607,8 @@ export function registerCompanyRouter() {
     if (role === "owner" && target.role !== "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });
     const result = await guardedGeneralizedMembershipMutation(target.companyId, target.id, remove ? undefined : { role, status, updatedBy: actor(req) }, canManageMovers);
     if (result.error === "not_found") return res.status(404).json({ message: "Membership not found" });
-    if (result.error === "partner_permission") return res.status(403).json({ message: "Managing operational partner membership requires mover permission" });
-    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational partner owner cannot be removed" });
+    if (result.error === "partner_permission") return res.status(403).json({ message: "Managing operational Mover membership requires Mover permission" });
+    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational Mover owner cannot be removed" });
     const mutatedTarget: any = (result as any).target;
     await companyAudit(req, `company.member.${remove ? "removed" : "updated"}`, mutatedTarget.companyId, { membershipId: mutatedTarget.id, userId: req.params.userId });
     res.json(remove ? { success: true } : membershipView((result as any).membership));
@@ -634,7 +650,7 @@ export function registerCompanyRouter() {
     if (!allowedRoles.includes(role) || !["invited", "active", "suspended"].includes(status)) return res.status(400).json({ message: "Invalid role or status" });
     if (role === "owner" && target.role !== "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });
     const result = await guardedGeneralizedMembershipMutation(target.companyId, target.id, { role, status, updatedBy: actor(req) });
-    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational partner owner cannot be removed or demoted" });
+    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational Mover owner cannot be removed or demoted" });
     const row = result.membership!;
     await companyAudit(req, "company.member.updated", target.companyId, { membershipId: target.id, role, status });
     res.json(row);
@@ -643,7 +659,7 @@ export function registerCompanyRouter() {
     const [target] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.id, req.params.membershipId), eq(companyMemberships.companyId, req.params.companyId)));
     if (!target) return res.status(404).json({ message: "Membership not found" });
     const result = await guardedGeneralizedMembershipMutation(target.companyId, target.id);
-    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational partner owner cannot be removed" });
+    if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational Mover owner cannot be removed" });
     await companyAudit(req, "company.member.removed", target.companyId, { membershipId: target.id });
     res.json({ success: true });
   });
@@ -708,7 +724,7 @@ export function registerCompanyRouter() {
     if (!row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) return res.status(410).json({ message: "Invitation has expired" });
     const [generalizedCompany] = await db.select().from(companies).where(eq(companies.id, row.companyId));
     const [profile] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, row.companyId));
-    if (!generalizedCompany?.isActive || !["partner", "both"].includes(generalizedCompany.classification) || ["suspended", "inactive"].includes(profile?.partnerStatus || "")) return res.status(403).json({ message: "Partner company is not active" });
+    if (!generalizedCompany?.isActive || !["partner", "both"].includes(generalizedCompany.classification) || ["suspended", "inactive"].includes(profile?.partnerStatus || "")) return res.status(403).json({ message: "Mover company is not active" });
     const [alreadyMember] = await db.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships)
       .where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
     if (alreadyMember) return res.status(409).json({ message: "This account is already a company member" });

@@ -37,7 +37,7 @@ async function inspect(tx: any, input: RelationshipChange) {
   const userId = input.operation === "add" || input.operation === "transfer" ? input.userId : member?.userId;
   const [account] = userId ? await tx.select().from(users).where(eq(users.id, userId)).for("update") : [];
   if (input.operation !== "remove" && !account?.isActive) review("An active existing user is required; pending invitations cannot be moved or made owner");
-  const user = account || { id: member?.userId || null, fullName: member?.invitedEmail || "Pending invitation", isActive: false };
+   const user = account || { id: member?.userId || null, fullName: null, email: null, isActive: false };
   const profileIds = organizations.map((row: any) => row.moverProfileId).filter(Boolean);
   const profiles = profileIds.length ? await tx.select().from(moverProfiles).where(inArray(moverProfiles.id, profileIds)).orderBy(moverProfiles.id).for("update") : [];
   for (const organization of organizations) {
@@ -85,7 +85,12 @@ export async function previewRelationship(input: RelationshipChange) {
       fingerprint: state.fingerprint, operation: input.operation, readOnly: true,
       source: { id: state.company.id, name: state.company.name },
       destination: { id: state.target.id, name: state.target.name },
-      user: { id: state.user.id, name: state.user.fullName || state.user.email },
+      user: { id: state.user.id, name: state.user.fullName || [state.user.firstName, state.user.lastName].filter(Boolean).join(" ") || null,
+        email: state.user.email || null },
+      invitedEmail: state.member?.status === "invited" ? state.member.invitedEmail : null,
+      previousOwner: input.operation === "transfer" ? (await tx.select({
+        id: users.id, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName, email: users.email,
+      }).from(users).where(eq(users.id, state.member.userId)))[0] : null,
       membershipId: state.member?.id || null,
       warnings: [
         "This changes access, not historical quotes, payments, services, fleet, documents or commitments.",

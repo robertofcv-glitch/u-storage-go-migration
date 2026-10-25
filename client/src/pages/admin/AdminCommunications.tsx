@@ -875,7 +875,7 @@ export default function AdminCommunications() {
     const labels: Record<string, { en: string; es: string }> = {
       user: { en: 'User', es: 'Usuario' },
       client: { en: 'Client', es: 'Cliente' },
-      mover: { en: 'Mover', es: 'Socio' },
+      mover: { en: 'Mover', es: 'Mover' },
       admin: { en: 'Admin', es: 'Admin' },
     };
     return labels[type]?.[isEs ? 'es' : 'en'] || type;
@@ -2809,7 +2809,7 @@ export default function AdminCommunications() {
                     <SelectContent>
                       <SelectItem value="all_users">{isEs ? 'Todos los usuarios' : 'All Users'}</SelectItem>
                       <SelectItem value="clients">{isEs ? 'Solo clientes' : 'Clients Only'}</SelectItem>
-                      <SelectItem value="movers">{isEs ? 'Solo partners' : 'Movers Only'}</SelectItem>
+                      <SelectItem value="movers">{isEs ? 'Solo Movers' : 'Movers Only'}</SelectItem>
                       <SelectItem value="active">{isEs ? 'Usuarios activos' : 'Active Users'}</SelectItem>
                       <SelectItem value="inactive">{isEs ? 'Usuarios inactivos' : 'Inactive Users'}</SelectItem>
                     </SelectContent>
@@ -3040,7 +3040,7 @@ export default function AdminCommunications() {
                   <SelectContent>
                     <SelectItem value="all_users">{isEs ? 'Todos los usuarios' : 'All Users'}</SelectItem>
                     <SelectItem value="clients">{isEs ? 'Solo clientes' : 'Clients Only'}</SelectItem>
-                    <SelectItem value="movers">{isEs ? 'Solo partners' : 'Movers Only'}</SelectItem>
+                    <SelectItem value="movers">{isEs ? 'Solo Movers' : 'Movers Only'}</SelectItem>
                     <SelectItem value="admins">{isEs ? 'Solo administradores' : 'Admins Only'}</SelectItem>
                   </SelectContent>
                 </Select>

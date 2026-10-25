@@ -1,3 +1,4 @@
+import { AccountIdentity } from "@/components/AccountIdentity";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -97,7 +98,7 @@ export function AdminMoversContent() {
     },
     onSuccess: (data) => {
       toast({
-        title: i18n.language === 'es' ? 'Impersonando socio' : 'Impersonating partner',
+        title: i18n.language === 'es' ? 'Impersonando Mover' : 'Impersonating Mover',
         description: data.user?.fullName || data.user?.email,
       });
       window.location.href = '/mover/dashboard';
@@ -168,7 +169,7 @@ export function AdminMoversContent() {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/roles/admin/users'] });
       setShowDetailsDialog(false);
       toast({
-        title: i18n.language === 'es' ? 'Socio actualizado' : 'Partner updated',
+        title: i18n.language === 'es' ? 'Mover actualizado' : 'Mover updated',
         description: i18n.language === 'es' ? 'Los cambios se guardaron correctamente' : 'Changes saved successfully',
       });
     } catch (error) {
@@ -241,7 +242,7 @@ export function AdminMoversContent() {
           <p className="text-muted-foreground">{t('dashboard.admin.allMovers')}</p>
         </div>
           <Badge variant="secondary" className="text-lg px-4 py-2">
-            {partners.length} {i18n.language === 'es' ? 'socios' : 'partners'}
+            {partners.length} Movers
           </Badge>
         </div>
 
@@ -254,7 +255,7 @@ export function AdminMoversContent() {
                 </div>
                 <div>
                   <div className="text-2xl font-bold text-green-900">{partners.length}</div>
-                  <div className="text-sm text-green-700">{i18n.language === 'es' ? 'Socios Registrados' : 'Registered Partners'}</div>
+                  <div className="text-sm text-green-700">{i18n.language === 'es' ? 'Movers Registrados' : 'Registered Movers'}</div>
                 </div>
               </div>
             </CardContent>
@@ -295,7 +296,7 @@ export function AdminMoversContent() {
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder={i18n.language === 'es' ? 'Buscar socios...' : 'Search partners...'}
+              placeholder={i18n.language === 'es' ? 'Buscar Movers...' : 'Search Movers...'}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-10"
@@ -318,7 +319,7 @@ export function AdminMoversContent() {
               </div>
             ) : filteredPartners.length === 0 ? (
               <div className="flex items-center justify-center h-64 text-slate-400 border-2 border-dashed rounded-lg">
-                {searchQuery ? (i18n.language === 'es' ? 'No se encontraron socios' : 'No partners found') : (i18n.language === 'es' ? 'No hay socios registrados' : 'No partners registered')}
+                {searchQuery ? (i18n.language === 'es' ? 'No se encontraron Movers' : 'No Movers found') : (i18n.language === 'es' ? 'No hay Movers registrados' : 'No Movers registered')}
               </div>
             ) : (
               <div className="space-y-4">
@@ -336,7 +337,7 @@ export function AdminMoversContent() {
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-semibold text-foreground">
-                              {partner.profile?.companyName || partner.user.fullName || (i18n.language === 'es' ? 'Sin nombre' : 'No name')}
+                              {partner.profile?.companyName || (i18n.language === 'es' ? 'Mover sin nombre' : 'Unnamed Mover')}
                             </span>
                             {partner.profile?.verified && (
                               <Badge className="bg-green-100 text-green-800">
@@ -352,20 +353,14 @@ export function AdminMoversContent() {
                               {getUserRoles(partner.user.id).map(role => (
                                 <Badge key={role} className={roleColors[role]}>
                                   {role === 'client' ? (i18n.language === 'es' ? 'Cliente' : 'Client') :
-                                   role === 'mover' ? (i18n.language === 'es' ? 'Socio' : 'Partner') :
+                                   role === 'mover' ? 'Mover' :
                                    role === 'admin' ? 'Admin' : role}
                                 </Badge>
                               ))}
                             </span>
                           </div>
-                          
+                          <AccountIdentity account={partner.user} />
                           <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                            {partner.user.email && (
-                              <span className="flex items-center gap-1">
-                                <Mail className="h-3 w-3" />
-                                {partner.user.email}
-                              </span>
-                            )}
                             {partner.user.phone && (
                               <span className="flex items-center gap-1">
                                 <Phone className="h-3 w-3" />
@@ -437,7 +432,7 @@ export function AdminMoversContent() {
                             size="sm"
                             onClick={() => impersonateMutation.mutate(partner.user.id)}
                             disabled={impersonateMutation.isPending}
-                            title={i18n.language === 'es' ? 'Impersonar socio' : 'Impersonate partner'}
+                            title={i18n.language === 'es' ? 'Impersonar Mover' : 'Impersonate Mover'}
                             data-testid={`button-impersonate-partner-${partner.user.id}`}
                           >
                             <UserRoundCog className="h-4 w-4" />
@@ -458,10 +453,10 @@ export function AdminMoversContent() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Truck className="h-5 w-5" />
-              {i18n.language === 'es' ? 'Detalles del Socio' : 'Partner Details'}
+              {i18n.language === 'es' ? 'Detalles del Mover' : 'Mover Details'}
             </DialogTitle>
             <DialogDescription>
-              {selectedPartner?.profile?.companyName || (i18n.language === 'es' ? 'Ver y editar información del socio' : 'View and edit partner information')}
+              {selectedPartner?.profile?.companyName || (i18n.language === 'es' ? 'Ver y editar información del Mover' : 'View and edit Mover information')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -533,7 +528,7 @@ export function AdminMoversContent() {
                     data-testid="checkbox-partner-role-mover"
                   />
                   <label htmlFor="partner-role-mover" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                    {i18n.language === 'es' ? 'Socio' : 'Partner'}
+                    Mover
                   </label>
                 </div>
                 <div className="flex items-center space-x-2">
@@ -559,7 +554,7 @@ export function AdminMoversContent() {
               <div>
                 <Label>{i18n.language === 'es' ? 'Cuenta Activa' : 'Active Account'}</Label>
                 <p className="text-xs text-muted-foreground">
-                  {i18n.language === 'es' ? 'El socio puede acceder al sistema' : 'Partner can access the system'}
+                  {i18n.language === 'es' ? 'El Mover puede acceder al sistema' : 'Mover can access the system'}
                 </p>
               </div>
               <Switch

@@ -53,9 +53,9 @@ const permissionLabels: Record<string, { es: string; en: string; description: { 
     description: { es: 'Crear, editar y eliminar usuarios', en: 'Create, edit and delete users' }
   },
   canManageMovers: {
-    es: 'Gestionar Socios',
-    en: 'Manage Partners',
-    description: { es: 'Verificar y administrar socios de mudanza', en: 'Verify and manage moving partners' }
+    es: 'Gestionar Movers',
+    en: 'Manage Movers',
+    description: { es: 'Verificar y administrar Movers', en: 'Verify and manage Movers' }
   },
   canManageQuotes: {
     es: 'Gestionar Cotizaciones',

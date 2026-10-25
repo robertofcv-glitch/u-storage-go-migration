@@ -18,7 +18,7 @@ export function registerOperationsPartnersRouter() {
   });
   router.get("/admin/operations/partners/:id", async (req, res) => {
     const partner = (await listOperationsPartners()).find(row => row.id === req.params.id);
-    if (!partner) return res.status(404).json({ message: "Partner not found" });
+    if (!partner) return res.status(404).json({ message: "Mover not found" });
     // Only operational references: private customer/financial payloads remain on
     // their existing independently authorized detail routes.
     const [bids, assignments, services] = await Promise.all([
@@ -35,7 +35,7 @@ export function registerOperationsPartnersRouter() {
   });
   router.get("/admin/operations/partners/:id/resources/:resource", async (req, res) => {
     const [p] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
-    if (!p) return res.status(404).json({ message: "Partner not found" });
+    if (!p) return res.status(404).json({ message: "Mover not found" });
     switch (req.params.resource) {
       case "fleet": return res.json(await db.select().from(partnerVehicles).where(eq(partnerVehicles.moverProfileId, p.id)));
       case "truck-types": return res.json(await db.select().from(truckTypes));

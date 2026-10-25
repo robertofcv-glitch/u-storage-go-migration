@@ -15,6 +15,7 @@ import type { OrganizationImpactPreview } from "@shared/organization";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { DeletionReturn, useDeletionReturn } from "@/components/admin/DeletionReturn";
 import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
+import { AccountIdentity } from "@/components/AccountIdentity";
 
 async function req(url: string, init?: RequestInit) {
   const response = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
@@ -34,13 +35,14 @@ export default function AdminCompanyDetails() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [inviteLink, setInviteLink] = useState("");
+  const [inviteRecipient, setInviteRecipient] = useState<{ companyId: string; email: string } | null>(null);
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const detail = useQuery<any>({ queryKey: [`/api/admin/companies/${id}`], queryFn: () => req(`/api/admin/companies/${id}`), enabled: !!id });
   const company = detail.isError ? undefined : detail.data?.company || detail.data;
   const memberships = detail.data?.memberships || company?.memberships || [];
   const classification = company?.classification || "client";
   const isClientOnly = classification === "client";
-  const owner = memberships.find((entry: any) => (entry.membership || entry).role === "owner");
+  const owner = memberships.find((entry: any) => (entry.user?.id || (entry.membership || entry).userId) === company?.ownerUserId);
   const lifecycleOperation = company?.isActive === false ? "reactivate" : "suspend";
   const impact = useQuery<OrganizationImpactPreview>({
     queryKey: [`/api/admin/companies/${id}/impact-preview`, lifecycleOperation],
@@ -65,11 +67,17 @@ export default function AdminCompanyDetails() {
     onError: (error: any) => toast({ title: es ? "No se pudo cambiar el estado" : "Status change failed", description: error.message, variant: "destructive" }),
   });
   const member = useMutation({
-    mutationFn: ({ membershipId, method, data }: any) => req(`/api/admin/companies/${id}/memberships${membershipId ? `/${membershipId}` : ""}`, { method, body: data && JSON.stringify(data) }),
+    mutationFn: async ({ membershipId, method, data }: any) => ({
+      ...await req(`/api/admin/companies/${id}/memberships${membershipId ? `/${membershipId}` : ""}`, { method, body: data && JSON.stringify(data) }),
+      invitationContext: { companyId: id, email: data?.email },
+    }),
     onSuccess: (data: any, variables: any) => {
       refresh();
       const token = data?.inviteToken || data?.token;
-      if (variables.method === "POST" && token) setInviteLink(data?.inviteLink || `${window.location.origin}/accept-company-invitation/${token}`);
+      if (variables.method === "POST") {
+        setInviteLink(token ? data?.inviteLink || `${window.location.origin}/accept-company-invitation/${token}` : "");
+        setInviteRecipient(token ? data.invitationContext : null);
+      }
       if (variables.method === "POST") setEmail("");
       toast({ title: variables.method === "POST" ? (es ? "Invitación creada" : "Invitation created") : (es ? "Membresía actualizada" : "Membership updated") });
     },
@@ -88,17 +96,28 @@ export default function AdminCompanyDetails() {
     <DeletionReturn />
     <Button variant="ghost" onClick={() => setLocation("/admin/dashboard/usuarios")}><ArrowLeft className="mr-2 h-4 w-4" />{es ? "Volver a organizaciones" : "Back to organizations"}</Button>
     <Card className="border-primary/20 bg-primary/5">
-      <CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle className="flex items-center gap-2"><Building2 />{company.name || company.companyName || (es ? "Empresa sin nombre" : "Unnamed company")}</CardTitle><CardDescription className="mt-1">{company.email || company.contactEmail || "—"} · {es ? "Resumen de organización" : "Organization summary"}</CardDescription></div><Badge variant={company.isActive === false ? "secondary" : "default"}>{company.isActive === false ? (es ? "Suspendida" : "Suspended") : (es ? "Activa" : "Active")}</Badge></div></CardHeader>
+      <CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 [overflow-wrap:anywhere]"><CardTitle className="flex items-center gap-2"><Building2 className="shrink-0" />{company.name || company.companyName || (es ? "Empresa sin nombre" : "Unnamed company")}</CardTitle><CardDescription className="mt-1">{es ? "Contacto de empresa: " : "Business contact: "}{company.email || company.contactEmail || (es ? "No disponible" : "Unavailable")}</CardDescription></div><Badge variant={company.isActive === false ? "secondary" : "default"}>{company.isActive === false ? (es ? "Suspendida" : "Suspended") : (es ? "Activa" : "Active")}</Badge></div></CardHeader>
       <CardContent className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-2 text-sm"><Badge variant="outline">{classification === "both" ? (es ? "Cliente y socio" : "Client & partner") : classification === "partner" ? (es ? "Socio" : "Partner") : (es ? "Cliente" : "Client")}</Badge><span className="text-muted-foreground">{memberships.length} {es ? "miembro(s)" : "member(s)"}</span><span className="text-muted-foreground">{es ? "Propietario: " : "Owner: "}{owner ? (owner.user || owner).fullName || (owner.user || owner).email || "—" : (es ? "No asignado" : "Unassigned")}</span></div>
+        <div className="flex min-w-0 flex-wrap gap-2 text-sm"><Badge variant="outline">{classification === "both" ? (es ? "Cliente y Mover" : "Client & Mover") : classification === "partner" ? "Mover" : (es ? "Cliente" : "Client")}</Badge><span className="text-muted-foreground">{memberships.length} {es ? "miembro(s)" : "member(s)"}</span><span>{es ? "Cuenta propietaria: " : "Owner account: "}<AccountIdentity account={owner?.user} /></span></div>
         <div className="flex flex-wrap gap-2"><Button variant={company.isActive === false ? "default" : "destructive"} onClick={() => setLifecycleOpen(true)} disabled={lifecycle.isPending}>{company.isActive === false ? (es ? "Reactivar empresa" : "Reactivate company") : (es ? "Suspender empresa" : "Suspend company")}</Button><SuperAdminDelete kind="companies" id={company.id || id} onDeleted={() => deletionReturn.path ? deletionReturn.returnToPreview() : setLocation("/admin/dashboard/usuarios", { replace: true })} /></div>
       </CardContent>
     </Card>
-    <Card><CardHeader><CardTitle>{es ? "Perfil y clasificación" : "Profile & classification"}</CardTitle><CardDescription>{es ? "La clasificación define las operaciones y roles disponibles; no cambia el acceso de plataforma." : "Classification defines operations and available roles; it does not change platform access."}</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name || company.name || ""} onChange={event => setName(event.target.value)} /><select aria-label={es ? "Clasificación" : "Classification"} className="rounded-md border px-2" value={classification} onChange={event => save.mutate({ classification: event.target.value })}><option value="client">{es ? "Cliente" : "Client"}</option><option value="partner">{es ? "Socio" : "Partner"}</option><option value="both">{es ? "Cliente y socio" : "Both"}</option></select><Button disabled={!name.trim() || save.isPending} onClick={() => save.mutate({ name: name.trim() })}>{es ? "Guardar perfil" : "Save profile"}</Button></CardContent></Card>
+    <Card><CardHeader><CardTitle>{es ? "Perfil y clasificación" : "Profile & classification"}</CardTitle><CardDescription>{es ? "La clasificación define las operaciones y roles disponibles; no cambia el acceso de plataforma." : "Classification defines operations and available roles; it does not change platform access."}</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name || company.name || ""} onChange={event => setName(event.target.value)} /><select aria-label={es ? "Clasificación" : "Classification"} className="rounded-md border px-2" value={classification} onChange={event => save.mutate({ classification: event.target.value })}><option value="client">{es ? "Cliente" : "Client"}</option><option value="partner">Mover</option><option value="both">{es ? "Cliente y Mover" : "Client & Mover"}</option></select><Button disabled={!name.trim() || save.isPending} onClick={() => save.mutate({ name: name.trim() })}>{es ? "Guardar perfil" : "Save profile"}</Button></CardContent></Card>
     <Card><CardHeader><CardTitle>{es ? "Miembros y propietarios" : "Members & ownership"}</CardTitle><CardDescription>{es ? "Estos roles son de la empresa, no roles administrativos de plataforma." : "These are company roles, not platform administration roles."}</CardDescription></CardHeader><CardContent className="space-y-3">
       <div className="flex gap-2"><Input aria-label={es ? "Correo para invitar" : "Invite email"} value={email} onChange={event => setEmail(event.target.value)} placeholder="email@example.com" /><Button disabled={!email || member.isPending} onClick={() => member.mutate({ method: "POST", data: { email, role: isClientOnly ? "member" : "viewer" } })}><MailPlus className="mr-2 h-4 w-4" />{es ? "Invitar" : "Invite"}</Button></div>
-      {inviteLink && <div className="rounded-md border bg-muted/40 p-3"><p className="mb-2 text-sm font-medium">{es ? "Enlace de invitación" : "Invitation link"}</p><div className="flex gap-2"><Input readOnly value={inviteLink} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar" : "Copy"}</Button></div></div>}
-       {memberships.map((entry: any) => { const membership = entry.membership || entry; const user = entry.user || entry; const isOwner = membership.role === "owner"; return <div className="flex flex-wrap justify-between gap-2 border-b py-2" id={`membership-${membership.id}`} key={membership.id}><span className="flex items-center gap-2">{user.fullName || user.email || membership.invitedEmail || "—"} {isOwner && <Badge variant="outline">{es ? "Propietario" : "Owner"}</Badge>}</span><div className="flex flex-wrap gap-2"><select aria-label={es ? "Rol del miembro" : "Member role"} className="rounded border px-1 text-sm" value={membership.role} disabled={isOwner || member.isPending} onChange={event => member.mutate({ membershipId: membership.id, method: "PATCH", data: { role: event.target.value } })}><option value="owner" disabled={!isOwner}>Owner</option><option value="admin">Admin</option>{(classification === "client" || classification === "both") && <><option value="member">Member</option><option value="viewer">Viewer</option></>}{(classification === "partner" || classification === "both") && <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option></>}</select><select aria-label={es ? "Estado de membresía" : "Membership status"} className="rounded border px-1 text-sm" value={membership.status} onChange={event => member.mutate({ membershipId: membership.id, method: "PATCH", data: { status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select></div></div>; })}
+      {inviteLink && inviteRecipient && inviteRecipient.companyId === id && <div className="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3">
+        <AccountIdentity pending invitedEmail={inviteRecipient.email} />
+        <p className="text-sm font-medium">{es ? "Enlace de invitación" : "Invitation link"}</p>
+        <div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" aria-label={es ? "Enlace de invitación" : "Invitation link"} readOnly value={inviteLink} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar" : "Copy"}</Button></div>
+      </div>}
+        {memberships.map((entry: any) => { const membership = entry.membership || entry; const isOwner = membership.role === "owner"; return <div className="flex min-w-0 flex-wrap justify-between gap-2 border-b py-2" id={`membership-${membership.id}`} key={membership.id}>
+          <span className="flex min-w-0 flex-wrap items-center gap-2"><AccountIdentity account={entry.user} invitedEmail={membership.invitedEmail} pending={membership.status === "invited"} />{isOwner && <Badge variant="outline">{es ? "Propietario" : "Owner"}</Badge>}</span>
+          <div className="flex flex-wrap gap-2">
+            <select aria-label={es ? "Rol del miembro" : "Member role"} className="rounded border px-1 text-sm" value={membership.role} disabled={isOwner || member.isPending} onChange={event => member.mutate({ membershipId: membership.id, method: "PATCH", data: { role: event.target.value } })}>
+              <option value="owner" disabled={!isOwner}>Owner</option><option value="admin">Admin</option>{(classification === "client" || classification === "both") && <><option value="member">Member</option><option value="viewer">Viewer</option></>}{(classification === "partner" || classification === "both") && <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option></>}
+            </select>
+            <select aria-label={es ? "Estado de membresía" : "Membership status"} className="rounded border px-1 text-sm" value={membership.status} onChange={event => member.mutate({ membershipId: membership.id, method: "PATCH", data: { status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select>
+          </div></div>; })}
     </CardContent></Card>
      <OrganizationRelationships
        context="company"

@@ -106,7 +106,7 @@ export function registerPartnerTeamRouter() {
   const r = Router();
   r.use("/partner", requireAuth);
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
-    const rows = await db.select({ membership: partnerCompanyMemberships, user: { id: users.id, email: users.email, fullName: users.fullName } })
+    const rows = await db.select({ membership: partnerCompanyMemberships, user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })
       .from(partnerCompanyMemberships).leftJoin(users, eq(users.id, partnerCompanyMemberships.userId))
       .where(eq(partnerCompanyMemberships.companyId, req.company.id));
     const personnel = await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role,

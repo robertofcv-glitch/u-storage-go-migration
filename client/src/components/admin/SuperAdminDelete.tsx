@@ -12,6 +12,7 @@ import { useCurrentIdentity, type CurrentIdentity } from "@/hooks/useAuth";
 import { refreshAfterDeletion } from "@/lib/adminDeletion";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
 import { DeletionDependencies } from "./DeletionDependencies";
+import { AccountIdentity } from "@/components/AccountIdentity";
 
 type SuperAdminDeleteProps = {
   kind: DeletionKind;
@@ -188,10 +189,10 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     </Button>
 
     <Dialog open={open} onOpenChange={value => { if (!deletion.isPending) closeDialog(value); }}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] min-w-0 overflow-y-auto sm:max-w-xl [overflow-wrap:anywhere] [&_*]:min-w-0 [&_button]:h-auto [&_button]:whitespace-normal [&_button]:py-2 [&_a]:whitespace-normal">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pr-10 text-destructive">
-            <AlertTriangle className="h-5 w-5" />
+            <AlertTriangle className="h-5 w-5 shrink-0" />
             {es ? `Eliminar ${name} permanentemente` : `Permanently delete ${name}`}
           </DialogTitle>
           <DialogDescription>
@@ -225,15 +226,15 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               ? "No se confirmó la eliminación. El resultado puede requerir revisión, incluso de la cuenta de acceso. Actualiza la vista previa antes de volver a confirmar."
               : "Deletion was not confirmed. The outcome may require review, including the sign-in account. Refresh the preview before confirming again."}</p>}
             <div className="rounded-md border bg-muted/30 p-3">
-               <p className="font-medium break-words">{preview.data.label || id}</p>
+              {kind === "users" && preview.data.account ? <AccountIdentity account={preview.data.account} /> : <p className="font-medium break-words">{preview.data.label || id}</p>}
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>
             </div>
             <p className="text-sm">{es
               ? "Orden: revisa y elimina por separado cotizaciones elegibles; resuelve los bloqueos restantes; transfiere la propiedad o elimina una empresa propia elegible antes de eliminar su propietario. Una membresía ordinaria no exige eliminar su empresa. Vuelve, actualiza y confirma cada registro por separado."
               : "Order: review and separately delete eligible quotes; resolve remaining blockers; transfer ownership or delete an eligible owned business before deleting its owner. Ordinary membership does not require deleting its business. Return, refresh and explicitly confirm each record separately."}</p>
             {preview.data.businessClassification === "both" && <p className="rounded-md border p-3 text-sm">{es
-              ? "Cliente y socio son capacidades de una sola empresa. La eliminación afecta ambas capacidades y su perfil de mover vinculado."
-              : "Client and partner are capabilities of one business. Deletion affects both capabilities and its linked mover profile."}</p>}
+              ? "Cliente y Mover son capacidades de una sola empresa. La eliminación afecta ambas capacidades y su perfil de Mover vinculado."
+              : "Client and Mover are capabilities of one business. Deletion affects both capabilities and its linked Mover profile."}</p>}
 
             {preview.data.blockers.length > 0 && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "No se puede eliminar" : "Deletion blocked"}</h3>
@@ -272,7 +273,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
             {!preview.data.dependencies && <section className="space-y-2">
               <h3 className="text-sm font-semibold">{es ? "Registros afectados" : "Affected records"}</h3>
               {preview.data.affected.length ? <ul className="divide-y rounded-md border text-sm">
-                {preview.data.affected.map((entry, index) => <li key={`${entry.table}-${index}`} className="flex justify-between gap-3 px-3 py-2">
+                {preview.data.affected.map((entry, index) => <li key={`${entry.table}-${index}`} className="flex flex-wrap justify-between gap-3 px-3 py-2">
                   <span>{entry.table}</span>
                   <span className="shrink-0 text-muted-foreground">{entry.count} · {entry.action === "unlink" ? (es ? "desvincular" : "unlink") : (es ? "eliminar" : "delete")}</span>
                 </li>)}
@@ -306,10 +307,10 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
           </div>
         )}
 
-        <DialogFooter className="gap-2 sm:gap-2">
+        <DialogFooter className="flex-wrap items-stretch gap-2 sm:gap-2 [&_button]:max-w-full [&_svg]:shrink-0">
           <Button type="button" variant="outline" disabled={deletion.isPending} onClick={() => closeDialog(false)}>{es ? "Cancelar" : "Cancel"}</Button>
           {preview.data && <Button type="button" variant="outline" onClick={refreshPreview} disabled={preview.isFetching || deletion.isPending}>
-            <RefreshCw className="mr-2 h-4 w-4" />{es ? "Actualizar vista previa" : "Refresh preview"}
+            <RefreshCw className="mr-2 h-4 w-4" /><span className="min-w-0 [overflow-wrap:anywhere]">{es ? "Actualizar vista previa" : "Refresh preview"}</span>
           </Button>}
           <Button
             type="button"
@@ -317,7 +318,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
             disabled={!canConfirm}
             onClick={() => { if (canConfirm && !submitting.current) { submitting.current = true; deletion.mutate(); } }}
           >
-            <Trash2 className="mr-2 h-4 w-4" />{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : (es ? "Eliminar definitivamente" : "Delete permanently")}
+            <Trash2 className="mr-2 h-4 w-4" /><span className="min-w-0 [overflow-wrap:anywhere]">{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : (es ? "Eliminar definitivamente" : "Delete permanently")}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

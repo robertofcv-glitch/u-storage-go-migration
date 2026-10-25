@@ -411,12 +411,12 @@ export default function AdminSettings() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <Users className="h-5 w-5" />
-                  {lang === 'es' ? 'Sincronizar Perfiles de Socios' : 'Sync Partner Profiles'}
+                  {lang === 'es' ? 'Sincronizar Perfiles de Movers' : 'Sync Mover Profiles'}
                 </CardTitle>
                 <CardDescription>
                   {lang === 'es' 
-                    ? 'Crear perfiles de socio para usuarios con el rol "socio" que no tienen perfil. Útil después de asignar roles manualmente o migrar datos.'
-                    : 'Create partner profiles for users with the "mover" role who don\'t have a profile. Useful after manually assigning roles or migrating data.'}
+                    ? 'Crear perfiles de Mover para usuarios con el rol "Mover" que no tienen perfil. Útil después de asignar roles manualmente o migrar datos.'
+                    : 'Create Mover profiles for users with the "mover" role who don\'t have a profile. Useful after manually assigning roles or migrating data.'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">

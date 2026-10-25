@@ -331,7 +331,7 @@ export function AdminUsersContent() {
                           {roles.map(role => (
                             <Badge key={role} className={roleColors[role]}>
                               {role === 'client' ? (i18n.language === 'es' ? 'Cliente' : 'Client') :
-                               role === 'mover' ? (i18n.language === 'es' ? 'Socio' : 'Partner') :
+                               role === 'mover' ? 'Mover' :
                                role === 'admin' ? 'Admin' : role}
                             </Badge>
                           ))}
@@ -455,7 +455,7 @@ export function AdminUsersContent() {
                     data-testid="checkbox-role-mover"
                   />
                   <label htmlFor="role-mover" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                    {i18n.language === 'es' ? 'Socio' : 'Partner'}
+                    Mover
                   </label>
                 </div>
                 <div className="flex items-center space-x-2">

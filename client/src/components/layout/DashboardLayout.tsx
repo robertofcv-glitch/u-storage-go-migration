@@ -433,7 +433,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
 
   // Use current impersonated user if available, otherwise fallback to props
   const displayUser = currentUser;
-  const userTitle = displayUser ? getUserDisplayName(displayUser) : (userType === 'client' ? 'Client User' : userType === 'mover' ? 'Mover Partner' : 'Admin User');
+  const userTitle = displayUser ? getUserDisplayName(displayUser) : (userType === 'client' ? 'Client User' : userType === 'mover' ? 'Mover' : 'Admin User');
   const userInitials = displayUser ? getUserInitials(displayUser) : (userType === 'client' ? 'CU' : userType === 'mover' ? 'MP' : 'AU');
   const userEmail = displayUser?.email || `${userType}@u-storage-go.com`;
 

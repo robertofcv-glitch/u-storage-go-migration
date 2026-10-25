@@ -63,7 +63,7 @@ export function Navbar() {
 
   const getRoleLabel = (role: string) => {
     if (role === 'client') return i18n.language === 'es' ? 'Panel Cliente' : 'Client Dashboard';
-    if (role === 'mover') return i18n.language === 'es' ? 'Panel Socio' : 'Partner Dashboard';
+    if (role === 'mover') return i18n.language === 'es' ? 'Panel Mover' : 'Mover Dashboard';
     return i18n.language === 'es' ? 'Panel Admin' : 'Admin Dashboard';
   };
 
@@ -193,7 +193,7 @@ export function Navbar() {
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setLocation('/mover')} className="cursor-pointer">
                     <Truck className="mr-2 h-4 w-4" />
-                    {i18n.language === 'es' ? 'Socio' : 'Partner'}
+                    Mover
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setLocation('/sign-in')} className="cursor-pointer">
                     <Shield className="mr-2 h-4 w-4" />
@@ -288,7 +288,7 @@ export function Navbar() {
                         <UserCircle className="mr-2 h-4 w-4" /> {i18n.language === 'es' ? 'Cliente' : 'Client'}
                       </Button>
                       <Button variant="ghost" className="justify-start" onClick={() => setLocation('/mover')}>
-                        <Truck className="mr-2 h-4 w-4" /> {i18n.language === 'es' ? 'Socio' : 'Partner'}
+                        <Truck className="mr-2 h-4 w-4" /> Mover
                       </Button>
                       <Button variant="ghost" className="justify-start" onClick={() => setLocation('/sign-in')}>
                         <Shield className="mr-2 h-4 w-4" /> Admin

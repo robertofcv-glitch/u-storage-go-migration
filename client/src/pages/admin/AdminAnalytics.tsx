@@ -175,7 +175,7 @@ export default function AdminAnalytics() {
               {lang === 'es' ? 'Usuarios' : 'Users'}
             </TabsTrigger>
             <TabsTrigger value="partners" data-testid="tab-partners">
-              {lang === 'es' ? 'Partners' : 'Partners'}
+              Movers
             </TabsTrigger>
             <TabsTrigger value="moves" data-testid="tab-moves">
               {lang === 'es' ? 'Mudanzas' : 'Moves'}
@@ -265,7 +265,7 @@ export default function AdminAnalytics() {
                       <span className="text-2xl font-bold">{data.totalUsers}</span>
                     </div>
                     <div className="flex items-center justify-between p-4 bg-muted rounded-lg">
-                      <span className="font-medium">{lang === 'es' ? 'Total de Partners' : 'Total Partners'}</span>
+                      <span className="font-medium">{lang === 'es' ? 'Total de Movers' : 'Total Movers'}</span>
                       <span className="text-2xl font-bold">{data.totalPartners}</span>
                     </div>
                   </div>
@@ -278,9 +278,9 @@ export default function AdminAnalytics() {
             <div className="grid gap-4 lg:grid-cols-2">
               <Card>
                 <CardHeader>
-                  <CardTitle>{lang === 'es' ? 'Leads por Partner' : 'Leads by Partner'}</CardTitle>
+                  <CardTitle>{lang === 'es' ? 'Leads por Mover' : 'Leads by Mover'}</CardTitle>
                   <CardDescription>
-                    {lang === 'es' ? 'Cotizaciones originadas desde partners' : 'Quotes originated from partners'}
+                    {lang === 'es' ? 'Cotizaciones originadas desde Movers' : 'Quotes originated from Movers'}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="h-[300px]">
@@ -308,7 +308,7 @@ export default function AdminAnalytics() {
                     </ResponsiveContainer>
                   ) : (
                     <div className="flex items-center justify-center h-full text-muted-foreground">
-                      {lang === 'es' ? 'Sin datos de partners aún' : 'No partner data yet'}
+                      {lang === 'es' ? 'Sin datos de Movers aún' : 'No Mover data yet'}
                     </div>
                   )}
                 </CardContent>
@@ -316,7 +316,7 @@ export default function AdminAnalytics() {
 
               <Card>
                 <CardHeader>
-                  <CardTitle>{lang === 'es' ? 'Rendimiento de Partners' : 'Partner Performance'}</CardTitle>
+                  <CardTitle>{lang === 'es' ? 'Rendimiento de Movers' : 'Mover Performance'}</CardTitle>
                 </CardHeader>
                 <CardContent className="h-[300px]">
                   {data.partnerLeads.length > 0 ? (
@@ -331,7 +331,7 @@ export default function AdminAnalytics() {
                     </ResponsiveContainer>
                   ) : (
                     <div className="flex items-center justify-center h-full text-muted-foreground">
-                      {lang === 'es' ? 'Sin datos de partners aún' : 'No partner data yet'}
+                      {lang === 'es' ? 'Sin datos de Movers aún' : 'No Mover data yet'}
                     </div>
                   )}
                 </CardContent>
@@ -553,9 +553,9 @@ export default function AdminAnalytics() {
 
               <Card>
                 <CardHeader>
-                  <CardTitle>{lang === 'es' ? 'Partners Mejor Calificados' : 'Top Rated Partners'}</CardTitle>
+                  <CardTitle>{lang === 'es' ? 'Movers Mejor Calificados' : 'Top Rated Movers'}</CardTitle>
                   <CardDescription>
-                    {lang === 'es' ? 'Partners con mejor promedio de calificación' : 'Partners with highest average rating'}
+                    {lang === 'es' ? 'Movers con mejor promedio de calificación' : 'Movers with highest average rating'}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="h-[300px]">
@@ -571,7 +571,7 @@ export default function AdminAnalytics() {
                     </ResponsiveContainer>
                   ) : (
                     <div className="flex items-center justify-center h-full text-muted-foreground">
-                      {lang === 'es' ? 'Sin calificaciones de partners aún' : 'No partner ratings yet'}
+                      {lang === 'es' ? 'Sin calificaciones de Movers aún' : 'No Mover ratings yet'}
                     </div>
                   )}
                 </CardContent>
@@ -770,7 +770,7 @@ export default function AdminAnalytics() {
 
                   <Card>
                     <CardHeader>
-                      <CardTitle>{lang === 'es' ? 'Rendimiento de Partners' : 'Partner Performance'}</CardTitle>
+                      <CardTitle>{lang === 'es' ? 'Rendimiento de Movers' : 'Mover Performance'}</CardTitle>
                     </CardHeader>
                     <CardContent className="h-[300px]">
                       {(marketingData?.partnerPerformance || []).length > 0 ? (
@@ -797,7 +797,7 @@ export default function AdminAnalytics() {
                         </div>
                       ) : (
                         <div className="flex items-center justify-center h-full text-muted-foreground">
-                          {lang === 'es' ? 'Sin datos de partners aún' : 'No partner data yet'}
+                          {lang === 'es' ? 'Sin datos de Movers aún' : 'No Mover data yet'}
                         </div>
                       )}
                     </CardContent>

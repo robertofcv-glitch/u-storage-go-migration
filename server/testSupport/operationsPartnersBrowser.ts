@@ -35,7 +35,7 @@ export function operationsPartnerFixture() {
 export async function checkOperationsPartners(page: Page, origin: string, fixture: ReturnType<typeof operationsPartnerFixture>) {
   const base = "/admin/dashboard/partners";
   await page.goto(origin + base);
-  await page.getByRole("heading", { name: /Socios de operaciones|Operations partners/ }).waitFor();
+  await page.getByRole("heading", { name: /Movers de operaciones|Operations Movers/ }).waitFor();
   const header = await page.locator("header").first().elementHandle();
   const search = page.getByPlaceholder(/Buscar empresa|Search company/);
   await search.fill("not-an-existing-company");
@@ -99,19 +99,19 @@ export async function checkOperationsPartners(page: Page, origin: string, fixtur
   assert.equal(await enabled.isChecked(), false);
   await page.goto(origin + "/admin/dashboard/movers");
   await page.waitForURL(url => url.pathname === base);
-  await page.getByRole("heading", { name: /Socios de operaciones|Operations partners/ }).waitFor();
+  await page.getByRole("heading", { name: /Movers de operaciones|Operations Movers/ }).waitFor();
   const pattern = "**/api/admin/operations/partners";
   await page.route(pattern, route => route.fulfill({ status: 503, json: { message: "Synthetic failure" } }));
   await page.reload();
-  await page.getByRole("alert").filter({ hasText: /No se pudo cargar el directorio|Partner directory could not/ }).waitFor();
+  await page.getByRole("alert").filter({ hasText: /No se pudo cargar el directorio|Mover directory could not/ }).waitFor();
   await page.unroute(pattern);
   await page.getByRole("button", { name: /Intentar de nuevo|Try again/ }).click();
   await page.getByText("Synthetic Operations Fleet", { exact: true }).waitFor();
   await page.getByRole("button", { name: /Toggle Language/ }).click();
-  await page.getByRole("heading", { name: "Operations partners", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Operations Movers", exact: true }).waitFor();
   await page.getByPlaceholder("Search company or service area").waitFor();
   await page.getByRole("button", { name: /Toggle Language/ }).click();
-  await page.getByRole("heading", { name: "Socios de operaciones", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Movers de operaciones", exact: true }).waitFor();
   fixture.legacyProfileAccess = false;
   await page.goto(origin + base + "/operations-b");
   await page.getByRole("heading", { name: "Synthetic External Partner", exact: true }).waitFor();

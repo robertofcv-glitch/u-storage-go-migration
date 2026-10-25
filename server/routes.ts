@@ -4403,11 +4403,11 @@ export async function registerRoutes(
         // Check if they already have a mover profile
         const existingProfile = await storage.getMoverProfile(user.id);
         if (existingProfile) {
-          return res.status(400).json({ message: "This user already has a partner profile" });
+          return res.status(400).json({ message: "This user already has a Mover profile" });
         }
       } else {
         return res.status(409).json({ code: "MANAGED_SIGNUP_REQUIRED",
-          message: "The partner must complete verified Clerk signup before its profile can be created." });
+          message: "The Mover must complete verified Clerk signup before its profile can be created." });
       }
 
       // Create mover profile
@@ -4645,7 +4645,7 @@ export async function registerRoutes(
       const userId = getUserId(req);
 
       if (!moverProfileIds || !Array.isArray(moverProfileIds) || moverProfileIds.length === 0) {
-        return res.status(400).json({ message: "At least one partner must be selected" });
+        return res.status(400).json({ message: "At least one Mover must be selected" });
       }
 
       const quote = await storage.getQuote(quoteId);

@@ -215,6 +215,6 @@ export async function setupAuth(app: Express) {
       if (!(await storage.hasRole(userId, "mover"))) await storage.addUserRole({ userId, role: "mover" });
       await storage.ensureCompanyOwnerMembership(profile.id, userId);
       res.json({ profile, success: true });
-    } catch { res.status(500).json({ message: "Partner onboarding failed" }); }
+    } catch { res.status(500).json({ message: "Mover onboarding failed" }); }
   });
 }
