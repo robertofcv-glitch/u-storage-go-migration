@@ -20,3 +20,13 @@ Use the word “Movers” more broadly across the platform.
 **Why:** The user explicitly requested broader use of this term.
 
 **How to apply:** Use Mover/Movers consistently for moving businesses while keeping client Empresas and operational personnel functions distinct.
+
+Owner selectors for both client-company and Mover creation in Organizations must
+show only non-deleted eligible accounts.
+
+**Why:** The user repeated that deleted users were still appearing when creating
+either kind of company and explicitly required only non-deleted users.
+
+**How to apply:** Verify authoritative lifecycle evidence and stale-list behavior
+for both dialogs; never infer deletion from names or email formatting or confuse
+retained lead profiles with verified account lifecycle.
