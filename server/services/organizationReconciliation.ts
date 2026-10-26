@@ -20,10 +20,26 @@ export type OrganizationReconciliationReport = {
 /** Read-only parity report. It never inserts, updates, deletes, or guesses a match. */
 export async function buildOrganizationReconciliationReport(executor: ReconciliationExecutor = db): Promise<OrganizationReconciliationReport> {
   const [legacyCompanies, generalizedCompanies, legacyMemberships, generalizedMemberships, accounts] = await Promise.all([
-    executor.select().from(moverProfiles),
-    executor.select().from(companies),
-    executor.select().from(partnerCompanyMemberships),
-    executor.select().from(companyMemberships),
+    executor.select({
+      id: moverProfiles.id, userId: moverProfiles.userId,
+      companyName: moverProfiles.companyName, partnerStatus: moverProfiles.partnerStatus,
+    }).from(moverProfiles),
+    executor.select({
+      id: companies.id, moverProfileId: companies.moverProfileId,
+      classification: companies.classification, ownerUserId: companies.ownerUserId,
+      name: companies.name, isActive: companies.isActive,
+    }).from(companies),
+    // Team personnel linkage is separately rolled out and is not parity evidence.
+    executor.select({
+      id: partnerCompanyMemberships.id, companyId: partnerCompanyMemberships.companyId,
+      userId: partnerCompanyMemberships.userId, role: partnerCompanyMemberships.role,
+      status: partnerCompanyMemberships.status,
+    }).from(partnerCompanyMemberships),
+    executor.select({
+      id: companyMemberships.id, companyId: companyMemberships.companyId,
+      userId: companyMemberships.userId, role: companyMemberships.role,
+      status: companyMemberships.status, invitationExpiresAt: companyMemberships.invitationExpiresAt,
+    }).from(companyMemberships),
     executor.select({ id: users.id }).from(users),
   ]);
   const generalizedByMover = new Map<string, string[]>();

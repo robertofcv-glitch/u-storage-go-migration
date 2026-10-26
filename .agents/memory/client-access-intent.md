@@ -39,3 +39,14 @@ staff signup must require.
 **How to apply:** Enforce this requirement on the server using provider evidence,
 not UI routing or browser metadata. Client email verification must not implicitly
 grant staff privileges.
+
+Guests must be able to make another legitimate quote in the same session without
+logging in. Protect quoting and metered AI from scraping/bot overuse, and offer
+call/contact assistance when usage limits are reached.
+
+**Why:** The user explicitly requested repeat guest quotes with abuse protection
+and a human-contact option once limits are reached.
+
+**How to apply:** Separate starting a fresh quote from resetting abuse allowances.
+Preserve existing submissions and verified access. Any specific numerical limits
+are implementation proposals, not an owner-confirmed permanent product rule.

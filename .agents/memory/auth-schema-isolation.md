@@ -16,3 +16,13 @@ missing feature field even after weakening the readiness check.
 strict. Block uninstalled features locally, without inventing bindings or
 privileges. Preserve account identities and diagnose missing dependencies using
 allowlisted schema metadata rather than raw SQL errors.
+
+Apply the same isolation to cross-company consistency reports: optional team
+linkage must not become a prerequisite for reading existing membership evidence.
+
+**Why:** Broad compatibility-membership selection made an unrelated read-only
+admin report fail when the separately approved team linkage rollout was absent.
+
+**How to apply:** Project only evidence actually used by the report. Keep
+required-evidence failures explicit, retain authorization checks, and test both
+healthy parity and genuine discrepancies on a schema without optional metadata.
