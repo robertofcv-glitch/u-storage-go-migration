@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import type { DeletionPreview } from "@shared/adminDeletion";
 import { companyDeletionIdentity } from "./adminDeletion/companyIdentity";
+import { describeRelationship } from "./adminDeletion/relationships";
 
 test("real deletion dialogs identify linked quotes, require confirmation, and fail closed in both languages and phone layouts", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "admin-deletion-browser-"));
@@ -28,6 +29,9 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   let authorized = true, failCapability = false, conflict = false, stress = false;
   let companyCase: { name: string | null; blocked?: boolean } | undefined;
   const deletes: any[] = [], errors: string[] = [];
+  // Exercise the actual server-owned bilingual descriptions, not copied prose.
+  const intakeDependencies = await Promise.all(["quote_client_intakes", "quote_prospects"].map(table =>
+    describeRelationship({} as any, "public", table, "quote_id=$1", "synthetic-quotes", "owned", "delete", 1, new Set())));
   const context = await browser.newContext();
   await context.route("**/__fixture/provider-session", route => route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "deletion-fixture" } }));
   await context.route("**/api/**", async route => {
@@ -50,6 +54,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       linkedCompanies: [], affected: [{ table: kind, count: 1, action: "delete" }],
       retainedAudit: true, removesSignInAccount: kind === "users", recovery: false,
       confirmationText: "DELETE TEST-QUOTE-001", previewToken: "synthetic-preview-token",
+      dependencies: kind === "quotes" ? intakeDependencies : undefined,
     };
     if (kind === "companies" && companyCase) {
       Object.assign(preview, companyDeletionIdentity(id, companyCase.name), {
@@ -93,6 +98,13 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       await page.locator('[data-delete-kind="quotes"] button').click();
       dialog = page.getByRole("dialog");
       await dialog.getByText("TEST-QUOTE-001", { exact: true }).waitFor();
+      for (const dependency of intakeDependencies) {
+        await dialog.getByText(`${dependency.label[lang as "es" | "en"]} · 1`, { exact: true }).waitFor();
+      }
+      assert.equal(await dialog.getByText(/Order:|Orden:/).count(), 0);
+      assert.equal(await dialog.getByText(/Only this quote's intake|Solo se eliminan los registros/).count(), 2);
+      assert.equal(await dialog.getByText(/Quote intake record.*1|Registro de captura de cotización.*1/).count(), 1);
+      if (lang === "es") await page.screenshot({ path: path.join(tmpdir(), "quote-intake-deletion-es.png"), fullPage: true, animations: "disabled" });
       assert.equal(await confirmButton.isDisabled(), true);
       await dialog.locator("input").fill("DELETE wrong quote");
       await dialog.locator("textarea").fill("Synthetic cleanup");

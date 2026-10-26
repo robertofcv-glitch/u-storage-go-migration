@@ -100,7 +100,10 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (p === "/api/admin/organization/users" || p === "/api/admin/users") return send({ users: removed.has("u") ? [] : [user] });
     if (p === "/api/admin/organization/companies" || p === "/api/admin/companies") return send({ companies: removed.has("c") ? [] : [company] });
     if (p === "/api/admin/users/u") return removed.has("u") ? send({}, 404) : send({ user });
-    if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({ company, memberships: ownership ? memberships() : [] });
+    if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({
+      company: { ...company, ownerUserId: ownership ? (transferred ? "new" : "u") : null },
+      memberships: ownership ? memberships() : [],
+    });
     if (p === "/api/admin/organization/relationships/preview") {
       const { change } = route.request().postDataJSON();
       return send({ fingerprint: "synthetic-transfer", operation: change.operation, readOnly: true,
@@ -180,7 +183,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       await page.waitForURL(url => url.pathname === "/admin/dashboard/usuarios");
       assert.equal(removed.has(id), true);
       assert.equal(removed.has(kind === "companies" ? "u" : "c"), false, "other account is retained");
-      await page.getByText("No results found.", { exact: true }).waitFor();
+      await page.getByText("No results for these filters", { exact: true }).waitFor();
       assert.ok(reads.includes(`/api/admin/organization/${kind}`));
     }
     // Ownership is a separate prerequisite: follow the company and use the
@@ -189,21 +192,17 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await go("/admin/dashboard/users/u");
     await action().click();
     await dialog().getByRole("link", { name: company.name }).click();
-    const relationshipField = (name: string) => page.locator("label").filter({ has: page.getByText(name, { exact: true }) }).locator("select");
-    await relationshipField("Operation").selectOption("transfer");
-    await relationshipField("Current owner").selectOption("owner");
-    await relationshipField("New owner (active member)").selectOption("new");
-    await page.getByRole("button", { name: "Preview change", exact: true }).click();
-    await page.getByRole("button", { name: "Review and confirm", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm change", exact: true }).click();
-    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    // Current membership management protects ownership; do not restore its
+    // retired transfer option just to satisfy an older deletion journey.
+    await page.getByText("Ownership cannot be suspended or transferred from membership management.", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("option", { name: /Transfer ownership/i }).count(), 0);
     const readsBeforeReturn = reads.filter(p => p === "/api/admin/deletions/users/u").length;
     await page.getByRole("button", { name: "Return to record and refresh preview" }).click();
-    await dialog().locator("input:enabled").waitFor();
+    await dialog().locator("input:disabled").waitFor();
     assert.equal(await dialog().locator("input").inputValue(), "");
     assert.equal(await dialog().locator("textarea").inputValue(), "");
     assert.ok(reads.filter(p => p === "/api/admin/deletions/users/u").length > readsBeforeReturn);
-    assert.equal(removed.has("c"), false, "ownership transfer never deletes the business");
+    assert.equal(removed.has("c"), false, "reviewing ownership never deletes the business");
     assert.equal(removed.has("u"), false, "dependency resolution never deletes its original target");
     // Alternatively delete an eligible owned company, not its member accounts.
     transferred = false;

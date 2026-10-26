@@ -36,6 +36,8 @@ const labels: Record<string, [string, string]> = {
   inventory_items: ["Inventario", "Inventory"], quote_services: ["Servicios cotizados", "Quoted services"],
   quote_add_ons: ["Servicios adicionales", "Add-ons"], quote_status_history: ["Estados de cotización", "Quote status history"],
   quote_activity_log: ["Actividad de cotización", "Quote activity"], quote_intake_attachments: ["Adjuntos", "Attachments"],
+  quote_client_intakes: ["Registro de captura de cotización", "Quote intake record"],
+  quote_prospects: ["Vínculo de cotización con prospecto", "Quote prospect link"],
   guest_quote_submissions: ["Capturas de invitados", "Guest submissions"], pre_quote_notifications: ["Notificaciones", "Notifications"],
   quote_calculations: ["Cálculos", "Calculations"], quote_documents: ["Documentos de cotización", "Quote documents"],
   crm_outbox: ["Entregas CRM", "CRM deliveries"],
@@ -130,6 +132,11 @@ export async function describeRelationship(client: PoolClient, schema: string, t
     records: [],
   };
   if (!known) return dependency;
+  if (disposition === "delete" && ["quote_client_intakes", "quote_prospects"].includes(table)) {
+    dependency.reason = bilingual(
+      "Solo se eliminan los registros de captura o vínculos de esta cotización. Se conservan la cuenta del cliente, su perfil duradero de prospecto, la empresa y los vínculos de otras cotizaciones para una posible vinculación posterior de la cuenta.",
+      "Only this quote's intake or link records are deleted. The client account, durable prospect profile, business and other quotes' links remain available for later account claiming.");
+  }
   const relationship = relationshipReason(table, column);
   dependency.reason = bilingual(`${relationship.es} ${dependency.reason.es}`, `${relationship.en} ${dependency.reason.en}`);
   const personColumns = ["user_id", "member_user_id", "actor_id", "completed_by", "invited_by", "updated_by",

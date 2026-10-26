@@ -198,6 +198,122 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       assert.equal(c.canDelete, true, JSON.stringify(c.blockers));
       assert.equal((await remove(c)).status, 200);
     });
+    await t.test("quote intake cleanup is exact, transactional and retains shared client profiles", async () => {
+      await db.execute(sql.raw(await readFile("migrations/0030_claimable_client_profiles.sql", "utf8")));
+      await newUser("intake-client");
+      await db.execute(sql`INSERT INTO client_prospects(user_id,state,source,email)
+        VALUES('intake-client','unclaimed','quote_intake_v1','intake-client@example.test')`);
+      await db.execute(sql`INSERT INTO companies(id,name,owner_user_id)
+        VALUES('intake-company','Retained intake company','intake-client')`);
+      const intake = (id: string) => db.execute(sql`INSERT INTO quote_client_intakes(quote_id) VALUES(${id})`);
+      const link = (id: string) => db.execute(sql`INSERT INTO quote_prospects(quote_id,user_id,state)
+        VALUES(${id},'intake-client','associated')`);
+      const rows = async (table: string, id: string) => (await db.execute(
+        sql`SELECT * FROM ${sql.identifier(table)} WHERE quote_id=${id}`)).rows;
+      await newQuote("intake-shared", "intake-client", "intake-company");
+      await intake("intake-shared");
+      await link("intake-shared");
+      const retained = {
+        user: (await db.execute(sql`SELECT * FROM users WHERE id='intake-client'`)).rows,
+        prospect: (await db.execute(sql`SELECT * FROM client_prospects WHERE user_id='intake-client'`)).rows,
+        company: (await db.execute(sql`SELECT * FROM companies WHERE id='intake-company'`)).rows,
+        intake: await rows("quote_client_intakes", "intake-shared"),
+        link: await rows("quote_prospects", "intake-shared"),
+      };
+      for (const mode of ["intake", "link", "both"]) {
+        const id = `intake-${mode}`;
+        await newQuote(id, "intake-client", "intake-company");
+        if (mode !== "link") await intake(id);
+        if (mode !== "intake") await link(id);
+        const p = await preview("quotes", id);
+        assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+        for (const [table, present, en, es] of [
+          ["quote_client_intakes", mode !== "link", "Quote intake record", "Registro de captura de cotización"],
+          ["quote_prospects", mode !== "intake", "Quote prospect link", "Vínculo de cotización con prospecto"],
+        ] as const) {
+          assert.equal(p.affected.find(d => d.table === table)?.count, present ? 1 : undefined);
+          if (present) {
+            const d = p.dependencies!.find(d => d.label.en === en)!;
+            assert.equal(d.label.es, es);
+            assert.equal(d.disposition, "delete");
+            assert.equal(d.count, 1);
+            assert.match(d.reason.en, /Only this quote's/);
+            assert.match(d.reason.es, /Solo se eliminan/);
+          }
+        }
+        // Repeat authorization is enforced even with an eligible signed preview.
+        assert.equal((await remove(p, "ordinary-admin")).status, 403);
+        assert.equal((await remove(p)).status, 200);
+        assert.deepEqual(await rows("quote_client_intakes", id), []);
+        assert.deepEqual(await rows("quote_prospects", id), []);
+        assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE target_id=${id}`)).rows[0].state, "completed");
+      }
+      assert.deepEqual((await db.execute(sql`SELECT * FROM users WHERE id='intake-client'`)).rows, retained.user);
+      assert.deepEqual((await db.execute(sql`SELECT * FROM client_prospects WHERE user_id='intake-client'`)).rows, retained.prospect);
+      assert.deepEqual((await db.execute(sql`SELECT * FROM companies WHERE id='intake-company'`)).rows, retained.company);
+      assert.deepEqual(await rows("quote_client_intakes", "intake-shared"), retained.intake);
+      assert.deepEqual(await rows("quote_prospects", "intake-shared"), retained.link);
+
+      await newQuote("intake-stale");
+      const empty = await preview("quotes", "intake-stale");
+      await intake("intake-stale");
+      assert.equal((await remove(empty)).body.code, "REFRESH_PREVIEW");
+      const one = await preview("quotes", "intake-stale");
+      await link("intake-stale");
+      assert.equal((await remove(one)).body.code, "REFRESH_PREVIEW");
+      const both = await preview("quotes", "intake-stale");
+      await db.execute(sql`UPDATE quote_prospects SET state='review' WHERE quote_id='intake-stale'`);
+      assert.equal((await remove(both)).body.code, "REFRESH_PREVIEW");
+      const current = await preview("quotes", "intake-stale");
+      // Fail on the root after child cleanup, proving transaction/audit rollback.
+      await db.execute(sql`CREATE FUNCTION synthetic_reject_quote_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'synthetic rollback'; END $$`);
+      await db.execute(sql`CREATE TRIGGER synthetic_reject_quote_delete BEFORE DELETE ON quotes
+        FOR EACH ROW WHEN (OLD.id='intake-stale') EXECUTE FUNCTION synthetic_reject_quote_delete()`);
+      assert.equal((await remove(current)).status, 503);
+      assert.equal((await rows("quote_client_intakes", "intake-stale")).length, 1);
+      assert.equal((await rows("quote_prospects", "intake-stale")).length, 1);
+      assert.equal((await db.execute(sql`SELECT count(*) n FROM quotes WHERE id='intake-stale'`)).rows[0].n, "1");
+      assert.equal((await db.execute(sql`SELECT count(*) n FROM admin_deletion_operations WHERE target_id='intake-stale'`)).rows[0].n, "0");
+      await db.execute(sql`DROP TRIGGER synthetic_reject_quote_delete ON quotes`);
+      await db.execute(sql`DROP FUNCTION synthetic_reject_quote_delete()`);
+      assert.equal((await remove(await preview("quotes", "intake-stale"))).status, 200);
+
+      // A new reference in an approved intake table is NOT an approved ownership edge.
+      await db.execute(sql`ALTER TABLE quote_prospects ADD COLUMN synthetic_other_quote_id varchar REFERENCES quotes(id) ON DELETE CASCADE`);
+      await db.execute(sql`UPDATE quote_prospects SET synthetic_other_quote_id='intake-shared' WHERE quote_id='intake-shared'`);
+      const unknown = await preview("quotes", "intake-shared");
+      assert.equal(unknown.canDelete, false);
+      assert.ok(unknown.blockers.some(b => b.table === "quote_prospects"));
+      assert.equal((await remove(unknown)).body.code, "DELETION_BLOCKED");
+      await db.execute(sql`ALTER TABLE quote_prospects DROP COLUMN synthetic_other_quote_id`);
+      // Also reject new references on a previously recognized quote-child table.
+      await db.execute(sql`ALTER TABLE inventory_items ADD COLUMN synthetic_other_quote_id varchar REFERENCES quotes(id) ON DELETE CASCADE`);
+      await db.execute(sql`INSERT INTO inventory_items(quote_id,item_name,quantity,synthetic_other_quote_id)
+        VALUES('intake-shared','Retained item',1,'intake-shared')`);
+      assert.equal((await preview("quotes", "intake-shared")).canDelete, false);
+      await db.execute(sql`ALTER TABLE inventory_items DROP COLUMN synthetic_other_quote_id`);
+
+      for (const protection of ["financial", "offer", "service"]) {
+        const id = `intake-protected-${protection}`;
+        await newQuote(id);
+        await intake(id);
+        await link(id);
+        if (protection === "financial") await db.execute(sql`INSERT INTO quote_cancellation_authorizations
+          (quote_id,expected_version,policy_version,approved_by,approved_at,refund_obligation,reason_code)
+          VALUES(${id},1,'synthetic','sa',now(),'{}','synthetic')`);
+        if (protection === "offer") await db.execute(sql`INSERT INTO quote_offer_revisions(quote_id,version,amount)
+          VALUES(${id},1,100)`);
+        if (protection === "service") await db.execute(sql`INSERT INTO operational_services(quote_id,snapshot)
+          VALUES(${id},'{}')`);
+        const protectedPreview = await preview("quotes", id);
+        assert.equal(protectedPreview.canDelete, false);
+        assert.ok(protectedPreview.blockers.some(b => b.code === "FINANCIAL_OR_OPERATIONAL_HISTORY"));
+        assert.equal((await remove(protectedPreview)).body.code, "DELETION_BLOCKED");
+        assert.equal((await rows("quote_client_intakes", id)).length, 1);
+        assert.equal((await rows("quote_prospects", id)).length, 1);
+      }
+    });
     await t.test("company deletion removes profile/configuration/memberships but not member accounts", async () => {
       await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name) VALUES('partner-profile','target','Synthetic partner')`);
       await db.execute(sql`INSERT INTO companies(id,name,classification,mover_profile_id,owner_user_id)

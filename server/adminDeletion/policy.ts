@@ -27,11 +27,16 @@ const userChildren: Record<string, string[]> = {
   password_reset_tokens: ["user_id"],
   admin_access_requests: ["user_id"],
 };
-export function referenceAction(kind: DeletionKind, schema: string, child: string, column: string, nullable: boolean) {
+export function referenceAction(kind: DeletionKind, schema: string, child: string, column: string, nullable: boolean,
+  parentSchema?: string, parentTable?: string, parentColumn?: string) {
   if (schema !== "public") return "block";
   if (kind === "quotes") {
-    if (quoteChildren.has(child)) return "delete";
-    if (nullable && ["conversations", "whatsapp_conversations", "support_tickets"].includes(child)) return "unlink";
+    if (["quote_client_intakes", "quote_prospects"].includes(child)) {
+      return column === "quote_id" && parentSchema === "public" && parentTable === "quotes" && parentColumn === "id"
+        ? "delete" : "block";
+    }
+    if (column === "quote_id" && quoteChildren.has(child)) return "delete";
+    if (column === "quote_id" && nullable && ["conversations", "whatsapp_conversations", "support_tickets"].includes(child)) return "unlink";
   }
   if (kind === "companies" && companyChildren.has(child)) return "delete";
   if (kind === "companies" && nullable && ["conversations", "whatsapp_conversations"].includes(child)) return "unlink";

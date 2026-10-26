@@ -167,6 +167,10 @@ test("direct stages, legacy adapters and bare timestamps cannot manufacture comp
 });
 for (const initiator of ["customer", "admin", "provider"]) test(`${initiator} cancellation retains confirmation and separate initiator/requester/approver without inventing sales`, async () => {
   const f = await paidOutcomeFixture();
+  await db.execute(sql`INSERT INTO quote_client_intakes(quote_id) VALUES(${f.q.id})`);
+  await db.execute(sql`INSERT INTO quote_prospects(quote_id,user_id,state) VALUES(${f.q.id},${f.admin.id},'associated')`);
+  const intakeBefore = (await db.execute(sql`SELECT * FROM quote_client_intakes WHERE quote_id=${f.q.id}`)).rows;
+  const linksBefore = (await db.execute(sql`SELECT * FROM quote_prospects WHERE quote_id=${f.q.id}`)).rows;
   const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   const c: any = await f.command({ action: "cancel", initiator, reasonCode: initiator === "provider" ? "provider_unable_to_fulfil" : "customer_requested",
     reason: "Synthetic cancellation", evidenceReference: "initiator-evidence" });
@@ -175,6 +179,9 @@ for (const initiator of ["customer", "admin", "provider"]) test(`${initiator} ca
     f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved outcome; obligations preserved" })]);
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   assert.equal(q.commercialStage, "cancelled");
+  assert.deepEqual((await db.execute(sql`SELECT * FROM quote_client_intakes WHERE quote_id=${f.q.id}`)).rows, intakeBefore);
+  assert.deepEqual((await db.execute(sql`SELECT * FROM quote_prospects WHERE quote_id=${f.q.id}`)).rows, linksBefore);
+  assert.equal((await db.execute(sql`SELECT count(*) n FROM admin_deletion_operations WHERE target_id=${f.q.id}`)).rows[0].n, "0");
   assert.deepEqual(q.commercialConfirmedAt, before.commercialConfirmedAt);
   assert.equal(q.ownerAtConfirmationId, before.ownerAtConfirmationId);
   const cancellation = (await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.id, c.id) }))!;

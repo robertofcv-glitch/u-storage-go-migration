@@ -191,9 +191,9 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     <Dialog open={open} onOpenChange={value => { if (!deletion.isPending) closeDialog(value); }}>
       <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] min-w-0 overflow-y-auto sm:max-w-xl [overflow-wrap:anywhere] [&_*]:min-w-0 [&_button]:h-auto [&_button]:whitespace-normal [&_button]:py-2 [&_a]:whitespace-normal">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 pr-10 text-destructive">
-            <AlertTriangle className="h-5 w-5 shrink-0" />
-            {es ? `Eliminar ${name} permanentemente` : `Permanently delete ${name}`}
+          <DialogTitle className="pr-10 text-destructive">
+            <AlertTriangle className="mr-2 inline-block h-5 w-5 align-middle" />
+            <span>{es ? `Eliminar ${name} permanentemente` : `Permanently delete ${name}`}</span>
           </DialogTitle>
           <DialogDescription>
             {es
@@ -229,9 +229,9 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               {kind === "users" && preview.data.account ? <AccountIdentity account={preview.data.account} /> : <p className="font-medium break-words">{preview.data.label || id}</p>}
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>
             </div>
-            <p className="text-sm">{es
+            {kind !== "quotes" && <p className="text-sm">{es
               ? "Orden: revisa y elimina por separado cotizaciones elegibles; resuelve los bloqueos restantes; transfiere la propiedad o elimina una empresa propia elegible antes de eliminar su propietario. Una membresía ordinaria no exige eliminar su empresa. Vuelve, actualiza y confirma cada registro por separado."
-              : "Order: review and separately delete eligible quotes; resolve remaining blockers; transfer ownership or delete an eligible owned business before deleting its owner. Ordinary membership does not require deleting its business. Return, refresh and explicitly confirm each record separately."}</p>
+              : "Order: review and separately delete eligible quotes; resolve remaining blockers; transfer ownership or delete an eligible owned business before deleting its owner. Ordinary membership does not require deleting its business. Return, refresh and explicitly confirm each record separately."}</p>}
             {preview.data.businessClassification === "both" && <p className="rounded-md border p-3 text-sm">{es
               ? "Cliente y Mover son capacidades de una sola empresa. La eliminación afecta ambas capacidades y su perfil de Mover vinculado."
               : "Client and Mover are capabilities of one business. Deletion affects both capabilities and its linked Mover profile."}</p>}

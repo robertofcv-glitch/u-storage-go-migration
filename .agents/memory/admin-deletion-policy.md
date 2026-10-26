@@ -3,6 +3,16 @@ name: Superadmin test cleanup
 description: Owner-approved deletion scope and safe boundaries for production test cleanup.
 ---
 
+Quote-owned intake/link cleanup is not permission to delete a durable client
+prospect profile, client account, company, or another quote's associations.
+Cancellation and draft discard must remain separate from permanent cleanup.
+
+**Why:** The owner approved only removal of the selected quote's ordinary intake
+records; shared profiles may be retained for later account claiming.
+
+**How to apply:** Keep new relationship approvals reference-specific and preserve
+unknown-reference blockers, including additional references on an approved table.
+
 Only the superadmin may delete quotes, users and companies. The owner wants to
 clean up production test records and allow deleted users to register again.
 Delete linked quotes separately before deleting a user or company; identify

@@ -50,7 +50,8 @@ export async function lockDeletionTables(client: PoolClient, kind: DeletionKind,
     for (const edge of edges.filter(item => item.parent_schema === "public" && item.parent_table === parent)) {
       locks.add(tableSql(edge.child_schema, edge.child_table));
       if ([kind, "quotes" as const].some(policy =>
-        referenceAction(policy, edge.child_schema, edge.child_table, edge.child_column, edge.nullable) === "delete"))
+        referenceAction(policy, edge.child_schema, edge.child_table, edge.child_column, edge.nullable,
+          edge.parent_schema, edge.parent_table, edge.parent_column) === "delete"))
         queue.push(edge.child_table);
     }
   }
@@ -100,7 +101,8 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       const quoteExpression = quoteReference(edge.child_table, columns);
       if (edge.child_schema === "public" && edge.child_table !== "quotes" && quoteExpression)
         quoteScopes.push(`q.id IN (SELECT ${quoteExpression} FROM ${ident(edge.child_table)} WHERE ${childScope})`);
-      const action = referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable);
+      const action = referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable,
+        edge.parent_schema, edge.parent_table, edge.parent_column);
       if (edge.key_count !== 1 || action === "block") {
         blockers.push({ code: edge.child_table === "initial_admin_claims" ? "INITIAL_ADMIN_PROTECTED" : "RELATED_RECORDS",
           table: edge.child_table, count: n });

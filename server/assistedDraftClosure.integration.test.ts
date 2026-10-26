@@ -118,6 +118,10 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       await assert.rejects(db.update(quotes).set({ actingEmployeeId: identities.other }).where(eq(quotes.id, draft.id)), errorMatches(/immutable/));
     });
     await t.test("duplicate confirmations retain exact quote, customer, inventory, provenance and one event", async () => {
+      await db.execute(sql`INSERT INTO quote_client_intakes(quote_id) VALUES(${draft.id})`);
+      await db.execute(sql`INSERT INTO quote_prospects(quote_id,user_id,state) VALUES(${draft.id},${identities.sales},'associated')`);
+      const intakeBefore = (await db.execute(sql`SELECT * FROM quote_client_intakes WHERE quote_id=${draft.id}`)).rows;
+      const linksBefore = (await db.execute(sql`SELECT * FROM quote_prospects WHERE quote_id=${draft.id}`)).rows;
       const before = await storage.getQuote(draft.id);
       const inventory = await storage.getInventoryByQuote(draft.id);
       const metricsBefore = await (await request("/api/admin/assisted-quotes/metrics")).json();
@@ -133,6 +137,9 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       assert.equal(results[0].closure.discardedBy, identities.sales);
       assert.deepEqual(await storage.getQuote(draft.id), before);
       assert.deepEqual(await storage.getInventoryByQuote(draft.id), inventory);
+      assert.deepEqual((await db.execute(sql`SELECT * FROM quote_client_intakes WHERE quote_id=${draft.id}`)).rows, intakeBefore);
+      assert.deepEqual((await db.execute(sql`SELECT * FROM quote_prospects WHERE quote_id=${draft.id}`)).rows, linksBefore);
+      assert.equal((await db.execute(sql`SELECT count(*) n FROM admin_deletion_operations WHERE target_id=${draft.id}`)).rows[0].n, "0");
       const events = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, draft.id));
       assert.equal(events.filter(e => e.actionType === "assisted_draft_discarded").length, 1);
       assert.equal(events.filter(e => /submitted|cancelled|lost/.test(e.actionType)).length, 0);

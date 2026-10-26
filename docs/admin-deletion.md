@@ -3,6 +3,58 @@
 The owner requested permanent deletion of production test quotes, users and
 companies. No production record is deleted as part of implementing this feature.
 
+## Quote-owned intake records
+
+Permanent quote deletion explicitly recognizes only the public, single-column
+`quote_client_intakes.quote_id → quotes.id` and
+`quote_prospects.quote_id → quotes.id` ownership references reviewed in
+`0030_claimable_client_profiles.sql`. Their bilingual preview entries show the
+affected counts and explain that only this quote's intake/link records are
+removed. These descendants use the existing transactional plan, table locks,
+signed preview, repeated authorization, exact confirmation and audit recording.
+
+The client user, durable `client_prospects` profile, company, and other quotes'
+links are not cleanup targets. Cancellation and assisted draft discard retain
+these intake links and never invoke permanent-deletion cleanup. Unknown
+references, including new columns on approved quote-child tables, remain blocked;
+an approved table name is not approval for arbitrary references on that table.
+Payment, finance, sent-offer, operational-service, immutable evidence and audit
+protections are unchanged. A fresh preview can still expose other blockers.
+The quote dialog omits the account/company cleanup-order instructions, which
+remain relevant to their own deletion flows.
+
+Isolated checks cover either intake table alone, both together, a shared client
+and company with multiple quotes, retained profile/link row values, wrong-role
+execution, inserted/updated stale dependencies, rollback after child cleanup,
+and financial, sent-offer, service and unknown-reference blockers. Browser
+fixtures render the actual server-owned intake descriptions in English and
+Spanish with counts and the normal confirmation controls. Separate finance and
+draft-discard tests verify retained intake links after those commands.
+These are synthetic checks, not live signed-in or production confirmation.
+No real records are deleted, no schema is applied outside disposable test
+databases, and no deployment is performed.
+
+Verification commands:
+
+```sh
+npm run check
+node scripts/run-isolated-tests.mjs \
+  server/adminDeletion.integration.test.ts \
+  server/adminDeletionRelationships.integration.test.ts \
+  server/adminDeletion.browser.test.ts \
+  server/adminDeletionRouted.browser.test.ts \
+  server/assistedDraftClosure.integration.test.ts \
+  server/services/quoteFinance.db.test.ts
+git diff --check
+```
+
+All six suites passed. The routed browser fixture now follows current ownership
+protection (membership management does not expose the retired transfer option),
+and the current organization-directory empty state. No ownership permission was
+relaxed. Enlarged-text dialog titles wrap without horizontal overflow.
+The running anonymous app preview loads, but does not expose signed-in cleanup;
+the deletion screen was verified only through authorized synthetic fixtures.
+
 ## Historical unnamed companies
 
 - A null, empty or whitespace-only company name is displayed as
