@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { db, getAccountDatabase } from "../db";
+import { getAccountDatabase } from "../db";
 import { activityLogs, companies, companyMemberships, partnerCompanyMemberships, moverProfiles, users } from "@shared/schema";
 import { hasRevokedPartnerProfile } from "../companyAuthorization";
 
@@ -29,7 +29,10 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
     throw new MoverProvisioningError(400, "Company name required (maximum 200 characters)");
   name = name.trim();
   let stage = "mover-owner-check";
-  return (self ? getAccountDatabase() : db).transaction(async tx => {
+  // Both authorized admin assignment and self-service onboarding provision an
+  // account relationship. Use the scoped account writer, not the general pool
+  // which intentionally remains read-only during the existing-platform launch.
+  return getAccountDatabase().transaction(async tx => {
     // Serializes against the deletion workflow's user UPDATE / final DELETE.
     const [owner] = await tx.select({ id: users.id }).from(users)
       .where(and(eq(users.id, ownerUserId), eligibleMoverOwner())).for("update");

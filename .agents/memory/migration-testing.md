@@ -68,3 +68,16 @@ settle differences in restored customer data.
 mode, and require separate approval for publication, data copying, outbound
 activation and domain cutover. Migration mode blocks delivery, not all writes
 or public access; protected staging also needs an approved access policy.
+
+Exercise approved account/company creation with the general database pool
+explicitly read-only, not only with the ordinary writable test database.
+
+**Why:** Administrative Mover creation passed synthetic tests but failed in
+production at its owner-row lock because test mode omitted the launch pool's
+read-only restriction. Self-service and administrative creation must honor the
+same scoped provisioning boundary.
+
+**How to apply:** Verify the authorized operation succeeds through its scoped
+writer, a new owner's membership enables Socio without a prior role, and the
+general pool still rejects writes afterward. Do not release global safeguards
+or change production data to make the test pass.

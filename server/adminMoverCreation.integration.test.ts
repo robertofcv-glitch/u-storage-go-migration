@@ -4,13 +4,20 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import express from "express";
 import { eq, sql } from "drizzle-orm";
-import { db, pool } from "./db";
+import { db as generalDb, pool, getAccountDatabase, closeAccountDatabase } from "./db";
+import { getCompanyMemberships } from "./companyAuthorization";
 import { registerCompanyRouter } from "./companyRouter";
 import { installPrivateConsole } from "./privateLogging";
 import { activityLogs, adminPermissions, companies, companyMemberships, moverProfiles,
   partnerCompanyMemberships, platformRoles, platformRoleModules, users, userRoles } from "@shared/schema";
 
 test("administrative Mover creation: eligibility, atomicity, schema compatibility and safe failures", { timeout: 90_000 }, async t => {
+  process.env.CLERK_ACCOUNT_MODE = "existing-platform";
+  process.env.FRESH_LAUNCH_MODE = "false";
+  // Match the deployed launch restriction; NODE_ENV=test otherwise leaves the
+  // general pool writable and would conceal accidental use of that pool.
+  pool.options.options = "-c default_transaction_read_only=on";
+  const db = getAccountDatabase();
   await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
   const admin = randomUUID(), owner = randomUUID(), disabled = randomUUID(), recovering = randomUUID(), historical = randomUUID();
   for (const id of [admin, owner, disabled, recovering, historical]) {
@@ -48,6 +55,14 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
     return result;
   };
   try {
+    await t.test("general pool reproduces the production owner-lock failure and stays read-only", async () => {
+      assert.equal((await generalDb.execute(sql`SHOW transaction_read_only`)).rows[0].transaction_read_only, "on");
+      await assert.rejects(
+        generalDb.transaction(tx => tx.select({ id: users.id }).from(users).where(eq(users.id, owner)).for("update")),
+        (error: any) => error.code === "25006" || error.cause?.code === "25006",
+      );
+      assert.equal((await getCompanyMemberships(owner)).length, 0);
+    });
     await t.test("only eligible accounts, same module guard as creation, no user-directory permission needed", async () => {
       const result = await request("/admin/organization/mover-owners");
       assert.equal(result.status, 200);
@@ -74,6 +89,11 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
         assert.equal(canonical.userId, owner);
         assert.equal(canonical.role, "owner");
         assert.equal(canonical.status, "active");
+        const memberships = await getCompanyMemberships(owner);
+        assert.ok(memberships.some(row => row.company.id === id && row.membership.role === "owner"),
+          "New ownership immediately enables membership-derived Socio access");
+        assert.equal((await db.select().from(userRoles).where(eq(userRoles.userId, owner))).length, 0,
+          "An owner needs no pre-existing Socio or platform role");
         const directory = await request("/admin/organization/companies");
         assert.ok(directory.body.organizations.some((c: any) => c.id === id && c.owner.id === owner && c.memberCount === 1));
       }
@@ -165,8 +185,16 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       const after = await counts();
       for (const key of Object.keys(before)) assert.equal(after[key], before[key] + 1, key);
     });
+    await t.test("successful provisioning never releases general writes", async () => {
+      assert.equal((await generalDb.execute(sql`SHOW transaction_read_only`)).rows[0].transaction_read_only, "on");
+      await assert.rejects(
+        generalDb.update(users).set({ fullName: "Must not persist" }).where(eq(users.id, owner)),
+        (error: any) => error.code === "25006" || error.cause?.code === "25006",
+      );
+    });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
+    await closeAccountDatabase();
     await pool.end();
   }
 });
