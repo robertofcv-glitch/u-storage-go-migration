@@ -6,6 +6,7 @@ import { partnerCrews, personnelAllocations, quotes } from "@shared/schema";
 import { requireCompanyPermission } from "./companyAuthorization";
 import { getActiveUserId } from "./authMiddleware";
 import { allocationChange, replacePersonnel, safePerson, savePerson, validateRoster, changePersonnelWindow, PersonnelError } from "./services/personnel";
+import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { weeklyHoursSchema } from "@shared/personnel";
 
 const date = z.coerce.date();
@@ -15,7 +16,7 @@ const roster = z.object({ moverProfileId: z.string().min(1), vehicleIds: z.array
   quoteId: z.string().optional(), crewIds: z.array(z.string()).optional(), startsAt: date, endsAt: date, requiredCount: z.number().int().min(0).max(100).optional() });
 export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: any, e: any) => any) {
   const handle = (fn: (req: any, res: any) => Promise<any>) => async (req: any, res: any) => { try { await fn(req, res); } catch (e) { errors(res, e); } };
-  r.get("/partner/dispatch/personnel", requireCompanyPermission("fleet:manage"), handle(async (req, res) =>
+  r.get("/partner/dispatch/personnel", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, handle(async (req, res) =>
     res.json(await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));
   r.get("/partner/dispatch/personnel-schedules", requireCompanyPermission("availability:manage"), handle(async (req, res) =>
     res.json(await db.select({ id: partnerCrews.id, weeklyHours: partnerCrews.weeklyHours }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));

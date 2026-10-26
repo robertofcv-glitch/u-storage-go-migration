@@ -84,7 +84,7 @@ function QuoteCard<T extends SalesQuoteRow>({
           className="max-w-full shrink-0 border-0 px-2 py-1 text-[10px] font-semibold leading-tight"
           style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}
         >
-          {quote.commercialEvidenceUnavailable ? (spanish ? "Etapa no verificada" : "Stage unverified") : stageLabel(stage, spanish)}
+          {stageLabel(stage, spanish)}
         </Badge>
       </div>
 
@@ -146,7 +146,9 @@ function QuoteCard<T extends SalesQuoteRow>({
       </p>}
       {quote.commercialEvidenceUnavailable && (
         <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-950">
-          {spanish ? "Etapa sin verificar · requiere revisión" : "Stage unverified · needs review"}
+          {stage === "submitted_new"
+            ? (spanish ? "Nueva · verificación de evidencia pendiente. No confirma pagos ni ausencia de obligaciones." : "New · evidence verification pending. This does not confirm payment or absence of obligations.")
+            : (spanish ? "Verificación de evidencia pendiente · se conservan las obligaciones existentes." : "Evidence verification pending · existing obligations are preserved.")}
         </p>
       )}
     </article>

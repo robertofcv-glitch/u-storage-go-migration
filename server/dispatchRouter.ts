@@ -19,6 +19,7 @@ import { schedulePatternSchema } from "@shared/vehicleAvailability";
 import { assignmentCrews } from "@shared/schema";
 import { PartnerParticipationError } from "./services/partnerParticipation";
 import { registerPersonnelRoutes, profileBody } from "./personnelRouter";
+import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { PersonnelError, safePerson, savePerson, changePersonnelWindow, effectivePersonnel } from "./services/personnel";
 import { personnelAllocations, crewAssignmentReservations } from "@shared/schema";
 import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
@@ -288,8 +289,8 @@ export function registerDispatchRouter() {
   });
   r.delete("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); res.json(await changeWindow({ id: req.params.id, companyId: p.id, remove: true })); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/crews", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json((await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id))).map(safePerson)); });
-  r.post("/partner/dispatch/crews", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.status(201).json(await savePerson(p.id, getActiveUserId(req)!, undefined, body.fields, body.reason)); } catch (e) { errors(res, e); } });
-  r.patch("/partner/dispatch/crews/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.json(await savePerson(p.id, getActiveUserId(req)!, req.params.id, body.fields, body.reason)); } catch (e) { errors(res, e); } });
+  r.post("/partner/dispatch/crews", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.status(201).json(await savePerson(p.id, getActiveUserId(req)!, undefined, body.fields, body.reason)); } catch (e) { errors(res, e); } });
+  r.patch("/partner/dispatch/crews/:id", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.json(await savePerson(p.id, getActiveUserId(req)!, req.params.id, body.fields, body.reason)); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/crew-availability", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(eq(partnerCrews.moverProfileId, p.id)); res.json(rows.map(row => ({ window: { ...row.window, label: null }, crew: safePerson(row.crew) }))); });
   r.post("/partner/dispatch/crew-availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, crewId: id, label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.status(201).json(await changePersonnelWindow(p.id, getActiveUserId(req)!, undefined, body)); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/calendar", requireCompanyPermission("company:read"), async (req, res) => {

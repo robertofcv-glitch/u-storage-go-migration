@@ -3,7 +3,8 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { authIdentities, companies, companyMemberships, partnerCompanyMemberships, partnerCrews, users } from "@shared/schema";
 import { organizationMembershipRoles } from "@shared/organization";
-import { eligibleMoverOwner } from "./adminMoverCreation";
+import { eligibleOrganizationAccount } from "./adminMoverCreation";
+import { partnerPersonnelSchemaReady } from "../partnerTeamReadiness";
 
 export class MembershipCreationError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -11,7 +12,7 @@ export class MembershipCreationError extends Error {
 
 /** Shared by administrative email invitations and explicit account allocations. */
 export async function createAdminMembership(tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  companyId: string, input: { role: string; userId?: string | null; email?: string | null; personnelId?: string | null }, actorId: string) {
+  companyId: string, input: { role: string; userId?: string | null; email?: string | null; personnelId?: string | null; inviteExisting?: boolean; registeredOnly?: boolean }, actorId: string) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${companyId}))`);
   const [company] = await tx.select().from(companies).where(eq(companies.id, companyId)).for("update");
   if (!company) throw new MembershipCreationError(404, "Company not found");
@@ -21,13 +22,14 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
   const email = input.email?.trim().toLowerCase() || null;
   if (!input.userId && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254))
     throw new MembershipCreationError(400, "A valid account or invitation email is required");
-  const accounts = await tx.select().from(users).where(input.userId
-    ? eq(users.id, input.userId) : sql`lower(${users.email}) = ${email}`).for("update");
+  const accounts = await tx.select().from(users).where(and(input.userId
+    ? eq(users.id, input.userId) : sql`lower(${users.email}) = ${email}`,
+    input.registeredOnly ? sql`EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id=${users.id})` : undefined)).for("update");
   if (accounts.length > 1) throw new MembershipCreationError(409, "Account identity requires review; select an existing account explicitly");
   const user = accounts[0];
   if (input.userId && !user) throw new MembershipCreationError(409, "Account unavailable");
   if (user) {
-    const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, user.id), eligibleMoverOwner()));
+    const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, user.id), eligibleOrganizationAccount()));
     if (!eligible) throw new MembershipCreationError(409, "Account unavailable");
   }
   const [duplicate] = await tx.select({ id: companyMemberships.id }).from(companyMemberships).where(and(
@@ -42,6 +44,8 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
   if (partnerAccess && input.role === "operative" && !user && !input.personnelId)
     throw new MembershipCreationError(400, "Operational invitations require an active reviewed individual");
   if (input.personnelId) {
+    if (!await partnerPersonnelSchemaReady())
+      throw new MembershipCreationError(503, "La vinculación operativa requiere la configuración protegida de personal. / Operational linking requires protected personnel setup.");
     // Same ownership/non-transfer rules as the Mover team acceptance flow.
     const [person] = await tx.select().from(partnerCrews).where(and(
       eq(partnerCrews.id, input.personnelId), eq(partnerCrews.moverProfileId, companyId))).for("update");
@@ -61,18 +65,27 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
       await tx.update(partnerCrews).set({ memberUserId: user.id, accountBindingId: user.id, updatedAt: new Date() }).where(eq(partnerCrews.id, person.id));
     }
   }
-  const inviteToken = user ? null : crypto.randomBytes(32).toString("hex");
+  const direct = !!user && !input.inviteExisting;
+  const inviteToken = direct ? null : crypto.randomBytes(32).toString("hex");
   const [membership] = await tx.insert(companyMemberships).values({
-    companyId, userId: user?.id || null, invitedEmail: user ? null : email, role: input.role,
-    status: user ? "active" : "invited", acceptedAt: user ? new Date() : null,
+    companyId, userId: direct ? user!.id : null, invitedEmail: direct ? null : email, role: input.role,
+    status: direct ? "active" : "invited", acceptedAt: direct ? new Date() : null,
     invitationTokenHash: inviteToken ? crypto.createHash("sha256").update(inviteToken).digest("hex") : null,
     invitationExpiresAt: inviteToken ? new Date(Date.now() + 7 * 86400000) : null,
     invitedBy: actorId, updatedBy: actorId,
   }).returning();
   if (partnerAccess) {
     if (company.moverProfileId !== company.id) throw new MembershipCreationError(409, "Mover identity requires review");
-    await tx.insert(partnerCompanyMemberships).values({ ...membership, companyId: company.moverProfileId, personnelId: input.personnelId || null })
-      .onConflictDoNothing({ target: partnerCompanyMemberships.id });
+    // Core team access must not depend on optional personnel rollout columns.
+    await tx.execute(sql`INSERT INTO partner_company_memberships
+      (id,company_id,user_id,invited_email,role,status,invitation_token_hash,invitation_expires_at,
+        invited_at,accepted_at,invited_by,updated_by,updated_at
+        ${input.personnelId ? sql`,personnel_id` : sql``})
+      VALUES (${membership.id},${company.moverProfileId},${membership.userId},${membership.invitedEmail},
+        ${membership.role},${membership.status},${membership.invitationTokenHash},${membership.invitationExpiresAt},
+        ${membership.invitedAt},${membership.acceptedAt},${membership.invitedBy},${membership.updatedBy},${membership.updatedAt}
+        ${input.personnelId ? sql`,${input.personnelId}` : sql``})
+      ON CONFLICT (id) DO NOTHING`);
   }
   const invitationPath = inviteToken ? `${partnerAccess ? "/mover/invitations/" : "/accept-company-invitation/"}${inviteToken}` : null;
   return { membership, inviteToken, invitationPath, user };

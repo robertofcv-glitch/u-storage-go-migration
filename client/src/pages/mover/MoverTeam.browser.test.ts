@@ -42,6 +42,13 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     let suspensionPayload: Record<string, unknown> | undefined;
     let revocationPayload: Record<string, unknown> | undefined;
     const confirmationMessages: string[] = [];
+    await page.route("**/api/partner/company/member-options?*", route => {
+      const term = new URL(route.request().url()).searchParams.get("q") || "";
+      if (term === "fail@example.test") return route.fulfill({ status: 503, json: { message: "Search unavailable" } });
+      return route.fulfill({ json: { users: /jane/i.test(term) ? [
+        { id: "registered-jane", fullName: "Jane Registered", email: "jane@example.test" },
+      ] : [], emailExists: term === "already-member@example.test" } });
+    });
     await page.route("**/api/partner/company/team", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
       members: [
         { membership: { id: "m-1", role: "owner", status: "active", userId: "u-1" }, user: { id: "u-1", email: "owner@example.test", fullName: "Elena Márquez" } },
@@ -65,7 +72,10 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     }) }));
     await page.route("**/api/partner/company/invitations", async route => {
       invitationPayload = route.request().postDataJSON() as Record<string, unknown>;
-      await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ inviteToken: "mock-invite-token" }) });
+      await route.fulfill({ status: 201, json: invitationPayload.userId
+        ? { membership: { id: "registered-member", userId: invitationPayload.userId, status: "active" } }
+        : { membership: { id: "invited-member", status: "invited" }, inviteToken: "mock-invite-token",
+          delivery: { status: "blocked", message: "Invitation created; email sending is paused." } } });
     });
     await page.route("**/api/partner/company/members/m-2", async route => {
       deletionPayload = route.request().postDataJSON() as Record<string, unknown>;
@@ -129,20 +139,39 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     await revokeResponse;
     assert.equal(revocationPayload?.expectedCompanyId, "company-54");
     assert.ok(confirmationMessages.some(message => /Revoke access for Pablo Reyes/i.test(message) && /assignment-11/.test(message) && /crewId=p-4/.test(message)), "revoke confirmation includes staffing details and resolution link");
-    assert.equal(await page.getByLabel("Email address").count(), 1, "owners can invite supported roles");
+    assert.equal(await page.getByRole("combobox", { name: "Search registered account or type a new email" }).count(), 1, "owners can invite supported roles");
     assert.deepEqual(await page.getByLabel("Access level").locator("option").allTextContents(), ["Administrator", "Operative"], "owner is not a selectable invite preset");
     await page.getByLabel("Operational record (required for Operative)").waitFor();
     assert.equal(await page.getByRole("button", { name: "Invite this person" }).count(), 1, "retired or already-mapped people cannot be invited again");
-    assert.equal(await page.getByRole("button", { name: "Create invite" }).isDisabled(), true, "operative invitation requires a personnel record");
+    assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true, "operative invitation requires a personnel record");
     await page.getByRole("button", { name: "Invite this person" }).click();
-    assert.equal(await page.getByLabel("Email address").inputValue(), "maria@example.test");
-    assert.equal(await page.getByRole("button", { name: "Create invite" }).isEnabled(), true);
-    await page.getByRole("button", { name: "Create invite" }).click();
+    assert.equal(await page.getByRole("combobox", { name: "Search registered account or type a new email" }).inputValue(), "maria@example.test");
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
     await page.getByLabel("Invitation link").waitFor();
     assert.equal(invitationPayload?.personnelId, "p-3");
     assert.equal(invitationPayload?.email, "maria@example.test");
     assert.equal(invitationPayload?.expectedCompanyId, "company-54");
     assert.equal(invitationPayload?.role, "operative");
+    assert.equal(invitationPayload?.sendInvitation, true);
+    await page.getByText("Invitation created; email sending is paused.", { exact: true }).waitFor();
+    await page.getByLabel("Access level").selectOption("admin");
+    const accountPicker = page.getByRole("combobox", { name: "Search registered account or type a new email" });
+    await accountPicker.fill("jane");
+    await page.getByRole("option", { name: /Jane Registered/ }).waitFor();
+    await accountPicker.press("ArrowDown");
+    await accountPicker.press("Enter");
+    await page.getByRole("button", { name: "Add access", exact: true }).click();
+    await page.getByText("Access added. The account is now an active member.", { exact: true }).waitFor();
+    assert.equal(invitationPayload?.userId, "registered-jane");
+    assert.equal(invitationPayload?.email, undefined);
+    assert.equal(invitationPayload?.sendInvitation, undefined);
+    await accountPicker.fill("already-member@example.test");
+    await page.getByText(/This registered account already belongs|registered account.*unavailable/i).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true);
+    await accountPicker.fill("fail@example.test");
+    await page.getByRole("button", { name: "Retry search", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true,
+      "A failed lookup is not proof of a new account");
     const deleteResponse = page.waitForResponse(response => response.request().method() === "DELETE" && response.url().includes("/api/partner/company/members/m-2"));
     await page.getByRole("button", { name: "Cancel invitation" }).click();
     await deleteResponse;
@@ -163,7 +192,7 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     await page.getByText("Personal activo").first().waitFor();
     await page.getByText("Vínculo por confirmar").first().waitFor();
     await page.getByText("Cuenta vinculada").first().waitFor();
-    assert.equal(await page.getByLabel("Correo electrónico").count(), 0, "administrators cannot invite members");
+    assert.equal(await page.getByRole("combobox", { name: "Buscar cuenta registrada o escribir correo nuevo" }).count(), 0, "administrators cannot invite members");
     assert.equal(await page.getByRole("combobox", { name: "Vincular cuenta a Luis Ortega" }).count(), 0, "administrators cannot link accounts to personnel");
     assert.equal(await page.getByRole("heading", { name: "Empresa y equipo" }).isVisible(), true);
     assert.equal(await page.locator("body").evaluate(node => node.scrollWidth <= window.innerWidth), true, "Spanish mobile layout should not overflow horizontally");

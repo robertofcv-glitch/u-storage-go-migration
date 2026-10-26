@@ -64,8 +64,11 @@ test("unresolved classification and guarded intake initialization retain obligat
   assert.equal((await state(legacy[3])).stage, "draft");
   assert.equal((await state(legacy[4])).stage, "sent");
   assert.equal((await state(legacy[7])).stage, "confirmed");
-  assert.equal((await commercialQuoteReadProjection(legacy[0], false)).commercialState, "needs_review",
-    "missing required evidence schema never becomes New");
+  assert.equal((await commercialQuoteReadProjection(legacy[0], false)).commercialState, "submitted_new",
+    "missing optional evidence cannot strand an unstaged submitted quote outside Nueva");
+  assert.equal((await commercialQuoteReadProjection(legacy[0], false)).commercialEvidenceUnavailable, true);
+  assert.equal((await commercialQuoteReadProjection(legacy[0], false)).commercialClassificationFallback, true);
+  assert.equal((await commercialQuoteReadProjection(legacy[3], false)).commercialState, "draft");
   const listing = await storage.getAdminQuotesList("submitted_new");
   for (const n of [0, 1, 2]) assert.ok(listing.some(q => q.id === legacy[n].id));
   assert.ok(!listing.some(q => [legacy[3].id, legacy[4].id, legacy[7].id].includes(q.id)));
@@ -154,7 +157,8 @@ test("unresolved classification and guarded intake initialization retain obligat
   await assert.rejects(paymentClaim, /obligations/);
   await db.execute(sql`ALTER TABLE quote_finance_events RENAME COLUMN type TO fixture_retained_type`);
   await assert.rejects(commercialEvidence(db, legacy[12]));
-  assert.equal((await commercialQuoteReadProjection(legacy[12])).commercialState, "needs_review");
+  assert.equal((await commercialQuoteReadProjection(legacy[12])).commercialState, "submitted_new");
+  assert.equal((await commercialQuoteReadProjection(legacy[12])).commercialEvidenceUnavailable, true);
   await assert.rejects(quoteCommand(command(legacy[12], "incomplete-evidence")));
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[12].id) }))!.commercialStage, null);
   await db.execute(sql`ALTER TABLE quote_finance_events RENAME COLUMN fixture_retained_type TO type`);

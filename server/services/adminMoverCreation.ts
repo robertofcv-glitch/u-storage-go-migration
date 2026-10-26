@@ -4,12 +4,20 @@ import { getAccountDatabase } from "../db";
 import { activityLogs, companies, companyMemberships, moverProfiles, users } from "@shared/schema";
 import { hasRevokedPartnerProfile } from "../companyAuthorization";
 
-// Deletion recovery can retain a local row after provider deletion. Never infer
-// deletion from email format, membership history, or a revoked profile role.
-export const eligibleMoverOwner = () => and(
+// Shared account lifecycle check. Historical membership maintenance is not
+// permission to designate an unregistered record as a new company owner.
+export const eligibleOrganizationAccount = () => and(
   eq(users.isActive, true),
   sql`NOT EXISTS (SELECT 1 FROM admin_deletion_operations d
     WHERE d.kind = 'users' AND d.target_id = ${users.id})`,
+);
+
+// A retained historical account or an unclaimed intake prospect is not a
+// registered owner. Require the canonical binding, not an email/role heuristic.
+// Deletion recovery can retain both rows, so the lifecycle check still applies.
+export const eligibleMoverOwner = () => and(
+  eligibleOrganizationAccount(),
+  sql`EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = ${users.id})`,
 );
 
 export class MoverOwnerUnavailable extends Error {}

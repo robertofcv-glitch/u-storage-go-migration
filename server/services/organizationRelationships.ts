@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { activityLogs, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users } from "@shared/schema";
 import { organizationMembershipRoles } from "@shared/organization";
-import { eligibleMoverOwner } from "./adminMoverCreation";
+import { eligibleOrganizationAccount } from "./adminMoverCreation";
 
 export type RelationshipChange = {
   operation: "add" | "remove" | "move" | "transfer";
@@ -35,7 +35,7 @@ async function inspect(tx: any, input: RelationshipChange) {
     review("Owner reference conflicts with active owner memberships. Review the organization before editing");
   if (input.operation !== "add" && !member) review("Source membership no longer exists");
   const userId = input.operation === "add" || input.operation === "transfer" ? input.userId : member?.userId;
-  const [account] = userId ? await tx.select().from(users).where(and(eq(users.id, userId), eligibleMoverOwner())).for("update") : [];
+  const [account] = userId ? await tx.select().from(users).where(and(eq(users.id, userId), eligibleOrganizationAccount())).for("update") : [];
   if (input.operation !== "remove" && !account?.isActive) review("An active existing user is required; pending invitations cannot be moved or made owner");
    const user = account || { id: member?.userId || null, fullName: null, email: null, isActive: false };
   const profileIds = organizations.map((row: any) => row.moverProfileId).filter(Boolean);

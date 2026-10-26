@@ -27,3 +27,17 @@ bookings/documents and misattribute future progress reporting.
 **How to apply:** Keep commitments and historical attribution intact when
 suspending access. Resolve staffing deliberately; never infer identity from
 ambiguous legacy crew names or bulk-match historical records.
+
+Both admin and partner company-team forms should search registered existing
+accounts and distinguish them from a new email invitation in the same field.
+New invitations should request email sending on explicit submission and report
+the actual send outcome, not merely create an undisclosed pending relationship.
+
+**Why:** The user reported failures adding team members in both views and asked
+to select existing users or infer a new invitation from the typed email.
+
+**How to apply:** Keep company-owner permissions, reviewed operative identities
+and non-transferable history intact. Missing optional personnel setup must not
+disable core administrative membership, but it must still block unsafe
+operational linking. Retain a copyable link if email is paused or uncertain;
+never globally release outbound or claim inbox delivery from provider acceptance.

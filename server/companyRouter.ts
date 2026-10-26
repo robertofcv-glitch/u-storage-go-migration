@@ -1,6 +1,6 @@
 import { Router } from "express";
 import crypto from "crypto";
-import { db } from "./db";
+import { db, getAccountDatabase } from "./db";
 import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin, requireClient, requireMover, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { companyPermission, getCompanyMemberships, eligibleMoverUserIds, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
 import { and, eq, sql, ilike, or } from "drizzle-orm";
@@ -17,6 +17,8 @@ import { validateCompanyName } from "./companyNameValidation";
 import { clientCapable, organizationMembershipRoles } from "@shared/organization";
 import { createAdminClientCompany } from "./services/adminClientCreation";
 import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
+import { companyMemberOptions } from "./services/companyMemberOptions";
+import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 import { createAdminMover, eligibleMoverOwner, MoverOwnerUnavailable, MoverCreationFailure } from "./services/adminMoverCreation";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 
@@ -648,6 +650,16 @@ export function registerCompanyRouter() {
   r.delete("/admin/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, true));
   r.patch("/admin/companies/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, false));
   r.delete("/admin/companies/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, true));
+  r.get("/admin/companies/:companyId/member-options", ...generalizedAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const company = await db.query.companies.findFirst({ where: eq(companies.id, req.params.companyId) });
+      if (!company) return res.status(404).json({ message: "Company not found" });
+      res.json(await companyMemberOptions(company.id, req.query.q));
+    } catch {
+      res.status(503).json({ code: "MEMBER_SEARCH_UNAVAILABLE", message: "No se pudo verificar la cuenta. Reintenta. / Account search could not be verified. Retry." });
+    }
+  });
   r.get("/admin/companies/:companyId/invitation-personnel", ...generalizedAdmin, requirePartnerPersonnelSchema, async (req: any, res) => {
     const [company] = await db.select().from(companies).where(eq(companies.id, req.params.companyId));
     if (!company || company.classification === "client") return res.status(404).json({ message: "Mover company not found" });
@@ -661,19 +673,26 @@ export function registerCompanyRouter() {
   });
   r.post(["/admin/companies/:companyId/memberships", "/admin/companies/:companyId/members"], ...generalizedAdmin, async (req: any, res) => {
     try {
-      const { membership, inviteToken, invitationPath, user } = await db.transaction(async tx => {
+      const { membership, inviteToken, invitationPath, user } = await getAccountDatabase().transaction(async tx => {
         const result = await createAdminMembership(tx, req.params.companyId, {
           role: String(req.body?.role || "member"),
           userId: typeof req.body?.userId === "string" ? req.body.userId : null,
           email: typeof req.body?.email === "string" ? req.body.email : null,
           personnelId: typeof req.body?.personnelId === "string" ? req.body.personnelId : null,
+          registeredOnly: true,
         }, actor(req));
         await companyAudit(req, "company.member.added", req.params.companyId, { membershipId: result.membership.id, personnelId: typeof req.body?.personnelId === "string" ? req.body.personnelId : null }, tx);
         return result;
       });
-      res.status(201).json({ membership: membershipView(membership), user: safeUser(user), ...(inviteToken ? { inviteToken, invitationPath } : {}) });
+      const delivery = inviteToken ? await deliverCompanyInvitation({
+        requested: req.body?.sendInvitation === true, membershipId: membership.id,
+        email: membership.invitedEmail!, invitationPath,
+      }) : undefined;
+      res.status(201).json({ membership: membershipView(membership), user: safeUser(user), delivery, ...(inviteToken ? { inviteToken, invitationPath } : {}) });
     } catch (error) {
-      if (error instanceof MembershipCreationError) return res.status(error.status).json({ message: error.message });
+      if (error instanceof MembershipCreationError) return res.status(error.status).json({
+        code: error.status === 503 ? "PARTNER_TEAM_SCHEMA_UNAVAILABLE" : "MEMBERSHIP_REQUEST_REJECTED", message: error.message,
+      });
       res.status(409).json({ message: "No se pudo guardar la relación. Actualiza la empresa y reintenta." });
     }
   });

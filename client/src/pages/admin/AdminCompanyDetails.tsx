@@ -21,11 +21,38 @@ import { Link } from "wouter";
 import { MembershipStatusControl } from "@/components/admin/MembershipStatusControl";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { invalidateOrganizationQueries } from "@/lib/organization";
+import { RegisteredAccountPicker, type RegisteredAccount } from "@/components/RegisteredAccountPicker";
 
 async function req(url: string, init?: RequestInit) {
   const response = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || "Request failed");
   return response.json();
+}
+
+async function memberRequest(url: string, init?: RequestInit) {
+  const response = await fetch(url, { credentials: "include", ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(JSON.stringify({
+    code: typeof body?.code === "string" ? body.code : undefined,
+    message: response.status < 500 && typeof body?.message === "string" ? body.message : undefined,
+  }));
+  return body;
+}
+
+function membershipErrorMessage(error: unknown, es: boolean) {
+  let code = "";
+  let message = "";
+  try {
+    const parsed = JSON.parse(error instanceof Error ? error.message : "");
+    code = typeof parsed.code === "string" ? parsed.code : "";
+    message = typeof parsed.message === "string" ? parsed.message : "";
+  } catch {
+    message = error instanceof Error ? error.message : "";
+  }
+  if (/schema|migration|table|column|relation|setup|personnel/i.test(code)) {
+    return es ? "La configuración de la base de datos requiere una actualización antes de administrar miembros. Solicita al equipo técnico que complete la configuración." : "Member management needs a database setup update. Ask the technical team to complete the required setup.";
+  }
+  return message || (es ? "No se pudo completar la acción de acceso. Revisa los datos e inténtalo de nuevo." : "The access action could not be completed. Review the details and try again.");
 }
 
 export default function AdminCompanyDetails() {
@@ -44,11 +71,14 @@ export default function AdminCompanyDetails() {
   const identityAccess = currentIdentity.data?.operatorAccess || currentIdentity.data?.user;
   const canViewUsers = currentIdentity.data?.isImpersonated !== true && (identityAccess?.effectivePermissions?.includes("*") || identityAccess?.effectivePermissions?.includes("module:users"));
   const [email, setEmail] = useState("");
+  const [selectedUser, setSelectedUser] = useState<RegisteredAccount | null>(null);
+  const [newEmailReady, setNewEmailReady] = useState(false);
   const [inviteRole, setInviteRole] = useState("member");
   const [personnelId, setPersonnelId] = useState("");
   const [name, setName] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [inviteRecipient, setInviteRecipient] = useState<{ companyId: string; email: string } | null>(null);
+  const [inviteDelivery, setInviteDelivery] = useState<{ status: string; message?: string; active: boolean } | null>(null);
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const detail = useQuery<any>({ queryKey: [`/api/admin/companies/${id}`], queryFn: () => req(`/api/admin/companies/${id}`), enabled: !!id });
   const company = detail.isError ? undefined : detail.data?.company || detail.data;
@@ -62,6 +92,14 @@ export default function AdminCompanyDetails() {
     retry: false,
   });
   useEffect(() => setPersonnelId(""), [id, inviteRole]);
+  useEffect(() => {
+    setEmail("");
+    setSelectedUser(null);
+    setNewEmailReady(false);
+    setInviteLink("");
+    setInviteRecipient(null);
+    setInviteDelivery(null);
+  }, [id]);
   const companySuspended = company?.isActive === false || company?.status === "suspended";
   const supportedRoles = organizationMembershipRoles(classification) as string[];
   const defaultInviteRole = classification === "partner" ? "operative" : "member";
@@ -93,22 +131,29 @@ export default function AdminCompanyDetails() {
   });
   const member = useMutation({
     mutationFn: async ({ membershipId, method, data }: any) => ({
-      ...await req(`/api/admin/companies/${id}/memberships${membershipId ? `/${membershipId}` : ""}`, { method, body: data && JSON.stringify(data) }),
+      ...await (method === "POST"
+        ? memberRequest(`/api/admin/companies/${id}/memberships`, { method, body: JSON.stringify(data) })
+        : req(`/api/admin/companies/${id}/memberships${membershipId ? `/${membershipId}` : ""}`, { method, body: data && JSON.stringify(data) })),
       invitationContext: { companyId: id, email: data?.email },
     }),
     onSuccess: (data: any, variables: any) => {
       refresh();
       const token = data?.inviteToken || data?.token;
       if (variables.method === "POST") {
-        const path = data?.invitationPath || `${classification !== "client" && ["admin", "operative"].includes(variables.data?.role) ? "/mover/invitations/" : "/accept-company-invitation/"}${token}`;
-        setInviteLink(token ? `${window.location.origin}${path}` : "");
-        setInviteRecipient(token ? data.invitationContext : null);
+        const path = data?.invitationPath || (token ? `${classification !== "client" && ["admin", "operative"].includes(variables.data?.role) ? "/mover/invitations/" : "/accept-company-invitation/"}${token}` : "");
+        setInviteLink(path ? new URL(path, window.location.origin).toString() : "");
+        setInviteRecipient(path ? data.invitationContext : null);
+        const active = data?.membership?.status === "active";
+        setInviteDelivery({ status: data?.delivery?.status || "not_requested", message: data?.delivery?.message, active });
+        setSelectedUser(null);
+        setNewEmailReady(false);
+        setEmail("");
       }
-      if (variables.method === "POST") setEmail("");
-      toast({ title: variables.method === "POST" ? (es ? "Acceso creado" : "Access created") : (es ? "Membresía actualizada" : "Membership updated"), ...(variables.method === "POST" ? { description: es ? "No se envió ningún correo." : "No email was sent." } : {}) });
+      toast({ title: variables.method === "POST" ? (data?.membership?.status === "active" ? (es ? "Acceso añadido" : "Access added") : (es ? "Invitación creada" : "Invitation created")) : (es ? "Membresía actualizada" : "Membership updated") });
     },
-    onError: () => toast({ title: es ? "No se pudo completar" : "Request failed", description: es ? "No se aplicó ningún cambio. Inténtalo de nuevo." : "No change was applied. Please try again.", variant: "destructive" }),
+    onError: error => toast({ title: es ? "No se pudo completar la acción de acceso" : "Access action failed", description: membershipErrorMessage(error, es), variant: "destructive" }),
   });
+  const queryMemberOptions = (query: string) => req(`/api/admin/companies/${encodeURIComponent(id || "")}/member-options?q=${encodeURIComponent(query)}`);
   if (detail.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="py-12 text-center text-muted-foreground">{es ? "Cargando empresa…" : "Loading company…"}</div></DashboardLayout>;
   if (detail.isError) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div role="alert" className="space-y-3">
     <DeletionReturn />
@@ -129,17 +174,44 @@ export default function AdminCompanyDetails() {
       </CardContent>
     </Card>
     <Card><CardHeader><CardTitle>{es ? "Perfil de empresa" : "Company profile"}</CardTitle><CardDescription>{es ? "Las capacidades existentes se conservan. Cambiar el nombre no modifica relaciones ni permisos de plataforma." : "Existing capabilities are preserved. Renaming does not change relationships or platform permissions."}</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><label className="space-y-1 text-sm"><span>{es ? "Nombre de empresa" : "Company name"}</span><Input value={name} onChange={event => setName(event.target.value)} /></label><Button className="self-end" disabled={!name.trim() || save.isPending} onClick={() => save.mutate({ name: name.trim() })}>{es ? "Guardar nombre" : "Save name"}</Button></CardContent></Card>
-    <Card><CardHeader><CardTitle>{es ? "Miembros y acceso" : "Members & access"}</CardTitle><CardDescription>{es ? "Estos roles pertenecen a la empresa. Si el correo no corresponde a una cuenta existente, se crea una relación pendiente; no se envía un correo automáticamente." : "These roles belong to this company. An email without an existing account creates a pending relationship; no email is sent automatically."}</CardDescription></CardHeader><CardContent className="space-y-3">
-       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]"><Input type="email" aria-label={es ? "Correo para invitar" : "Invite email"} value={email} onChange={event => setEmail(event.target.value)} placeholder="email@example.com" /><select aria-label={es ? "Rol de invitación" : "Invitation role"} className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm" value={supportedRoles.includes(inviteRole) ? inviteRole : defaultInviteRole} onChange={event => setInviteRole(event.target.value)}>{supportedRoles.filter(role => role !== "owner").map(role => <option key={role} value={role}>{organizationRoleLabel(role, es)}</option>)}</select><Button disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || member.isPending || needsPersonnel && (personnel.isLoading || personnel.isError || !personnel.data?.personnel.some(person => person.id === personnelId))} onClick={() => member.mutate({ method: "POST", data: { email: email.trim(), role: supportedRoles.includes(inviteRole) ? inviteRole : defaultInviteRole, ...(needsPersonnel ? { personnelId } : {}) } })}><MailPlus className="mr-2 h-4 w-4" />{es ? "Crear acceso" : "Create access"}</Button></div>
+     <Card><CardHeader><CardTitle>{es ? "Miembros y acceso" : "Members & access"}</CardTitle><CardDescription>{es ? "Busca una cuenta registrada o escribe un correo nuevo. El correo de invitación solo se solicita al enviar el formulario." : "Search for a registered account or enter a new email. An invitation email is only requested when you submit the form."}</CardDescription></CardHeader><CardContent className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <RegisteredAccountPicker
+            inputId="company-member-account"
+            value={email}
+            selectedUser={selectedUser}
+            onValueChange={value => { setEmail(value); setNewEmailReady(false); }}
+            onUserChange={setSelectedUser}
+            queryUsers={queryMemberOptions}
+            scopeKey={id || ""}
+            disabled={member.isPending}
+            onNewEmailReady={setNewEmailReady}
+          />
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <select aria-label={es ? "Rol de invitación" : "Invitation role"} className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm" value={supportedRoles.includes(inviteRole) ? inviteRole : defaultInviteRole} onChange={event => setInviteRole(event.target.value)}>{supportedRoles.filter(role => role !== "owner").map(role => <option key={role} value={role}>{organizationRoleLabel(role, es)}</option>)}</select>
+            <Button type="button" disabled={(!selectedUser && !newEmailReady) || member.isPending || needsPersonnel && (personnel.isLoading || personnel.isError || !personnel.data?.personnel.some(person => person.id === personnelId))} onClick={() => member.mutate({ method: "POST", data: { ...(selectedUser ? { userId: selectedUser.id } : { email: email.trim(), sendInvitation: true }), role: supportedRoles.includes(inviteRole) ? inviteRole : defaultInviteRole, ...(needsPersonnel ? { personnelId } : {}) } })}><MailPlus className="mr-2 h-4 w-4" />{selectedUser ? (es ? "Añadir acceso" : "Add access") : (es ? "Enviar invitación" : "Send invitation")}</Button>
+          </div>
+        </div>
        {needsPersonnel && <div className="space-y-2 rounded-md border p-3">
          <p className="text-sm">{es ? "Operativo requiere una persona individual activa y revisada de este Mover. Se vinculará a la cuenta al aceptar; no se transfiere historial entre personas." : "Operative access requires an active reviewed individual from this Mover. The account is linked on acceptance; history cannot transfer between people."}</p>
          {personnel.isLoading ? <p role="status">{es ? "Cargando personal…" : "Loading personnel…"}</p> : personnel.isError ? <div role="alert"><p>{es ? "No se pudo cargar el personal revisado." : "Could not load reviewed personnel."}</p><Button variant="outline" onClick={() => personnel.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> : <label className="block space-y-1 text-sm"><span>{es ? "Persona operativa revisada" : "Reviewed individual"}</span><select aria-label={es ? "Persona operativa revisada" : "Reviewed individual"} className="h-10 w-full min-w-0 rounded-md border bg-background px-3" value={personnelId} onChange={event => setPersonnelId(event.target.value)}><option value="">{es ? "Selecciona una persona" : "Select an individual"}</option>{personnel.data?.personnel.map(person => <option key={person.id} value={person.id}>{person.name} · {person.role}</option>)}</select>{!personnel.data?.personnel.length && <p className="text-muted-foreground">{es ? "No hay personas individuales revisadas disponibles. Registra o revisa el personal del Mover antes de invitar." : "No reviewed individuals are available. Register or review Mover personnel before inviting."}</p>}</label>}
        </div>}
-      {inviteLink && inviteRecipient && inviteRecipient.companyId === id && <div className="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3">
-        <AccountIdentity pending invitedEmail={inviteRecipient.email} />
-         <p className="text-sm font-medium">{es ? "Enlace de acceso pendiente · no se envió correo" : "Pending access link · no email was sent"}</p>
-        <div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" aria-label={es ? "Enlace de invitación" : "Invitation link"} readOnly value={inviteLink} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar" : "Copy"}</Button></div>
-      </div>}
+       {inviteDelivery && <div className="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3" role="status">
+         {inviteRecipient && inviteRecipient.companyId === id && <AccountIdentity pending invitedEmail={inviteRecipient.email} />}
+         {inviteDelivery.active ? <p className="text-sm font-medium">{es ? "Acceso añadido. La cuenta ya es miembro activo." : "Access added. The account is now an active member."}</p> : <div className="space-y-1 text-sm">
+           <p className="font-medium">{inviteDelivery.status === "accepted"
+             ? (es ? "El proveedor de correo aceptó el mensaje. Esto no confirma que haya llegado a la bandeja de entrada." : "The email provider accepted the message. This does not confirm delivery to the inbox.")
+             : inviteDelivery.status === "blocked" ? (es ? "El envío de correo fue bloqueado." : "Email sending was blocked.")
+               : inviteDelivery.status === "failed" ? (es ? "No se pudo enviar el correo." : "The email could not be sent.")
+                 : inviteDelivery.status === "uncertain" ? (es ? "No se pudo confirmar el resultado del envío." : "The email sending outcome could not be confirmed.")
+                   : (es ? "La invitación quedó creada; no se solicitó el envío de correo." : "The invitation was created; email sending was not requested.")}</p>
+           {inviteDelivery.message && <p className="text-muted-foreground">{inviteDelivery.message}</p>}
+         </div>}
+         {!inviteDelivery.active && inviteLink && <div className="min-w-0 space-y-2">
+           {(inviteDelivery.status === "blocked" || inviteDelivery.status === "failed" || inviteDelivery.status === "uncertain") && <p className="text-sm">{es ? "La invitación sigue disponible; puedes copiar y compartir el enlace." : "The invitation remains available; you can copy and share its link."}</p>}
+           <div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" aria-label={es ? "Enlace de invitación" : "Invitation link"} readOnly value={inviteLink} /><Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(inviteLink)}>{es ? "Copiar enlace" : "Copy link"}</Button></div>
+         </div>}
+       </div>}
         {memberships.map((entry: any) => { const membership = entry.membership || entry; const isOwner = membership.role === "owner"; return <div className="flex min-w-0 flex-wrap justify-between gap-2 border-b py-2" id={`membership-${membership.id}`} key={membership.id}>
             <span className="flex min-w-0 flex-wrap items-center gap-2">{canViewUsers && entry.user?.id ? <Link className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={`/admin/dashboard/users/${entry.user.id}?returnTo=${encodeURIComponent(location.split("?")[0])}`}><AccountIdentity account={entry.user} invitedEmail={membership.invitedEmail} pending={membership.status === "invited"} /></Link> : <AccountIdentity account={entry.user} invitedEmail={membership.invitedEmail} pending={membership.status === "invited"} />}</span>
           <div className="flex flex-wrap gap-2">

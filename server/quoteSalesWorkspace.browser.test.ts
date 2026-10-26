@@ -186,9 +186,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await outcomeResults.getByRole("heading", { name: es ? "Resultados de venta · cohorte de solicitudes" : "Sales results · submission cohort" }).waitFor();
       await outcomeResults.getByRole("status").getByText(es ? /pendiente de aprobación del propietario/ : /pending owner approval/).waitFor();
       await outcomeResults.getByText(es ? /Valor contratado de servicios realizados/ : /Completed-service contract value/).waitFor();
-      for (const name of [es ? /^Activas: 3/ : /^Active: 3/, es ? /^Servicios realizados: 1/ : /^Completed services: 1/,
+      for (const name of [es ? /^Activas: 4/ : /^Active: 4/, es ? /^Servicios realizados: 1/ : /^Completed services: 1/,
         es ? /^Reservas confirmadas: 1/ : /^Confirmed bookings: 1/,
-        es ? /^Canceladas \/ perdidas: 2/ : /^Cancelled \/ lost: 2/, es ? /^Requieren revisión: 1/ : /^Needs review: 1/])
+        es ? /^Canceladas \/ perdidas: 2/ : /^Cancelled \/ lost: 2/, es ? /^Requieren revisión: 0/ : /^Needs review: 0/])
         await page.getByRole("button", { name }).waitFor();
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "all assisted drafts remain reachable and deduplicated");
       assert.equal(await page.getByText(es ? "Borrador parcial" : "Partial draft", { exact: true }).count(), 1);
@@ -198,8 +198,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
       assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort());
       await page.getByTestId("tab-assisted-sales").click();
-      await page.getByRole("button", { name: es ? /^Activas: 3/ : /^Active: 3/ }).click();
-      assert.deepEqual(await ids(), ["sent", "submitted_new", "under_review"]);
+      await page.getByRole("button", { name: es ? /^Activas: 4/ : /^Active: 4/ }).click();
+      assert.deepEqual(await ids(), ["review", "sent", "submitted_new", "under_review"]);
       await page.getByTestId("tab-assisted-sales").click();
       await page.getByRole("button", { name: `${COMMERCIAL_LABELS.cancelled[lang]} 1`, exact: true }).click();
       assert.deepEqual(await ids(), ["cancelled"]);
@@ -249,19 +249,20 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByTestId("tab-assisted-sales").click();
     await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
-    // A successful list can still have unavailable evidence. Its recovery must
-    // move the same retained record into New across list, board and filters.
+    // Evidence recovery must retain Nueva placement across list, board and
+    // filters, not require another stage change or remove the record.
     for (const lang of ["es", "en"]) {
       const es = lang === "es";
       evidenceRecovered = false; await visit(lang);
       await page.getByTestId("commercial-evidence-unavailable").waitFor();
-      assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Etapa no verificada/ : /Stage unverified/);
-      // The warning remains reachable even when New filters out unverified rows.
-      await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Nueva · 3$/ : /^New · 3$/);
+      assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Nueva/ : /New/);
+      // Evidence outages do not remove unstaged submissions from Nueva.
+      await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Nueva · 4$/ : /^New · 4$/);
       await page.getByTestId("commercial-evidence-unavailable").waitFor();
-      assert.ok(!(await ids()).includes("review"));
+      assert.ok((await ids()).includes("review"));
       evidenceRecovered = true;
       await page.getByRole("button", { name: es ? "Reintentar verificación" : "Retry verification", exact: true }).click();
+      await page.getByTestId("commercial-evidence-unavailable").waitFor({ state: "detached" });
       await page.getByTestId("quote-row-review").waitFor();
       assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Nueva/ : /New/);
       assert.equal(await page.getByTestId("commercial-evidence-unavailable").count(), 0);

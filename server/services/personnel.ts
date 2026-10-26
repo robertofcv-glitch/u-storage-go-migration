@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
-import { db } from "../db";
+import { db, getAccountDatabase } from "../db";
 import { partnerCrews, crewAvailabilityWindows, crewAssignmentReservations, partnerCalendarExceptions, moverProfiles,
   personnelAllocations, personnelEvents, partnerVehicles, assignmentCrews, dispatchAssignments, assignmentReservations, assignmentVehicles,
   operationalServices } from "@shared/schema";
@@ -63,7 +63,7 @@ export async function validateRoster(tx: any, input: { moverProfileId: string; v
 }
 export async function savePerson(companyId: string, actorId: string, id: string | undefined, input: unknown, reason: string) {
   const parsed = id ? personnelProfileSchema.partial().parse(input) : personnelProfileSchema.parse(input);
-  return db.transaction(async tx => {
+  return getAccountDatabase().transaction(async tx => {
     await lockCompany(tx, companyId);
     const old = id ? await tx.query.partnerCrews.findFirst({ where: and(eq(partnerCrews.id, id), eq(partnerCrews.moverProfileId, companyId)) }) : undefined;
     if (id && !old) throw new PersonnelError("Personnel not found", 404);

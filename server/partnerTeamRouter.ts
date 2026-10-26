@@ -2,14 +2,18 @@ import { Router, type RequestHandler, type NextFunction } from "express";
 import crypto from "node:crypto";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "./db";
+import { db, getAccountDatabase } from "./db";
 import { getActiveUserId, requireAuth } from "./authMiddleware";
 import { requireCompanyPermission, resolveActiveCompany, hasRevokedPartnerProfile, requestedPartnerCompany } from "./companyAuthorization";
 import { activityLogs, authIdentities, companies, companyMemberships, partnerCompanyMemberships,
   moverProfiles, partnerCrews, users, dispatchAssignments, assignmentCrews, crewAssignmentReservations, operationalServices } from "@shared/schema";
 import { lockCompany } from "./services/vehicleAvailability";
 import type { PersonnelJobCapability } from "@shared/partnerAccess";
-import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
+import { requirePartnerPersonnelSchema, partnerPersonnelSchemaReady } from "./partnerTeamReadiness";
+import { partnerMembershipAccountColumns } from "./accountSchemaContract";
+import { companyMemberOptions } from "./services/companyMemberOptions";
+import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
+import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 
 class TeamError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -36,7 +40,7 @@ async function owner(tx: any, req: any) {
   await lock(tx, req.company.id);
   if (await hasRevokedPartnerProfile(getActiveUserId(req)!, tx, true))
     throw new TeamError("Partner profile access was revoked / El acceso de socio fue revocado", 403);
-  const [membership] = await tx.select().from(partnerCompanyMemberships).where(and(
+  const [membership] = await tx.select(partnerMembershipAccountColumns).from(partnerCompanyMemberships).where(and(
     eq(partnerCompanyMemberships.id, req.companyMembership.id), eq(partnerCompanyMemberships.userId, getActiveUserId(req)!),
     eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.role, "owner"), eq(partnerCompanyMemberships.status, "active")));
   const [company] = await tx.select().from(companies).where(eq(companies.id, req.company.id));
@@ -112,12 +116,27 @@ export const enforcePartnerSurface: RequestHandler = handle(async (req, res, nex
 export function registerPartnerTeamRouter() {
   const r = Router();
   r.use("/partner", requireAuth);
-  r.use(["/partner/company/team", "/partner/company/invitations", "/partner/company/personnel",
+  // Do not gate /team or /invitations here: administrative team reads and
+  // invitations use the core account schema. Each route gates personnel linking
+  // separately, so a pending personnel rollout cannot disable company access.
+  r.use(["/partner/company/personnel",
     "/partner/company/members", "/partner/operational"], requirePartnerPersonnelSchema);
+  r.get("/partner/company/member-options", requireCompanyPermission("members:manage"), handle(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await companyMemberOptions(req.company.id, req.query.q));
+  }));
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
-    const rows = await db.select({ membership: partnerCompanyMemberships, user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })
+    const personnelAvailable = await partnerPersonnelSchemaReady();
+    const rows = await db.select({ membership: { ...partnerMembershipAccountColumns,
+      personnelId: personnelAvailable ? partnerCompanyMemberships.personnelId : sql<string | null>`null` },
+      user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })
       .from(partnerCompanyMemberships).leftJoin(users, eq(users.id, partnerCompanyMemberships.userId))
       .where(eq(partnerCompanyMemberships.companyId, req.company.id));
+    if (!personnelAvailable) return res.json({
+      members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })),
+      personnel: [], commitments: [], personnelAvailable: false,
+      setupReason: "El acceso administrativo está disponible. La vinculación operativa requiere la configuración protegida de personal. / Administrative access is available. Operational linking requires protected personnel setup.",
+    });
     const personnel = await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role,
       identityKind: partnerCrews.identityKind, isActive: partnerCrews.isActive, memberUserId: partnerCrews.memberUserId, email: partnerCrews.email,
       accountLinked: sql<boolean>`coalesce(${partnerCrews.accountBindingId} = ${partnerCrews.memberUserId}, false)`,
@@ -128,18 +147,46 @@ export function registerPartnerTeamRouter() {
       .from(crewAssignmentReservations).innerJoin(partnerCrews, eq(partnerCrews.id, crewAssignmentReservations.crewId))
       .where(and(eq(partnerCrews.moverProfileId, req.company.id), gt(crewAssignmentReservations.endsAt, new Date()),
         inArray(crewAssignmentReservations.status, ["tentative", "confirmed"]), isNull(crewAssignmentReservations.releasedAt)));
-    res.json({ members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })), personnel, commitments });
+    res.json({ members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })), personnel, commitments, personnelAvailable: true });
   }));
   r.post("/partner/company/invitations", requireCompanyPermission("members:manage"), handle(async (req, res) => {
-    const input = z.object({ email: z.string().trim().email().transform(s => s.toLowerCase()),
-      role: z.enum(["admin", "operative"]), personnelId: z.string().min(1).optional() }).parse(req.body);
+    const input = z.object({ email: z.string().trim().email().transform(s => s.toLowerCase()).optional(),
+      userId: z.string().min(1).optional(), sendInvitation: z.boolean().optional(),
+      role: z.enum(["admin", "operative"]), personnelId: z.string().min(1).optional()
+    }).refine(value => !!value.email !== !!value.userId).parse(req.body);
     if (input.role === "operative" && !input.personnelId) throw new TeamError("Operational access requires an individual record / El acceso operativo requiere un registro individual", 400);
+    const personnelReady = await partnerPersonnelSchemaReady();
+    if (input.role === "operative" && !personnelReady)
+      throw new TeamError("Operational linking requires protected personnel setup / La vinculación operativa requiere la configuración protegida de personal", 503);
+    if (input.userId || !personnelReady) {
+      const result = await getAccountDatabase().transaction(async tx => {
+        await owner(tx, req);
+        try {
+          const added = await createAdminMembership(tx, req.company.id, {
+            ...input, registeredOnly: true, inviteExisting: !input.userId,
+          }, getActiveUserId(req)!);
+          await audit(tx, req, req.company.id, added.inviteToken ? "company.member.invited" : "company.member.added",
+            { membershipId: added.membership.id, role: input.role, personnelId: input.personnelId });
+          return added;
+        } catch (error) {
+          if (error instanceof MembershipCreationError) throw new TeamError(error.message, error.status);
+          throw error;
+        }
+      });
+      const delivery = result.inviteToken ? await deliverCompanyInvitation({
+        requested: input.sendInvitation === true, membershipId: result.membership.id,
+        email: result.membership.invitedEmail!, invitationPath: result.invitationPath,
+      }) : undefined;
+      return res.status(201).json({ membership: teamMembershipView({ ...result.membership, personnelId: input.personnelId }),
+        user: result.user && { id: result.user.id, fullName: result.user.fullName, email: result.user.email },
+        inviteToken: result.inviteToken, invitationPath: result.invitationPath, delivery });
+    }
     const token = crypto.randomBytes(32).toString("hex");
-    const row = await db.transaction(async tx => {
+    const row = await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
       const members = await tx.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.companyId, req.company.id));
-      const [existingUser] = await tx.select().from(users).where(sql`lower(${users.email}) = ${input.email}`);
-      if (members.some(m => m.invitedEmail?.toLowerCase() === input.email && m.status !== "revoked" ||
+      const [existingUser] = await tx.select().from(users).where(sql`lower(${users.email}) = ${input.email!}`);
+      if (members.some(m => m.invitedEmail?.toLowerCase() === input.email! && m.status !== "revoked" ||
         existingUser && m.userId === existingUser.id))
         throw new TeamError("Person is already a member or invited; reinstate explicitly / La persona ya es miembro o está invitada; reactiva explícitamente");
       if (input.personnelId) {
@@ -158,17 +205,25 @@ export function registerPartnerTeamRouter() {
       await audit(tx, req, req.company.id, "company.member.invited", { membershipId: membership.id, role: input.role, personnelId: input.personnelId });
       return membership;
     });
-    res.status(201).json({ membership: teamMembershipView(row), inviteToken: token });
+    const invitationPath = `/mover/invitations/${token}`;
+    const delivery = await deliverCompanyInvitation({ requested: input.sendInvitation === true,
+      membershipId: row.id, email: input.email!, invitationPath });
+    res.status(201).json({ membership: teamMembershipView(row), inviteToken: token, invitationPath, delivery });
   }));
   r.post("/partner/company/invitations/:token/accept", handle(async (req, res) => {
     const hash = crypto.createHash("sha256").update(req.params.token).digest("hex");
-    const [invitation] = await db.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.invitationTokenHash, hash));
+    const personnelReady = await partnerPersonnelSchemaReady();
+    const columns = { ...partnerMembershipAccountColumns,
+      personnelId: personnelReady ? partnerCompanyMemberships.personnelId : sql<string | null>`null` };
+    const [invitation] = await db.select(columns).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.invitationTokenHash, hash));
     if (!invitation) throw new TeamError("Invitation is no longer valid / La invitación ya no es válida", 410);
-    const membership = await db.transaction(async tx => {
+    if (!personnelReady && invitation.role !== "admin")
+      throw new TeamError("Operational invitations require protected personnel setup / Las invitaciones operativas requieren configuración protegida de personal", 503);
+    const membership = await getAccountDatabase().transaction(async tx => {
       await lock(tx, invitation.companyId);
       if (await hasRevokedPartnerProfile(getActiveUserId(req)!, tx, true))
         throw new TeamError("Partner profile access was revoked / El acceso de socio fue revocado", 403);
-      const [row] = await tx.select().from(partnerCompanyMemberships).where(and(
+      const [row] = await tx.select(columns).from(partnerCompanyMemberships).where(and(
         eq(partnerCompanyMemberships.id, invitation.id), eq(partnerCompanyMemberships.invitationTokenHash, hash), eq(partnerCompanyMemberships.status, "invited"))).for("update");
       if (!row || !row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) throw new TeamError("Invitation expired or cancelled / Invitación vencida o cancelada", 410);
       const [user] = await tx.select().from(users).where(eq(users.id, getActiveUserId(req)!));
@@ -180,13 +235,13 @@ export function registerPartnerTeamRouter() {
       if (!company?.company.isActive || !["partner", "both"].includes(company.company.classification) ||
         company.profile.partnerStatus !== "active" || !company.profile.onboardingComplete)
         throw new TeamError("Partner company is not ready for team access / La empresa aún no está habilitada para acceso de equipo", 403);
-      const [duplicate] = await tx.select().from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
+      const [duplicate] = await tx.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
       if (duplicate) throw new TeamError("Account already belongs to this company / La cuenta ya pertenece a esta empresa");
       if (row.role === "operative" && !row.personnelId) throw new TeamError("Invitation requires reviewed personnel / Se requiere personal revisado");
       if (row.personnelId) await bind(tx, req, row.companyId, row.personnelId, user.id);
       const [updated] = await tx.update(partnerCompanyMemberships).set({ userId: user.id, invitedEmail: null, status: "active",
         acceptedAt: new Date(), invitationTokenHash: null, invitationExpiresAt: null, updatedBy: user.id, updatedAt: new Date() })
-        .where(eq(partnerCompanyMemberships.id, row.id)).returning();
+        .where(eq(partnerCompanyMemberships.id, row.id)).returning(columns);
       await mirror(tx, updated);
       await audit(tx, req, row.companyId, "company.member.invitation_accepted", { membershipId: row.id, userId: user.id, personnelId: row.personnelId });
       return updated;
@@ -197,7 +252,7 @@ export function registerPartnerTeamRouter() {
   }));
   r.post("/partner/company/personnel/:id/link", requireCompanyPermission("members:manage"), handle(async (req, res) => {
     const input = z.object({ membershipId: z.string().min(1), confirmed: z.literal(true) }).parse(req.body);
-    await db.transaction(async tx => {
+    await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
       const [member] = await tx.select().from(partnerCompanyMemberships).where(and(
         eq(partnerCompanyMemberships.id, input.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.status, "active")));
@@ -215,7 +270,7 @@ export function registerPartnerTeamRouter() {
     const input = remove ? { status: "revoked" as const } : z.object({
       role: z.enum(["admin", "operative"]).optional(), status: z.enum(["active", "suspended", "revoked"]).optional(),
     }).parse(req.body);
-    const membership = await db.transaction(async tx => {
+    const membership = await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
       const [target] = await tx.select().from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.id, req.params.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id))).for("update");
       if (!target) throw new TeamError("Member not found / Miembro no encontrado", 404);

@@ -43,11 +43,13 @@ test("admin quotes remain visible on pre-commercial production schema without ch
     const submitted = list.find(row => row.id === "synthetic-submitted")!;
     assert.equal(submitted.isPartial, false);
     assert.equal(submitted.inventoryItems?.[0].quantity, 13);
-    assert.equal(submitted.commercialState, "needs_review");
+    assert.equal(submitted.commercialState, "submitted_new");
+    assert.equal(submitted.commercialClassificationFallback, true);
     assert.equal(submitted.commercialEvidenceUnavailable, true);
     assert.equal(list.find(row => row.id === "synthetic-draft")?.commercialState, "draft");
     assert.equal(list.find(row => row.id === "synthetic-reviewed")?.commercialState, "under_review");
-    assert.equal((await storage.getAdminQuotesList("needs_review")).length, 1);
+    assert.equal((await storage.getAdminQuotesList("needs_review")).length, 0);
+    assert.equal((await storage.getAdminQuotesList("submitted_new")).length, 1);
     assert.equal((await storage.getAdminQuotesList("confirmed")).length, 0);
     const details = await storage.getQuoteWithDetails("synthetic-submitted");
     assert.equal(details?.inventoryItems?.[0].quantity, 13);

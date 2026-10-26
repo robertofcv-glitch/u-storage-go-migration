@@ -88,8 +88,16 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
     const detail = await request(`${path}/fixture-saved`);
     assert.equal(detail.status, 200);
     const body = await detail.json();
-    assert.equal(body.quote.commercialState, "needs_review");
+    assert.equal(body.quote.commercialState, "submitted_new");
     assert.equal(body.quote.commercialEvidenceUnavailable, true);
+    const commercial = await request("/api/admin/quotes/fixture-saved/commercial");
+    assert.equal(commercial.status, 200);
+    const workflow = await commercial.json();
+    assert.equal(workflow.stage, "submitted_new");
+    assert.equal(workflow.commercialEvidenceUnavailable, true);
+    assert.equal(workflow.fullyPaid, null, "unavailable evidence is not evidence of unpaid status");
+    assert.deepEqual(workflow.transitions, []);
+    assert.ok(workflow.intakeBlockedReason, "workflow placement never authorizes unverified commercial commands");
     assert.equal(body.quote.storageExistingMeasurementsAvailable, false);
     assert.equal(body.quote.inventoryItems[0].quantity, 7);
     assert.equal((await request(`${path}/fixture-closed`)).status, 410);

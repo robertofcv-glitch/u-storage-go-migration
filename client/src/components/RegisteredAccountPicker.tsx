@@ -1,0 +1,179 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronDown, LoaderCircle, MailPlus, RefreshCw } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+export type RegisteredAccount = {
+  id: string;
+  fullName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+};
+
+type Props = {
+  value: string;
+  selectedUser: RegisteredAccount | null;
+  onValueChange: (value: string) => void;
+  onUserChange: (user: RegisteredAccount | null) => void;
+  queryUsers: (query: string) => Promise<{ users: RegisteredAccount[]; emailExists?: boolean }>;
+  scopeKey: string;
+  disabled?: boolean;
+  inputId: string;
+  onNewEmailReady: (ready: boolean) => void;
+};
+
+const validEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+const accountName = (user: RegisteredAccount) => user.fullName?.trim()
+  || [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+  || user.email
+  || user.id;
+const isSetupError = (error: unknown) => {
+  const raw = error instanceof Error ? error.message : "";
+  try {
+    const parsed = JSON.parse(raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw);
+    return /schema|migration|table|column|setup|personnel/i.test(String(parsed?.code || ""));
+  } catch {
+    return /schema|migration|required setup/i.test(raw);
+  }
+};
+
+export function RegisteredAccountPicker({
+  value, selectedUser, onValueChange, onUserChange, queryUsers, scopeKey, disabled, inputId,
+  onNewEmailReady,
+}: Props) {
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [query, setQuery] = useState(value.trim());
+  const onNewEmailReadyRef = useRef(onNewEmailReady);
+  onNewEmailReadyRef.current = onNewEmailReady;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(value.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [value]);
+
+  const search = useQuery({
+    queryKey: ["registered-account-options", scopeKey, query],
+    queryFn: () => queryUsers(query),
+    enabled: query.length >= 2,
+    retry: false,
+    staleTime: 0,
+  });
+  const results = useMemo(() => search.data?.users || [], [search.data?.users]);
+  const exactEmailAlreadyExists = search.data?.emailExists === true
+    && validEmail(value)
+    && query.toLocaleLowerCase() === value.trim().toLocaleLowerCase();
+  const exactMatch = exactEmailAlreadyExists
+    || results.some(user => user.email?.trim().toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+  const exactSearchReady = query.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+    && search.isSuccess && !search.isFetching;
+  const inviteAsNew = exactSearchReady && validEmail(value) && !exactMatch && !selectedUser;
+  useEffect(() => {
+    onNewEmailReadyRef.current(inviteAsNew);
+  }, [inviteAsNew]);
+
+  const choose = (user: RegisteredAccount) => {
+    onUserChange(user);
+    onValueChange(user.email || "");
+    setOpen(false);
+  };
+  const clearSelection = () => {
+    if (selectedUser) onUserChange(null);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setOpen(true);
+      setActiveIndex(current => Math.min(current + 1, results.length + (inviteAsNew ? 1 : 0) - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex(current => Math.max(0, current - 1));
+    } else if (event.key === "Enter" && open) {
+      if (activeIndex < results.length && results[activeIndex]) {
+        event.preventDefault();
+        choose(results[activeIndex]);
+      } else if (inviteAsNew && activeIndex === results.length) {
+        event.preventDefault();
+        setOpen(false);
+      }
+    } else if (event.key === "Escape") {
+      setOpen(false);
+    }
+  };
+
+  return <div className="relative min-w-0">
+    <div className="relative">
+      <Input
+        id={inputId}
+        type="email"
+        autoComplete="email"
+        value={value}
+        disabled={disabled}
+        onFocus={() => setOpen(true)}
+        onChange={event => {
+          clearSelection();
+          onValueChange(event.target.value);
+          setOpen(true);
+          setActiveIndex(0);
+        }}
+        onKeyDown={onKeyDown}
+        placeholder={es ? "Nombre o correo de la cuenta" : "Account name or email"}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open && results[activeIndex] ? `${listId}-option-${activeIndex}` : undefined}
+        aria-label={es ? "Buscar cuenta registrada o escribir correo nuevo" : "Search registered account or type a new email"}
+        aria-describedby={`${inputId}-hint`}
+      />
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+    </div>
+    <p id={`${inputId}-hint`} className="mt-1 text-xs text-muted-foreground">
+      {es ? "Busca una cuenta registrada por nombre o correo. Para una cuenta nueva, escribe el correo completo." : "Search registered accounts by name or email. For a new account, enter the complete email."}
+    </p>
+    {selectedUser && <div className="mt-2 flex min-w-0 items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+      <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 break-words"><span className="font-medium">{accountName(selectedUser)}</span>{selectedUser.email && <span className="ml-2 text-muted-foreground">{selectedUser.email}</span>}</span>
+      <span className="sr-only">{es ? "Cuenta existente seleccionada" : "Existing account selected"}</span>
+    </div>}
+    {open && !disabled && <div id={listId} role="listbox" aria-label={es ? "Resultados de cuentas registradas" : "Registered account results"} className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+      {query.length < 2 ? <p className="px-3 py-4 text-center text-sm text-muted-foreground">{es ? "Escribe al menos 2 caracteres para buscar." : "Type at least 2 characters to search."}</p> : search.isFetching ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{es ? "Buscando cuentas…" : "Searching accounts…"}</p> : search.isError ? <div role="alert" className="space-y-2 px-3 py-4 text-center">
+        <p className="text-sm text-destructive">{isSetupError(search.error)
+          ? (es ? "La búsqueda de cuentas requiere que se complete la configuración del servidor. No se puede confirmar que este correo sea una cuenta nueva." : "Account search requires server setup to be completed. This email cannot be confirmed as a new account.")
+          : (es ? "No se pudieron verificar las cuentas. No puedes invitar un correo nuevo hasta que la búsqueda se complete." : "Accounts could not be verified. A new email cannot be invited until search succeeds.")}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void search.refetch()}><RefreshCw aria-hidden="true" className="mr-2 h-3.5 w-3.5" />{es ? "Reintentar búsqueda" : "Retry search"}</Button>
+      </div> : <>
+        {!results.length && <p className="px-3 py-3 text-center text-sm text-muted-foreground">{exactEmailAlreadyExists
+          ? (es ? "Esta cuenta registrada ya pertenece a la empresa o no está disponible para añadir." : "This registered account already belongs to the company or is unavailable to add.")
+          : (es ? "No hay cuentas registradas que coincidan." : "No registered accounts match.")}</p>}
+        {results.map((user, index) => <button
+          key={user.id}
+          id={`${listId}-option-${index}`}
+          type="button"
+          role="option"
+          aria-selected={selectedUser?.id === user.id}
+          onMouseEnter={() => setActiveIndex(index)}
+          onClick={() => choose(user)}
+          className={`flex w-full min-w-0 items-start gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent focus:bg-accent focus:outline-none ${activeIndex === index ? "bg-accent" : ""}`}
+        >
+          <span className="min-w-0 flex-1 break-words"><span className="block font-medium">{accountName(user)}</span><span className="block text-xs text-muted-foreground">{user.email}</span></span>
+          {selectedUser?.id === user.id && <Check aria-hidden="true" className="mt-1 h-4 w-4 shrink-0" />}
+        </button>)}
+        {inviteAsNew && <button
+          type="button"
+          role="option"
+          aria-selected={activeIndex === results.length}
+          onMouseEnter={() => setActiveIndex(results.length)}
+          onClick={() => setOpen(false)}
+          className={`flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm font-medium text-primary hover:bg-accent focus:bg-accent focus:outline-none ${activeIndex === results.length ? "bg-accent" : ""}`}
+        ><MailPlus aria-hidden="true" className="h-4 w-4 shrink-0" />{es ? `Invitar ${value.trim()} como cuenta nueva` : `Invite ${value.trim()} as a new account`}</button>}
+      </>}
+    </div>}
+  </div>;
+}

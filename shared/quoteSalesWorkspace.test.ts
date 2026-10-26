@@ -17,8 +17,10 @@ test("sales collections partition all origins, deduplicate drafts and keep histo
   ]);
   assert.deepEqual(result.submitted.map(q => q.id), ["public", "partner", "assisted", "legacy", "unavailable", "stale-partial", "raw-stale-partial"]);
   assert.deepEqual(result.drafts.map(q => q.id), ["draft", "assisted-draft", "draft-elsewhere"]);
-  assert.equal(salesStage({ id: "x", commercialState: "future" }), "needs_review");
-  assert.equal(salesStage({ id: "x", commercialState: "confirmed", commercialEvidenceUnavailable: true }), "needs_review");
+  assert.equal(salesStage({ id: "x", commercialState: "future" }), "submitted_new");
+  assert.equal(salesStage({ id: "x", commercialState: "confirmed", commercialEvidenceUnavailable: true }), "confirmed");
+  assert.equal(salesStage({ id: "x", commercialState: "needs_review", commercialEvidenceUnavailable: true }), "submitted_new");
+  assert.equal(salesStage({ id: "x", commercialStage: "completed", commercialState: "needs_review", commercialEvidenceUnavailable: true }), "needs_review");
 });
 
 test("current-state personal counts reconcile and paid cancellation is closed, not won", () => {

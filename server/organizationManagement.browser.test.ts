@@ -49,6 +49,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
   await context.route("**/*", async route => {
     const url = new URL(route.request().url()), p = url.pathname, method = route.request().method();
     const send = (json: unknown, status = 200) => route.fulfill({ status, json });
+    if (p.endsWith("/member-options")) return send({ users: [], emailExists: false });
     if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "synthetic-organization-session" });
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/impersonate/current") return send({ user: { id: "admin", fullName: "Synthetic Operator",
@@ -170,16 +171,16 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByLabel("Existing relationship", { exact: true }).selectOption("added-0");
     await confirmRelationship();
     mutationFailure = true;
-    await page.getByLabel("Invite email", { exact: true }).fill("pending@example.test");
+    await page.getByRole("combobox", { name: "Search registered account or type a new email" }).fill("pending@example.test");
     await page.getByLabel("Invitation role", { exact: true }).selectOption("operative");
-    assert.equal(await page.getByRole("button", { name: "Create access", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true);
     await page.getByLabel("Reviewed individual", { exact: true }).selectOption("reviewed-driver");
-    await page.getByRole("button", { name: "Create access", exact: true }).click();
-    await page.getByText("Request failed", { exact: true }).waitFor();
-    assert.equal(await page.getByLabel("Invite email", { exact: true }).inputValue(), "pending@example.test");
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await page.getByText("Access action failed", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("combobox", { name: "Search registered account or type a new email" }).inputValue(), "pending@example.test");
     assert.ok(!(await page.locator("body").innerText()).includes("SQL private payload"));
     mutationFailure = false;
-    await page.getByRole("button", { name: "Create access", exact: true }).click();
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
     await page.getByLabel("Invitation link", { exact: true }).waitFor();
     assert.ok((await page.getByLabel("Invitation link", { exact: true }).inputValue()).endsWith("/mover/invitations/synthetic-company-link"));
     assert.ok(writes.some(write => write.role === "operative" && write.personnelId === "reviewed-driver"));

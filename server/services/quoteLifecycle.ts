@@ -17,9 +17,9 @@ export async function commercialQuoteState(quote: any) {
   return (await commercialQuoteReadProjection(quote)).commercialState;
 }
 
-/** Keep saved quotes visible when optional commercial evidence schema is not
- * installed. Unverifiable records are explicitly marked, never inferred paid
- * or sent. Mutation paths still require the full, authoritative evidence.
+/** Workflow placement is separate from evidence readiness. Submitted records
+ * without a formal stage start in Nueva even during an optional schema outage.
+ * This is not evidence of no obligations; mutation paths remain strict.
  */
 export async function commercialQuoteReadProjection(quote: any, schemaReady?: boolean) {
    const needsEvidence = quote.commercialStage === "completed" || (!quote.isPartial && quote.commercialStage !== "draft" &&
@@ -27,11 +27,12 @@ export async function commercialQuoteReadProjection(quote: any, schemaReady?: bo
   const available = !needsEvidence || (schemaReady ?? await commercialReadSchemaReady());
   const evidence = needsEvidence && available
     ? await commercialEvidence(db, quote)
-    : { currentSend: false, fullyPaid: false };
+    : { currentSend: false, fullyPaid: false, previouslyConfirmed: !!quote.commercialConfirmedAt };
+  const classification = classifyHistoricalQuote(quote, evidence);
   return {
-    commercialState: needsEvidence && !available ? "needs_review" as const : classifyHistoricalQuote(quote, evidence).stage,
+    commercialState: classification.stage,
     commercialEvidenceUnavailable: needsEvidence && !available,
-    commercialClassificationFallback: needsEvidence && available && !!classifyHistoricalQuote(quote, evidence).fallback,
+    commercialClassificationFallback: needsEvidence && !!classification.fallback,
   };
 }
 

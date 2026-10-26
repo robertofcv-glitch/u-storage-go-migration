@@ -58,6 +58,7 @@
 - [Shared service milestones](shared-service-milestones.md) — access foundations do not authorize incomplete readiness, execution or CX closure commands.
 - [Task fork freshness](task-fork-freshness.md) — merged prerequisites may be in tracking refs but absent from an already-running task's working tree.
 - [Account identity and terminology](account-identity-terminology.md) — show names with emails in account relationships; use Movers consistently for moving businesses.
+- [Company owner eligibility](company-owner-eligibility.md) — owner choices require active registered accounts, not retained historical records or unclaimed prospects.
 - [Multi-company profiles](multi-company-profile-intent.md) — Mover membership enables Socio; separate Mover company selection and client Personal/Empresa selection.
 - [Unresolved quote stage](unresolved-quote-stage-policy.md) — default unresolved historical workflow to Nueva; request failures and existing obligations remain separate.
 - [Dependency upgrade boundaries](dependency-upgrade-boundaries.md) — migrate real validation callers; do not weaken ownership or staffing rules to satisfy stale journey fixtures.

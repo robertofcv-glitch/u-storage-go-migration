@@ -14,6 +14,8 @@ test("organization management: explicit creation, two-way access, invitations, l
   const admin = randomUUID(), owner = randomUUID(), person = randomUUID(), restricted = randomUUID(), inactive = randomUUID();
   for (const id of [admin, owner, person, restricted, inactive])
     await db.insert(users).values({ id, email: `${id}@example.test`, fullName: "Synthetic Account", isActive: id !== inactive });
+  for (const id of [owner, person])
+    await db.insert(authIdentities).values({ subject: `synthetic-account-${id}`, userId: id, initialVerifiedEmail: `${id}@example.test` });
   await db.insert(userRoles).values([{ userId: admin, role: "super_admin" }, { userId: person, role: "client" }]);
   await db.insert(adminPermissions).values({ userId: admin, isSuperAdmin: true });
   const [role] = await db.insert(platformRoles).values({ slug: "directory-only", name: "Directory" }).returning();
@@ -105,10 +107,11 @@ test("organization management: explicit creation, two-way access, invitations, l
       assert.equal((await request(`/admin/companies/${client.id}/memberships`, "POST", { userId: randomUUID(), role: "member" })).status, 409);
     });
     await t.test("ambiguous email identities require explicit selection rather than allocating an arbitrary account", async () => {
-      await db.insert(users).values([
-        { id: randomUUID(), email: "CaseSensitive@example.test", isActive: true },
-        { id: randomUUID(), email: "casesensitive@example.test", isActive: true },
-      ]);
+      for (const email of ["CaseSensitive@example.test", "casesensitive@example.test"]) {
+        const id = randomUUID();
+        await db.insert(users).values({ id, email, isActive: true });
+        await db.insert(authIdentities).values({ subject: `synthetic-ambiguous-${id}`, userId: id, initialVerifiedEmail: email.toLowerCase() });
+      }
       const result = await request(`/admin/companies/${client.id}/memberships`, "POST", { email: "CASESENSITIVE@example.test", role: "member" });
       assert.equal(result.status, 409);
       assert.ok(!(await db.select().from(companyMemberships)).some(row => row.invitedEmail?.toLowerCase() === "casesensitive@example.test"));

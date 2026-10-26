@@ -11,7 +11,7 @@ import {
   recordCustomerDecision, recordOfferRevision, setChecklist, transitionQuoteStage, transitionService, updateCollection,
   reopenQuoteForInventoryRevision,
 } from "./services/serviceOperations";
-import { commercialEvidence, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { commercialEvidence, commercialQuoteReadProjection, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions } from "@shared/schema";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
@@ -105,9 +105,15 @@ export function registerServiceOperationsRouter() {
     try {
       const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!quote) return res.status(404).json({ message: "Quote not found" });
-      if (!await commercialReadSchemaReady()) return res.status(503).json({
-        code: "commercial_evidence_schema_unavailable", message: "Commercial evidence schema is unavailable; changes remain blocked",
-      });
+      if (!await commercialReadSchemaReady()) {
+        const projection = await commercialQuoteReadProjection(quote, false);
+        return res.json({
+          ...projection, stage: projection.commercialState, version: quote.commercialVersion,
+          ownerId: quote.followUpOwnerId, owner: null, fullyPaid: null,
+          transitions: [], safeguards: { evidenceUnavailable: true }, audit: [],
+          intakeBlockedReason: "La verificación de evidencia está pendiente; las acciones comerciales siguen protegidas. / Evidence verification is pending; commercial actions remain protected.",
+        });
+      }
       const evidence = await commercialEvidence(db, quote);
       const classification = classifyHistoricalQuote(quote, evidence);
       const audit = await db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quote.id)).orderBy(desc(quoteAuditEvents.createdAt)).limit(100);

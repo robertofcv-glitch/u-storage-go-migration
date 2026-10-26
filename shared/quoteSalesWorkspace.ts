@@ -24,9 +24,13 @@ export function isSalesDraft(q: SalesQuoteLike): boolean {
 }
 
 export function salesStage(q: SalesQuoteLike): SalesStage {
-  if (q.commercialEvidenceUnavailable) return "needs_review";
   const state = q.commercialState ?? q.commercialStage;
-  return COMMERCIAL_STAGES.includes(state as CommercialStage) ? state as CommercialStage : "needs_review";
+  if (COMMERCIAL_STAGES.includes(state as CommercialStage)) return state as CommercialStage;
+  // Also normalize older successful list responses that stranded unstaged
+  // submissions solely because optional evidence could not be loaded.
+  if (state === "needs_review" && !(q.commercialEvidenceUnavailable &&
+    !COMMERCIAL_STAGES.includes(q.commercialStage as CommercialStage))) return "needs_review";
+  return "submitted_new";
 }
 
 export function partitionSalesQuotes<T extends SalesQuoteLike>(quotes: T[], assistedDrafts: T[] = []): { drafts: T[]; submitted: T[] } {

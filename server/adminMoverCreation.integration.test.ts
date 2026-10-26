@@ -9,7 +9,7 @@ import { getCompanyMemberships } from "./companyAuthorization";
 import { registerCompanyRouter } from "./companyRouter";
 import { installPrivateConsole } from "./privateLogging";
 import { activityLogs, adminPermissions, companies, companyMemberships, moverProfiles,
-  partnerCompanyMemberships, platformRoles, platformRoleModules, users, userRoles } from "@shared/schema";
+  partnerCompanyMemberships, platformRoles, platformRoleModules, users, userRoles, authIdentities } from "@shared/schema";
 
 test("administrative Mover creation: eligibility, atomicity, schema compatibility and safe failures", { timeout: 90_000 }, async t => {
   process.env.CLERK_ACCOUNT_MODE = "existing-platform";
@@ -22,6 +22,7 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
   const admin = randomUUID(), owner = randomUUID(), disabled = randomUUID(), recovering = randomUUID(), historical = randomUUID();
   for (const id of [admin, owner, disabled, recovering, historical]) {
     await db.insert(users).values({ id, email: `${id}@example.test`, fullName: "Synthetic Owner", isActive: id !== disabled });
+    await db.insert(authIdentities).values({ subject: `synthetic-${id}`, userId: id, initialVerifiedEmail: `${id}@example.test` });
   }
   await db.insert(userRoles).values({ userId: admin, role: "super_admin", isActive: true });
   await db.insert(adminPermissions).values({ userId: admin, isSuperAdmin: true });
@@ -120,7 +121,9 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       }
       const stale = randomUUID();
       await db.insert(users).values({ id: stale, email: `${stale}@example.test` });
+      await db.insert(authIdentities).values({ subject: `synthetic-${stale}`, userId: stale, initialVerifiedEmail: `${stale}@example.test` });
       assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === stale));
+      await db.delete(authIdentities).where(eq(authIdentities.userId, stale));
       await db.delete(users).where(eq(users.id, stale));
       assert.equal((await create({ ownerUserId: stale })).body.code, "OWNER_UNAVAILABLE");
       assert.equal((await create({ classification: "both" })).status, 400);
@@ -228,19 +231,23 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
         await db.execute(sql`ALTER TABLE partner_company_memberships ADD COLUMN personnel_id varchar`);
       }
     });
-    await t.test("both creation types recheck removed, inactive and deletion-recovery owners; legitimate retained prospects remain eligible", async () => {
+    await t.test("both creation types exclude unregistered history, unclaimed prospects and deletion-recovery owners", async () => {
       const prospect = randomUUID();
       await db.insert(users).values({ id: prospect, fullName: "Retained prospect", email: null });
       await db.execute(sql`INSERT INTO client_prospects(user_id,state,source,email)
         VALUES (${prospect},'unclaimed','quote_intake_v1','retained@example.test')`);
-      // No role, membership or provider link is evidence of deletion.
-      assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === prospect));
+      const retained = randomUUID();
+      await db.insert(users).values({ id: retained, isActive: true, email: "historical@example.test" });
+      // Keep these records for history/claiming, but neither is a registered owner.
+      const ownerChoices = (await request("/admin/organization/mover-owners")).body.users;
+      for (const id of [prospect, retained]) assert.ok(!ownerChoices.some((u: any) => u.id === id));
       const inProgress = [];
       for (const state of ["provider_pending", "provider_deleted"]) {
         const id = randomUUID();
         // Model retained recovery rows even if a failed earlier cleanup left
         // the local active flag unchanged: the ledger is still authoritative.
         await db.insert(users).values({ id, isActive: true });
+        await db.insert(authIdentities).values({ subject: `synthetic-${id}`, userId: id, initialVerifiedEmail: `${id}@example.test` });
         await db.execute(sql`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)
           VALUES (${randomUUID()},'users',${id},${admin},${state},'synthetic','{}')`);
         inProgress.push(id);
@@ -249,26 +256,46 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       for (const id of inProgress) assert.ok(!choices.body.users.some((u: any) => u.id === id));
       for (const classification of ["client", "partner"]) {
         const before = await counts();
-        for (const ownerUserId of [disabled, recovering, historical, ...inProgress, randomUUID()]) {
+        for (const ownerUserId of [disabled, recovering, historical, prospect, retained, ...inProgress, randomUUID()]) {
           const result = await create({ classification, ownerUserId });
           assert.equal(result.status, 409);
           assert.equal(result.body.code, "OWNER_UNAVAILABLE");
           assert.match(result.body.supportRef, /^[0-9a-f-]{36}$/);
         }
         assert.deepEqual(await counts(), before);
-        assert.equal((await create({ classification, ownerUserId: prospect })).status, 201);
       }
+      // Claiming a retained account makes it eligible; a platform role does not.
+      await db.insert(authIdentities).values({ subject: `synthetic-${prospect}`, userId: prospect, initialVerifiedEmail: "retained@example.test" });
+      assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === prospect));
+      assert.equal((await create({ classification: "partner", ownerUserId: prospect })).status, 201);
+    });
+    await t.test("losing the sign-in binding invalidates a previously selectable owner without deleting history", async () => {
+      const id = randomUUID();
+      await db.insert(users).values({ id, isActive: true, email: `${id}@example.test` });
+      await db.insert(authIdentities).values({ subject: `synthetic-${id}`, userId: id, initialVerifiedEmail: `${id}@example.test` });
+      assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === id));
+      await db.delete(authIdentities).where(eq(authIdentities.userId, id));
+      const before = await counts();
+      assert.ok(!(await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === id));
+      for (const classification of ["client", "partner"])
+        assert.equal((await create({ classification, ownerUserId: id })).body.code, "OWNER_UNAVAILABLE");
+      assert.deepEqual(await counts(), before);
+      assert.ok(await db.query.users.findFirst({ where: eq(users.id, id) }), "Retained history is not purged by owner filtering");
     });
     await t.test("both creation types wait for concurrent owner deactivation/removal and commit no partial company", async () => {
       for (const classification of ["client", "partner"]) {
         for (const action of ["deactivate", "remove"]) {
         const stale = randomUUID();
         await db.insert(users).values({ id: stale, email: `${stale}@example.test` });
+        await db.insert(authIdentities).values({ subject: `synthetic-${stale}`, userId: stale, initialVerifiedEmail: `${stale}@example.test` });
         assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === stale));
         const before = await counts();
         let pending!: ReturnType<typeof create>;
         await db.transaction(async tx => {
-          if (action === "remove") await tx.delete(users).where(eq(users.id, stale));
+          if (action === "remove") {
+            await tx.delete(authIdentities).where(eq(authIdentities.userId, stale));
+            await tx.delete(users).where(eq(users.id, stale));
+          }
           else await tx.update(users).set({ isActive: false }).where(eq(users.id, stale));
           pending = create({ classification, ownerUserId: stale });
           // Observe the actual row-lock wait, not a timing assumption.
