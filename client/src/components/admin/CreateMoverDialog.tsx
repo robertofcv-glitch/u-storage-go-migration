@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -59,6 +59,7 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
   const [ownerSearch, setOwnerSearch] = useState("");
   const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [ownerRejected, setOwnerRejected] = useState(false);
 
   const owners = useQuery<OwnerResponse>({
@@ -67,9 +68,19 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
     enabled: open,
     staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     retry: false,
   });
-  const ownerList = owners.data?.users || [];
+  // Cached results must not be selectable while a fresh lifecycle check is
+  // pending (including reopen, focus, deletion invalidation and failed refresh).
+  const ownersReady = open && owners.isSuccess && !owners.isFetching;
+  const ownerList = ownersReady ? owners.data.users : [];
+  useEffect(() => {
+    if (ownersReady && ownerUserId && !owners.data.users.some(user => user.id === ownerUserId)) {
+      setOwnerUserId("");
+      setOwnerRejected(true);
+    }
+  }, [ownersReady, owners.data, ownerUserId]);
   const selectedOwner = ownerList.find(user => user.id === ownerUserId);
   const reset = () => {
     setName("");
@@ -84,7 +95,8 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
     onOpenChange(next);
   };
   const submit = () => {
-    if (!name.trim() || !ownerUserId || create.isPending || submitting) return;
+    if (!name.trim() || !selectedOwner || !ownersReady || ownerRejected || create.isPending || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     create.mutate({ name: name.trim(), classification, ownerUserId }, {
       onSuccess: () => {
@@ -98,6 +110,8 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
         try {
           if (JSON.parse(body)?.code === "OWNER_UNAVAILABLE") {
             setOwnerRejected(true);
+            setOwnerUserId("");
+            setOwnerSearch("");
             void owners.refetch();
           }
         } catch {
@@ -109,7 +123,7 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
           variant: "destructive",
         });
       },
-      onSettled: () => setSubmitting(false),
+      onSettled: () => { submittingRef.current = false; setSubmitting(false); },
     });
   };
 
@@ -170,12 +184,12 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
                   aria-label={es ? "Buscar propietarios" : "Search owners"}
                 />
                 <CommandList className="max-h-64 overflow-x-hidden">
-                  {owners.isLoading && <div className="px-3 py-5 text-center text-sm text-muted-foreground" role="status">{es ? "Cargando cuentas..." : "Loading accounts..."}</div>}
-                  {owners.isError && <div className="space-y-2 px-3 py-4 text-center" role="alert">
+                  {owners.isFetching && <div className="px-3 py-5 text-center text-sm text-muted-foreground" role="status">{es ? "Cargando cuentas..." : "Loading accounts..."}</div>}
+                  {owners.isError && !owners.isFetching && <div className="space-y-2 px-3 py-4 text-center" role="alert">
                     <p className="text-sm text-destructive">{es ? "No se pudieron cargar las cuentas." : "Accounts could not be loaded."}</p>
                     <Button type="button" size="sm" variant="outline" onClick={() => owners.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
                   </div>}
-                  {owners.isSuccess && <>
+                  {ownersReady && <>
                     <CommandEmpty>{es ? "No se encontraron cuentas." : "No accounts found."}</CommandEmpty>
                     <CommandGroup>
                       {ownerList.map(user => {
@@ -202,11 +216,14 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
               </Command>
             </PopoverContent>
           </Popover>
+          {ownerRejected && <p role="alert" className="text-sm text-destructive">{es
+            ? "La cuenta propietaria ya no está disponible. Selecciona otra cuenta de la lista actualizada."
+            : "The selected owner is no longer available. Select another account from the refreshed list."}</p>}
         </div>
       </div>
       <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
         <Button variant="outline" disabled={create.isPending || submitting} onClick={() => changeOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
-        <Button disabled={!name.trim() || !ownerUserId || !selectedOwner || ownerRejected || create.isPending || submitting || owners.isError} onClick={submit}>
+        <Button disabled={!name.trim() || !selectedOwner || ownerRejected || create.isPending || submitting || !ownersReady} onClick={submit}>
           {create.isPending || submitting ? (es ? "Creando..." : "Creating...") : mover ? (es ? "Crear Mover" : "Create Mover") : (es ? "Crear cliente" : "Create client")}
         </Button>
       </DialogFooter>

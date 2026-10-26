@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getAccountDatabase } from "../db";
-import { activityLogs, companies, companyMemberships, partnerCompanyMemberships, moverProfiles, users } from "@shared/schema";
+import { activityLogs, companies, companyMemberships, moverProfiles, users } from "@shared/schema";
 import { hasRevokedPartnerProfile } from "../companyAuthorization";
 
 // Deletion recovery can retain a local row after provider deletion. Never infer
@@ -70,7 +70,12 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
     // Support both an ORM-created database and the reviewed bidirectional sync
     // triggers. Use the same identity; never create two owner relationships.
     stage = "mover-membership-insert";
-    await tx.insert(partnerCompanyMemberships).values(membership);
+    // Drizzle expands INSERT to every mapped column (including DEFAULT for
+    // omitted values). Keep core ownership independent of optional team rollout.
+    await tx.execute(sql`INSERT INTO partner_company_memberships
+      (id, company_id, user_id, role, status, accepted_at, invited_by, updated_by)
+      VALUES (${membership.id}, ${id}, ${ownerUserId}, 'owner', 'active',
+        ${membership.acceptedAt}, ${actorId}, ${actorId})`);
     await tx.insert(companyMemberships).values(membership).onConflictDoNothing({ target: companyMemberships.id });
     stage = "mover-audit-insert";
     await tx.insert(activityLogs).values({

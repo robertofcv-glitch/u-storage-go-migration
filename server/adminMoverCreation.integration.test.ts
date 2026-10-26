@@ -140,8 +140,20 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
         await db.execute(sql`ALTER TABLE mover_profiles ADD COLUMN operating_schedule jsonb`);
       }
     });
+    await t.test("core membership insert without personnel also works before sync triggers are installed", async () => {
+      await db.execute(sql`ALTER TABLE partner_company_memberships DROP COLUMN personnel_id`);
+      try {
+        const before = await counts();
+        assert.equal((await create()).status, 201);
+        const after = await counts();
+        for (const key of Object.keys(before)) assert.equal(after[key], before[key] + 1, key);
+        assert.equal((await create({ classification: "client" })).status, 201);
+      } finally {
+        await db.execute(sql`ALTER TABLE partner_company_memberships ADD COLUMN personnel_id varchar`);
+      }
+    });
     await t.test("profile, membership and audit failures roll back every record without leaking SQL or personal data", async () => {
-      for (const table of ["mover_profiles", "company_memberships", "activity_logs"]) {
+      for (const table of ["mover_profiles", "companies", "partner_company_memberships", "company_memberships", "activity_logs"]) {
         await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION fail_mover_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN RAISE EXCEPTION 'INSERT SQL parameters secret-account@example.test' USING ERRCODE='23505'; END $$;
           CREATE TRIGGER fail_mover_fixture BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION fail_mover_fixture()`));
@@ -155,7 +167,8 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
           assert.deepEqual(await counts(), before);
           const output = JSON.stringify(result.body) + logs.join("\n");
           for (const forbidden of ["INSERT SQL", "parameters", "secret-account", owner, admin]) assert.ok(!output.includes(forbidden), forbidden);
-          const stage = table === "mover_profiles" ? "mover-profile-insert" : table === "company_memberships" ? "mover-membership-insert" : "mover-audit-insert";
+          const stage = table === "mover_profiles" ? "mover-profile-insert" : table === "companies" ? "mover-company-insert" :
+            table === "activity_logs" ? "mover-audit-insert" : "mover-membership-insert";
           assert.ok(logs.some(line => line.includes(`"stage":"${stage}"`) && line.includes('"code":"23505"') && line.includes(result.body.supportRef)));
         } finally {
           restore();
@@ -184,6 +197,113 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       assert.equal((await create()).status, 201);
       const after = await counts();
       for (const key of Object.keys(before)) assert.equal(after[key], before[key] + 1, key);
+    });
+    await t.test("approved core membership schema without optional personnel supports both creation types and sync triggers", async () => {
+      await db.execute(sql`ALTER TABLE partner_company_memberships DROP COLUMN personnel_id`);
+      try {
+        await assert.rejects(db.insert(partnerCompanyMemberships).values({
+          companyId: randomUUID(), userId: owner, role: "owner", status: "active",
+        }), (error: any) => error.cause?.code === "42703");
+        for (const classification of ["client", "partner"]) {
+          const before = await counts();
+          const result = await create({ classification });
+          assert.equal(result.status, 201, JSON.stringify(result.body));
+          const after = await counts();
+          for (const key of Object.keys(before)) {
+            const operational = ["mover_profiles", "partner_company_memberships"].includes(key);
+            assert.equal(after[key], before[key] + (operational && classification === "client" ? 0 : 1), key);
+          }
+          const canonical = (await db.select().from(companyMemberships).where(eq(companyMemberships.companyId, result.body.id)))[0];
+          if (classification === "partner") {
+            const legacy = (await db.execute(sql`SELECT id, user_id FROM partner_company_memberships WHERE company_id=${result.body.id}`)).rows;
+            assert.equal(legacy.length, 1);
+            assert.equal(legacy[0].id, canonical.id);
+            assert.equal(legacy[0].user_id, owner);
+          }
+          const capability = await request(`/admin/companies/${result.body.id}/invitation-personnel`);
+          assert.equal(capability.status, 503);
+          assert.equal(capability.body.code, "PARTNER_TEAM_SCHEMA_UNAVAILABLE");
+        }
+      } finally {
+        await db.execute(sql`ALTER TABLE partner_company_memberships ADD COLUMN personnel_id varchar`);
+      }
+    });
+    await t.test("both creation types recheck removed, inactive and deletion-recovery owners; legitimate retained prospects remain eligible", async () => {
+      const prospect = randomUUID();
+      await db.insert(users).values({ id: prospect, fullName: "Retained prospect", email: null });
+      await db.execute(sql`INSERT INTO client_prospects(user_id,state,source,email)
+        VALUES (${prospect},'unclaimed','quote_intake_v1','retained@example.test')`);
+      // No role, membership or provider link is evidence of deletion.
+      assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === prospect));
+      const inProgress = [];
+      for (const state of ["provider_pending", "provider_deleted"]) {
+        const id = randomUUID();
+        // Model retained recovery rows even if a failed earlier cleanup left
+        // the local active flag unchanged: the ledger is still authoritative.
+        await db.insert(users).values({ id, isActive: true });
+        await db.execute(sql`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)
+          VALUES (${randomUUID()},'users',${id},${admin},${state},'synthetic','{}')`);
+        inProgress.push(id);
+      }
+      const choices = await request("/admin/organization/mover-owners");
+      for (const id of inProgress) assert.ok(!choices.body.users.some((u: any) => u.id === id));
+      for (const classification of ["client", "partner"]) {
+        const before = await counts();
+        for (const ownerUserId of [disabled, recovering, historical, ...inProgress, randomUUID()]) {
+          const result = await create({ classification, ownerUserId });
+          assert.equal(result.status, 409);
+          assert.equal(result.body.code, "OWNER_UNAVAILABLE");
+          assert.match(result.body.supportRef, /^[0-9a-f-]{36}$/);
+        }
+        assert.deepEqual(await counts(), before);
+        assert.equal((await create({ classification, ownerUserId: prospect })).status, 201);
+      }
+    });
+    await t.test("both creation types wait for concurrent owner deactivation/removal and commit no partial company", async () => {
+      for (const classification of ["client", "partner"]) {
+        for (const action of ["deactivate", "remove"]) {
+        const stale = randomUUID();
+        await db.insert(users).values({ id: stale, email: `${stale}@example.test` });
+        assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === stale));
+        const before = await counts();
+        let pending!: ReturnType<typeof create>;
+        await db.transaction(async tx => {
+          if (action === "remove") await tx.delete(users).where(eq(users.id, stale));
+          else await tx.update(users).set({ isActive: false }).where(eq(users.id, stale));
+          pending = create({ classification, ownerUserId: stale });
+          // Observe the actual row-lock wait, not a timing assumption.
+          let waiting = false;
+          for (let i = 0; i < 100; i++) {
+            const rows = await db.execute(sql`SELECT 1 FROM pg_stat_activity
+              WHERE datname=current_database() AND wait_event_type='Lock'
+              AND query LIKE '%"users"%' AND query LIKE '%for update%'`);
+            if (rows.rows.length) { waiting = true; break; }
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          assert.ok(waiting, "Creation must serialize with the owner lifecycle update");
+        });
+        assert.equal((await pending).body.code, "OWNER_UNAVAILABLE");
+        assert.deepEqual(await counts(), before);
+        }
+      }
+    });
+    await t.test("client membership and audit failures are sanitized and rolled back on the scoped writer", async () => {
+      for (const table of ["company_memberships", "activity_logs"]) {
+        await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION fail_client_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'private SQL account params' USING ERRCODE='23505'; END $$;
+          CREATE TRIGGER fail_client_fixture BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION fail_client_fixture()`));
+        const before = await counts();
+        try {
+          const result = await create({ classification: "client" });
+          assert.equal(result.status, 409);
+          assert.equal(result.body.code, "CLIENT_CONFLICT");
+          assert.match(result.body.supportRef, /^[0-9a-f-]{36}$/);
+          assert.ok(!JSON.stringify(result.body).includes("private SQL"));
+          assert.deepEqual(await counts(), before);
+        } finally {
+          await db.execute(sql.raw(`DROP TRIGGER fail_client_fixture ON ${table}; DROP FUNCTION fail_client_fixture()`));
+        }
+      }
     });
     await t.test("successful provisioning never releases general writes", async () => {
       assert.equal((await generalDb.execute(sql`SHOW transaction_read_only`)).rows[0].transaction_read_only, "on");

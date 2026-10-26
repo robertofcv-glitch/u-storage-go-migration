@@ -498,6 +498,7 @@ export function registerCompanyRouter() {
     res.json({ company, memberships: members.map(x => ({ membership: membershipView(x.membership), user: safeUser(x.user) })), members: members.map(x => ({ membership: membershipView(x.membership), user: safeUser(x.user) })) });
   });
   r.get("/admin/organization/mover-owners", ...generalizedAdmin, async (_req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
       const owners = await db.select({ id: users.id, fullName: users.fullName,
         firstName: users.firstName, lastName: users.lastName, email: users.email })
@@ -524,16 +525,16 @@ export function registerCompanyRouter() {
         : await createAdminMover(name, ownerUserId, actor(req));
       res.status(201).json(company);
     } catch (error) {
-      if (error instanceof MoverOwnerUnavailable) {
-        return res.status(409).json({ code: "OWNER_UNAVAILABLE", message: "La cuenta propietaria ya no está disponible. Selecciona otra cuenta." });
-      }
       const supportRef = crypto.randomUUID();
+      if (error instanceof MoverOwnerUnavailable) {
+        return res.status(409).json({ code: "OWNER_UNAVAILABLE", message: "La cuenta propietaria ya no está disponible. Selecciona otra cuenta.", supportRef });
+      }
       const conflict = safeErrorMetadata(error).code === "23505";
-      logEvent("company.creation_failed", { error, stage: error instanceof MoverCreationFailure ? error.stage : "mover-create", supportReference: supportRef }, "error");
+      logEvent("company.creation_failed", { error, stage: error instanceof MoverCreationFailure ? error.stage : classification === "client" ? "client-company" : "mover-create", supportReference: supportRef }, "error");
       res.status(conflict ? 409 : 500).json({
-        code: conflict ? "MOVER_CONFLICT" : "MOVER_CREATE_FAILED",
-        message: conflict ? "No se pudo crear el Mover por un conflicto. Actualiza la lista y reintenta." :
-          "No se pudo crear el Mover. Reintenta; si continúa, comparte la referencia con soporte.",
+        code: classification === "client" ? (conflict ? "CLIENT_CONFLICT" : "CLIENT_CREATE_FAILED") : (conflict ? "MOVER_CONFLICT" : "MOVER_CREATE_FAILED"),
+        message: conflict ? "No se pudo crear la empresa por un conflicto. Actualiza la lista y reintenta." :
+          "No se pudo crear la empresa. Reintenta; si continúa, comparte la referencia con soporte.",
         supportRef,
       });
     }

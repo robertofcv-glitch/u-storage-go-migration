@@ -28,5 +28,6 @@ show only non-deleted eligible accounts.
 either kind of company and explicitly required only non-deleted users.
 
 **How to apply:** Verify authoritative lifecycle evidence and stale-list behavior
-for both dialogs; never infer deletion from names or email formatting or confuse
-retained lead profiles with verified account lifecycle.
+for both dialogs in the actual serving request environment; never infer deletion
+from names, email formatting, absent legacy roles/memberships or missing provider
+links, or confuse retained lead profiles with verified account lifecycle.

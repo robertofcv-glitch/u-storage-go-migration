@@ -1,11 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { db } from "../db";
+import { getAccountDatabase } from "../db";
 import { activityLogs, companies, companyMemberships, users } from "@shared/schema";
 import { eligibleMoverOwner, MoverOwnerUnavailable } from "./adminMoverCreation";
 
 /** Deliberate administrative creation, not personal-history or profile provisioning. */
 export async function createAdminClientCompany(name: string, ownerUserId: string, actorId: string) {
-  return db.transaction(async tx => {
+  return getAccountDatabase().transaction(async tx => {
     const [owner] = await tx.select({ id: users.id }).from(users)
       .where(and(eq(users.id, ownerUserId), eligibleMoverOwner())).for("update");
     if (!owner) throw new MoverOwnerUnavailable();

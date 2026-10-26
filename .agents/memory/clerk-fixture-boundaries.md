@@ -55,3 +55,16 @@ real page before its controls render, misleadingly appearing as missing actions.
 **How to apply:** Reuse the app's provider boundaries in isolated entries, keep
 synthetic network responses contract-shaped, and capture page errors before
 interpreting a locator timeout as a product regression.
+
+Distinguish browser layout notifications from JavaScript exceptions in
+interactive synthetic fixtures, without disabling the real app's diagnostics.
+
+**Why:** Chromium's “ResizeObserver loop completed with undelivered
+notifications” event has no Error object. The development runtime-error overlay
+turns it into an unknown exception and intercepts subsequent clicks, while
+Playwright's pageerror listener sees nothing.
+
+**How to apply:** Capture raw window error messages as well as pageerror. A
+fixture may omit the visual runtime overlay while still failing on every real
+runtime error; allowlist only the exact known resize notification, not unknown
+exceptions or all console errors. Keep the production/development app unchanged.

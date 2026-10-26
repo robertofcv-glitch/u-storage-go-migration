@@ -7,6 +7,14 @@ export function deletionReturnPath(value: string | null) {
 }
 
 export async function refreshAfterDeletion(qc: QueryClient, kind: DeletionKind, id: string) {
+  if (kind === "users") {
+    const queryKey = ["/api/admin/organization/mover-owners"];
+    // Retire an in-flight pre-deletion response before pruning both dialogs'
+    // shared cache. Normal invalidation below then obtains authoritative choices.
+    await qc.cancelQueries({ queryKey });
+    qc.setQueriesData<{ users: Array<{ id: string }> }>({ queryKey }, old =>
+      old ? { ...old, users: old.users.filter(user => user.id !== id) } : old);
+  }
   const target = `/api/admin/${kind}/${id}`;
   const deletedDetail = (key: readonly unknown[]) =>
     typeof key[0] === "string" && (key[0] === target || key[0].startsWith(`${target}/`) ||
