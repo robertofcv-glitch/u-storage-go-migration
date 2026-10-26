@@ -1,6 +1,7 @@
 import "./loggingBootstrap";
 import express, { type Request, Response, NextFunction } from "express";
 import rateLimit from "express-rate-limit";
+import { publicQuoteLimitsEnabled } from "./services/publicQuoteLimits";
 import { registerRoutes } from "./routes";
 import { beginWorkerShutdown, drainWorkers } from "./services/workerExecution";
 import { serveStatic } from "./static";
@@ -70,6 +71,7 @@ app.use(
 // Clara AI chat and file-upload: very tight window because every request
 // can trigger one or two OpenAI calls plus CPU/disk work.
 const claraLimiter = rateLimit({
+  skip: () => !publicQuoteLimitsEnabled(),
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 20,
   standardHeaders: true,
@@ -80,6 +82,7 @@ const claraLimiter = rateLimit({
 // Google Places proxy: tighter than pages but looser than AI — each call
 // hits the paid Places API with the server-side key.
 const placesLimiter = rateLimit({
+  skip: () => !publicQuoteLimitsEnabled(),
   windowMs: 60 * 1000, // 1 minute
   max: 30,
   standardHeaders: true,
@@ -89,6 +92,7 @@ const placesLimiter = rateLimit({
 
 // Quote estimate: triggers Google Routes work + DB write per request.
 const estimateLimiter = rateLimit({
+  skip: () => !publicQuoteLimitsEnabled(),
   windowMs: 60 * 1000, // 1 minute
   max: 20,
   standardHeaders: true,
@@ -98,6 +102,7 @@ const estimateLimiter = rateLimit({
 
 // Storage recommendation: triggers up to two paid Google geocoding calls per request.
 const storageRecommendationLimiter = rateLimit({
+  skip: () => !publicQuoteLimitsEnabled(),
   windowMs: 60 * 1000, // 1 minute
   max: 15,
   standardHeaders: true,
@@ -108,6 +113,7 @@ const storageRecommendationLimiter = rateLimit({
 // The temporary U-Storage public-site adapter makes multiple upstream requests
 // per lookup. Keep both proxy endpoints bounded independently of cache keys.
 const storageAvailabilityLimiter = rateLimit({
+  skip: () => !publicQuoteLimitsEnabled(),
   windowMs: 60 * 1000,
   max: 20,
   standardHeaders: true,

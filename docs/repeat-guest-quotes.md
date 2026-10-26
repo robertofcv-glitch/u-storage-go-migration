@@ -177,6 +177,27 @@ part of this change.
 
 ## Public versus internal scope
 
+### Temporary public testing switch
+
+Set the server environment variable `PUBLIC_QUOTE_LIMITS_ENABLED=false` to
+temporarily pause public visitor/IP allowances while testing. Only the exact
+value `false` disables them; missing, `true` or unexpected values enforce them.
+Restart Preview after changing it; the published website needs a republish.
+Set it back to `true` and restart/republish to restore normal limits.
+
+This pauses guest draft/submission quotas, public per-visitor/IP chat, upload,
+calculation, spend, concurrency and daily upload-byte allowances, plus the
+public Clara, Places/coverage, estimate and storage endpoint rate limits.
+Existing ledger entries are retained, not reset; while paused, public quota
+entries are not charged. Re-enabling resumes still-current rolling windows.
+
+Global provider request/concurrency/spend ceilings, protection-ledger readiness,
+hard request/file sizes, provider attempt/time/output caps, authentication,
+record ownership, login/reset limits and launch/outbound safeguards stay on.
+This is not an unrestricted provider-spending mode or a bypass for unavailable
+protection infrastructure. Do not use a browser parameter or client flag to
+control this setting.
+
 Public metered visitor/IP allowances apply to guests and ordinary signed-in
 customers. Signing in alone is not a metered exemption. The existing signed-in
 draft/submission exemption is unchanged.

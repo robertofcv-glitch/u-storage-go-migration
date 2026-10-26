@@ -137,6 +137,7 @@ timeoutMs = 180000
 
 [userenv.shared]
 MIGRATION_MODE = "true"
+PUBLIC_QUOTE_LIMITS_ENABLED = "false"
 
 [userenv.production]
 CLERK_ACCOUNT_MODE = "existing-platform"

@@ -6,6 +6,7 @@ import { logEvent } from "../privateLogging";
 import type { createAiClient } from "../aiProvider";
 import { BudgetInfrastructureError, budgetStage, budgetFailureMetadata } from "./quoteBudgetDiagnostics";
 import { internalQuoteScope } from "./internalQuoteScope";
+import { publicQuoteLimitsEnabled } from "./publicQuoteLimits";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
@@ -171,7 +172,7 @@ function unavailable(error: unknown): never {
   throw new QuoteBudgetError("QUOTE_BUDGET_UNAVAILABLE", undefined, 503);
 }
 export async function chargeGuestSubmission(tx: Executor, req: Request, res: Response) {
-  if ((req as any).clerkLocalUserId) return;
+  if ((req as any).clerkLocalUserId || !publicQuoteLimitsEnabled()) return;
   try {
   const { visitor, ip } = identities(req, res);
   await reserveBudget(tx, [
@@ -199,7 +200,7 @@ export function sendQuoteBudgetError(res: Response, error: unknown) {
   return true;
 }
 export async function chargeDraftCreation(req: Request, res: Response) {
-  if ((req as any).clerkLocalUserId) return;
+  if ((req as any).clerkLocalUserId || !publicQuoteLimitsEnabled()) return;
   try {
   const { visitor, ip } = identities(req, res);
   await ledgerTransaction(tx => reserveBudget(tx, [
@@ -247,7 +248,7 @@ export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): Req
           rule("global", "provider", 15 * MINUTE, configured("GLOBAL_REQUESTS_15M", 600), 1, 20),
         );
       }
-      if (publicIdentity) {
+      if (publicIdentity && publicQuoteLimitsEnabled()) {
         const { visitor, ip } = publicIdentity;
         const requestMax = configured(`${kind.toUpperCase()}_15M`, upload ? 12 : 60);
         rules.push(
@@ -273,7 +274,7 @@ export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): Req
         const length = Number(req.get("content-length"));
         if (!Number.isSafeInteger(length) || length <= 0 || length > 26 * 1024 * 1024)
           throw new QuoteBudgetError("QUOTE_BUDGET_UPLOAD_BYTES", undefined, 413);
-        if (publicIdentity) rules.push(rule(`v:${publicIdentity.visitor}`, "upload-bytes", DAY, configured("UPLOAD_BYTES_DAY", 100 * 1024 * 1024), length));
+        if (publicIdentity && publicQuoteLimitsEnabled()) rules.push(rule(`v:${publicIdentity.visitor}`, "upload-bytes", DAY, configured("UPLOAD_BYTES_DAY", 100 * 1024 * 1024), length));
       }
       await ledgerTransaction(async tx => {
         // Bounded opportunistic retention cleanup. Active ledgers never reset.
