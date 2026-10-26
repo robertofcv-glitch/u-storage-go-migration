@@ -54,6 +54,10 @@ args = "direct-allocation"
 task = "workflow.run"
 args = "sourcing-bidding"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "organization-management"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -106,6 +110,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "organization-management"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs server/organizationManagement.integration.test.ts server/organizationVisibility.test.ts server/organizationManagement.browser.test.ts server/adminMoverCreation.integration.test.ts server/adminMoverCreation.browser.test.ts server/partnerTeam.integration.test.ts server/companyAuthorization.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

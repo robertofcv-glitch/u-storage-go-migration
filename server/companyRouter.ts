@@ -5,15 +5,18 @@ import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin, requireCli
 import { companyPermission, getCompanyMemberships, eligibleMoverUserIds, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
 import { and, eq, sql, ilike, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { activityLogs, moverProfiles, partnerCompanyMemberships, users, userRoles, companies, companyMemberships, quotes, COMPANY_CLASSIFICATIONS } from "@shared/schema";
+import { activityLogs, moverProfiles, partnerCompanyMemberships, partnerCrews, users, userRoles, companies, companyMemberships, quotes, COMPANY_CLASSIFICATIONS } from "@shared/schema";
 import { storage } from "./storage";
 import { buildOrganizationReconciliationReport } from "./services/organizationReconciliation";
 import { applyRelationship, previewRelationship, RelationshipReviewError } from "./services/organizationRelationships";
 import { getPlatformAdminAccess, isAdminImpersonating } from "./authMiddleware";
 import { prospectAdminMetadata } from "./services/clientProspects";
 import { registerPartnerTeamRouter } from "./partnerTeamRouter";
+import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { validateCompanyName } from "./companyNameValidation";
-import { clientCapable } from "@shared/organization";
+import { clientCapable, organizationMembershipRoles } from "@shared/organization";
+import { createAdminClientCompany } from "./services/adminClientCreation";
+import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
 import { createAdminMover, eligibleMoverOwner, MoverOwnerUnavailable, MoverCreationFailure } from "./services/adminMoverCreation";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 
@@ -77,6 +80,19 @@ async function guardedGeneralizedMembershipMutation(companyId: string, membershi
     const [target] = await tx.select().from(companyMemberships).where(and(eq(companyMemberships.id, membershipId), eq(companyMemberships.companyId, companyId)));
     if (!target) return { error: "not_found" as const };
     const [company] = await tx.select().from(companies).where(eq(companies.id, companyId));
+    if (update) {
+      // Acceptance flow and reviewed personnel belong to the original invitation.
+      // Changing a pending preset requires removing and explicitly recreating it.
+      if (target.status === "invited" && update.role !== target.role)
+        return { error: "invalid_membership" as const };
+      if (update.role !== target.role && !organizationMembershipRoles(company?.classification || "client").includes(update.role))
+        return { error: "invalid_membership" as const };
+      // Only invitation acceptance may turn an email relationship into account access.
+      if ((!target.userId || target.status === "invited") && update.status === "active")
+        return { error: "invalid_membership" as const };
+      if (update.status === "invited" && target.status !== "invited")
+        return { error: "invalid_membership" as const };
+    }
     const [counterpart] = await tx.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.id, target.id));
     if (company?.classification === "partner" && !counterpart) throw new Error("Missing compatibility membership; review the organization before editing");
     if (counterpart && (counterpart.companyId !== target.companyId || counterpart.userId !== target.userId || counterpart.role !== target.role || counterpart.status !== target.status))
@@ -374,7 +390,9 @@ export function registerCompanyRouter() {
     res.json({ organizations: [...grouped.values()].filter(row =>
       !q || `${row.name} ${row.id} ${row.accountSearch}`.toLowerCase().includes(q.toLowerCase())), contractVersion: 1 });
   });
-  r.get("/admin/organization/users", ...generalizedUsers, async (_req: any, res) => {
+  r.get("/admin/organization/users", ...generalizedUsers, async (req: any, res) => {
+    const viewer = await getPlatformAdminAccess(getCallerUserId(req)!, req.session?.activePlatformRole);
+    const staffVisible = viewer.effectivePermissions.includes("*") && !isAdminImpersonating(req);
     const [rows, roleRows, moverUsers] = await Promise.all([
       db.select({ user: users, membership: companyMemberships, company: companies })
         .from(users).leftJoin(companyMemberships, eq(companyMemberships.userId, users.id)).leftJoin(companies, eq(companyMemberships.companyId, companies.id)),
@@ -392,7 +410,7 @@ export function registerCompanyRouter() {
         ...profileMetadata(row.user.id),
         status: row.user.isActive === false ? "suspended" : "active",
         profiles: [...activeRoles.filter((role) => ["client", "admin"].includes(role)), ...(moverUsers.has(row.user.id) ? ["mover"] : [])],
-        platformRoles: activeRoles.filter((role) => !["client", "mover", "admin"].includes(role)),
+        platformRoles: staffVisible ? activeRoles.filter((role) => !["client", "mover", "admin"].includes(role)) : [],
         memberships: [],
       };
       if (row.membership) value.memberships.push({
@@ -457,24 +475,19 @@ export function registerCompanyRouter() {
         [user] = await tx.select().from(users).where(eq(users.email, email!));
       }
       const created: any[] = [];
-      const inviteTokens: Array<{ companyId: string; token: string }> = [];
+      const inviteTokens: Array<{ companyId: string; token: string; invitationPath: string | null }> = [];
       for (const allocation of allocations) {
         const companyId = String(allocation.companyId || ""), role = String(allocation.role || "viewer");
-        if (role === "owner") throw new Error("Use a reviewed ownership transfer, not a new owner invitation");
-        if (!clientRoles.includes(role as any) && !roles.includes(role as any)) throw new Error("Invalid membership role");
-        const [company] = await tx.select().from(companies).where(eq(companies.id, companyId));
-        if (!company) throw new Error("Company not found");
-        const existing = await tx.select({ id: companyMemberships.id }).from(companyMemberships).where(and(eq(companyMemberships.companyId, companyId), user ? eq(companyMemberships.userId, user.id) : eq(companyMemberships.invitedEmail, email!)));
-        if (existing.length) throw new Error("Duplicate membership");
-        const token = user ? null : crypto.randomBytes(32).toString("hex");
-        const [membership] = await tx.insert(companyMemberships).values({ companyId, userId: user?.id || null, invitedEmail: user ? null : email, role, status: user ? "active" : "invited", acceptedAt: user ? new Date() : null, invitationTokenHash: token ? crypto.createHash("sha256").update(token).digest("hex") : null, invitationExpiresAt: token ? new Date(Date.now() + 7 * 86400000) : null, invitedBy: actor(req), updatedBy: actor(req) }).returning();
-        if (token) inviteTokens.push({ companyId, token });
+        const { membership, inviteToken: token, invitationPath, user: linkedUser } = await createAdminMembership(tx, companyId,
+          { role, userId: requestedUserId, email, personnelId: typeof allocation.personnelId === "string" ? allocation.personnelId : null }, actor(req));
+        user = linkedUser;
+        await companyAudit(req, "company.member.added", companyId, { membershipId: membership.id }, tx);
+        if (token) inviteTokens.push({ companyId, token, invitationPath });
         created.push(membership);
       }
       return { user, created, inviteTokens };
-    }).catch((error: any) => ({ error: error.message }));
+    }).catch((error: any) => ({ error: error instanceof MembershipCreationError ? error.message : "No se pudo guardar la relación. Actualiza y reintenta." }));
     if ((result as any).error) return res.status(400).json({ message: (result as any).error });
-    for (const membership of (result as any).created) await companyAudit(req, "company.member.added", membership.companyId, { membershipId: membership.id, userId: (result as any).user?.id || null, invitedEmail: email });
     res.status(201).json({ user: safeUser((result as any).user), memberships: (result as any).created.map(membershipView), inviteTokens: (result as any).inviteTokens });
   });
   r.get("/admin/companies/:companyId", ...generalizedAdmin, async (req: any, res) => {
@@ -500,13 +513,15 @@ export function registerCompanyRouter() {
     const rawName = req.body?.name ?? req.body?.companyName;
     const name = typeof rawName === "string" ? rawName.trim() : "";
     const classification = req.body?.classification || "client";
-    if (classification !== "partner") return res.status(403).json({ message: "Client companies can only be created explicitly by the client. Use Mover onboarding for a new Mover." });
+    if (!["client", "partner"].includes(classification)) return res.status(400).json({ code: "INVALID_MOVER", message: "Selecciona Cliente o Mover." });
     const ownerUserId = req.body?.ownerUserId;
     if (!name || name.length > 200 || typeof ownerUserId !== "string" || !ownerUserId.trim() || ownerUserId.length > 200) {
       return res.status(400).json({ code: "INVALID_MOVER", message: "Escribe un nombre de empresa y selecciona una cuenta propietaria." });
     }
     try {
-      const company = await createAdminMover(name, ownerUserId, actor(req));
+      const company = classification === "client"
+        ? await createAdminClientCompany(name, ownerUserId, actor(req))
+        : await createAdminMover(name, ownerUserId, actor(req));
       res.status(201).json(company);
     } catch (error) {
       if (error instanceof MoverOwnerUnavailable) {
@@ -573,7 +588,7 @@ export function registerCompanyRouter() {
       const [updated] = await tx.update(companies).set(data).where(eq(companies.id, req.params.companyId)).returning();
       await companyAudit(req, "company.updated", updated.id, { fields: Object.keys(data) }, tx);
       return updated;
-    }).catch((error: any) => ({ error: error.message }));
+    }).catch(() => ({ error: "No se pudo actualizar la empresa. Actualiza la vista y reintenta." }));
     if (!company) return res.status(404).json({ message: "Company not found" });
     if ((company as any).error) return res.status(400).json({ message: (company as any).error });
     res.json(company);
@@ -614,12 +629,14 @@ export function registerCompanyRouter() {
   const adminUserMembershipMutation = async (req: any, res: any, remove: boolean) => {
     const [target] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.id, req.params.membershipId), eq(companyMemberships.userId, req.params.userId)));
     if (!target) return res.status(404).json({ message: "Membership not found" });
-    const canManageMovers = await hasAdminPermission(req, "canManageMovers");
+    const access = await getPlatformAdminAccess(getCallerUserId(req)!, req.session?.activePlatformRole);
+    const canManageMovers = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:companies");
     const role = req.body?.role || target.role, status = req.body?.status || target.status;
-    if (!["owner", "admin", "member", "viewer", "dispatcher", "fleet_manager", "accountant"].includes(role) || !["invited", "active", "suspended"].includes(status)) return res.status(400).json({ message: "Invalid membership" });
+    if (!["owner", "admin", "operative", "member", "viewer", "dispatcher", "fleet_manager", "accountant"].includes(role) || !["invited", "active", "suspended"].includes(status)) return res.status(400).json({ message: "Invalid membership" });
     if (role === "owner" && target.role !== "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });
     const result = await guardedGeneralizedMembershipMutation(target.companyId, target.id, remove ? undefined : { role, status, updatedBy: actor(req) }, canManageMovers);
     if (result.error === "not_found") return res.status(404).json({ message: "Membership not found" });
+    if (result.error === "invalid_membership") return res.status(400).json({ message: "Invalid membership change; pending invitations require acceptance and legacy access cannot be newly assigned" });
     if (result.error === "partner_permission") return res.status(403).json({ message: "Managing operational Mover membership requires Mover permission" });
     if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational Mover owner cannot be removed" });
     const mutatedTarget: any = (result as any).target;
@@ -630,39 +647,46 @@ export function registerCompanyRouter() {
   r.delete("/admin/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, true));
   r.patch("/admin/companies/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, false));
   r.delete("/admin/companies/users/:userId/memberships/:membershipId", ...generalizedUsers, (req: any, res: any) => adminUserMembershipMutation(req, res, true));
-  r.post(["/admin/companies/:companyId/memberships", "/admin/companies/:companyId/members"], ...generalizedAdmin, async (req: any, res) => {
-    const role = String(req.body?.role || "viewer"), userId = req.body?.userId || null;
-    if (role === "owner") return res.status(409).json({ message: "Use the reviewed ownership-transfer action" });
-    const email = req.body?.email ? String(req.body.email).trim().toLowerCase() : null;
+  r.get("/admin/companies/:companyId/invitation-personnel", ...generalizedAdmin, requirePartnerPersonnelSchema, async (req: any, res) => {
     const [company] = await db.select().from(companies).where(eq(companies.id, req.params.companyId));
-    if (!company) return res.status(404).json({ message: "Company not found" });
-    const allowedRoles = company.classification === "both"
-      ? ["owner", "admin", "member", "dispatcher", "fleet_manager", "accountant", "viewer"] : company.classification === "client"
-      ? ["owner", "admin", "member", "viewer"]
-      : ["owner", "admin", "dispatcher", "fleet_manager", "accountant", "viewer"];
-    if (!allowedRoles.includes(role) || (!userId && !email))
-      return res.status(400).json({ message: "A valid role and userId or email are required" });
-    if (role === "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });
-    if (userId && !(await db.select({ id: users.id }).from(users).where(eq(users.id, userId))).length) return res.status(400).json({ message: "User not found" });
-    const duplicate = await db.select({ id: companyMemberships.id }).from(companyMemberships).where(and(eq(companyMemberships.companyId, company.id), userId ? eq(companyMemberships.userId, userId) : eq(companyMemberships.invitedEmail, email!)));
-    if (duplicate.length) return res.status(409).json({ message: "Membership or invitation already exists" });
-    const inviteToken = userId ? null : crypto.randomBytes(32).toString("hex");
-    const [row] = await db.insert(companyMemberships).values({ companyId: company.id, userId, invitedEmail: userId ? null : email, role, status: userId ? "active" : "invited", acceptedAt: userId ? new Date() : null, invitationTokenHash: inviteToken ? crypto.createHash("sha256").update(inviteToken).digest("hex") : null, invitationExpiresAt: inviteToken ? new Date(Date.now() + 7 * 86400000) : null, invitedBy: actor(req), updatedBy: actor(req) }).returning();
-    await companyAudit(req, "company.member.added", company.id, { membershipId: row.id, role, userId, email });
-    res.status(201).json({ membership: membershipView(row), ...(inviteToken ? { inviteToken } : {}) });
+    if (!company || company.classification === "client") return res.status(404).json({ message: "Mover company not found" });
+    const candidates = await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role,
+      memberUserId: partnerCrews.memberUserId, accountBindingId: partnerCrews.accountBindingId }).from(partnerCrews).where(and(
+      eq(partnerCrews.moverProfileId, company.id), eq(partnerCrews.isActive, true), eq(partnerCrews.identityKind, "individual")));
+    const reserved = await db.select({ personnelId: partnerCompanyMemberships.personnelId }).from(partnerCompanyMemberships).where(and(
+      eq(partnerCompanyMemberships.companyId, company.id), sql`${partnerCompanyMemberships.status} <> 'revoked'`));
+    res.json({ personnel: candidates.filter(row => !row.memberUserId && !row.accountBindingId &&
+      !reserved.some(member => member.personnelId === row.id)).map(({ id, name, role }) => ({ id, name, role })) });
+  });
+  r.post(["/admin/companies/:companyId/memberships", "/admin/companies/:companyId/members"], ...generalizedAdmin, async (req: any, res) => {
+    try {
+      const { membership, inviteToken, invitationPath, user } = await db.transaction(async tx => {
+        const result = await createAdminMembership(tx, req.params.companyId, {
+          role: String(req.body?.role || "member"),
+          userId: typeof req.body?.userId === "string" ? req.body.userId : null,
+          email: typeof req.body?.email === "string" ? req.body.email : null,
+          personnelId: typeof req.body?.personnelId === "string" ? req.body.personnelId : null,
+        }, actor(req));
+        await companyAudit(req, "company.member.added", req.params.companyId, { membershipId: result.membership.id, personnelId: typeof req.body?.personnelId === "string" ? req.body.personnelId : null }, tx);
+        return result;
+      });
+      res.status(201).json({ membership: membershipView(membership), user: safeUser(user), ...(inviteToken ? { inviteToken, invitationPath } : {}) });
+    } catch (error) {
+      if (error instanceof MembershipCreationError) return res.status(error.status).json({ message: error.message });
+      res.status(409).json({ message: "No se pudo guardar la relación. Actualiza la empresa y reintenta." });
+    }
   });
   r.patch(["/admin/companies/:companyId/memberships/:membershipId", "/admin/companies/:companyId/members/:membershipId"], ...generalizedAdmin, async (req: any, res) => {
     const [target] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.id, req.params.membershipId), eq(companyMemberships.companyId, req.params.companyId)));
     if (!target) return res.status(404).json({ message: "Membership not found" });
     const [company] = await db.select().from(companies).where(eq(companies.id, target.companyId));
     const role = req.body?.role || target.role, status = req.body?.status || target.status;
-    const allowedRoles = company?.classification === "both"
-      ? ["owner", "admin", "member", "dispatcher", "fleet_manager", "accountant", "viewer"] : company?.classification === "client"
-      ? ["owner", "admin", "member", "viewer"]
-      : ["owner", "admin", "dispatcher", "fleet_manager", "accountant", "viewer"];
+    const allowedRoles = [target.role, ...organizationMembershipRoles(company?.classification || "client")];
     if (!allowedRoles.includes(role) || !["invited", "active", "suspended"].includes(status)) return res.status(400).json({ message: "Invalid role or status" });
     if (role === "owner" && target.role !== "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });
     const result = await guardedGeneralizedMembershipMutation(target.companyId, target.id, { role, status, updatedBy: actor(req) });
+    if (result.error === "not_found") return res.status(404).json({ message: "Membership not found" });
+    if (result.error === "invalid_membership") return res.status(400).json({ message: "Invalid membership change; pending invitations require acceptance and legacy access cannot be newly assigned" });
     if (result.error === "last_owner" || result.error === "last_partner_owner") return res.status(409).json({ message: "The last active company or operational Mover owner cannot be removed or demoted" });
     const row = result.membership!;
     await companyAudit(req, "company.member.updated", target.companyId, { membershipId: target.id, role, status });
@@ -828,6 +852,12 @@ export function registerCompanyRouter() {
     const result = await guardedMembershipMutation(target.companyId, target.id);
     if (result.error === "last_owner") return res.status(409).json({ message: "Last owner protection" });
     res.json({ success: true });
+  });
+  r.use((error: unknown, req: any, res: any, next: any) => {
+    if (!req.path.startsWith("/admin/")) return next(error);
+    const supportRef = crypto.randomUUID();
+    logEvent("company.creation_failed", { stage: "organization-command", error, supportReference: supportRef }, "error");
+    res.status(500).json({ message: "No se pudo completar la operación. Actualiza la vista y reintenta.", supportRef });
   });
   return r;
 }

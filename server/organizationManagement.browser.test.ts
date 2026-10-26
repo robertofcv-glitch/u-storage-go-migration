@@ -1,0 +1,253 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
+
+test("organization workspace renders navigation, creation, two-way membership changes and protected staff", { timeout: 180_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "organization-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(dir, "cache"),
+    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    plugins: [{
+      name: "organization-isolated-layout", enforce: "pre",
+      resolveId(source) { if (source === "@/components/layout/DashboardLayout") return "\0organization-layout"; },
+      load(id) { if (id === "\0organization-layout" || id.includes("/components/layout/DashboardLayout.")) return "export function DashboardLayout({children}) { return children; }"; },
+    }],
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom",
+  });
+  app.get(/^\/admin\/dashboard\/.*/, async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/organizationManagementBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const context = await browser.newContext();
+  const owner = { id: "owner", fullName: "Ana Account Owner", email: "ana@example.test", isActive: true };
+  const person = { id: "person", fullName: "Patricia Multiple Profiles", email: "patricia@example.test", isActive: true,
+    createdAt: "2026-10-01T12:00:00Z", userType: "client", preferredLanguage: "es" };
+  const companies: any[] = Array.from({ length: 15 }, (_, i) => ({
+    id: `company-${i}`, name: `Company ${String(i).padStart(2, "0")}`, classification: i === 0 ? "both" : "client",
+    ownerUserId: owner.id, owner, status: "active", isActive: true, memberCount: 2,
+  }));
+  const member: any = { id: "member", companyId: "company-0", userId: person.id, role: "operative", status: "active" };
+  const colleague = { id: "colleague", fullName: "Colleague Existing Account", email: "colleague@example.test", isActive: true, profiles: ["client"], status: "active", memberships: [] };
+  const added: any[] = [];
+  const pending: any[] = [];
+  let superadmin = true, mutationFailure = false;
+  const protectedReads: string[] = [], writes: any[] = [], errors: string[] = [];
+  const memberships = () => [{ membership: { id: "owner-member", companyId: "company-0", userId: owner.id, role: "owner", status: "active" }, user: owner },
+    { membership: member, user: person }, ...added.filter(row => row.companyId === "company-0").map(row => ({ membership: row, user: colleague })),
+    ...pending.map(membership => ({ membership, user: null }))];
+  const personMemberships = () => [{ membership: member, company: companies[0] },
+    ...added.filter(row => row.userId === person.id).map(row => ({ membership: row, company: companies.find(c => c.id === row.companyId) }))];
+  await context.route("**/*", async route => {
+    const url = new URL(route.request().url()), p = url.pathname, method = route.request().method();
+    const send = (json: unknown, status = 200) => route.fulfill({ status, json });
+    if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "synthetic-organization-session" });
+    if (!p.startsWith("/api/")) return route.continue();
+    if (p === "/api/impersonate/current") return send({ user: { id: "admin", fullName: "Synthetic Operator",
+      activePlatformRole: superadmin ? "super_admin" : "directory", platformRoles: [superadmin ? "super_admin" : "directory"],
+      effectivePermissions: superadmin ? ["*"] : ["module:users"], roles: [{ role: "admin", isActive: true }] }, isImpersonated: false });
+    if (p === "/api/staff-access/reviewer") return send({ canReview: superadmin, roles: [{ slug: "operations", name: "Operations" }] });
+    if (["/api/admin/access-requests", "/api/admin/admins", "/api/admin/platform-invitations", "/api/admin/platform-roles"].includes(p)) {
+      protectedReads.push(p);
+      if (p.endsWith("access-requests")) return send({ requests: [{ id: "application", fullName: "Pending applicant", email: "staff@example.test", status: "pending", createdAt: "2026-10-01T12:00:00Z" }] });
+      if (p.endsWith("platform-invitations")) return send({ invitations: [], roles: [], delivery: { ready: false } });
+      if (p.endsWith("platform-roles")) return send({ roles: [{ slug: "operations", name: "Operations", isActive: true, modules: [] }] });
+      return send({ admins: [{ ...owner, platformRoles: ["operations"], activePlatformRole: "operations" }] });
+    }
+    if (p === "/api/admin/deletion-capabilities") return send({ canDelete: false, reason: "forbidden" });
+    if (p === "/api/admin/organization/mover-owners") return send({ users: [owner, person] });
+    if (p === "/api/admin/organization/companies") return send({ organizations: companies });
+    if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover"], status: "active", platformRoles: [], memberships: personMemberships() }, colleague] });
+    if (p === "/api/admin/organization/reconciliation") return send({ parity: "ok", ownerConflicts: [{ companyId: "company-0", userId: "person", reason: "Review owner mapping" }] });
+    if (p === "/api/admin/companies" && method === "POST") {
+      const body = route.request().postDataJSON(); writes.push(body);
+      const created = { id: `new-${body.classification}`, ...body, owner, isActive: true, status: "active", memberCount: 1 };
+      companies.push(created); return send(created, 201);
+    }
+    if (p === "/api/admin/companies/company-0") {
+      if (method === "PATCH") { const body = route.request().postDataJSON(); writes.push(body); Object.assign(companies[0], body); }
+      return send({ company: companies[0], memberships: memberships() });
+    }
+    if (p === "/api/admin/companies/company-0/invitation-personnel") return send({
+      personnel: [{ id: "reviewed-driver", name: "Reviewed Individual Driver", role: "driver" }],
+    });
+    if (p === "/api/admin/companies/company-0/memberships" && method === "POST") {
+      const body = route.request().postDataJSON(); writes.push(body);
+      if (mutationFailure) return send({ message: "SQL private payload" }, 500);
+      const membership = { id: "pending-member", companyId: "company-0", userId: null, invitedEmail: body.email, role: body.role, status: "invited" };
+      pending.push(membership); return send({ membership, inviteToken: "synthetic-company-link",
+        invitationPath: `${["admin", "operative"].includes(body.role) ? "/mover/invitations/" : "/accept-company-invitation/"}synthetic-company-link` }, 201);
+    }
+    if (p.startsWith("/api/admin/organization/relationships/")) {
+      const body = route.request().postDataJSON(), change = body.change;
+      writes.push(change);
+      if (p.endsWith("/preview")) return send({
+        operation: change.operation, fingerprint: "synthetic-preview", readOnly: true,
+        user: change.userId === person.id ? person : colleague,
+        source: { id: change.companyId, name: companies.find(c => c.id === change.companyId)?.name },
+        destination: { id: change.companyId, name: companies.find(c => c.id === change.companyId)?.name },
+        membershipId: change.membershipId || null, warnings: ["No historical data is moved."],
+      });
+      if (change.operation === "add") added.push({ id: `added-${added.length}`, companyId: change.companyId, userId: change.userId, role: change.role, status: "active" });
+      else added.splice(added.findIndex(row => row.id === change.membershipId), 1);
+      return send({ success: true });
+    }
+    if (p.endsWith("/impact-preview")) return send({ affectedUsers: 2, affectedQuotes: 3 });
+    if (/\/memberships\/member$/.test(p) && method === "PATCH") {
+      const body = route.request().postDataJSON(); writes.push(body);
+      if (mutationFailure) return send({ message: "SQL private payload" }, 500);
+      Object.assign(member, body); return send(member);
+    }
+    if (p === "/api/admin/users/person") {
+      if (method === "PATCH") { Object.assign(person, route.request().postDataJSON()); writes.push(route.request().postDataJSON()); }
+      return send({ user: person });
+    }
+    if (p === "/api/admin/users/person/roles") return send({ roles: [{ role: "client", isActive: true }, { role: "mover", isActive: true }], platformRoles: [], effectivePermissions: [] });
+    if (p === "/api/admin/users/person/memberships") return send({ memberships: personMemberships() });
+    if (p.endsWith("/quotes")) return send({ quotes: [] });
+    if (p.endsWith("/addresses")) return send({ addresses: [] });
+    if (p.endsWith("/activity")) return send({ logs: [] });
+    if (p.endsWith("/ratings")) return send({ receivedRatings: [], givenRatings: [] });
+    if (p === "/api/admin/workspace-layout") return send({ layout: [] });
+    return send({});
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  page.on("pageerror", error => errors.push(error.message));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const visit = (suffix = "") => page.goto(`${base}/admin/dashboard/usuarios${suffix}`);
+  const confirmRelationship = async () => {
+    await page.getByRole("button", { name: "Preview change", exact: true }).click();
+    await page.getByRole("button", { name: "Review and confirm", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm change", exact: true }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+  };
+  try {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await visit();
+    await page.getByRole("tab", { name: /Companies/ }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Staff access applications" }).count(), 0);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    assert.ok(page.url().includes("cpage=2"));
+    await page.getByRole("tab", { name: "Companies", exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.getByRole("tab", { name: "Users", exact: true, selected: true }).waitFor();
+    await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).waitFor();
+    await page.getByRole("textbox", { name: "Search", exact: true }).fill("Patricia");
+    await page.getByRole("tab", { name: "Companies", exact: true }).click();
+    assert.ok(page.url().includes("cpage=2"), "company page survives switching tabs");
+    assert.equal(await page.getByRole("textbox", { name: "Search", exact: true }).inputValue(), "", "person search never filters companies");
+    await page.goBack();
+    await page.getByRole("tab", { name: "Users", exact: true, selected: true }).waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Search", exact: true }).inputValue(), "Patricia");
+    await page.goForward();
+    await page.getByRole("tab", { name: "Companies", exact: true, selected: true }).waitFor();
+    await page.getByRole("button", { name: "Previous", exact: true }).click();
+    await page.getByRole("link", { name: "Company 00", exact: true }).click();
+    await page.getByText("Members & access", { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByRole("link", { name: "Company 00", exact: true }).waitFor();
+    await page.goForward();
+    await page.getByText("Members & access", { exact: true }).waitFor();
+    await page.getByLabel("Member role", { exact: true }).selectOption("admin");
+    await page.getByLabel("Member role", { exact: true }).selectOption("operative");
+    await page.getByRole("button", { name: "Suspend access", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm suspension", exact: true }).click();
+    await page.getByRole("button", { name: "Reactivate access", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm reactivation", exact: true }).click();
+    await page.getByLabel("Existing user", { exact: true }).selectOption(colleague.id);
+    await confirmRelationship();
+    await page.getByRole("link", { name: /Colleague Existing Account/ }).waitFor();
+    await page.getByLabel("Operation", { exact: true }).selectOption("remove");
+    await page.getByLabel("Existing relationship", { exact: true }).selectOption("added-0");
+    await confirmRelationship();
+    mutationFailure = true;
+    await page.getByLabel("Invite email", { exact: true }).fill("pending@example.test");
+    await page.getByLabel("Invitation role", { exact: true }).selectOption("operative");
+    assert.equal(await page.getByRole("button", { name: "Create access", exact: true }).isDisabled(), true);
+    await page.getByLabel("Reviewed individual", { exact: true }).selectOption("reviewed-driver");
+    await page.getByRole("button", { name: "Create access", exact: true }).click();
+    await page.getByText("Request failed", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Invite email", { exact: true }).inputValue(), "pending@example.test");
+    assert.ok(!(await page.locator("body").innerText()).includes("SQL private payload"));
+    mutationFailure = false;
+    await page.getByRole("button", { name: "Create access", exact: true }).click();
+    await page.getByLabel("Invitation link", { exact: true }).waitFor();
+    assert.ok((await page.getByLabel("Invitation link", { exact: true }).inputValue()).endsWith("/mover/invitations/synthetic-company-link"));
+    assert.ok(writes.some(write => write.role === "operative" && write.personnelId === "reviewed-driver"));
+    assert.ok((await page.locator("body").innerText()).includes("pending@example.test"));
+    await page.getByRole("button", { name: "Suspend company", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm suspension", exact: true }).click();
+    await page.getByRole("button", { name: "Reactivate company", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Back to organizations", exact: true }).click();
+    await page.getByRole("tab", { name: "Users", exact: true }).click();
+    await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).click();
+    await page.getByTestId("card-user-identity-summary").waitFor();
+    await page.getByRole("tab", { name: "Company memberships", exact: true }).click();
+    const userRole = page.getByLabel(/Membership role|Member role/, { exact: true });
+    assert.equal(await userRole.count(), 1);
+    await userRole.selectOption("admin");
+    await page.getByLabel("Destination company", { exact: true }).selectOption("company-1");
+    await confirmRelationship();
+    await page.getByRole("link", { name: "Company 01", exact: true }).waitFor();
+    await page.getByTestId("button-user-lifecycle").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm suspension", exact: true }).click();
+    await page.getByRole("button", { name: "Reactivate account", exact: true }).waitFor();
+    assert.equal(personMemberships().length, 2, "account suspension preserves company relationships");
+    await page.getByTestId("button-user-lifecycle").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm reactivation", exact: true }).click();
+    assert.ok(!(await page.locator("body").innerText()).includes("SQL private payload"));
+    await visit("?tab=companies");
+    for (const type of ["client", "partner"]) {
+      await page.getByRole("button", { name: type === "client" ? "Create client" : "Create Mover", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Company name", { exact: true }).fill(`New ${type} business`);
+      await dialog.getByRole("combobox", { name: "Owner", exact: true }).click();
+      await page.getByRole("option", { name: /Ana Account Owner/ }).click();
+      await dialog.getByRole("button", { name: type === "client" ? "Create client" : "Create Mover", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.ok(writes.some(write => write.classification === type && write.ownerUserId === "owner"));
+    }
+    await page.getByRole("tab", { name: /Administration/ }).click();
+    await page.getByText("Staff access applications", { exact: false }).waitFor();
+    await page.getByRole("tab", { name: "Companies", exact: true }).click();
+    const diagnostics = page.locator("details");
+    assert.equal(await diagnostics.getAttribute("open"), null);
+    await diagnostics.locator("summary").click();
+    await page.getByRole("button", { name: "View company", exact: true }).waitFor();
+    await mkdir("generated-artifacts/organization", { recursive: true });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: "generated-artifacts/organization/desktop.jpg", animations: "disabled" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: "generated-artifacts/organization/mobile.jpg", animations: "disabled" });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await visit("?profile=admin");
+    await page.getByRole("tab", { name: /Administration/, selected: true }).waitFor();
+    await visit("?tab=movers");
+    assert.equal(await page.getByLabel("Type", { exact: true }).inputValue(), "partner");
+    superadmin = false; protectedReads.length = 0;
+    await visit("?tab=users");
+    await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).waitFor();
+    assert.equal(await page.getByRole("tab", { name: /Administration/ }).count(), 0);
+    assert.equal(await page.getByRole("tab", { name: /Companies/ }).count(), 0);
+    assert.deepEqual(protectedReads, []);
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    await mkdir("generated-artifacts/organization", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/organization/failure.jpg", fullPage: true, animations: "disabled" }).catch(() => {});
+    throw new Error(`${String(error)}\nBrowser errors: ${JSON.stringify(errors)}\nVisible page: ${(await page.locator("body").innerText()).slice(-12000)}`, { cause: error });
+  } finally {
+    await context.close(); await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

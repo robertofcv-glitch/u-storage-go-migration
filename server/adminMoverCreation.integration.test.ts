@@ -103,7 +103,7 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === stale));
       await db.delete(users).where(eq(users.id, stale));
       assert.equal((await create({ ownerUserId: stale })).body.code, "OWNER_UNAVAILABLE");
-      assert.equal((await create({ classification: "client" })).status, 403);
+      assert.equal((await create({ classification: "both" })).status, 400);
       assert.equal((await request("/admin/companies", { name: "Denied", classification: "partner", ownerUserId: owner }, owner)).status, 403);
       assert.equal((await request("/admin/companies", { name: "Denied", classification: "partner", ownerUserId: owner }, null)).status, 401);
       assert.deepEqual(await counts(), before);

@@ -33,7 +33,7 @@ test("Create Mover dialog: searchable owner, keyboard, responsive wrapping, safe
     if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "synthetic-mover-session" });
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/impersonate/current") return send({ user: { id: "admin", fullName: "Synthetic Admin",
-      roles: [], platformRoles: ["super_admin"], effectivePermissions: ["*"] }, isImpersonated: false });
+      roles: [], activePlatformRole: "super_admin", platformRoles: ["super_admin"], effectivePermissions: ["*"] }, isImpersonated: false });
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: false });
     if (p === "/api/admin/organization/mover-owners") {
       ownerReads++;

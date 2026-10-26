@@ -8,6 +8,21 @@ export type OrganizationMembershipStatus = "invited" | "active" | "suspended" | 
 export const clientCapable = (classification: string) => classification === "client" || classification === "both";
 export const moverCapable = (classification: string) => classification === "partner" || classification === "both";
 
+/** Assignable access presets; historical operational roles are preserved, not reissued. */
+export const organizationMembershipRoles = (classification: string): string[] =>
+  classification === "client" ? ["admin", "member", "viewer"] :
+    classification === "both" ? ["admin", "operative", "member", "viewer"] : ["admin", "operative"];
+
+export function organizationRoleLabel(role: string, es = true): string {
+  const labels: Record<string, [string, string]> = {
+    owner: ["Propietario", "Owner"], admin: ["Administrador", "Administrator"],
+    operative: ["Operativo", "Operative"], member: ["Miembro", "Member"], viewer: ["Lectura", "Viewer"],
+    dispatcher: ["Despacho (heredado)", "Dispatcher (legacy)"],
+    fleet_manager: ["Flota (heredado)", "Fleet manager (legacy)"], accountant: ["Contabilidad (heredado)", "Accountant (legacy)"],
+  };
+  return labels[role]?.[es ? 0 : 1] || role.replaceAll("_", " ");
+}
+
 export interface CanonicalOrganization {
   id: string;
   name: string;

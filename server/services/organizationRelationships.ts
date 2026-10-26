@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { activityLogs, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users } from "@shared/schema";
+import { organizationMembershipRoles } from "@shared/organization";
+import { eligibleMoverOwner } from "./adminMoverCreation";
 
 export type RelationshipChange = {
   operation: "add" | "remove" | "move" | "transfer";
@@ -16,8 +18,6 @@ export class RelationshipReviewError extends Error {
   code = "RELATIONSHIP_REVIEW_REQUIRED";
 }
 const review = (message: string): never => { throw new RelationshipReviewError(message); };
-const clientRoles = ["owner", "admin", "member", "viewer"];
-const partnerRoles = ["owner", "admin", "dispatcher", "fleet_manager", "accountant", "viewer"];
 
 /** Same lock key as existing member edits; sorted company locks avoid move deadlocks. */
 async function inspect(tx: any, input: RelationshipChange) {
@@ -35,7 +35,7 @@ async function inspect(tx: any, input: RelationshipChange) {
     review("Owner reference conflicts with active owner memberships. Review the organization before editing");
   if (input.operation !== "add" && !member) review("Source membership no longer exists");
   const userId = input.operation === "add" || input.operation === "transfer" ? input.userId : member?.userId;
-  const [account] = userId ? await tx.select().from(users).where(eq(users.id, userId)).for("update") : [];
+  const [account] = userId ? await tx.select().from(users).where(and(eq(users.id, userId), eligibleMoverOwner())).for("update") : [];
   if (input.operation !== "remove" && !account?.isActive) review("An active existing user is required; pending invitations cannot be moved or made owner");
    const user = account || { id: member?.userId || null, fullName: null, email: null, isActive: false };
   const profileIds = organizations.map((row: any) => row.moverProfileId).filter(Boolean);
@@ -51,8 +51,8 @@ async function inspect(tx: any, input: RelationshipChange) {
     .where(inArray(partnerCompanyMemberships.id, memberships.map((row: any) => row.id))).orderBy(partnerCompanyMemberships.id).for("update") : [];
   const mirror = mirrors.find((row: any) => row.id === member?.id);
   const role = input.role || (input.operation === "move" ? member.role : "viewer");
-  const supported = target.classification === "client" ? clientRoles : target.classification === "both" ? [...new Set([...clientRoles, ...partnerRoles])] : partnerRoles;
-  if (!supported.includes(role)) review("The destination does not support this membership role");
+  const supported = organizationMembershipRoles(target.classification);
+  if (["add", "move"].includes(input.operation) && !supported.includes(role)) review("The destination does not support this membership role");
   if (["add", "move"].includes(input.operation) && role === "owner")
     review("Use an explicit ownership transfer, not an ordinary membership edit");
   if (input.operation === "move") {

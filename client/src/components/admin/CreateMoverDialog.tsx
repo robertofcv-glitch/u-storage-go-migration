@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 type OwnerResponse = { users: OrganizationUser[] };
 
-function localizedCreateError(error: unknown, es: boolean) {
+function localizedCreateError(error: unknown, es: boolean, mover: boolean) {
   const raw = error instanceof Error ? error.message : "";
   const body = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
   let code: string | undefined;
@@ -23,33 +23,35 @@ function localizedCreateError(error: unknown, es: boolean) {
     const parsed = JSON.parse(body);
     code = typeof parsed?.code === "string" ? parsed.code : undefined;
     if (typeof parsed?.supportRef === "string" &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.supportRef)) {
-      supportRef = parsed.supportRef;
-    }
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.supportRef)) supportRef = parsed.supportRef;
   } catch {
-    // Error messages are never shown directly; only allowlisted server codes are used.
+    // Only allowlisted codes and validated support references are presented.
   }
-
   const messages: Record<string, { es: string; en: string }> = {
     OWNER_UNAVAILABLE: { es: "La cuenta propietaria ya no está disponible. Actualiza la lista e inténtalo de nuevo.", en: "The selected owner is no longer available. Refresh the list and try again." },
     INVALID_MOVER: { es: "No se pudo validar la información del Mover. Revisa los datos e inténtalo de nuevo.", en: "Mover details could not be validated. Check the information and try again." },
     MOVER_CONFLICT: { es: "No se pudo completar la creación por un conflicto. Revisa la información e inténtalo de nuevo.", en: "A conflict prevented this Mover from being created. Review the information and try again." },
     MOVER_CREATE_FAILED: { es: "No se pudo crear el Mover. Inténtalo de nuevo.", en: "The Mover could not be created. Please try again." },
+    INVALID_CLIENT: { es: "No se pudo validar la empresa cliente. Revisa los datos e inténtalo de nuevo.", en: "Client company details could not be validated. Check the information and try again." },
+    CLIENT_CONFLICT: { es: "No se pudo completar la creación por un conflicto. Revisa la información e inténtalo de nuevo.", en: "A conflict prevented this client company from being created. Review the information and try again." },
+    CLIENT_CREATE_FAILED: { es: "No se pudo crear la empresa cliente. Inténtalo de nuevo.", en: "The client company could not be created. Please try again." },
+    COMPANY_CREATE_FAILED: { es: "No se pudo crear la empresa. Inténtalo de nuevo.", en: "The company could not be created. Please try again." },
   };
-  const message = messages[code || ""]?.[es ? "es" : "en"] || (es
-    ? "No se pudo crear el Mover. Inténtalo de nuevo."
-    : "The Mover could not be created. Please try again.");
-  return supportRef
-    ? `${message} ${es ? "Referencia de soporte" : "Support reference"}: ${supportRef}`
-    : message;
+  const fallback = mover
+    ? { es: "No se pudo crear el Mover. Inténtalo de nuevo.", en: "The Mover could not be created. Please try again." }
+    : { es: "No se pudo crear la empresa cliente. Inténtalo de nuevo.", en: "The client company could not be created. Please try again." };
+  const message = messages[code || ""]?.[es ? "es" : "en"] || fallback[es ? "es" : "en"];
+  return supportRef ? `${message} ${es ? "Referencia de soporte" : "Support reference"}: ${supportRef}` : message;
 }
 
-export function CreateMoverDialog({ open, onOpenChange }: {
+export function CreateMoverDialog({ open, onOpenChange, classification = "partner" }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  classification?: "client" | "partner";
 }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
+  const mover = classification === "partner";
   const { toast } = useToast();
   const create = useCreateOrganization();
   const [name, setName] = useState("");
@@ -84,11 +86,11 @@ export function CreateMoverDialog({ open, onOpenChange }: {
   const submit = () => {
     if (!name.trim() || !ownerUserId || create.isPending || submitting) return;
     setSubmitting(true);
-    create.mutate({ name: name.trim(), classification: "partner", ownerUserId }, {
+    create.mutate({ name: name.trim(), classification, ownerUserId }, {
       onSuccess: () => {
         reset();
         onOpenChange(false);
-        toast({ title: es ? "Mover creado" : "Mover created" });
+        toast({ title: mover ? (es ? "Mover creado" : "Mover created") : (es ? "Empresa cliente creada" : "Client company created") });
       },
       onError: error => {
         const raw = error instanceof Error ? error.message : "";
@@ -102,8 +104,8 @@ export function CreateMoverDialog({ open, onOpenChange }: {
           // Unknown errors stay generic and do not change the current selection.
         }
         toast({
-          title: es ? "No se pudo crear el Mover" : "Could not create Mover",
-          description: localizedCreateError(error, es),
+          title: mover ? (es ? "No se pudo crear el Mover" : "Could not create Mover") : (es ? "No se pudo crear la empresa cliente" : "Could not create client company"),
+          description: localizedCreateError(error, es, mover),
           variant: "destructive",
         });
       },
@@ -118,8 +120,10 @@ export function CreateMoverDialog({ open, onOpenChange }: {
       onPointerDownOutside={event => { if (create.isPending || submitting) event.preventDefault(); }}
     >
       <DialogHeader>
-        <DialogTitle>{es ? "Crear Mover" : "Create Mover"}</DialogTitle>
-        <p className="text-sm text-muted-foreground">{es ? "La creación administrativa está reservada a Movers. Las empresas cliente se crean desde el flujo de cliente." : "Admin creation is reserved for Movers. Client companies are created through the client workflow."}</p>
+        <DialogTitle>{mover ? (es ? "Crear Mover" : "Create Mover") : (es ? "Crear empresa cliente" : "Create client company")}</DialogTitle>
+        <p className="text-sm text-muted-foreground">{mover
+          ? (es ? "Una empresa, una identidad y su propietario inicial. No concede roles de plataforma." : "One company identity with its initial owner. No platform role is granted.")
+          : (es ? "Crea una empresa cliente con un propietario existente. No crea un perfil Mover ni copia datos personales." : "Create a client company with an existing owner. This does not create a Mover profile or copy personal data.")}</p>
       </DialogHeader>
       <div className="min-w-0 space-y-4">
         <div className="min-w-0 space-y-2">
@@ -203,7 +207,7 @@ export function CreateMoverDialog({ open, onOpenChange }: {
       <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
         <Button variant="outline" disabled={create.isPending || submitting} onClick={() => changeOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
         <Button disabled={!name.trim() || !ownerUserId || !selectedOwner || ownerRejected || create.isPending || submitting || owners.isError} onClick={submit}>
-          {create.isPending || submitting ? (es ? "Creando..." : "Creating...") : (es ? "Crear Mover" : "Create Mover")}
+          {create.isPending || submitting ? (es ? "Creando..." : "Creating...") : mover ? (es ? "Crear Mover" : "Create Mover") : (es ? "Crear cliente" : "Create client")}
         </Button>
       </DialogFooter>
     </DialogContent>

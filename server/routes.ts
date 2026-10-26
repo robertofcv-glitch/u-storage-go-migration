@@ -103,6 +103,7 @@ import { z } from "zod";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { associationDiff, quoteReviewValuesMatch } from "./quoteReviewDiff";
 import { assignPlatformAdminRole } from "./adminAccess";
+import { organizationActivityForViewer } from "./services/organizationVisibility";
 import {
   createAiClient,
   DEFAULT_AI_MODEL,
@@ -4395,7 +4396,7 @@ export async function registerRoutes(
       res.json({ user: updatedUser, success: true });
     } catch (error: any) {
       console.error("Error updating user:", error);
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: "No se pudo actualizar la cuenta. Reintenta." });
     }
   });
 
@@ -9722,6 +9723,11 @@ Return the response as JSON with this exact format:
       const roles = (await db.select().from(userRoles).where(eq(userRoles.userId, userId))).filter(r => r.role !== "mover");
       const { getCompanyMemberships } = await import("./companyAuthorization");
       if ((await getCompanyMemberships(userId)).length) roles.push({ role: "mover", isActive: true, source: "membership" } as any);
+      const viewer = await getPlatformAdminAccess(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+      if (!viewer.effectivePermissions.includes("*") || isAdminImpersonating(req)) {
+        return res.json({ roles: roles.filter(role => ["client", "mover", "admin"].includes(role.role)),
+          platformRoles: [], effectivePermissions: [] });
+      }
       const access = await getPlatformAdminAccess(userId);
       const assignedDefinitions = access.platformRoles.length
         ? await db.select().from(platformRoles).where(inArray(platformRoles.slug, access.platformRoles))
@@ -9738,7 +9744,7 @@ Return the response as JSON with this exact format:
         effectivePermissions: access.effectivePermissions,
       });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: "No se pudo cargar el acceso de la cuenta." });
     }
   });
 
@@ -10056,7 +10062,7 @@ Return the response as JSON with this exact format:
   });
 
   // Get all admin users with permissions
-  app.get("/api/admin/admins", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.get("/api/admin/admins", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
     try {
       const adminsWithPerms = await storage.getAllAdminUsersWithPermissions();
       
@@ -10098,7 +10104,7 @@ Return the response as JSON with this exact format:
   });
 
   // Get single admin with permissions (admin)
-  app.get("/api/admin/admins/:adminId", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.get("/api/admin/admins/:adminId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
     try {
       const { adminId } = req.params;
       const user = await storage.getUser(adminId);
@@ -10939,14 +10945,15 @@ ${customRules}
   });
 
   // Get activity logs by user
-  app.get("/api/admin/users/:userId/activity", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.get("/api/admin/users/:userId/activity", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const limit = parseInt(req.query.limit as string) || 50;
       const logs = await storage.getUserActivityLogs(userId, limit);
-      res.json({ logs });
+      const viewer = await getPlatformAdminAccess(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+      res.json({ logs: organizationActivityForViewer(logs, viewer.effectivePermissions.includes("*") && !isAdminImpersonating(req)) });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: "No se pudo cargar la actividad de la cuenta." });
     }
   });
 

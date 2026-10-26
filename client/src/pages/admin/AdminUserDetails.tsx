@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useRoute, useLocation } from "wouter";
+import { useRoute, useLocation, useSearch, Link } from "wouter";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,11 +25,14 @@ import {
   Save, Loader2, FileText, Activity, MapPin, Star, MessageCircle, Lock, Truck, ChevronRight
 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
+import { tabKeyboardNavigation } from "@/lib/tabKeyboard";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { DeletionReturn, useDeletionReturn } from "@/components/admin/DeletionReturn";
 import { invalidateOrganizationQueries } from "@/lib/organization";
 import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
 import { AccountIdentity } from "@/components/AccountIdentity";
+import { organizationMembershipRoles, organizationRoleLabel } from "@shared/organization";
+import { MembershipStatusControl } from "@/components/admin/MembershipStatusControl";
 
 interface UserDetails {
   id: string;
@@ -76,6 +79,7 @@ interface RolesResponse {
 interface PlatformAccess {
   platformRoles: string[];
   activePlatformRole: string | null;
+  effectivePermissions?: string[];
 }
 
 interface Quote {
@@ -147,7 +151,10 @@ const clientAccessLabels: Record<string, { es: string; en: string; className: st
 
 export default function AdminUserDetails() {
   const { t, i18n } = useTranslation();
-  const [_, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
+  const search = useSearch();
+  const requestedReturn = new URLSearchParams(search).get("returnTo");
+  const returnTo = requestedReturn && /^\/admin\/dashboard\/(?:usuarios|companies\/[A-Za-z0-9_-]+|users\/[A-Za-z0-9_-]+)(?:[?#]|$)/.test(requestedReturn) ? requestedReturn : "/admin/dashboard/usuarios?tab=users";
   const deletionReturn = useDeletionReturn();
   const [match, params] = useRoute("/admin/dashboard/users/:userId");
   const userId = params?.userId;
@@ -157,7 +164,7 @@ export default function AdminUserDetails() {
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
   const [isEditing, setIsEditing] = useState(false);
-  const [activeProfile, setActiveProfile] = useState<'client' | 'mover' | 'admin'>('client');
+  const [activeProfile, setActiveProfile] = useState<'client' | 'mover' | 'admin'>(new URLSearchParams(search).get("section") === "access" ? "admin" : "client");
   const [adminRoleDraft, setAdminRoleDraft] = useState('');
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const adminAccessRef = useRef<HTMLDivElement>(null);
@@ -176,7 +183,7 @@ export default function AdminUserDetails() {
     enabled: !!userId,
   });
 
-  const { data: rolesData } = useQuery<RolesResponse>({
+  const { data: rolesData, isLoading: rolesLoading, isError: rolesError, refetch: refetchRoles } = useQuery<RolesResponse>({
     queryKey: [`/api/admin/users/${userId}/roles`],
     enabled: !!userId,
   });
@@ -184,23 +191,29 @@ export default function AdminUserDetails() {
   const currentUserData = identity.data as {
     user: ({ platformRoles?: string[]; activePlatformRole?: string | null } & Record<string, unknown>) | null;
     operatorAccess?: PlatformAccess | null;
+    isImpersonated?: boolean;
   } | undefined;
-  const { data: workspaceLayoutData } = useQuery<{ layout: AdminWorkspaceLayoutItem[] }>({
-    queryKey: ['/api/admin/workspace-layout'],
-  });
   const operatorAccess = currentUserData?.operatorAccess || currentUserData?.user || null;
   const operatorPlatformRoles = operatorAccess?.platformRoles || [];
   const ownsSuperAdminRole = operatorPlatformRoles.includes('super_admin');
-  const canManagePlatformRoles = operatorAccess?.activePlatformRole === 'super_admin';
-  const { data: platformRoleCatalog } = useQuery<{ roles: PlatformRole[] }>({
+  const canManagePlatformRoles = currentUserData?.isImpersonated !== true &&
+    operatorAccess?.activePlatformRole === 'super_admin' && operatorPlatformRoles.includes('super_admin');
+  const effectivePermissions: string[] = Array.isArray(operatorAccess?.effectivePermissions) ? operatorAccess.effectivePermissions as string[] : [];
+  const canViewCompanies = currentUserData?.isImpersonated !== true && (effectivePermissions.includes("*") || effectivePermissions.includes("module:companies"));
+  const { data: workspaceLayoutData } = useQuery<{ layout: AdminWorkspaceLayoutItem[] }>({
+    queryKey: ['/api/admin/workspace-layout'],
+    enabled: canManagePlatformRoles,
+  });
+  const { data: platformRoleCatalog, isLoading: catalogLoading, isError: catalogError, refetch: refetchCatalog } = useQuery<{ roles: PlatformRole[] }>({
     queryKey: ['/api/admin/platform-roles'],
     enabled: canManagePlatformRoles,
   });
 
-  const { data: membershipsData } = useQuery<{ memberships: Array<any> }>({
+  const membershipsQuery = useQuery<{ memberships: Array<any> }>({
     queryKey: [`/api/admin/users/${userId}/memberships`],
     enabled: !!userId,
   });
+  const membershipsData = membershipsQuery.data;
 
   const { data: quotesData } = useQuery<{ quotes: Quote[] }>({
     queryKey: [`/api/admin/users/${userId}/quotes`],
@@ -227,8 +240,8 @@ export default function AdminUserDetails() {
   const displayEmail = user?.email;
   const displayPhone = user?.phone || (reviewContactFallback ? user?.intakePhone : null);
   const clientAccessLabel = user?.clientAccessState ? clientAccessLabels[user.clientAccessState] : null;
-  const roles = rolesData?.roles || [];
-  const assignedPlatformRoles = rolesData?.platformRoles || [];
+  const roles = rolesError ? [] : rolesData?.roles || [];
+  const assignedPlatformRoles = rolesError ? [] : rolesData?.platformRoles || [];
   const activeRoleNames = roles.filter((role) => role.isActive).map((role) => role.role);
   const hasClientProfile = activeRoleNames.includes('client');
   const hasPartnerProfile = activeRoleNames.includes('mover');
@@ -244,10 +257,8 @@ export default function AdminUserDetails() {
   )), []);
 
   useEffect(() => {
-    if (availableProfiles.length && !availableProfiles.includes(activeProfile)) {
-      setActiveProfile(availableProfiles[0]);
-    }
-  }, [activeProfile, availableProfiles]);
+    if (identity.isSuccess && activeProfile === "admin" && !canManagePlatformRoles) setActiveProfile("client");
+  }, [activeProfile, canManagePlatformRoles, identity.isSuccess]);
 
   useEffect(() => {
     setAdminRoleDraft(assignedPlatformRoles[0]?.slug || '');
@@ -266,13 +277,7 @@ export default function AdminUserDetails() {
     }),
     enabled: lifecycleOpen && !!userId,
   });
-  const profileMemberships = memberships.filter((entry) => {
-    const membership = entry.membership || entry;
-    const company = entry.company || membership.company;
-    // A person may hold client and partner memberships simultaneously; both
-    // profile views intentionally retain the complete relationship list.
-    return activeProfile === 'mover' || activeProfile === 'client';
-  });
+  const profileMemberships = memberships;
   const membershipMutation = useMutation({
     mutationFn: ({ id, data, remove }: { id: string; data?: { role?: string; status?: string }; remove?: boolean }) => fetch(`/api/admin/users/${userId}/memberships/${id}`, { method: remove ? 'DELETE' : 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }).then(async (res) => { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Failed to update membership'); return res.json(); }),
     onSuccess: (_data, variables) => {
@@ -285,7 +290,7 @@ export default function AdminUserDetails() {
         ? (lang === 'es' ? 'Membresía eliminada' : 'Membership removed')
         : (lang === 'es' ? 'Membresía actualizada' : 'Membership updated') });
     },
-    onError: (error: any) => toast({ title: lang === 'es' ? 'No se pudo actualizar la membresía' : 'Membership update failed', description: error.message, variant: 'destructive' }),
+    onError: () => toast({ title: lang === 'es' ? 'No se pudo actualizar la membresía' : 'Membership update failed', description: lang === 'es' ? 'No se aplicó ningún cambio. Inténtalo de nuevo.' : 'No change was applied. Please try again.', variant: 'destructive' }),
   });
   const quotes = quotesData?.quotes || [];
   const addresses = addressesData?.addresses || [];
@@ -310,16 +315,18 @@ export default function AdminUserDetails() {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/companies'] });
+      void invalidateOrganizationQueries(queryClient);
+      queryClient.invalidateQueries({ queryKey: identity.queryKey });
       setIsEditing(false);
       toast({
         title: lang === 'es' ? 'Usuario actualizado' : 'User updated',
         description: lang === 'es' ? 'Los cambios se guardaron correctamente' : 'Changes saved successfully',
       });
     },
-    onError: (error: any) => {
+    onError: () => {
       toast({
         title: lang === 'es' ? 'Error' : 'Error',
-        description: error.message,
+        description: lang === 'es' ? 'No se guardaron los cambios. Los datos siguen disponibles para reintentar.' : 'Changes were not saved. Your input is still available to retry.',
         variant: 'destructive',
       });
     },
@@ -337,6 +344,8 @@ export default function AdminUserDetails() {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/memberships`] });
+      void invalidateOrganizationQueries(queryClient);
+      queryClient.invalidateQueries({ queryKey: identity.queryKey });
       setLifecycleOpen(false);
       toast({ title: isActive
         ? (lang === 'es' ? 'Usuario reactivado' : 'User reactivated')
@@ -345,37 +354,7 @@ export default function AdminUserDetails() {
           ? (lang === 'es' ? 'El acceso de la cuenta vuelve a estar disponible.' : 'Account access is available again.')
           : (lang === 'es' ? 'El acceso de la cuenta queda bloqueado; las membresías se conservan.' : 'Account access is blocked; memberships are preserved.') });
     },
-    onError: (error: any) => toast({ title: lang === 'es' ? 'No se pudo cambiar el estado' : 'Status change failed', description: error.message, variant: 'destructive' }),
-  });
-
-  const toggleRoleMutation = useMutation({
-    mutationFn: async ({ role, action }: { role: string; action: 'add' | 'remove' }) => {
-      const url = action === 'add' 
-        ? `/api/admin/users/${userId}/roles`
-        : `/api/admin/users/${userId}/roles/${role}`;
-      const res = await fetch(url, {
-        method: action === 'add' ? 'POST' : 'DELETE',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: action === 'add' ? JSON.stringify({ role }) : undefined,
-      });
-      if (!res.ok) throw new Error('Failed to update role');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/roles`] });
-      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
-      void invalidateOrganizationQueries(queryClient);
-      toast({
-        title: lang === 'es' ? 'Rol actualizado' : 'Role updated',
-      });
-    },
-    onError: (error: any) => toast({
-      title: lang === 'es' ? 'No se pudo actualizar el perfil' : 'Profile update failed',
-      description: error.message,
-      variant: 'destructive',
-    }),
+    onError: () => toast({ title: lang === 'es' ? 'No se pudo cambiar el estado' : 'Status change failed', description: lang === 'es' ? 'No se aplicó ningún cambio. Inténtalo de nuevo.' : 'No change was applied. Please try again.', variant: 'destructive' }),
   });
 
   const updateAdminRoleMutation = useMutation({
@@ -410,9 +389,9 @@ export default function AdminUserDetails() {
         description: lang === 'es' ? 'El acceso al panel ya refleja el nuevo rol.' : 'Dashboard access now reflects the new role.',
       });
     },
-    onError: (error: any) => toast({
+    onError: () => toast({
       title: lang === 'es' ? 'No se pudo actualizar el rol' : 'Could not update role',
-      description: error.message,
+      description: lang === 'es' ? 'No se guardó el cambio. Inténtalo de nuevo.' : 'The change was not saved. Please try again.',
       variant: 'destructive',
     }),
   });
@@ -452,7 +431,7 @@ export default function AdminUserDetails() {
     <DeletionReturn />
     <p>{lang === "es" ? "No se pudo cargar el usuario. Puede que ya no exista o que el acceso no esté disponible." : "Could not load the user. It may no longer exist or access may be unavailable."}</p>
     <Button variant="outline" onClick={() => refetchUser()}>{lang === "es" ? "Reintentar" : "Retry"}</Button>
-    <Button variant="outline" onClick={() => setLocation("/admin/dashboard/usuarios?tab=users")}>{lang === "es" ? "Volver a usuarios" : "Back to users"}</Button>
+    <Button variant="outline" onClick={() => setLocation(returnTo)}>{lang === "es" ? "Volver a usuarios" : "Back to users"}</Button>
   </div></DashboardLayout>;
   if (!user) {
     return (
@@ -461,7 +440,7 @@ export default function AdminUserDetails() {
           <p className="text-muted-foreground">
             {lang === 'es' ? 'El usuario solicitado no existe' : 'The requested user does not exist'}
           </p>
-          <Button variant="outline" className="mt-4" onClick={() => setLocation('/admin/dashboard/users')}>
+          <Button variant="outline" className="mt-4" onClick={() => setLocation(returnTo)}>
             <ArrowLeft className="h-4 w-4 mr-2" />
             {lang === 'es' ? 'Volver a usuarios' : 'Back to users'}
           </Button>
@@ -474,7 +453,7 @@ export default function AdminUserDetails() {
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="space-y-6">
          <div className="flex items-center justify-between">
-          <Button variant="ghost" onClick={() => setLocation('/admin/dashboard/users')} data-testid="button-back-users">
+          <Button variant="ghost" onClick={() => setLocation(returnTo)} data-testid="button-back-users">
             <ArrowLeft className="h-4 w-4 mr-2" />
             {lang === 'es' ? 'Volver a usuarios' : 'Back to users'}
           </Button>
@@ -505,51 +484,55 @@ export default function AdminUserDetails() {
                   {clientAccessLabel && <Badge className={clientAccessLabel.className}>{lang === 'es' ? clientAccessLabel.es : clientAccessLabel.en}</Badge>}
                </div>
                 {!user.email && user.intakeEmail && <p className="text-sm [overflow-wrap:anywhere]">{lang === 'es' ? 'Contacto de captura (no es correo de cuenta): ' : 'Intake contact (not account email): '}{user.intakeEmail}</p>}
-               <p className="mt-1 text-xs text-muted-foreground">{assignedPlatformRoles.length} {lang === 'es' ? 'rol(es) de plataforma' : 'platform role(s)'} · {memberships.length} {lang === 'es' ? 'membresía(s) de empresa' : 'company membership(s)'}</p>
+               <div className="mt-2 flex flex-wrap gap-2">{availableProfiles.map(profile => <Badge key={profile} variant="outline">{profile === "client" ? (lang === "es" ? "Cliente" : "Client") : profile === "mover" ? "Socio" : (lang === "es" ? "Administrador" : "Administrator")}</Badge>)}</div>
+               <p className="mt-1 text-xs text-muted-foreground">{canManagePlatformRoles && <>{assignedPlatformRoles.length} {lang === 'es' ? 'rol(es) de plataforma' : 'platform role(s)'} · </>}{memberships.length} {lang === 'es' ? 'membresía(s) de empresa' : 'company membership(s)'}</p>
              </div>
              <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
-               {user.isActive === false ? (lang === 'es' ? 'Reactivar usuario' : 'Reactivate user') : (lang === 'es' ? 'Suspender usuario' : 'Suspend user')}
+               {user.isActive === false ? (lang === 'es' ? 'Reactivar cuenta' : 'Reactivate account') : (lang === 'es' ? 'Suspender cuenta' : 'Suspend account')}
              </Button>
               <DeletionReturn />
-              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => deletionReturn.path ? deletionReturn.returnToPreview() : setLocation('/admin/dashboard/usuarios?tab=users', { replace: true })} />
+              <SuperAdminDelete kind="users" id={user.id} onDeleted={() => deletionReturn.path ? deletionReturn.returnToPreview() : setLocation(returnTo, { replace: true })} />
            </CardContent>
          </Card>
 
-        <div className="flex flex-wrap gap-2 rounded-xl border bg-muted/20 p-2" role="tablist" aria-label={lang === 'es' ? 'Perfiles del usuario' : 'User profiles'}>
-          {hasClientProfile && (
+        <div className="flex flex-wrap gap-2 rounded-xl border bg-muted/20 p-2" role="tablist" onKeyDown={tabKeyboardNavigation} aria-label={lang === 'es' ? 'Secciones de la persona' : 'Person sections'}>
+          {(
             <Button
               type="button"
               variant={activeProfile === 'client' ? 'default' : 'ghost'}
               onClick={() => setActiveProfile('client')}
               role="tab"
               aria-selected={activeProfile === 'client'}
+              tabIndex={activeProfile === 'client' ? 0 : -1}
             >
               <User className="mr-2 h-4 w-4" />
-              {lang === 'es' ? 'Usuario' : 'User'}
+              {lang === 'es' ? 'Cuenta' : 'Account'}
             </Button>
           )}
-          {hasPartnerProfile && (
+          {(
             <Button
               type="button"
               variant={activeProfile === 'mover' ? 'default' : 'ghost'}
               onClick={() => setActiveProfile('mover')}
               role="tab"
               aria-selected={activeProfile === 'mover'}
+              tabIndex={activeProfile === 'mover' ? 0 : -1}
             >
               <Truck className="mr-2 h-4 w-4" />
-              Mover
+              {lang === "es" ? "Membresías de empresa" : "Company memberships"}
             </Button>
           )}
-          {hasAdminProfile && (
+          {canManagePlatformRoles && (
             <Button
               type="button"
               variant={activeProfile === 'admin' ? 'default' : 'ghost'}
               onClick={() => setActiveProfile('admin')}
               role="tab"
               aria-selected={activeProfile === 'admin'}
+              tabIndex={activeProfile === 'admin' ? 0 : -1}
             >
               <Shield className="mr-2 h-4 w-4" />
-              Admin
+              {lang === "es" ? "Acceso interno" : "Internal access"}
             </Button>
           )}
         </div>
@@ -561,13 +544,7 @@ export default function AdminUserDetails() {
               <CardDescription>{lang === 'es' ? 'Socio se deriva de las membresías activas de Mover; no es un rol asignable de cuenta.' : 'Socio is derived from active Mover memberships, not an assignable account role.'}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {(['client', 'mover'] as const).map((role) => {
-                const assignment = roles.find((item) => item.role === role);
-                return <div key={role} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-                  <div><p className="font-medium">{role === 'client' ? (lang === 'es' ? 'Usuario cliente' : 'Client user') : 'Mover'}</p><p className="text-xs text-muted-foreground">{assignment ? (assignment.isActive ? (lang === 'es' ? 'Activo' : 'Active') : (lang === 'es' ? 'Inactivo' : 'Inactive')) : (lang === 'es' ? 'No asignado' : 'Not assigned')}</p></div>
-                  {role === "mover" ? <p className="max-w-sm text-sm text-muted-foreground">{lang === "es" ? "Gestiona este acceso en Membresías de empresa." : "Manage this access in Company memberships."}</p> : <Switch aria-label={`${lang === 'es' ? 'Perfil' : 'Profile'} ${role}`} checked={!!assignment?.isActive} onCheckedChange={(checked) => toggleRoleMutation.mutate({ role, action: checked ? 'add' : 'remove' })} disabled={toggleRoleMutation.isPending} />}
-                </div>;
-              })}
+              <p className="rounded-lg border p-4 text-sm text-muted-foreground">{lang === "es" ? "El acceso de Socio se deriva de las membresías activas de Mover. No se cambia desde esta vista." : "Socio access is derived from active Mover memberships. It cannot be changed from this view."}</p>
             </CardContent>
           </Card>
         )}
@@ -695,10 +672,10 @@ export default function AdminUserDetails() {
                 <Shield className="h-5 w-5" />
                 {lang === 'es' ? 'Roles y Permisos' : 'Roles & Permissions'}
               </CardTitle>
-              <CardDescription>
-                {lang === 'es' 
-                  ? 'Gestiona los roles asignados a este usuario'
-                  : 'Manage roles assigned to this user'}
+            <CardDescription>
+              {lang === 'es'
+                  ? 'Las capacidades de perfil no son permisos de empresa ni de plataforma.'
+                  : 'Profile capabilities are separate from company and platform permissions.'}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -744,14 +721,7 @@ export default function AdminUserDetails() {
                               : (lang === 'es' ? 'Solo Super Admin puede gestionar este acceso.' : 'Only Super Admin can manage this access.')}
                           </span>
                         )
-                      ) : (
-                        <Switch
-                          checked={hasRole}
-                          onCheckedChange={(checked) => toggleRoleMutation.mutate({ role, action: checked ? 'add' : 'remove' })}
-                          disabled={toggleRoleMutation.isPending}
-                          data-testid={`switch-role-${role}`}
-                        />
-                      )}
+                      ) : <span className="text-sm text-muted-foreground">{hasRole ? (lang === "es" ? "Perfil activo" : "Active profile") : (lang === "es" ? "No asignado" : "Not assigned")}</span>}
                     </div>
                   );
                 })}
@@ -760,7 +730,7 @@ export default function AdminUserDetails() {
           </Card>
         </div>
 
-        <Card className={activeProfile === 'mover' || activeProfile === 'client' ? "" : "hidden"} data-testid="card-user-company-memberships">
+        <Card className={activeProfile === 'mover' ? "" : "hidden"} data-testid="card-user-company-memberships">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Building2 className="h-5 w-5" />
@@ -771,7 +741,9 @@ export default function AdminUserDetails() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {profileMemberships.length === 0 ? (
+            {membershipsQuery.isLoading ? <div role="status" className="space-y-2 py-4"><div className="h-12 animate-pulse rounded bg-muted" /><div className="h-12 animate-pulse rounded bg-muted" /></div> : membershipsQuery.isError ? (
+              <div role="alert" className="rounded-lg border border-destructive/25 p-4 text-sm"><p>{lang === "es" ? "No se pudieron cargar las membresías." : "Memberships could not be loaded."}</p><Button variant="outline" size="sm" className="mt-3" onClick={() => void membershipsQuery.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div>
+            ) : profileMemberships.length === 0 ? (
               <p className="py-4 text-center text-muted-foreground">{lang === 'es' ? 'Sin membresías de empresa' : 'No company memberships'}</p>
             ) : (
               <div className="space-y-2">{profileMemberships.map((entry) => {
@@ -779,23 +751,29 @@ export default function AdminUserDetails() {
                 const company = entry.company || membership.company;
                 return (
                   <div key={membership.id} id={`membership-${membership.id}`} className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 [overflow-wrap:anywhere]"><p className="font-medium">{company?.companyName || company?.name || membership.companyName || '—'}</p><p className="text-xs text-muted-foreground">{company?.classification === 'both' ? (lang === 'es' ? 'Cliente y Mover' : 'Client & Mover') : company?.classification === 'partner' ? 'Mover' : (lang === 'es' ? 'Empresa cliente' : 'Client company')}</p><AccountIdentity account={user} /></div>
-                  <div className="flex flex-wrap gap-2"><select aria-label={lang === 'es' ? 'Rol de membresía' : 'Membership role'} className="rounded border px-2 py-2 text-sm" value={membership.role} disabled={membership.role === 'owner' || membershipMutation.isPending} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { role: e.target.value } })}><option value="owner" disabled>Owner</option><option value="admin">Admin</option>{(company?.classification === 'client' || company?.classification === 'both') && <><option value="member">Member</option><option value="viewer">Viewer</option></>}{(company?.classification === 'partner' || company?.classification === 'both') && <><option value="dispatcher">Dispatcher</option><option value="fleet_manager">Fleet manager</option><option value="accountant">Accountant</option>{company?.classification === 'partner' && <option value="viewer">Viewer</option>}</>}</select><select aria-label={lang === 'es' ? 'Estado de membresía' : 'Membership status'} className="rounded border px-2 py-2 text-sm" value={membership.status} onChange={(e) => membershipMutation.mutate({ id: membership.id, data: { status: e.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="invited">Invited</option></select></div>
+                  <div className="min-w-0 [overflow-wrap:anywhere]"><p className="font-medium">{canViewCompanies && company?.id ? <Link className="underline-offset-4 hover:underline" href={`/admin/dashboard/companies/${company.id}?returnTo=${encodeURIComponent(location.split("?")[0])}`}>{company?.companyName || company?.name || membership.companyName || '—'}</Link> : (company?.companyName || company?.name || membership.companyName || '—')}</p><p className="text-xs text-muted-foreground">{company?.classification === 'both' ? (lang === 'es' ? 'Cliente y Mover' : 'Client & Mover') : company?.classification === 'partner' ? 'Mover' : (lang === 'es' ? 'Empresa cliente' : 'Client company')}</p><AccountIdentity account={user} /></div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {membership.role === "owner" ? null : (company?.classification === "partner" || company?.classification === "both") && !canViewCompanies ? <Badge variant="outline">{organizationRoleLabel(membership.role, lang === "es")} · {lang === "es" ? "acceso de empresa requerido" : "company access required"}</Badge> : (() => {
+                      const supportedRoles = organizationMembershipRoles(company?.classification || "client") as string[];
+                      return membership.status === "invited" ? <span className="max-w-xs text-xs text-muted-foreground">{organizationRoleLabel(membership.role, lang === "es")} · {lang === "es" ? "Elimina y vuelve a crear la invitación para cambiar el acceso." : "Remove and recreate the invitation to change access."}</span> : supportedRoles.includes(membership.role) ? <select aria-label={lang === 'es' ? 'Rol de membresía' : 'Membership role'} className="rounded border bg-background px-2 py-2 text-sm" value={membership.role} disabled={membershipMutation.isPending} onChange={(event) => membershipMutation.mutate({ id: membership.id, data: { role: event.target.value } })}>{supportedRoles.filter(role => role !== "owner").map(role => <option key={role} value={role}>{organizationRoleLabel(role, lang === "es")}</option>)}</select> : <Badge variant="outline">{String(membership.role || "—")} · {lang === "es" ? "heredado (solo lectura)" : "legacy (read-only)"}</Badge>;
+                    })()}
+                    {(canViewCompanies || !["partner", "both"].includes(company?.classification)) && <MembershipStatusControl status={membership.status} owner={membership.role === "owner"} pending={membershipMutation.isPending} es={lang === "es"} onChange={next => membershipMutation.mutate({ id: membership.id, data: { status: next } })} />}
+                  </div>
                 </div>
                 );
               })}</div>
             )}
           </CardContent>
         </Card>
-        <OrganizationRelationships
+        {activeProfile === "mover" && <OrganizationRelationships
           context="user"
           userId={user.id}
           userName={user.fullName || [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined}
           userEmail={user.email}
           memberships={memberships}
-        />
+        />}
 
-        {activeProfile === 'admin' && (
+        {activeProfile === 'admin' && canManagePlatformRoles && (
           <div className="space-y-6">
             <Card ref={adminAccessRef} tabIndex={-1} data-testid="card-admin-access">
               <CardHeader>
@@ -810,7 +788,7 @@ export default function AdminUserDetails() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                {canManagePlatformRoles && platformRoleCatalog?.roles?.length ? (
+                {rolesError || catalogError ? <div role="alert" className="space-y-2 text-sm"><p>{lang === "es" ? "No se pudo cargar el acceso interno." : "Could not load internal access."}</p><Button variant="outline" onClick={() => { void refetchRoles(); void refetchCatalog(); }}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : rolesLoading || catalogLoading ? <p role="status">{lang === "es" ? "Cargando acceso…" : "Loading access…"}</p> : !hasAdminProfile ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Esta cuenta no tiene acceso interno. Usa Administración para guardar una invitación o aprobar una solicitud verificada; una membresía de empresa nunca otorga acceso a la plataforma." : "This account has no internal access. Use Administration to save an invitation or approve a verified application; company membership never grants platform access."}</p> : canManagePlatformRoles && platformRoleCatalog?.roles?.length ? (
                   <div className="flex flex-col gap-3 rounded-xl border bg-muted/20 p-4 sm:flex-row sm:items-end">
                     <div className="flex-1 space-y-2">
                       <Label htmlFor="admin-platform-role">{lang === 'es' ? 'Rol administrativo' : 'Admin role'}</Label>

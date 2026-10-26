@@ -165,12 +165,12 @@ function Router() {
               <Route path="/admin/dashboard/roles" component={AdminPlatformRoles} />
               <Route path="/admin/dashboard/users"><Redirect to="/admin/dashboard/usuarios?tab=users" /></Route>
               <Route path="/admin/dashboard/users/:userId" component={AdminUserDetails} />
-               <Route path="/admin/dashboard/movers"><Redirect to="/admin/dashboard/partners" /></Route>
+               <Route path="/admin/dashboard/movers"><Redirect to="/admin/dashboard/usuarios?tab=companies&ckind=partner" /></Route>
               <Route path="/admin/dashboard/movers/:moverId" component={AdminMoverDetails} />
               {/* Administrator lists now live in the Organization command center.
                   Keep this URL as a deep-link-compatible redirect. */}
-              <Route path="/admin/dashboard/admins"><Redirect to="/admin/dashboard/usuarios?profile=admin" /></Route>
-              <Route path="/admin/dashboard/admins/:adminId" component={AdminAdminDetails} />
+              <Route path="/admin/dashboard/admins"><Redirect to="/admin/dashboard/usuarios?tab=administration" /></Route>
+              <Route path="/admin/dashboard/admins/:adminId">{params => <Redirect to={`/admin/dashboard/users/${params.adminId}?section=access&returnTo=${encodeURIComponent("/admin/dashboard/usuarios?tab=administration")}`} />}</Route>
               <Route path="/admin/dashboard/activity" component={AdminActivity} />
               <Route path="/admin/dashboard/ratings" component={AdminRatings} />
               <Route path="/admin/dashboard/communications" component={AdminCommunications} />
