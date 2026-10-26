@@ -164,7 +164,7 @@ export default function AdminServiceDetails() {
   const requiredChecklist = checklist.filter(item => item.required !== false).length;
   const guidance = STAGE_GUIDANCE[stage];
   const vehicles = Array.isArray(service.resources) ? service.resources.map((item: any) => item.vehicle || item) : (service.resources?.vehicles || []);
-  return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="mx-auto max-w-7xl space-y-5">
+  return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="mx-auto min-w-0 max-w-7xl space-y-5 [&_button]:max-w-full [&_button]:whitespace-normal">
     <header className="flex flex-col gap-3 sm:flex-row sm:items-start">
       <div className="flex flex-1 items-start gap-3">
         <Button aria-label={lang === "es" ? "Volver a servicios" : "Back to services"} variant="ghost" size="icon" onClick={() => setLocation(serviceWorkspaceHref("/admin/dashboard/services", workspace))}><ArrowLeft className="h-5 w-5" /></Button>

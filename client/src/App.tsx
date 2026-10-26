@@ -26,11 +26,11 @@ import { useTranslation } from "react-i18next";
 import { AnalyticsScripts } from "@/components/AnalyticsScripts";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import NotFound from "@/pages/not-found";
-import Home from "@/pages/Home";
 import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 import { PartnerWorkGuard } from "@/components/mover/PartnerWorkGuard";
 
+const Home = lazy(() => import("@/pages/Home"));
 const Quote = lazy(() => import("@/pages/Quote"));
 
 const QuoteAccess = lazy(() => import("@/pages/QuoteAccess"));

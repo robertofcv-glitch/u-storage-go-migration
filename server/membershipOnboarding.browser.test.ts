@@ -162,7 +162,9 @@ test("public Socio intent, required name, retries, selection, removal and honest
       await page.getByTestId("card-user-roles").getByTestId("derived-socio-profile").waitFor({ state: "attached" });
       assert.equal(await page.getByTestId("switch-role-mover").count(), 0);
       assert.equal(await page.getByRole("switch", { name: /Profile mover|Perfil mover/ }).count(), 0);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true,
+        JSON.stringify(await page.evaluate(() => ({ width: innerWidth, documentWidth: document.documentElement.scrollWidth,
+          controls: [...document.querySelectorAll("main *")].filter(el => el.getBoundingClientRect().right > innerWidth + 1).slice(0, 15).map(el => ({ tag: el.tagName, text: el.textContent?.slice(0, 90), right: el.getBoundingClientRect().right, classes: el.className })) }))));
       assert.deepEqual(errors, []);
       await context.close();
     }

@@ -222,7 +222,7 @@ export default function PartnerOnboarding() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="yearsInBusiness">{t('onboarding.company.years')}</Label>
                 <Input 
@@ -259,7 +259,7 @@ export default function PartnerOnboarding() {
               <p className="text-slate-500 text-sm">{t('onboarding.fleet.subtitle')}</p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="fleetSize">{t('onboarding.fleet.size')}</Label>
                 <Input 

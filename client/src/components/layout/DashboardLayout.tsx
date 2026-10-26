@@ -464,16 +464,16 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       <aside className={cn("fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar lg:block transition-[width] duration-300 overflow-y-auto", isSidebarOpen ? "w-64" : "w-16")}>
           {renderSidebarContent()}
       </aside>
-      {/* Reserve the fixed header's height while keeping document scrolling and
-          clipping wide page content without a transformed positioning ancestor. */}
-      <div className={cn("flex min-h-screen flex-col min-w-0 overflow-x-clip pt-16 transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
-        <header className={cn("fixed top-0 left-0 right-0 flex h-16 shrink-0 items-center gap-2 sm:gap-4 border-b border-white/10 bg-primary px-3 lg:px-7 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)] transition-[left] duration-300", isSidebarOpen ? "lg:left-64" : "lg:left-16")}>
-          <div className="flex shrink-0 items-center gap-4 lg:mr-4">
-             <Link href="/" className="flex items-center gap-3 transition-opacity hover:opacity-80">
+      {/* Reserve the fixed header's height while keeping the document as the
+          primary vertical scroller; wide data tables scroll in their own region. */}
+      <div className={cn("flex min-h-[100dvh] flex-col min-w-0 pt-[calc(4rem+env(safe-area-inset-top,0px))] transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
+        <header className={cn("fixed top-0 left-0 right-0 flex h-[calc(4rem+env(safe-area-inset-top,0px))] min-w-0 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top,0px)] sm:gap-4 border-b border-white/10 bg-primary px-2 sm:px-3 lg:px-7 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)] transition-[left] duration-300", isSidebarOpen ? "lg:left-64" : "lg:left-16")}>
+          <div className="flex min-w-0 shrink items-center gap-1 lg:mr-4">
+             <Link href="/" className="flex min-w-0 items-center gap-2 transition-opacity hover:opacity-80">
               <img 
                 src="/brand/v1/logos/official-reverse.svg"
                 alt="U-Storage Go" 
-                className="h-7 max-w-28 sm:h-8 sm:max-w-none w-auto object-contain"
+                className="h-7 w-auto max-w-[6.5rem] shrink object-contain sm:h-8 sm:max-w-none"
                 data-testid="img-dashboard-logo"
               />
             </Link>
@@ -481,12 +481,12 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="shrink-0 lg:hidden text-white hover:bg-white/10 hover:text-white">
+              <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0 lg:hidden text-white hover:bg-white/10 hover:text-white">
                 <Menu className="h-5 w-5" />
                 <span className="sr-only">Toggle navigation menu</span>
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="flex flex-col overflow-y-auto bg-background p-0 w-64">
+            <SheetContent side="left" className="flex flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-background p-0 w-[min(18rem,85vw)]">
                <SheetTitle className="sr-only">{i18n.language.startsWith("es") ? "Navegación del panel" : "Dashboard navigation"}</SheetTitle>
                {renderSidebarContent({ expanded: true, mobile: true })}
             </SheetContent>
@@ -496,8 +496,8 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             {/* Page Title or Breadcrumbs could go here if needed */}
           </div>
 
-           <div className="flex items-center gap-2">
-             <Button variant="ghost" size="icon" onClick={toggleLanguage} className="rounded-xl text-white hover:bg-white/10 hover:text-white mr-1">
+           <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+             <Button variant="ghost" size="icon" onClick={toggleLanguage} className="h-11 min-w-11 shrink-0 rounded-xl px-1 text-white hover:bg-white/10 hover:text-white sm:mr-1">
               <Globe className="h-4 w-4" />
               <span className="sr-only">Toggle Language</span>
               <span className="text-xs font-medium ml-1">{i18n.language.toUpperCase()}</span>
@@ -505,13 +505,13 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                 <Button variant="ghost" className="relative h-11 w-full justify-start gap-2 px-2 text-white hover:bg-white/10 hover:text-white rounded-full lg:rounded-xl lg:w-auto lg:px-3">
+                 <Button aria-label={userTitle} variant="ghost" className="relative h-11 w-11 shrink-0 justify-center gap-2 rounded-full px-1 text-white hover:bg-white/10 hover:text-white lg:w-auto lg:justify-start lg:rounded-xl lg:px-3">
                   <Avatar className="h-8 w-8 border border-white/20">
                     <AvatarImage src="" alt={userTitle} />
                     <AvatarFallback className="bg-primary text-primary-foreground">{userInitials}</AvatarFallback>
                   </Avatar>
                   <div className="hidden flex-col items-start text-sm lg:flex">
-                    <span className="font-medium">{userTitle}</span>
+                    <span className="max-w-40 truncate font-medium" title={userTitle}>{userTitle}</span>
                   </div>
                   <ChevronDown className="ml-2 h-4 w-4 text-slate-200 hidden lg:block" />
                 </Button>
@@ -519,8 +519,8 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
               <DropdownMenuContent className="w-64 z-[9999]" align="end" forceMount>
                 <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col space-y-1">
-                    <p className="text-sm font-medium leading-none">{userTitle}</p>
-                    <p className="text-xs leading-none text-muted-foreground">
+                    <p className="break-words text-sm font-medium leading-snug">{userTitle}</p>
+                    <p className="break-all text-xs leading-snug text-muted-foreground">
                       {userEmail}
                     </p>
                     {displayUser?.roles && displayUser.roles.length > 0 && (
@@ -589,13 +589,13 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className="dashboard-content flex flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background min-w-0 overflow-x-clip isolate">
+        <main className="dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background isolate">
            {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
              </a>
            </div>}
-           <div className="workspace-page">{children}</div>
+           <div className="workspace-page min-w-0">{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

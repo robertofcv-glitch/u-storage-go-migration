@@ -168,7 +168,7 @@ const stageOrder: FunnelStage[] = ["submitted_new", "under_review", "sent", "con
 const attributionOptions: FunnelFilters["attribution"][] = ["creator", "current", "send", "confirmation"];
 
 function TableFrame({ children, minWidth = "min-w-[680px]" }: { children: ReactNode; minWidth?: string }) {
-  return <div className="max-w-full overflow-x-auto rounded-xl border border-border/70"><table className={`w-full ${minWidth} text-left text-sm`}>{children}</table></div>;
+  return <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-border/70"><table className={`w-full ${minWidth} text-left text-sm`}>{children}</table></div>;
 }
 
 function Head({ children }: { children: ReactNode }) {
@@ -180,9 +180,9 @@ function BodyCell({ children, className = "", colSpan }: { children: ReactNode; 
 }
 
 function Section({ title, note, children, id }: { title: string; note?: string; children: ReactNode; id?: string }) {
-  return <section id={id} className="space-y-3">
-    <div className="flex flex-wrap items-end justify-between gap-2">
-      <h3 className="font-display text-xl font-semibold tracking-tight text-foreground">{title}</h3>
+  return <section id={id} className="min-w-0 space-y-3">
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
+      <h3 className="min-w-0 break-words font-display text-xl font-semibold tracking-tight text-foreground">{title}</h3>
       {note && <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">{note}</p>}
     </div>
     {children}
@@ -228,11 +228,11 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
   const number = (value: number) => new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US").format(value);
   const money = (value: string, currency: string) => `${currency} ${new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US", { maximumFractionDigits: 2 }).format(Number(value))}`;
 
-  return <div className="relative overflow-hidden rounded-2xl border border-[#254c4d]/15 bg-[#f7f5ee] text-[#193b3c] shadow-[0_18px_55px_-35px_rgba(28,66,66,0.45)] dark:border-border dark:bg-card dark:text-foreground">
+  return <div className="relative w-full min-w-0 max-w-full rounded-2xl border border-[#254c4d]/15 bg-[#f7f5ee] text-[#193b3c] shadow-[0_18px_55px_-35px_rgba(28,66,66,0.45)] dark:border-border dark:bg-card dark:text-foreground">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#1e6260] via-[#89a69a] to-[#dfaa55]" />
-    <div className="space-y-8 p-5 sm:p-7 lg:p-8">
-      <header className="flex flex-col justify-between gap-5 border-b border-[#193b3c]/10 pb-6 sm:flex-row sm:items-end dark:border-border">
-        <div>
+    <div className="min-w-0 space-y-8 p-5 sm:p-7 lg:p-8">
+      <header className="flex min-w-0 flex-col justify-between gap-5 border-b border-[#193b3c]/10 pb-6 sm:flex-row sm:items-end dark:border-border">
+        <div className="min-w-0">
           <p className="mb-2 text-[10px] font-bold tracking-[0.2em] text-[#a36d2e]">{text.eyebrow}</p>
           <h2 className="font-display text-3xl font-semibold tracking-[-0.04em] sm:text-4xl">{text.title}</h2>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">{text.subtitle}</p>
@@ -281,7 +281,7 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
           </TableFrame>
         </Section>
 
-        <div className="grid gap-8 xl:grid-cols-2">
+        <div className="grid min-w-0 gap-8 xl:grid-cols-2">
           <Section title={text.timing}><TableFrame minWidth="min-w-[580px]"><thead><tr><Head>{text.metric}</Head><Head>{text.median}</Head><Head>{text.known}</Head><Head>{text.unknown}</Head></tr></thead><tbody>{report.times.length ? report.times.map((row) => <tr key={row.metric} className="bg-white/30 dark:bg-transparent"><BodyCell className="font-medium">{row.metric}</BodyCell><BodyCell>{row.medianHours === null ? "—" : row.medianHours.toFixed(1)}</BodyCell><BodyCell>{number(row.known)}</BodyCell><BodyCell>{number(row.unknown)}</BodyCell></tr>) : <tr><BodyCell colSpan={4}><Empty text={text.none} /></BodyCell></tr>}</tbody></TableFrame></Section>
           <Section title={text.money}><TableFrame minWidth="min-w-[760px]"><thead><tr><Head>{text.currency}</Head><Head>{text.offered}</Head><Head>{text.collected}</Head><Head>{text.refunded}</Head><Head>{text.net}</Head><Head>{text.pending}</Head></tr></thead><tbody>{report.revenue.length ? report.revenue.map((row) => <tr key={row.currency} className="bg-white/30 dark:bg-transparent"><BodyCell className="font-semibold">{row.currency}</BodyCell><BodyCell>{money(row.offered, row.currency)}</BodyCell><BodyCell>{money(row.collected, row.currency)}</BodyCell><BodyCell>{money(row.refunded, row.currency)}</BodyCell><BodyCell className="font-semibold">{money(row.netRetained, row.currency)}</BodyCell><BodyCell>{money(row.refundPending, row.currency)}</BodyCell></tr>) : <tr><BodyCell colSpan={6}><Empty text={text.none} /></BodyCell></tr>}</tbody></TableFrame></Section>
         </div>

@@ -88,7 +88,7 @@ export function SidebarCompanySelector({
         <DropdownMenuContent
           align="start"
           sideOffset={4}
-          className="w-[min(18rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)]"
+            className="max-h-[min(70dvh,var(--radix-dropdown-menu-content-available-height))] w-[min(18rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain"
         >
           <DropdownMenuLabel className="text-xs text-muted-foreground">
             {label}
@@ -104,7 +104,7 @@ export function SidebarCompanySelector({
                 className="items-start py-2"
               >
                 <span className="flex min-w-0 flex-col whitespace-normal break-words leading-snug">
-                  <span>{option.name}</span>
+                  <span className="break-words">{option.name}</span>
                   {option.detail && (
                     <span className="mt-0.5 text-xs font-normal text-muted-foreground">
                       {option.detail}

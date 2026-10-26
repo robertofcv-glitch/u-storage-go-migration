@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "react-i18next";
-import { useState, useMemo, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, ArrowRight, MapPin, X, User, Mail, Phone, ExternalLink, Clock, RefreshCw, AlertTriangle } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -15,9 +15,7 @@ import * as z from "zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Separator } from "@/components/ui/separator";
 import { AddressAutocomplete, UStorageBranch } from "@/components/ui/address-autocomplete";
-import { InventoryChat } from "@/components/quote/InventoryChat";
 import { InventorySummary } from "@/components/quote/InventorySummary";
-import { VisualInventoryPicker } from "@/components/quote/VisualInventoryPicker";
 import { MessageCircle } from "lucide-react";
 import { getAttribution } from "@/lib/attribution";
 import { UsgIcon } from "@/components/brand/UsgIcon";
@@ -38,6 +36,8 @@ import {
 } from "@shared/moveDatePreferences";
 
 const generateSessionId = () => `qs_${crypto.randomUUID()}`;
+const InventoryChat = lazy(() => import("./InventoryChat").then(module => ({ default: module.InventoryChat })));
+const VisualInventoryPicker = lazy(() => import("./VisualInventoryPicker").then(module => ({ default: module.VisualInventoryPicker })));
 
 export interface QuoteFormData {
   fromAddress: string;
@@ -1528,13 +1528,13 @@ export function QuoteWizard({
               <X className="h-5 w-5" />
             </Button>
           )}
-          <CardTitle className="text-2xl text-center text-[#24152E]">{t('quote.title')}</CardTitle>
+          <CardTitle className={`text-2xl text-center text-[#24152E] ${onCancel ? "px-10" : ""}`}>{t('quote.title')}</CardTitle>
           <CardDescription className="text-center text-[#6D6075]">
             {t('quote.stepOf', { current: step, total: totalSteps })}
           </CardDescription>
         </CardHeader>
         
-        <CardContent className="p-6 sm:p-8">
+        <CardContent className="min-w-0 p-4 sm:p-8">
           <Form {...form}>
             <form onSubmit={form.handleSubmit(handleFormSubmit)} className="space-y-8">
               {persistenceError && (
@@ -1805,6 +1805,7 @@ export function QuoteWizard({
                           <FormControl>
                             <Input 
                               placeholder={isSpanish ? "Tu nombre completo" : "Your full name"}
+                              autoComplete="name"
                               className="h-12 text-lg bg-slate-50" 
                               {...field} 
                               data-testid="input-contact-name"
@@ -1827,6 +1828,10 @@ export function QuoteWizard({
                             <FormControl>
                               <Input 
                                 type="email"
+                                inputMode="email"
+                                autoComplete="email"
+                                autoCapitalize="none"
+                                spellCheck={false}
                                 placeholder="tu@correo.com"
                                 className="h-12 text-lg bg-slate-50" 
                                 {...field} 
@@ -1849,6 +1854,8 @@ export function QuoteWizard({
                             <FormControl>
                               <Input 
                                 type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
                                 placeholder="+52 55 1234 5678"
                                 className="h-12 text-lg bg-slate-50" 
                                 {...field} 
@@ -1881,10 +1888,10 @@ export function QuoteWizard({
                     <div className="flex flex-col lg:flex-row gap-6 w-full overflow-hidden">
                       {/* Visual Inventory Picker - full width on mobile, 60% on desktop */}
                       <div className="w-full lg:w-3/5 min-w-0 bg-white rounded-xl border border-slate-200 p-4 lg:p-6 overflow-hidden">
-                        <VisualInventoryPicker
+                        <Suspense fallback={<p role="status">{isSpanish ? "Cargando inventario…" : "Loading inventory…"}</p>}><VisualInventoryPicker
                           items={inventoryItems}
                           onItemsChange={setInventoryItems}
-                        />
+                        /></Suspense>
                       </div>
                       
                       {/* Clara Chat - full width on mobile, 40% on desktop */}
@@ -1895,7 +1902,7 @@ export function QuoteWizard({
                             {isSpanish ? "Habla con Clara" : "Chat with Clara"}
                           </h3>
                         </div>
-                        <InventoryChat 
+                        <Suspense fallback={<p role="status">{isSpanish ? "Cargando Clara…" : "Loading Clara…"}</p>}><InventoryChat
                           onComplete={(items, cost) => {
                             setInventoryItems(items);
                             if (cost) setEstimatedCost(cost);
@@ -1908,7 +1915,7 @@ export function QuoteWizard({
                           externalItems={inventoryItems}
                           originCity={form.getValues('fromAddress')}
                           originCountry="MX"
-                        />
+                        /></Suspense>
                       </div>
                     </div>
                   </motion.div>
@@ -2397,7 +2404,7 @@ export function QuoteWizard({
                   >
                     <div className="rounded-xl bg-slate-50 p-6 space-y-4 border">
                       <h3 className="font-bold text-lg" style={{ color: primaryColor }}>{t('quote.summary')}</h3>
-                      <div className="grid grid-cols-2 gap-4 text-sm">
+                      <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                         <div className="col-span-2 sm:col-span-1">
                           <span className="text-slate-500 block">{t('quote.form.fromLabel')}</span>
                           <span className="font-medium text-lg break-words">{form.getValues('fromAddress')}</span>

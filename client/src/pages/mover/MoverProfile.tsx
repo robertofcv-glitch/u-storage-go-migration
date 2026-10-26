@@ -191,9 +191,9 @@ export default function MoverProfile() {
 
   return (
     <DashboardLayout links={sidebarLinks} userType="mover">
-      <div className="flex flex-col gap-4 lg:gap-6">
-        <div className="flex items-center justify-between">
-          <div>
+      <div className="flex min-w-0 flex-col gap-4 lg:gap-6">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 break-words">
             <h1 className="text-2xl font-bold tracking-tight text-[var(--usg-ink)]">{t('dashboard.mover.profile.title')}</h1>
             <p className="text-muted-foreground">{profileData?.companyName || t('dashboard.mover.profile.noProfile')}</p>
           </div>
@@ -270,10 +270,10 @@ export default function MoverProfile() {
         </div>
 
         {profileData ? (
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+            <Card className="min-w-0 break-words">
               <CardHeader>
-                <CardTitle className="flex items-center justify-between">
+                <CardTitle className="flex flex-wrap items-center justify-between gap-3">
                   {t('dashboard.mover.profile.company')}
                   <Badge variant={profileData.verificationStatus === 'verified' ? 'default' : 'secondary'} className={profileData.verificationStatus === 'verified' ? 'bg-green-500' : ''}>
                     {profileData.verificationStatus === 'verified' ? (
@@ -286,7 +286,7 @@ export default function MoverProfile() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div>
-                  <h3 className="text-xl font-bold text-[var(--usg-ink)]">{profileData.companyName || '-'}</h3>
+                  <h3 className="break-words text-xl font-bold text-[var(--usg-ink)]">{profileData.companyName || '-'}</h3>
                   <p className="text-sm text-slate-500 mt-1">{profileData.description || '-'}</p>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2 text-sm">
@@ -296,12 +296,12 @@ export default function MoverProfile() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="min-w-0 break-words">
               <CardHeader>
                 <CardTitle>{t('dashboard.mover.profile.contact')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="flex items-center gap-2 text-sm">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 break-all text-sm">
                   <Phone className="h-4 w-4 text-slate-400" />
                   <span>{profileData.contactPhone || '-'}</span>
                 </div>
@@ -320,13 +320,13 @@ export default function MoverProfile() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="min-w-0 break-words">
               <CardHeader>
                 <CardTitle>{t('dashboard.mover.profile.fleet')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
-                   <div className="text-center p-4 bg-slate-50 rounded-lg sm:col-span-2"><div className="text-2xl font-bold text-[var(--usg-ink)]">{profileData.operatingTimezone || "America/Mexico_City"}</div><div className="text-sm text-slate-500">{isSpanish ? "Zona horaria operativa" : "Operating timezone"}</div></div>
+                   <div className="min-w-0 break-words text-center p-4 bg-slate-50 rounded-lg sm:col-span-2"><div className="break-all text-2xl font-bold text-[var(--usg-ink)]">{profileData.operatingTimezone || "America/Mexico_City"}</div><div className="text-sm text-slate-500">{isSpanish ? "Zona horaria operativa" : "Operating timezone"}</div></div>
                 </div>
                 <div>
                   <div className="text-sm text-slate-500 mb-2">{t('onboarding.vehicleTypes.title')}</div>
@@ -339,7 +339,7 @@ export default function MoverProfile() {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="min-w-0 break-words">
               <CardHeader>
                 <CardTitle>{t('dashboard.mover.profile.services')}</CardTitle>
               </CardHeader>

@@ -22,7 +22,18 @@
     <link rel="icon" sizes="32x32" href="/brand/v1/favicons/icon-32.png" />
     <link rel="apple-touch-icon" href="/brand/v1/favicons/icon-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preload" as="image" href="/brand/home-hero-dusk.webp" fetchpriority="high" />
+    <script>
+      // Only the home route uses this image. Preloading it on dashboards and
+      // quote capture wastes mobile bandwidth and competes with route chunks.
+      if (window.location.pathname === "/") {
+        const hero = document.createElement("link");
+        hero.rel = "preload";
+        hero.as = "image";
+        hero.href = "/brand/home-hero-dusk.webp";
+        hero.fetchPriority = "high";
+        document.head.appendChild(hero);
+      }
+    </script>
 
     <script type="application/ld+json">
     {

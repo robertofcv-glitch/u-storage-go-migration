@@ -52,28 +52,28 @@ export function MobileBottomNav() {
       {/* Spacer so fixed bar never covers page content/footer */}
       <div
         className="md:hidden"
-        style={{ height: "calc(4rem + env(safe-area-inset-bottom))" }}
+        style={{ height: "calc(4rem + env(safe-area-inset-bottom, 0px))" }}
         aria-hidden="true"
       />
       <nav
         className="fixed bottom-0 inset-x-0 z-50 md:hidden border-t border-[var(--usg-border)] bg-[var(--usg-paper)]/95 backdrop-blur supports-[backdrop-filter]:bg-[var(--usg-paper)]/90"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
         data-testid="nav-mobile-bottom"
       >
-        <div className="grid grid-cols-5 h-16">
+        <div className="grid h-16 grid-cols-5">
           {items.map((item, i) =>
             item ? (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  "flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-center text-[11px] font-medium leading-tight transition-colors",
                    item.active ? "text-[var(--usg-orange)]" : "text-[var(--usg-muted)]"
                 )}
                 data-testid={`link-bottomnav-${item.href === "/" ? "home" : item.href.slice(1)}`}
               >
                 <item.icon className="h-5 w-5" strokeWidth={item.active ? 2.4 : 2} />
-                <span className="leading-none">{item.label}</span>
+                <span className="max-w-full truncate leading-none">{item.label}</span>
               </Link>
             ) : (
               <div key="cta" className="relative flex items-center justify-center">

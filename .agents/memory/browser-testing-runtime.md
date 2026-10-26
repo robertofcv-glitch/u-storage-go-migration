@@ -180,3 +180,16 @@ to a submitted quote and must not be treated as an editable active draft.
 **How to apply:** Navigate back after submission and independently restart a
 cloned tab; verify receipt/draft separation rather than assuming reload coverage
 also covers cached-document restoration.
+
+Treat compiled mobile route sweeps and populated workflow checks as separate
+evidence; a fitting error boundary or empty section is not proof of usable forms.
+
+**Why:** Completing nested synthetic service responses revealed long Operations
+actions that an empty-route layout check had not exercised. Fixing fixture shape
+must not become weakening application requirements or hiding overflow.
+
+**How to apply:** Populate each added detail route's nested API contracts, check
+runtime exceptions as well as geometry, and retain independent interaction/state
+tests. Label Chromium emulation, short-height approximations and real-device
+evidence separately. After a localized repair, supersede only that route's old
+evidence, not unrelated failures or untested states.

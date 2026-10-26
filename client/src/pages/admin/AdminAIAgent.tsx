@@ -236,8 +236,8 @@ export default function AdminAIAgent() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="p-3 bg-primary/10 rounded-xl">
               <Bot className="h-8 w-8 text-primary" />
             </div>
@@ -248,7 +248,7 @@ export default function AdminAIAgent() {
               </p>
             </div>
           </div>
-          <Button onClick={handleSave} disabled={saveMutation.isPending} data-testid="button-save-config">
+          <Button className="w-full sm:w-auto" onClick={handleSave} disabled={saveMutation.isPending} data-testid="button-save-config">
             <Save className="h-4 w-4 mr-2" />
             {isSpanish ? "Guardar cambios" : "Save changes"}
           </Button>

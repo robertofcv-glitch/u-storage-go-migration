@@ -148,7 +148,7 @@ export default function ClientSaved() {
   return (
     <DashboardLayout links={sidebarLinks} userType="client">
       <div className="flex flex-col gap-4 lg:gap-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[var(--usg-ink)]">
               {isSpanish ? "Direcciones Guardadas" : "Saved Addresses"}

@@ -172,8 +172,8 @@ function PricingTemplatesTab() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <div>
+      <CardHeader className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <CardTitle className="flex items-center gap-2">
             <DollarSign className="h-5 w-5 text-primary" />
             Plantillas de Precios
@@ -190,20 +190,20 @@ function PricingTemplatesTab() {
               <DialogDescription>Define los parámetros base para una región o tipo de servicio</DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div><Label>Nombre (EN)</Label><Input value={formData.name} onChange={e => setFormData(p => ({...p, name: e.target.value}))} placeholder="LATAM Default" /></div>
                 <div><Label>Nombre (ES)</Label><Input value={formData.nameEs} onChange={e => setFormData(p => ({...p, nameEs: e.target.value}))} placeholder="LATAM Predeterminado" /></div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div><Label>Moneda</Label><Input value={formData.currency} onChange={e => setFormData(p => ({...p, currency: e.target.value.toUpperCase()}))} placeholder="MXN" /></div>
                 <div className="flex items-center gap-2 pt-6"><Switch checked={formData.isDefault} onCheckedChange={v => setFormData(p => ({...p, isDefault: v}))} /><Label>Predeterminada</Label></div>
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div><Label>Costo/km</Label><Input type="number" step="0.01" value={formData.baseCostPerKm} onChange={e => setFormData(p => ({...p, baseCostPerKm: e.target.value}))} /></div>
                 <div><Label>Costo/artículo</Label><Input type="number" step="0.01" value={formData.baseCostPerItem} onChange={e => setFormData(p => ({...p, baseCostPerItem: e.target.value}))} /></div>
                 <div><Label>Costo/hora</Label><Input type="number" step="0.01" value={formData.laborCostPerHour} onChange={e => setFormData(p => ({...p, laborCostPerHour: e.target.value}))} /></div>
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div><Label>Mult. grande</Label><Input type="number" step="0.01" value={formData.largeFurnitureMultiplier} onChange={e => setFormData(p => ({...p, largeFurnitureMultiplier: e.target.value}))} /></div>
                 <div><Label>Mult. frágil</Label><Input type="number" step="0.01" value={formData.fragileItemMultiplier} onChange={e => setFormData(p => ({...p, fragileItemMultiplier: e.target.value}))} /></div>
                 <div><Label>Recargo piso %</Label><Input type="number" step="0.01" value={formData.floorSurchargePercent} onChange={e => setFormData(p => ({...p, floorSurchargePercent: e.target.value}))} /></div>
@@ -328,8 +328,8 @@ function CountriesTab() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <div>
+      <CardHeader className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <CardTitle className="flex items-center gap-2"><Globe className="h-5 w-5 text-primary" />Países</CardTitle>
           <CardDescription>Configura precios por país con overrides opcionales</CardDescription>
         </div>
@@ -338,11 +338,11 @@ function CountriesTab() {
           <DialogContent className="max-w-md">
             <DialogHeader><DialogTitle>Agregar País</DialogTitle></DialogHeader>
             <div className="grid gap-4 py-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div><Label>Código ISO</Label><Input value={formData.code} onChange={e => setFormData(p => ({...p, code: e.target.value.toUpperCase()}))} placeholder="MX" maxLength={2} /></div>
                 <div><Label>Moneda</Label><Input value={formData.currency} onChange={e => setFormData(p => ({...p, currency: e.target.value.toUpperCase()}))} placeholder="MXN" /></div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div><Label>Nombre (EN)</Label><Input value={formData.name} onChange={e => setFormData(p => ({...p, name: e.target.value}))} placeholder="Mexico" /></div>
                 <div><Label>Nombre (ES)</Label><Input value={formData.nameEs} onChange={e => setFormData(p => ({...p, nameEs: e.target.value}))} placeholder="México" /></div>
               </div>
@@ -355,7 +355,7 @@ function CountriesTab() {
                 </Select>
               </div>
               <p className="text-xs text-muted-foreground">Overrides opcionales (dejar vacío para usar plantilla):</p>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div><Label>$/km</Label><Input type="number" step="0.01" value={formData.baseCostPerKm} onChange={e => setFormData(p => ({...p, baseCostPerKm: e.target.value}))} placeholder="5.00" /></div>
                 <div><Label>$/art</Label><Input type="number" step="0.01" value={formData.baseCostPerItem} onChange={e => setFormData(p => ({...p, baseCostPerItem: e.target.value}))} placeholder="50.00" /></div>
                 <div><Label>$/hr</Label><Input type="number" step="0.01" value={formData.laborCostPerHour} onChange={e => setFormData(p => ({...p, laborCostPerHour: e.target.value}))} placeholder="200.00" /></div>
@@ -589,21 +589,21 @@ function CitiesTab() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <div>
+      <CardHeader className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" />Ciudades</CardTitle>
           <CardDescription>Configura precios específicos por ciudad (override del país)</CardDescription>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
           <Select value={selectedCountry || "all"} onValueChange={v => setSelectedCountry(v === "all" ? "" : v)}>
-            <SelectTrigger className="w-40"><SelectValue placeholder="Filtrar por país" /></SelectTrigger>
+            <SelectTrigger className="w-full sm:w-40"><SelectValue placeholder="Filtrar por país" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todos los países</SelectItem>
               {countries.map(c => <SelectItem key={c.id} value={c.id}>{c.code} - {c.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-            <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-2" /> Agregar Ciudad</Button></DialogTrigger>
+            <DialogTrigger asChild><Button size="sm" className="w-full sm:w-auto"><Plus className="h-4 w-4 mr-2" /> Agregar Ciudad</Button></DialogTrigger>
             <DialogContent className="max-w-md">
               <DialogHeader><DialogTitle>Agregar Ciudad</DialogTitle></DialogHeader>
               <div className="grid gap-4 py-4">
@@ -641,12 +641,12 @@ function CitiesTab() {
                     <SelectContent>{countries.filter(c => c.isActive).map(c => <SelectItem key={c.id} value={c.id}>{c.code} - {c.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div><Label>Nombre (EN)</Label><Input value={formData.name} onChange={e => setFormData(p => ({...p, name: e.target.value}))} placeholder="Mexico City" /></div>
                   <div><Label>Nombre (ES)</Label><Input value={formData.nameEs} onChange={e => setFormData(p => ({...p, nameEs: e.target.value}))} placeholder="Ciudad de México" /></div>
                 </div>
                 <p className="text-xs text-muted-foreground">Precios (dejar vacío para usar precios del país):</p>
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div><Label>$/km</Label><Input type="number" step="0.01" value={formData.baseCostPerKm} onChange={e => setFormData(p => ({...p, baseCostPerKm: e.target.value}))} /></div>
                   <div><Label>$/art</Label><Input type="number" step="0.01" value={formData.baseCostPerItem} onChange={e => setFormData(p => ({...p, baseCostPerItem: e.target.value}))} /></div>
                   <div><Label>$/hr</Label><Input type="number" step="0.01" value={formData.laborCostPerHour} onChange={e => setFormData(p => ({...p, laborCostPerHour: e.target.value}))} /></div>
@@ -768,7 +768,7 @@ function CitiesTab() {
                       <span className="font-medium">{truck.name}</span>
                       <Badge variant="outline">{truck.capacityTons}t · {truck.capacityKg}kg · {truck.capacityM3 || '?'}m³</Badge>
                     </div>
-                    <div className="grid grid-cols-3 gap-4 mb-3">
+                    <div className="grid grid-cols-1 gap-4 mb-3 sm:grid-cols-3">
                       <div>
                         <Label className="text-xs text-muted-foreground">Precio Base ($)</Label>
                         <Input type="number" step="0.01" value={pricing.baseRate} onChange={e => updateField('baseRate', e.target.value)} placeholder="1500.00" />
@@ -782,7 +782,7 @@ function CitiesTab() {
                         <Input type="number" step="0.01" value={pricing.perKmRate} onChange={e => updateField('perKmRate', e.target.value)} placeholder="8.00" />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
                         <Label className="text-xs text-muted-foreground">Horas Base Incluidas</Label>
                         <Input type="number" step="0.5" value={pricing.baseServiceHours} onChange={e => updateField('baseServiceHours', e.target.value)} placeholder="3.0" />
@@ -907,7 +907,7 @@ function TruckTypesTab() {
             </DialogHeader>
             {editTruck && (
               <div className="grid gap-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <Label>{isSpanish ? "Nombre (EN)" : "Name (EN)"}</Label>
                     <Input value={editTruck.name} onChange={e => setEditTruck({ ...editTruck, name: e.target.value })} />
@@ -917,7 +917,7 @@ function TruckTypesTab() {
                     <Input value={editTruck.nameEs} onChange={e => setEditTruck({ ...editTruck, nameEs: e.target.value })} />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <Label>{isSpanish ? "Capacidad (kg)" : "Capacity (kg)"}</Label>
                     <Input type="number" value={editTruck.capacityKg} onChange={e => setEditTruck({ ...editTruck, capacityKg: parseInt(e.target.value) || 0 })} />

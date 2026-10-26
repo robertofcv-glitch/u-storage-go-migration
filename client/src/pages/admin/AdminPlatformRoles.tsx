@@ -578,8 +578,8 @@ export default function AdminPlatformRoles() {
             <div className="space-y-4">
               <Card className="workspace-card">
                 <CardHeader className="border-b bg-muted/20">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
+                  <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+                    <div className="min-w-0">
                       <CardTitle>{es ? "Organización de secciones" : "Section organization"}</CardTitle>
                       <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
                         {es
@@ -587,8 +587,9 @@ export default function AdminPlatformRoles() {
                           : "Move each section to the workspace where it belongs. Changes update navigation and permission summaries."}
                       </p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex min-w-0 flex-col gap-2 xl:flex-row">
                       <Button
+                        className="w-full xl:w-auto"
                         variant="outline"
                         onClick={() => setWorkspaceDraft(workspaceLayoutData?.layout || [])}
                         disabled={!workspaceLayoutDirty || saveWorkspaceLayout.isPending}
@@ -596,6 +597,7 @@ export default function AdminPlatformRoles() {
                         {es ? "Descartar" : "Discard"}
                       </Button>
                       <Button
+                        className="w-full xl:w-auto"
                         onClick={() => saveWorkspaceLayout.mutate()}
                         disabled={!workspaceLayoutDirty || saveWorkspaceLayout.isPending}
                       >

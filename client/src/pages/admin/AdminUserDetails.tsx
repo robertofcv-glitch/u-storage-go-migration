@@ -452,7 +452,7 @@ export default function AdminUserDetails() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="space-y-6">
-         <div className="flex items-center justify-between">
+         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button variant="ghost" onClick={() => setLocation(returnTo)} data-testid="button-back-users">
             <ArrowLeft className="h-4 w-4 mr-2" />
             {lang === 'es' ? 'Volver a usuarios' : 'Back to users'}
@@ -549,8 +549,8 @@ export default function AdminUserDetails() {
           </Card>
         )}
 
-        <div className={activeProfile === 'client' ? "grid gap-6 md:grid-cols-2" : "hidden"}>
-          <Card data-testid="card-user-info">
+        <div className={activeProfile === 'client' ? "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2" : "hidden"}>
+          <Card className="min-w-0" data-testid="card-user-info">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <User className="h-5 w-5" />
@@ -620,14 +620,14 @@ export default function AdminUserDetails() {
               ) : (
                 <>
                   <div className="flex items-center gap-3">
-                    <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
+                    <div className="h-16 w-16 shrink-0 rounded-full bg-primary/10 flex items-center justify-center">
                       {user.profileImageUrl ? (
                         <img src={user.profileImageUrl} alt="" className="h-16 w-16 rounded-full object-cover" />
                       ) : (
                         <User className="h-8 w-8 text-primary" />
                       )}
                     </div>
-                    <div>
+                    <div className="min-w-0 break-words">
                       <h3 className="font-semibold text-lg">{user.fullName || 'N/A'}</h3>
                       <p className="text-sm text-muted-foreground">{displayEmail || 'N/A'}</p>
                     </div>
@@ -636,7 +636,7 @@ export default function AdminUserDetails() {
                   <div className="grid gap-3">
                     <div className="flex items-center gap-2">
                       <Mail className="h-4 w-4 text-muted-foreground" />
-                      <span>{displayEmail || 'N/A'}</span>
+                      <span className="min-w-0 break-all">{displayEmail || 'N/A'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Phone className="h-4 w-4 text-muted-foreground" />
@@ -666,7 +666,7 @@ export default function AdminUserDetails() {
             </CardContent>
           </Card>
 
-          <Card data-testid="card-user-roles">
+          <Card className="min-w-0" data-testid="card-user-roles">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Shield className="h-5 w-5" />

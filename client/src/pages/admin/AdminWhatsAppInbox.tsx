@@ -314,8 +314,8 @@ export default function AdminWhatsAppInbox() {
 
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
-      <div className="flex flex-col h-[calc(100vh-120px)]">
-        <div className="flex items-center justify-between mb-4">
+      <div className="flex min-w-0 flex-col h-[calc(100dvh-120px)]">
+        <div className="mb-4 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-2xl font-bold" data-testid="text-page-title">
               {isEs ? "Bandeja WhatsApp" : "WhatsApp Inbox"}
@@ -324,7 +324,7 @@ export default function AdminWhatsAppInbox() {
               {isEs ? "Gestiona conversaciones de ventas y soporte" : "Manage sales and support conversations"}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               data-testid="button-refresh"
               variant="outline"
@@ -344,7 +344,7 @@ export default function AdminWhatsAppInbox() {
 
         <div className="flex flex-1 gap-4 min-h-0">
           {/* Conversation List */}
-          <div className={cn("flex flex-col border rounded-lg bg-card", selectedConvId ? "hidden md:flex w-80 lg:w-96" : "flex-1")}>
+          <div className={cn("flex min-w-0 flex-col border rounded-lg bg-card", selectedConvId ? "hidden md:flex w-80 lg:w-96" : "flex-1")}>
             <div className="p-3 border-b space-y-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -357,7 +357,7 @@ export default function AdminWhatsAppInbox() {
                 />
               </div>
               <Tabs value={filterTab} onValueChange={setFilterTab}>
-                 <TabsList className="w-full min-w-max grid grid-cols-5 h-8">
+                 <TabsList className="flex h-auto min-h-12 w-full max-w-full min-w-0 overflow-x-auto">
                   <TabsTrigger data-testid="tab-all" value="all" className="text-xs">{isEs ? "Todas" : "All"}</TabsTrigger>
                   <TabsTrigger data-testid="tab-mine" value="mine" className="text-xs">{isEs ? "Mías" : "Mine"}</TabsTrigger>
                   <TabsTrigger data-testid="tab-unassigned" value="unassigned" className="text-xs">{isEs ? "Sin asignar" : "Unassigned"}</TabsTrigger>

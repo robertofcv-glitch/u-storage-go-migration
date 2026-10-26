@@ -102,8 +102,8 @@ export default function ClientOverview() {
   return (
     <DashboardLayout links={sidebarLinks} userType="client">
        <div className="flex flex-col gap-5 lg:gap-7">
-        <div className="workspace-hero flex items-end justify-between gap-4">
-          <div className="relative z-10">
+        <div className="workspace-hero flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="relative z-10 min-w-0">
             <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-orange-200">
               <Sparkles className="h-4 w-4" />
               {i18n.language === 'es' ? 'Tu mudanza, de un vistazo' : 'Your move, at a glance'}

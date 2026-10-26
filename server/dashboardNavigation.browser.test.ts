@@ -15,6 +15,8 @@ import { canSeeAdminLink } from "../shared/adminPageAccess";
 import { checkDashboardScroll } from "./dashboardScrollAssertions";
 import { operationsPartnerFixture, checkOperationsPartners } from "./testSupport/operationsPartnersBrowser";
 import { sharedServiceFixture, checkSharedServices } from "./testSupport/sharedServicesBrowser";
+import { checkMobileRoutes } from "./testSupport/mobileRouteAudit";
+import { measureMobilePerformance } from "./testSupport/mobilePerformance";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -39,9 +41,10 @@ const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
 const moversOnly = process.env.NAV_MOVERS_ONLY === "1";
 const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
 const scrollOnly = process.env.NAV_SCROLL_ONLY === "1";
+const mobileAudit = process.env.NAV_MOBILE_AUDIT === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
 
-test("production dashboard navigation fixture", { timeout: 300_000 }, async () => {
+test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000 : 300_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dashboard-navigation-"));
   const output = path.join(directory, "dist");
   await build({
@@ -55,6 +58,10 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
     },
     plugins: [{
       name: "synthetic-navigation-provider", enforce: "pre",
+      transform(code, id) {
+        if ((mobileAudit || process.env.NAV_MOBILE_PUBLIC === "1") && id.endsWith("/lib/i18n.ts"))
+          return code.replace('lng: "es",', `lng: "${process.env.MOBILE_AUDIT_LANGUAGE === "en" ? "en" : "es"}",`);
+      },
       resolveId(source) { if (source.startsWith("@clerk/react")) return "\0synthetic-clerk"; },
       load(id) {
         if (baseline && [
@@ -86,9 +93,11 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    const audiences: Array<"client" | "mover" | "admin" | "restricted"> = moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const defaultAudiences: Array<"client" | "mover" | "admin" | "restricted" | "public"> = process.env.NAV_MOBILE_PUBLIC === "1" ? ["public"] : process.env.NAV_MOBILE_PERF === "1" ? ["client", "admin"] : moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const audiences = defaultAudiences.filter(role => !process.env.MOBILE_AUDIT_ROLES || process.env.MOBILE_AUDIT_ROLES.split(",").includes(role));
     for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
+      if (role === "public") await context.addInitScript(() => sessionStorage.setItem("fixture-provider", JSON.stringify({ isLoaded: true, isSignedIn: false, sessionId: null })));
       const counts: Record<string, number> = {};
       let activeCompany = "a";
       let identityPermissions = role === "restricted" ? ["module:quotes"] : ["*"];
@@ -135,7 +144,7 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         let data: unknown = {};
         const partnerResponse = partnersFixture.handle(p, route.request().method(), route.request().method() === "PUT" ? route.request().postDataJSON() : undefined);
         if (partnerResponse !== undefined) data = partnerResponse;
-        else if (p === "/api/impersonate/current") data = { user: { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
+        else if (p === "/api/impersonate/current") data = { user: role === "public" ? null : { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
         else if (p === "/api/partner/companies") data = { companies: [company("a"), company("b")], activeCompanyId: requestCompany };
         else if (p === "/api/partner/companies/active") { activeCompany = route.request().postDataJSON().companyId; data = { ok: true }; }
         else if (p === "/api/partner/company") data = { ...company(requestCompany), company: { ...company(requestCompany).company, description: "" } };
@@ -149,6 +158,13 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (p === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout(workspaceLayout) };
         else if (p === "/api/admin/services") data = { services: [sharedServiceFixture] };
         else if (p === "/api/admin/services/shared-service") data = { service: sharedServiceFixture, checklist: sharedServiceFixture.checklist, timeline: sharedServiceFixture.timeline };
+        else if (p === "/api/admin/services/shared-service/partner-workspace") data = {
+          id: "shared-service", folio: "SYN-2048", assignmentId: "synthetic-assignment", companyId: "a",
+          version: "synthetic-version", stage: "preparing", rawStage: "scheduled", compatibility: "unreviewed",
+          terminal: false, timezone: "America/Mexico_City", route: { from: "Roma Norte", to: "Coyoacán" },
+          vehicles: [], personnel: [], checks: [], events: [],
+          scope: { inventory: [], storage: {}, access: {}, ancillaries: [], instructions: null, exception: null },
+        };
         else if (p === "/api/admin/addons" && route.request().method() === "GET") data = { addOns: catalogItems, ready: true };
         else if (p.startsWith("/api/admin/addons/") && route.request().method() === "PATCH") {
           const body = route.request().postDataJSON();
@@ -203,6 +219,19 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         if (message.type() === "error" && !message.text().startsWith("Failed to load resource")
           && !(expectedChunkFailure && /Failed to fetch dynamically imported module|Importing a module script failed/.test(message.text()))) errors.push(message.text());
       });
+      if (process.env.NAV_MOBILE_PERF === "1") {
+        await measureMobilePerformance(page, origin, role);
+        await context.close();
+        continue;
+      }
+      if (role === "public") {
+        await checkMobileRoutes(page, origin, role, ["/", "/quote", "/quote-access", "/mudanza/reserva", "/about", "/blog",
+          "/mover", "/mover/onboarding", "/staff-access", "/admin-invitation", "/mover/invitations/synthetic",
+          "/accept-company-invitation/synthetic", "/pay/toku/synthetic", "/embed/u-storage", "/QR", "/sign-in", "/sign-up"]);
+        assert.deepEqual(errors, [], "public mobile route exceptions");
+        await context.close();
+        continue;
+      }
       if (partnersOnly) {
         await checkOperationsPartners(page, origin, partnersFixture);
         assert.deepEqual(errors, [], "partner management application exceptions");
@@ -236,6 +265,19 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
       await page.locator("aside nav").waitFor();
       await page.waitForTimeout(300);
       const coldMs = performance.now() - start;
+      if (mobileAudit) {
+        const routes = role === "admin" || role === "restricted"
+          ? [...new Set(ADMIN_WORKSPACE_DEFINITIONS.flatMap(workspace => workspace.routes)
+            .filter(href => adminSidebarLinks.some(link => link.href === href && canSeeAdminLink(link, identityPermissions))))]
+          : await page.locator("aside nav a").evaluateAll(links => links.map(link => link.getAttribute("href")!));
+        if (role === "client") routes.push("/dashboard/new-quote");
+        if (role === "admin") routes.push("/admin/dashboard/quotes/assisted", "/admin/dashboard/services/shared-service");
+        const auditRoutes = role === "admin" && process.env.MOBILE_AUDIT_ROUTES ? process.env.MOBILE_AUDIT_ROUTES.split(",") : routes;
+        await checkMobileRoutes(page, origin, role, auditRoutes);
+        assert.deepEqual(errors, [], `${role} mobile route application exceptions`);
+        await context.close();
+        continue;
+      }
       if (scrollOnly) {
         await checkDashboardScroll(page, role);
         await checkMobile(page);

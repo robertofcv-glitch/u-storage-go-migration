@@ -338,7 +338,7 @@ export default function AdminBlog() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="space-y-6">
-        <div className="flex justify-between items-start">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
           <div>
             <h1 className="text-3xl font-bold text-foreground">
               {lang === 'es' ? 'Gestión de Blog' : 'Blog Management'}

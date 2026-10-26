@@ -2,8 +2,8 @@ import { Link, useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Globe, Menu, ChevronDown, User, Truck, Shield, LogOut, UserCircle } from "lucide-react";
-import { useState } from "react";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { useEffect, useState } from "react";
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import { useAuth } from "@/hooks/useAuth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -34,7 +34,9 @@ export function Navbar() {
   const { t, i18n } = useTranslation();
   const [location, setLocation] = useLocation();
   const { user: currentUser, isAuthenticated: isLoggedIn, logout } = useAuth();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const dashboardRoles = getDashboardRoles(currentUser?.roles?.map(r => r.role) || []);
+  useEffect(() => { setMobileOpen(false); }, [location]);
 
   const toggleLanguage = () => {
     const newLang = i18n.language === "en" ? "es" : "en";
@@ -91,13 +93,13 @@ export function Navbar() {
 
   const NavLinks = () => (
     <>
-      <Link href="/" className={navLinkClass(location === "/")}>
+      <Link href="/" onClick={() => setMobileOpen(false)} className={navLinkClass(location === "/")}>
         {t('nav.home')}
       </Link>
-      <Link href="/about" className={navLinkClass(location === "/about")}>
+      <Link href="/about" onClick={() => setMobileOpen(false)} className={navLinkClass(location === "/about")}>
         {t('nav.about')}
       </Link>
-      <Link href="/blog" className={navLinkClass(location === "/blog" || location.startsWith("/blog/"))}>
+      <Link href="/blog" onClick={() => setMobileOpen(false)} className={navLinkClass(location === "/blog" || location.startsWith("/blog/"))}>
         Blog
       </Link>
     </>
@@ -105,13 +107,13 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90">
-      <div className="container flex h-[72px] items-center justify-between px-4 md:px-6">
+      <div className="container flex h-[72px] min-w-0 items-center justify-between gap-2 px-3 sm:px-4 md:px-6">
         <div className="flex items-center gap-2">
-          <Link href="/" className="flex items-center gap-3">
+          <Link href="/" className="flex min-w-0 items-center gap-3">
             <img 
               src="/brand/v1/logos/official-color.svg"
               alt="U-Storage Go" 
-              className="h-8 w-auto object-contain"
+              className="h-8 w-auto max-w-[min(44vw,12rem)] object-contain"
               data-testid="img-navbar-logo"
             />
           </Link>
@@ -213,20 +215,21 @@ export function Navbar() {
         </div>
 
         {/* Mobile Nav */}
-        <div className="flex md:hidden items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={toggleLanguage} className="rounded-full text-neutral-800 hover:bg-neutral-100 hover:text-neutral-900">
+        <div className="flex shrink-0 md:hidden items-center gap-1">
+          <Button aria-label={i18n.language.startsWith("es") ? "Cambiar idioma" : "Change language"} variant="ghost" size="icon" onClick={toggleLanguage} className="h-11 min-w-11 shrink-0 rounded-full px-1 text-neutral-800 hover:bg-neutral-100 hover:text-neutral-900">
             <Globe className="h-4 w-4" />
             <span className="text-xs font-medium ml-1">{i18n.language.toUpperCase()}</span>
           </Button>
           
-          <Sheet>
+          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-neutral-800 hover:bg-neutral-100 hover:text-neutral-900">
+              <Button aria-label={i18n.language.startsWith("es") ? "Abrir menú" : "Open menu"} variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-neutral-800 hover:bg-neutral-100 hover:text-neutral-900">
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right">
-              <div className="flex flex-col gap-6 mt-8">
+            <SheetContent side="right" className="w-[min(22rem,90vw)] overflow-x-hidden overflow-y-auto overscroll-contain">
+              <SheetTitle className="sr-only">{i18n.language.startsWith("es") ? "Navegación" : "Navigation"}</SheetTitle>
+              <div className="mt-8 flex min-w-0 flex-col gap-6">
                 {isLoggedIn && currentUser && (
                   <div className="flex items-center gap-3 pb-4 border-b">
                     <Avatar className="h-10 w-10">
@@ -234,9 +237,9 @@ export function Navbar() {
                         {getUserInitials(currentUser)}
                       </AvatarFallback>
                     </Avatar>
-                    <div>
-                      <p className="font-medium">{getUserDisplayName(currentUser)}</p>
-                      <p className="text-xs text-muted-foreground">{currentUser.email}</p>
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{getUserDisplayName(currentUser)}</p>
+                      <p className="break-all text-xs text-muted-foreground">{currentUser.email}</p>
                     </div>
                   </div>
                 )}
@@ -257,7 +260,7 @@ export function Navbar() {
                             key={role}
                             variant="ghost" 
                             className="justify-start" 
-                            onClick={() => setLocation(getRoleDashboardPath(role))}
+                            onClick={() => { setMobileOpen(false); setLocation(getRoleDashboardPath(role)); }}
                           >
                             <Icon className="mr-2 h-4 w-4" /> {getRoleLabel(role)}
                           </Button>
@@ -267,7 +270,7 @@ export function Navbar() {
                       <Button 
                         variant="ghost" 
                         className="justify-start text-red-600 hover:text-red-700 hover:bg-red-50" 
-                        onClick={handleLogout}
+                        onClick={() => { setMobileOpen(false); void handleLogout(); }}
                       >
                         <LogOut className="mr-2 h-4 w-4" /> 
                         {i18n.language === 'es' ? 'Cerrar Sesión' : 'Log Out'}
@@ -278,20 +281,20 @@ export function Navbar() {
                       <div className="text-sm font-semibold text-muted-foreground px-2">
                         {i18n.language === 'es' ? 'Acceso' : 'Access'}
                       </div>
-                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/sign-in')}>
+                      <Button variant="ghost" className="justify-start" onClick={() => { setMobileOpen(false); setLocation('/sign-in'); }}>
                         <UserCircle className="mr-2 h-4 w-4" /> {i18n.language === 'es' ? 'Cliente' : 'Client'}
                       </Button>
-                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/mover')}>
+                      <Button variant="ghost" className="justify-start" onClick={() => { setMobileOpen(false); setLocation('/mover'); }}>
                         <Truck className="mr-2 h-4 w-4" /> Mover
                       </Button>
-                      <Button variant="ghost" className="justify-start" onClick={() => setLocation('/sign-in')}>
+                      <Button variant="ghost" className="justify-start" onClick={() => { setMobileOpen(false); setLocation('/sign-in'); }}>
                         <Shield className="mr-2 h-4 w-4" /> Admin
                       </Button>
                     </>
                   )}
                 </div>
                 <div className="h-px bg-border my-2" />
-                <Button className="w-full" onClick={() => setLocation('/quote')}>
+                <Button className="w-full" onClick={() => { setMobileOpen(false); setLocation('/quote'); }}>
                   {t('nav.getQuote')}
                 </Button>
               </div>
