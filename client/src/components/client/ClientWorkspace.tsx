@@ -7,7 +7,13 @@ import { createQueryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { installNavigationBlocker } from "@/lib/navigationGuard";
 
-type Workspace = { id: string; role: string; name: string; signal: AbortSignal; retire: () => void; refresh: () => Promise<unknown>; markClean: () => void };
+type Workspace = {
+  id: string; role: string; name: string; signal: AbortSignal;
+  retire: () => void; refresh: () => Promise<unknown>; markClean: () => void;
+  companies: ReturnType<typeof useClientCompanies>["data"];
+  loading: boolean; error: boolean; authorized: boolean; accessKey: string;
+  change: (id: string, force?: boolean) => void; markDirty: () => void;
+};
 const Context = createContext<Workspace | null>(null);
 export const useClientWorkspace = () => useContext(Context);
 
@@ -76,22 +82,28 @@ export function ClientWorkspaceProvider({ children }: { children: ReactNode }) {
     retire: () => { abort.abort(); setDenied(selected); void query.refetch(); },
     refresh: () => query.refetch(),
     markClean: () => setDirty(false),
-  }), [selected, active, es, abort, query.refetch, change]);
+    companies: query.isError ? undefined : query.data,
+    loading: query.isLoading, error: query.isError, authorized, accessKey,
+    change, markDirty: () => setDirty(true),
+  }), [selected, active, es, abort, query.refetch, query.data, query.isError, query.isLoading, authorized, accessKey, change]);
   useEffect(() => () => abort.abort(), [abort]);
-  return <Context.Provider value={value}>
-    <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
-      <label htmlFor={companies.length > 0 ? "client-workspace" : undefined} className="text-sm font-medium">{es ? "Espacio de cliente" : "Client workspace"}</label>
-      {companies.length > 0 ? <select id="client-workspace" className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" value={selected} onChange={event => change(event.target.value)}>
-        {selected !== "personal" && !active && <option value={selected}>{es ? "Espacio no disponible" : "Workspace unavailable"}</option>}
-        <option value="personal">{es ? "Personal" : "Personal"}</option>
-        {companies.map((entry: any) => <option key={entry.company.id} value={entry.company.id}>{entry.company.name} · {entry.membership.role}</option>)}
-      </select> : <span className="text-sm">Personal</span>}
-      <span className="text-xs text-muted-foreground">{selected === "personal" ? (es ? "Solo tus registros personales" : "Only your personal records") : (es ? "Registros de esta empresa • no otorga autoridad de compra" : "Company records • does not grant purchasing authority")}</span>
-      {query.isError && <Button variant="outline" onClick={() => query.refetch()}>{es ? "Reintentar verificación" : "Retry verification"}</Button>}
-    </div>
-    {authorized ? <WorkspaceData key={accessKey} onDirty={() => setDirty(true)}>{children}</WorkspaceData> :
-      <div role="status"><p>{query.isLoading ? (es ? "Verificando el acceso al espacio…" : "Verifying workspace access…") : (es ? "No tienes acceso al espacio seleccionado. No se ha abierto otro espacio." : "The selected workspace is unavailable. No other workspace was opened.")}</p><Button variant="outline" onClick={() => change("personal", true)}>{es ? "Abrir Personal" : "Open Personal"}</Button></div>}
-  </Context.Provider>;
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+/** Only page data/forms retire on scope changes; the shell keeps its query client and DOM. */
+export function ClientWorkspaceContent({ children }: { children: ReactNode }) {
+  const workspace = useClientWorkspace();
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  if (!workspace) throw new Error("ClientWorkspaceContent requires ClientWorkspaceProvider");
+  return <>
+    {workspace.error && <div role="alert" className="mb-4 rounded-lg border p-3">
+      <p>{es ? "No se pudo verificar el acceso a las empresas." : "Could not verify company access."}</p>
+      <Button variant="outline" onClick={() => workspace.refresh()}>{es ? "Reintentar verificación" : "Retry verification"}</Button>
+    </div>}
+    {workspace.authorized ? <WorkspaceData key={workspace.accessKey} onDirty={workspace.markDirty}>{children}</WorkspaceData> :
+      <div role="status"><p>{workspace.loading ? (es ? "Verificando el acceso al espacio…" : "Verifying workspace access…") : workspace.error ? (es ? "No se pudo verificar el espacio seleccionado. No se ha abierto otro espacio." : "Could not verify the selected workspace. No other workspace was opened.") : (es ? "No tienes acceso al espacio seleccionado. No se ha abierto otro espacio." : "The selected workspace is unavailable. No other workspace was opened.")}</p><Button variant="outline" onClick={() => workspace.change("personal", true)}>{es ? "Abrir Personal" : "Open Personal"}</Button></div>}
+  </>;
 }
 
 function WorkspaceData({ children, onDirty }: { children: ReactNode; onDirty: () => void }) {

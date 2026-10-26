@@ -69,6 +69,8 @@ test("optional companies, verified workspace isolation and reviewed relationship
     let companyId = "", secondId = "";
     await t.test("explicit creation is confirmed, atomic, idempotent and never moves personal records", async () => {
       assert.equal((await request("/api/client/companies", "POST", { name: "x", requestId: randomUUID(), confirmed: true })).status, 400);
+      assert.equal((await request("/api/client/companies", "POST", { name: "Unconfirmed company", requestId: randomUUID(), confirmed: false })).status, 400);
+      assert.equal((await db.select().from(companies)).length, 0, "A valid name without confirmation must not provision a company");
       const body = { name: "First company", requestId: randomUUID(), confirmed: true };
       const results = await Promise.all(Array.from({ length: 6 }, async () => json(await request("/api/client/companies", "POST", body), 201)));
       companyId = results[0].company.id;

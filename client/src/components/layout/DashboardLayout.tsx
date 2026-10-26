@@ -20,6 +20,8 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useClientWorkspace } from "@/components/client/ClientWorkspace";
+import { SidebarCompanySelector } from "./SidebarCompanySelector";
 import { getSwitchableDashboardRoles, groupLinksByWorkspace, isNavigationLinkActive, resolveWorkspaceKey, type WorkspaceKey } from "@/lib/workspaceCatalog";
 import { runGuardedNavigation } from "@/lib/navigationGuard";
 import type { AdminWorkspaceLayoutItem } from "@shared/adminWorkspaces";
@@ -101,6 +103,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const queryClient = useQueryClient();
   const { logout } = useAuth();
   const companyContext = usePartnerCompany();
+  const clientWorkspace = useClientWorkspace();
   const identity = useCurrentIdentity();
   const operativeOnly = userType === "mover" && companyContext.active?.membership.role === "operative";
   const partnerRole = companyContext.active?.membership.role || "";
@@ -370,6 +373,32 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </DropdownMenu>
          </div>
        )}
+        {userType === "client" && !!clientWorkspace?.companies?.companies.length && (
+          <SidebarCompanySelector expanded={expanded}
+            label={i18n.language.startsWith("es") ? "Espacio de cliente" : "Client workspace"}
+            selected={clientWorkspace.id} testId="client-workspace"
+            unavailableLabel={i18n.language.startsWith("es") ? "Espacio no disponible" : "Workspace unavailable"}
+            options={[{ id: "personal", name: "Personal" }, ...clientWorkspace.companies.companies.map(entry => ({
+              id: entry.company.id, name: entry.company.name, detail: entry.membership.role,
+            }))]}
+            onSelect={id => clientWorkspace.change(id)} />
+        )}
+        {userType === "mover" && companyContext.companies.length > 1 && (
+          <SidebarCompanySelector expanded={expanded}
+            label={i18n.language.startsWith("es") ? "Empresa Mover" : "Mover company"}
+            selected={companyContext.active?.company.id || ""} testId="mover-company"
+            unavailableLabel={i18n.language.startsWith("es") ? "Empresa no disponible" : "Company unavailable"}
+            options={companyContext.companies.map(entry => ({
+              id: entry.company.id, name: entry.company.companyName, detail: entry.membership.role,
+            }))}
+            disabled={companyContext.switching} onSelect={companyContext.switchCompany} />
+        )}
+        {userType === "mover" && companyContext.companies.length === 1 && companyContext.active && (
+          <div className="border-b border-slate-200 px-3 pb-3 text-sm break-words" data-testid="active-mover-company"
+            title={companyContext.active.company.companyName}>
+            {expanded ? companyContext.active.company.companyName : <Truck aria-label={companyContext.active.company.companyName} className="mx-auto h-5 w-5" />}
+          </div>
+        )}
        <div className="flex-1 py-4">
          <nav aria-label={i18n.language === "es" ? "Navegación del panel" : "Dashboard navigation"} className="grid gap-3 px-2">
             {visibleWorkspaceGroups.map((workspace) => {
@@ -464,12 +493,6 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
           </Sheet>
           
            <div className="min-w-0 flex-1 flex items-center">
-        {userType === "mover" && companyContext.companies.length > 0 && <div className="min-w-0 max-w-full text-white">
-          {companyContext.companies.length > 1 ? <select aria-label={i18n.language.startsWith("es") ? "Empresa Mover" : "Mover company"} className="h-10 w-full max-w-52 rounded-md border border-white/20 bg-primary px-2 text-xs" value={companyContext.active?.company.id || ""} disabled={companyContext.switching} onChange={event => companyContext.switchCompany(event.target.value)}>
-            {!companyContext.active && <option value="">{i18n.language.startsWith("es") ? "Seleccionar empresa" : "Select company"}</option>}
-            {companyContext.companies.map(item => <option key={item.company.id} value={item.company.id}>{item.company.companyName}</option>)}
-          </select> : <span className="block max-w-52 truncate text-xs" title={companyContext.companies[0].company.companyName}>{companyContext.companies[0].company.companyName}</span>}
-        </div>}
             {/* Page Title or Breadcrumbs could go here if needed */}
           </div>
 

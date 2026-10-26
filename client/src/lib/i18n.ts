@@ -561,7 +561,8 @@ const resources = {
             overview: "Dashboard",
             moves: "My Moves",
             quotes: "Quotes",
-            saved: "Saved Addresses"
+            saved: "Saved Addresses",
+            company: "Company & team"
           }
         },
         mover: {
@@ -1473,7 +1474,8 @@ const resources = {
             overview: "Panel",
             moves: "Mis Mudanzas",
             quotes: "Cotizaciones",
-            saved: "Direcciones"
+            saved: "Direcciones",
+            company: "Empresa y equipo"
           }
         },
         mover: {

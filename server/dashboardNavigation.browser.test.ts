@@ -144,6 +144,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         else if (p === "/api/client/dashboard") data = { user, quotes: [], stats: { pendingQuotes: 0, activeQuotes: 0, completedQuotes: 0, totalQuotes: 0 } };
         else if (p === "/api/client/quotes" || p === "/api/admin/quotes") data = { quotes: [] };
         else if (p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
+        else if (p === "/api/partner/sourcing/bidding") data = { invitations: [] };
+        else if (p === "/api/partner/sourcing/proposals") data = { proposals: [] };
         else if (p === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout(workspaceLayout) };
         else if (p === "/api/admin/services") data = { services: [sharedServiceFixture] };
         else if (p === "/api/admin/services/shared-service") data = { service: sharedServiceFixture, checklist: sharedServiceFixture.checklist, timeline: sharedServiceFixture.timeline };
@@ -335,7 +337,10 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
         assert.equal(await page.locator("header").first().isVisible(), true);
         failedApi = "";
         await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().click();
-        await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: /Retry|Reintentar|Try again/ }).first().waitFor({ state: "hidden", timeout: 5000 }).catch(async error => {
+          console.error("Retry failed", { role, api, body: await page.locator("main").innerText(), network: network.slice(-12), errors });
+          throw error;
+        });
 
         if (role !== "restricted") {
           slowChunk = role === "client" ? "ClientSaved-" : role === "mover" ? "MoverFleet-" : "AdminAnalytics-";
@@ -366,7 +371,8 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           for (let attempt = 0; attempt < 100 && !releaseOldCompany; attempt++) await page.waitForTimeout(20);
           assert.ok(releaseOldCompany, "old company request is held");
           const header = await page.locator("header").first().elementHandle();
-          await page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).selectOption("b");
+          await page.getByTestId("mover-company").click();
+          await page.locator('[role=menuitemradio][data-company-id="b"]').click();
           await page.getByText("Crew b", { exact: true }).first().waitFor();
           releaseOldCompany?.();
           await page.waitForTimeout(200);
@@ -377,13 +383,16 @@ test("production dashboard navigation fixture", { timeout: 300_000 }, async () =
           slowApi = "/api/partner/companies";
           await Promise.all([
             page.waitForResponse(response => new URL(response.url()).pathname === failedApi && response.status() === 503),
-            page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).selectOption("a"),
+            (async () => {
+              await page.getByTestId("mover-company").click();
+              await page.locator('[role=menuitemradio][data-company-id="a"]').click();
+            })(),
           ]);
           failedApi = "";
           await page.getByRole("status").filter({ hasText: /Loading section|Cargando sección/ }).waitFor();
           assert.equal(await page.getByText("Crew b", { exact: true }).count(), 0);
           await page.getByText("Crew b", { exact: true }).first().waitFor();
-          assert.equal(await page.getByRole("combobox", { name: /Mover company|Empresa Mover/ }).inputValue(), "b",
+          assert.equal(await page.getByTestId("mover-company").getAttribute("data-selected"), "b",
             "A failed session selection cannot change this tab's explicit company context");
           assert.equal(await header!.evaluate(el => el.isConnected), true);
           slowApi = "";

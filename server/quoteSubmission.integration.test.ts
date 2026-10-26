@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects } from "@shared/schema";
+import { companies, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
@@ -143,6 +143,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal(quote?.userId, owner?.id);
       assert.equal(owner?.id, prospect.userId, "verified Clerk claim preserves the original local prospect ID");
       assert.equal(quote?.companyId, null, "Claiming a personal quote never creates or selects a client company");
+      assert.equal((await db.select().from(companies)).length, 0, "Submitting and claiming personal quotes do not provision companies");
       assert.equal(quote?.workflowStatus, "solicited");
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 200);
       assert.equal((await request(`/api/inventory/${guest.id}`, undefined, "owner")).status, 200);

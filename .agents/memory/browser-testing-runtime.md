@@ -132,3 +132,27 @@ back to earlier columns.
 **How to apply:** Respect reduced-motion preferences in deterministic fixtures,
 wait for the relevant direction of movement, and verify the intended content is
 reachable. Test exact pixel positions only when they are part of the UI contract.
+
+Wait for a portaled menu to detach before sending Escape to its containing
+mobile drawer.
+
+**Why:** During Radix exit animations, an already hidden menu can still own
+Escape and accessibility hiding. A second immediate Escape can reach the
+retiring menu instead of closing the drawer, producing misleading missing-button
+timeouts.
+
+**How to apply:** In nested menu/drawer browser fixtures, wait for the raw
+menu element to detach, not only for its accessible role to become hidden.
+Then dismiss the drawer and wait for its own layer to detach. Locate the
+navigation drawer by its accessible name, not any dialog: a closing form dialog
+is not evidence that navigation is already open.
+
+Verify the active language in bilingual fixtures; setting a storage preference
+is not evidence that the app reads it.
+
+**Why:** A fixture labeled English/Spanish rendered Spanish in both runs because
+application initialization deliberately used a fixed Spanish default.
+
+**How to apply:** Choose language explicitly in the synthetic initialization or
+through the real language control, including after full reloads, and assert a
+translated UI label.
