@@ -134,7 +134,7 @@ wait for the relevant direction of movement, and verify the intended content is
 reachable. Test exact pixel positions only when they are part of the UI contract.
 
 Wait for a portaled menu to detach before sending Escape to its containing
-mobile drawer.
+mobile drawer or dialog.
 
 **Why:** During Radix exit animations, an already hidden menu can still own
 Escape and accessibility hiding. A second immediate Escape can reach the
@@ -145,7 +145,10 @@ timeouts.
 menu element to detach, not only for its accessible role to become hidden.
 Then dismiss the drawer and wait for its own layer to detach. Locate the
 navigation drawer by its accessible name, not any dialog: a closing form dialog
-is not evidence that navigation is already open.
+is not evidence that navigation is already open. Apply the same layer-by-layer
+dismissal checks to menus inside form dialogs. Disable animations for captured
+visual evidence so a half-faded portal is not mistaken for a stacking-order
+problem.
 
 Verify the active language in bilingual fixtures; setting a storage preference
 is not evidence that the app reads it.

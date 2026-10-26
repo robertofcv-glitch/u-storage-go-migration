@@ -1,0 +1,211 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronsUpDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { AccountIdentity } from "@/components/AccountIdentity";
+import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useToast } from "@/hooks/use-toast";
+import { organizationRequest, type OrganizationUser, useCreateOrganization } from "@/lib/organization";
+import { cn } from "@/lib/utils";
+
+type OwnerResponse = { users: OrganizationUser[] };
+
+function localizedCreateError(error: unknown, es: boolean) {
+  const raw = error instanceof Error ? error.message : "";
+  const body = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
+  let code: string | undefined;
+  let supportRef: string | undefined;
+  try {
+    const parsed = JSON.parse(body);
+    code = typeof parsed?.code === "string" ? parsed.code : undefined;
+    if (typeof parsed?.supportRef === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.supportRef)) {
+      supportRef = parsed.supportRef;
+    }
+  } catch {
+    // Error messages are never shown directly; only allowlisted server codes are used.
+  }
+
+  const messages: Record<string, { es: string; en: string }> = {
+    OWNER_UNAVAILABLE: { es: "La cuenta propietaria ya no está disponible. Actualiza la lista e inténtalo de nuevo.", en: "The selected owner is no longer available. Refresh the list and try again." },
+    INVALID_MOVER: { es: "No se pudo validar la información del Mover. Revisa los datos e inténtalo de nuevo.", en: "Mover details could not be validated. Check the information and try again." },
+    MOVER_CONFLICT: { es: "No se pudo completar la creación por un conflicto. Revisa la información e inténtalo de nuevo.", en: "A conflict prevented this Mover from being created. Review the information and try again." },
+    MOVER_CREATE_FAILED: { es: "No se pudo crear el Mover. Inténtalo de nuevo.", en: "The Mover could not be created. Please try again." },
+  };
+  const message = messages[code || ""]?.[es ? "es" : "en"] || (es
+    ? "No se pudo crear el Mover. Inténtalo de nuevo."
+    : "The Mover could not be created. Please try again.");
+  return supportRef
+    ? `${message} ${es ? "Referencia de soporte" : "Support reference"}: ${supportRef}`
+    : message;
+}
+
+export function CreateMoverDialog({ open, onOpenChange }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { i18n } = useTranslation();
+  const es = i18n.language.startsWith("es");
+  const { toast } = useToast();
+  const create = useCreateOrganization();
+  const [name, setName] = useState("");
+  const [ownerUserId, setOwnerUserId] = useState("");
+  const [ownerSearch, setOwnerSearch] = useState("");
+  const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [ownerRejected, setOwnerRejected] = useState(false);
+
+  const owners = useQuery<OwnerResponse>({
+    queryKey: ["/api/admin/organization/mover-owners"],
+    queryFn: () => organizationRequest("/api/admin/organization/mover-owners"),
+    enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const ownerList = owners.data?.users || [];
+  const selectedOwner = ownerList.find(user => user.id === ownerUserId);
+  const reset = () => {
+    setName("");
+    setOwnerUserId("");
+    setOwnerSearch("");
+    setOwnerMenuOpen(false);
+    setOwnerRejected(false);
+  };
+  const changeOpen = (next: boolean) => {
+    if (create.isPending || submitting) return;
+    if (!next) reset();
+    onOpenChange(next);
+  };
+  const submit = () => {
+    if (!name.trim() || !ownerUserId || create.isPending || submitting) return;
+    setSubmitting(true);
+    create.mutate({ name: name.trim(), classification: "partner", ownerUserId }, {
+      onSuccess: () => {
+        reset();
+        onOpenChange(false);
+        toast({ title: es ? "Mover creado" : "Mover created" });
+      },
+      onError: error => {
+        const raw = error instanceof Error ? error.message : "";
+        const body = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw;
+        try {
+          if (JSON.parse(body)?.code === "OWNER_UNAVAILABLE") {
+            setOwnerRejected(true);
+            void owners.refetch();
+          }
+        } catch {
+          // Unknown errors stay generic and do not change the current selection.
+        }
+        toast({
+          title: es ? "No se pudo crear el Mover" : "Could not create Mover",
+          description: localizedCreateError(error, es),
+          variant: "destructive",
+        });
+      },
+      onSettled: () => setSubmitting(false),
+    });
+  };
+
+  return <Dialog open={open} onOpenChange={changeOpen}>
+    <DialogContent
+      className="min-w-0 max-w-lg [overflow-wrap:anywhere]"
+      onEscapeKeyDown={event => { if (create.isPending || submitting) event.preventDefault(); }}
+      onPointerDownOutside={event => { if (create.isPending || submitting) event.preventDefault(); }}
+    >
+      <DialogHeader>
+        <DialogTitle>{es ? "Crear Mover" : "Create Mover"}</DialogTitle>
+        <p className="text-sm text-muted-foreground">{es ? "La creación administrativa está reservada a Movers. Las empresas cliente se crean desde el flujo de cliente." : "Admin creation is reserved for Movers. Client companies are created through the client workflow."}</p>
+      </DialogHeader>
+      <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-2">
+          <label htmlFor="create-mover-company-name" className="text-sm font-medium">{es ? "Nombre de empresa" : "Company name"}</label>
+          <Input
+            id="create-mover-company-name"
+            value={name}
+            onChange={event => setName(event.target.value)}
+            placeholder={es ? "Nombre de empresa" : "Company name"}
+            autoComplete="organization"
+            disabled={create.isPending || submitting}
+          />
+        </div>
+        <div className="min-w-0 space-y-2">
+          <label className="text-sm font-medium" id="create-mover-owner-label">{es ? "Propietario" : "Owner"}</label>
+          <Popover open={ownerMenuOpen} onOpenChange={setOwnerMenuOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                role="combobox"
+                aria-labelledby="create-mover-owner-label"
+                aria-expanded={ownerMenuOpen}
+                disabled={create.isPending || submitting}
+                className="h-auto min-h-10 w-full min-w-0 justify-between gap-2 whitespace-normal text-left"
+              >
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {selectedOwner
+                    ? <AccountIdentity account={selectedOwner} />
+                    : (es ? "Selecciona propietario" : "Select owner")}
+                </span>
+                <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] min-w-0 p-0"
+            >
+              <Command filter={(value, search) => value.toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0}>
+                <CommandInput
+                  value={ownerSearch}
+                  onValueChange={setOwnerSearch}
+                  placeholder={es ? "Buscar por nombre o correo..." : "Search by name or email..."}
+                  aria-label={es ? "Buscar propietarios" : "Search owners"}
+                />
+                <CommandList className="max-h-64 overflow-x-hidden">
+                  {owners.isLoading && <div className="px-3 py-5 text-center text-sm text-muted-foreground" role="status">{es ? "Cargando cuentas..." : "Loading accounts..."}</div>}
+                  {owners.isError && <div className="space-y-2 px-3 py-4 text-center" role="alert">
+                    <p className="text-sm text-destructive">{es ? "No se pudieron cargar las cuentas." : "Accounts could not be loaded."}</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => owners.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
+                  </div>}
+                  {owners.isSuccess && <>
+                    <CommandEmpty>{es ? "No se encontraron cuentas." : "No accounts found."}</CommandEmpty>
+                    <CommandGroup>
+                      {ownerList.map(user => {
+                        const searchable = [user.fullName, user.firstName, user.lastName, user.email]
+                          .filter(Boolean).join(" ");
+                        return <CommandItem
+                          key={user.id}
+                          value={`${searchable} ${user.id}`}
+                          onSelect={() => {
+                            setOwnerUserId(user.id);
+                            setOwnerRejected(false);
+                            setOwnerSearch("");
+                            setOwnerMenuOpen(false);
+                          }}
+                          className="min-w-0 items-start whitespace-normal [overflow-wrap:anywhere]"
+                        >
+                          <Check className={cn("mt-0.5 h-4 w-4 shrink-0", ownerUserId === user.id ? "opacity-100" : "opacity-0")} />
+                          <span className="min-w-0 max-w-full flex-1"><AccountIdentity account={user} /></span>
+                        </CommandItem>;
+                      })}
+                    </CommandGroup>
+                  </>}
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+      <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+        <Button variant="outline" disabled={create.isPending || submitting} onClick={() => changeOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
+        <Button disabled={!name.trim() || !ownerUserId || !selectedOwner || ownerRejected || create.isPending || submitting || owners.isError} onClick={submit}>
+          {create.isPending || submitting ? (es ? "Creando..." : "Creating...") : (es ? "Crear Mover" : "Create Mover")}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}

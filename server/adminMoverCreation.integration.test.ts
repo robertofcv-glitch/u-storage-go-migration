@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import express from "express";
+import { eq, sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { registerCompanyRouter } from "./companyRouter";
+import { installPrivateConsole } from "./privateLogging";
+import { activityLogs, adminPermissions, companies, companyMemberships, moverProfiles,
+  partnerCompanyMemberships, platformRoles, platformRoleModules, users, userRoles } from "@shared/schema";
+
+test("administrative Mover creation: eligibility, atomicity, schema compatibility and safe failures", { timeout: 90_000 }, async t => {
+  await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
+  const admin = randomUUID(), owner = randomUUID(), disabled = randomUUID(), recovering = randomUUID(), historical = randomUUID();
+  for (const id of [admin, owner, disabled, recovering, historical]) {
+    await db.insert(users).values({ id, email: `${id}@example.test`, fullName: "Synthetic Owner", isActive: id !== disabled });
+  }
+  await db.insert(userRoles).values({ userId: admin, role: "super_admin", isActive: true });
+  await db.insert(adminPermissions).values({ userId: admin, isSuperAdmin: true });
+  for (const [id, state] of [[recovering, "review"], [historical, "completed"]]) {
+    await db.execute(sql`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)
+      VALUES (${randomUUID()},'users',${id},${admin},${state},'synthetic','{}')`);
+  }
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.clerkLocalUserId = req.headers["x-test-user"];
+    req.session = {};
+    next();
+  });
+  app.use("/api", registerCompanyRouter());
+  const server = app.listen(0);
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
+  const request = async (path: string, body?: unknown, user: string | null = admin) => {
+    const response = await fetch(`${base}${path}`, { method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", ...(user ? { "x-test-user": user } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json() };
+  };
+  const create = (extra: object = {}) => request("/admin/companies", { name: "Synthetic Mover", classification: "partner", ownerUserId: owner, ...extra });
+  const counts = async () => {
+    const result: Record<string, number> = {};
+    for (const table of ["mover_profiles", "companies", "partner_company_memberships", "company_memberships", "activity_logs"]) {
+      result[table] = Number((await db.execute(sql.raw(`SELECT count(*) AS n FROM ${table}`))).rows[0].n);
+    }
+    return result;
+  };
+  try {
+    await t.test("only eligible accounts, same module guard as creation, no user-directory permission needed", async () => {
+      const result = await request("/admin/organization/mover-owners");
+      assert.equal(result.status, 200);
+      const ids = result.body.users.map((u: any) => u.id);
+      assert.ok(ids.includes(owner));
+      for (const id of [disabled, recovering, historical]) assert.ok(!ids.includes(id));
+      assert.deepEqual(Object.keys(result.body.users[0]).sort(), ["email", "firstName", "fullName", "id", "lastName"]);
+      assert.equal((await request("/admin/organization/mover-owners", undefined, owner)).status, 403);
+      assert.equal((await request("/admin/organization/mover-owners", undefined, null)).status, 401);
+    });
+    await t.test("one company, matching owner relationships and audit; repeated owner is permitted without sync triggers", async () => {
+      for (let i = 0; i < 2; i++) {
+        const before = await counts();
+        const result = await create();
+        assert.equal(result.status, 201, JSON.stringify(result.body));
+        const after = await counts();
+        for (const key of Object.keys(before)) assert.equal(after[key], before[key] + 1, key);
+        const id = result.body.id;
+        assert.equal(result.body.ownerUserId, owner);
+        assert.equal(result.body.moverProfileId, id);
+        const [canonical] = await db.select().from(companyMemberships).where(eq(companyMemberships.companyId, id));
+        const [legacy] = await db.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.companyId, id));
+        assert.equal(canonical.id, legacy.id);
+        assert.equal(canonical.userId, owner);
+        assert.equal(canonical.role, "owner");
+        assert.equal(canonical.status, "active");
+        const directory = await request("/admin/organization/companies");
+        assert.ok(directory.body.organizations.some((c: any) => c.id === id && c.owner.id === owner && c.memberCount === 1));
+      }
+    });
+    await t.test("Companies-only operator can pick and create without acquiring user-directory authority", async () => {
+      const operator = randomUUID();
+      await db.insert(users).values({ id: operator, email: `${operator}@example.test` });
+      const [role] = await db.insert(platformRoles).values({ slug: "mover-creator", name: "Companies only" }).returning();
+      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:companies" });
+      await db.insert(userRoles).values([{ userId: operator, role: "admin" }, { userId: operator, role: role.slug }]);
+      assert.equal((await request("/admin/organization/mover-owners", undefined, operator)).status, 200);
+      assert.equal((await request("/admin/organization/users", undefined, operator)).status, 403);
+      assert.equal((await request("/admin/companies", { name: "Companies-only Mover", classification: "partner", ownerUserId: owner }, operator)).status, 201);
+    });
+    await t.test("malformed, denied, stale, disabled and deletion-recovery selections have no side effects", async () => {
+      const before = await counts();
+      for (const extra of [{ name: {} }, { name: " " }, { name: "x".repeat(201) }, { ownerUserId: [] }, { ownerUserId: "" }]) {
+        assert.equal((await create(extra)).status, 400);
+      }
+      for (const ownerUserId of [randomUUID(), disabled, recovering, historical]) {
+        const result = await create({ ownerUserId });
+        assert.equal(result.status, 409);
+        assert.equal(result.body.code, "OWNER_UNAVAILABLE");
+      }
+      const stale = randomUUID();
+      await db.insert(users).values({ id: stale, email: `${stale}@example.test` });
+      assert.ok((await request("/admin/organization/mover-owners")).body.users.some((u: any) => u.id === stale));
+      await db.delete(users).where(eq(users.id, stale));
+      assert.equal((await create({ ownerUserId: stale })).body.code, "OWNER_UNAVAILABLE");
+      assert.equal((await create({ classification: "client" })).status, 403);
+      assert.equal((await request("/admin/companies", { name: "Denied", classification: "partner", ownerUserId: owner }, owner)).status, 403);
+      assert.equal((await request("/admin/companies", { name: "Denied", classification: "partner", ownerUserId: owner }, null)).status, 401);
+      assert.deepEqual(await counts(), before);
+    });
+    await t.test("reproduce ORM profile insert failure for an unavailable optional column; core creation remains compatible", async () => {
+      // Controlled old-schema fixture, not a claim about the unavailable original
+      // production incident. DEFAULT/RETURNING * references optional columns.
+      await db.execute(sql`ALTER TABLE mover_profiles DROP COLUMN operating_schedule`);
+      try {
+        await assert.rejects(db.insert(moverProfiles).values({ userId: owner, companyName: "Old ORM" }).returning(),
+          (error: any) => error.cause?.code === "42703");
+        assert.equal((await create()).status, 201);
+      } finally {
+        await db.execute(sql`ALTER TABLE mover_profiles ADD COLUMN operating_schedule jsonb`);
+      }
+    });
+    await t.test("profile, membership and audit failures roll back every record without leaking SQL or personal data", async () => {
+      for (const table of ["mover_profiles", "company_memberships", "activity_logs"]) {
+        await db.execute(sql.raw(`CREATE OR REPLACE FUNCTION fail_mover_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'INSERT SQL parameters secret-account@example.test' USING ERRCODE='23505'; END $$;
+          CREATE TRIGGER fail_mover_fixture BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION fail_mover_fixture()`));
+        const before = await counts(), logs: string[] = [];
+        const restore = installPrivateConsole(line => logs.push(line));
+        try {
+          const result = await create();
+          assert.equal(result.status, 409);
+          assert.equal(result.body.code, "MOVER_CONFLICT");
+          assert.match(result.body.supportRef, /^[0-9a-f-]{36}$/);
+          assert.deepEqual(await counts(), before);
+          const output = JSON.stringify(result.body) + logs.join("\n");
+          for (const forbidden of ["INSERT SQL", "parameters", "secret-account", owner, admin]) assert.ok(!output.includes(forbidden), forbidden);
+          const stage = table === "mover_profiles" ? "mover-profile-insert" : table === "company_memberships" ? "mover-membership-insert" : "mover-audit-insert";
+          assert.ok(logs.some(line => line.includes(`"stage":"${stage}"`) && line.includes('"code":"23505"') && line.includes(result.body.supportRef)));
+        } finally {
+          restore();
+          await db.execute(sql.raw(`DROP TRIGGER fail_mover_fixture ON ${table}; DROP FUNCTION fail_mover_fixture()`));
+        }
+      }
+    });
+    await t.test("general server and read-only failures are sanitized and atomic", async () => {
+      const before = await counts();
+      await db.execute(sql`CREATE OR REPLACE FUNCTION fail_mover_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'private SQL data' USING ERRCODE='25006'; END $$;
+        CREATE TRIGGER fail_mover_fixture BEFORE INSERT ON mover_profiles FOR EACH ROW EXECUTE FUNCTION fail_mover_fixture()`);
+      try {
+        const result = await create();
+        assert.equal(result.status, 500);
+        assert.equal(result.body.code, "MOVER_CREATE_FAILED");
+        assert.ok(!JSON.stringify(result.body).includes("private SQL"));
+        assert.deepEqual(await counts(), before);
+      } finally {
+        await db.execute(sql`DROP TRIGGER fail_mover_fixture ON mover_profiles; DROP FUNCTION fail_mover_fixture()`);
+      }
+    });
+    await t.test("reviewed bidirectional triggers do not duplicate owner memberships", async () => {
+      await db.execute(sql.raw(await readFile("migrations/0003_generalized_companies.sql", "utf8")));
+      const before = await counts();
+      assert.equal((await create()).status, 201);
+      const after = await counts();
+      for (const key of Object.keys(before)) assert.equal(after[key], before[key] + 1, key);
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.end();
+  }
+});

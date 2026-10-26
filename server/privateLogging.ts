@@ -8,7 +8,7 @@ import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
-  "admin.database_view_audit_unavailable" |
+  "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
   "catalog.branches_loaded" | "catalog.branches_failed" |
@@ -98,7 +98,8 @@ export function logEvent(event: Event, metadata: {
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
    if (metadata.stage && (["schema-readiness", "provider-session", "provider-user",
       "local-identity", "preferences", "staff-signup", "client-company", "account-response",
-      "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation",
+      "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
+      "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery"].includes(metadata.stage)
       || quoteReadStages.has(metadata.stage))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {

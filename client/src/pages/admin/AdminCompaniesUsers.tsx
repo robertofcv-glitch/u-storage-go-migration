@@ -11,14 +11,14 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import {
   normalizeCompanies, normalizeUsers, OrganizationCompany, OrganizationUser,
-  useCreateOrganization, useInviteOrganizationUser, useOrganizationQueries,
+  useInviteOrganizationUser, useOrganizationQueries,
 } from "@/lib/organization";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { StaffAccessRequests } from "@/components/admin/StaffAccessRequests";
 import { PlatformAdminInvitations } from "@/components/admin/PlatformAdminInvitations";
+import { CreateMoverDialog } from "@/components/admin/CreateMoverDialog";
 import { AccountIdentity } from "@/components/AccountIdentity";
-import { accountIdentityLabel } from "@shared/accountIdentity";
 
 const PAGE_SIZE = 10;
 const contactEmail = (u: OrganizationUser) => u.email || (u.clientAccessState === "review" ? u.intakeEmail : null);
@@ -47,8 +47,6 @@ export function AdminCompaniesUsers() {
   const [filters, setFilters] = useState({ status: "all", profile: "all", platformRole: "all", classification: "all", membershipRole: "all", invitation: "all" });
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [name, setName] = useState(""); const [kind, setKind] = useState("client"); const [ownerUserId, setOwnerUserId] = useState("");
-  const [ownerSearch, setOwnerSearch] = useState("");
   const [email, setEmail] = useState(""); const [memberRole, setMemberRole] = useState("member"); const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
   const [inviteLinks, setInviteLinks] = useState<string[]>([]);
   const [inviteResult, setInviteResult] = useState<{ email: string; user: OrganizationUser | null; companyIds: string[] } | null>(null);
@@ -72,7 +70,6 @@ export function AdminCompaniesUsers() {
       return response.json();
     },
   });
-  const create = useCreateOrganization();
   const invite = useInviteOrganizationUser();
   const companyList = normalizeCompanies(companies.data).filter(c =>
     (!query.trim() || `${companyName(c)} ${c.id} ${c.accountSearch || ""}`.toLowerCase().includes(query.trim().toLowerCase())) &&
@@ -223,13 +220,7 @@ export function AdminCompaniesUsers() {
       <p>{inviteResult.companyIds.map(id => { const company = normalizeCompanies(companies.data).find(company => company.id === id); return company ? companyName(company) : id; }).join(" · ")}</p>
     </div>}
     {canManageInvite && inviteLinks.map((link, i) => <div key={link} className="min-w-0 space-y-2 rounded border p-3"><p className="text-xs text-muted-foreground">{es ? "Enlace de membresía de empresa · no otorga permisos de plataforma" : "Company membership link · does not grant platform permissions"}</p><div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" aria-label={`${es ? "Enlace de membresía" : "Membership link"} ${i + 1}`} readOnly value={link} /><Button variant="outline" onClick={() => navigator.clipboard.writeText(link)}>{es ? "Copiar" : "Copy"}</Button></div></div>)}
-     <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="min-w-0 [overflow-wrap:anywhere]"><DialogHeader><DialogTitle>{es ? "Crear Mover" : "Create Mover"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "La creación administrativa está reservada a Movers. Las empresas cliente se crean desde el flujo de cliente." : "Admin creation is reserved for Movers. Client companies are created through the client workflow."}</p></DialogHeader>
-       <div className="min-w-0 space-y-3"><Input aria-label={es ? "Nombre de empresa" : "Company name"} value={name} onChange={e => setName(e.target.value)} placeholder={es ? "Nombre de empresa" : "Company name"} />
-         <Input aria-label={es ? "Buscar propietario por nombre o correo" : "Search owner by name or email"} value={ownerSearch} onChange={event => setOwnerSearch(event.target.value)} />
-         <select aria-label={es ? "Propietario" : "Owner"} className="h-10 w-full min-w-0 rounded-md border px-3" value={ownerUserId} onChange={e => setOwnerUserId(e.target.value)}><option value="">{es ? "Selecciona propietario" : "Select owner"}</option>{normalizeUsers(users.data).filter(u => u.id === ownerUserId || accountIdentityLabel(u, es).toLowerCase().includes(ownerSearch.toLowerCase())).map(u => <option key={u.id} value={u.id}>{accountIdentityLabel(u, es)}</option>)}</select>
-         {ownerUserId && <AccountIdentity account={normalizeUsers(users.data).find(u => u.id === ownerUserId)} />}
-         {users.isError && <p role="alert">{es ? "No se pudieron cargar las cuentas." : "Accounts could not be loaded."}</p>}
-       </div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button><Button disabled={!name.trim() || !ownerUserId || create.isPending || users.isError} onClick={() => create.mutate({ name, classification: "partner", ownerUserId }, { onSuccess: () => { setCreateOpen(false); setName(""); toast({ title: es ? "Mover creado" : "Mover created" }); }, onError: e => toast({ title: e.message, variant: "destructive" }) })}>{es ? "Crear Mover" : "Create Mover"}</Button></DialogFooter></DialogContent></Dialog>
+      <CreateMoverDialog open={createOpen} onOpenChange={setCreateOpen} />
     <Dialog open={inviteOpen} onOpenChange={setInviteOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"><DialogHeader><DialogTitle>{es ? "Crear enlace de membresía de empresa" : "Create company membership link"}</DialogTitle><p className="text-sm text-muted-foreground">{es ? "Esto crea un enlace para incorporarse a una empresa. No envía un correo ni concede permisos de plataforma." : "This creates a link to join a company. It does not send an email or grant platform permissions."}</p></DialogHeader>
       <div className="min-w-0 space-y-3"><Input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="email@example.com" aria-label={es ? "Correo de invitación" : "Invitation email"} />
         <select aria-label={es ? "Rol de membresía" : "Membership role"} className="h-10 w-full min-w-0 rounded-md border px-3" value={memberRole} onChange={e => setMemberRole(e.target.value)}><option value="owner">Owner</option><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option></select>

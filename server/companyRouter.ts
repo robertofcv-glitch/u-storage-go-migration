@@ -14,6 +14,8 @@ import { prospectAdminMetadata } from "./services/clientProspects";
 import { registerPartnerTeamRouter } from "./partnerTeamRouter";
 import { validateCompanyName } from "./companyNameValidation";
 import { clientCapable } from "@shared/organization";
+import { createAdminMover, eligibleMoverOwner, MoverOwnerUnavailable, MoverCreationFailure } from "./services/adminMoverCreation";
+import { logEvent, safeErrorMetadata } from "./privateLogging";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -481,35 +483,44 @@ export function registerCompanyRouter() {
       .leftJoin(users, eq(companyMemberships.userId, users.id)).where(eq(companyMemberships.companyId, company.id));
     res.json({ company, memberships: members.map(x => ({ membership: membershipView(x.membership), user: safeUser(x.user) })), members: members.map(x => ({ membership: membershipView(x.membership), user: safeUser(x.user) })) });
   });
-  r.post("/admin/companies", ...generalizedAdmin, async (req: any, res) => {
-    const name = String(req.body?.name || req.body?.companyName || "").trim();
-    const classification = String(req.body?.classification || "client");
-    if (classification !== "partner") return res.status(403).json({ message: "Client companies can only be created explicitly by the client. Use Mover onboarding for a new Mover." });
-    if (!name || name.length > 200 || !classifications.includes(classification as any)) {
-      return res.status(400).json({ message: "name and a valid classification (client, partner, or both) are required" });
+  r.get("/admin/organization/mover-owners", ...generalizedAdmin, async (_req, res) => {
+    try {
+      const owners = await db.select({ id: users.id, fullName: users.fullName,
+        firstName: users.firstName, lastName: users.lastName, email: users.email })
+        .from(users).where(eligibleMoverOwner()).orderBy(users.fullName, users.email, users.id);
+      res.json({ users: owners });
+    } catch (error) {
+      const supportRef = crypto.randomUUID();
+      logEvent("company.creation_failed", { stage: "mover-owner-list", error, supportReference: supportRef }, "error");
+      res.status(503).json({ code: "MOVER_OWNERS_UNAVAILABLE", message: "No se pudieron cargar las cuentas. Reintenta.", supportRef });
     }
-    const ownerUserId = req.body?.ownerUserId || null;
-    if (!ownerUserId) return res.status(400).json({ message: "Companies require ownerUserId" });
-    const company = await db.transaction(async tx => {
-      if (ownerUserId && !(await tx.select({ id: users.id }).from(users).where(eq(users.id, ownerUserId))).length)
-        throw new Error("Owner user not found");
-      let created: any;
-      if (classification === "partner" || classification === "both") {
-        const [profile] = await tx.insert(moverProfiles).values({ userId: ownerUserId, companyName: name, partnerStatus: "active" }).returning();
-        [created] = await tx.insert(companies).values({ id: profile.id, name, classification, moverProfileId: profile.id, ownerUserId }).returning();
-      } else {
-        [created] = await tx.insert(companies).values({ name, classification, ownerUserId }).returning();
+  });
+  r.post("/admin/companies", ...generalizedAdmin, async (req: any, res) => {
+    const rawName = req.body?.name ?? req.body?.companyName;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const classification = req.body?.classification || "client";
+    if (classification !== "partner") return res.status(403).json({ message: "Client companies can only be created explicitly by the client. Use Mover onboarding for a new Mover." });
+    const ownerUserId = req.body?.ownerUserId;
+    if (!name || name.length > 200 || typeof ownerUserId !== "string" || !ownerUserId.trim() || ownerUserId.length > 200) {
+      return res.status(400).json({ code: "INVALID_MOVER", message: "Escribe un nombre de empresa y selecciona una cuenta propietaria." });
+    }
+    try {
+      const company = await createAdminMover(name, ownerUserId, actor(req));
+      res.status(201).json(company);
+    } catch (error) {
+      if (error instanceof MoverOwnerUnavailable) {
+        return res.status(409).json({ code: "OWNER_UNAVAILABLE", message: "La cuenta propietaria ya no está disponible. Selecciona otra cuenta." });
       }
-      if (ownerUserId && created.moverProfileId) {
-        await tx.insert(partnerCompanyMemberships).values({ companyId: created.moverProfileId, userId: ownerUserId, role: "owner", status: "active", acceptedAt: new Date(), invitedBy: actor(req), updatedBy: actor(req) });
-      } else if (ownerUserId) {
-        await tx.insert(companyMemberships).values({ companyId: created.id, userId: ownerUserId, role: "owner", status: "active", acceptedAt: new Date(), invitedBy: actor(req), updatedBy: actor(req) });
-      }
-      await companyAudit(req, "company.created", created.id, { classification, ownerUserId }, tx);
-      return created;
-    }).catch((error: any) => ({ error: error.message }));
-    if ((company as any).error) return res.status(400).json({ message: (company as any).error });
-    res.status(201).json(company);
+      const supportRef = crypto.randomUUID();
+      const conflict = safeErrorMetadata(error).code === "23505";
+      logEvent("company.creation_failed", { error, stage: error instanceof MoverCreationFailure ? error.stage : "mover-create", supportReference: supportRef }, "error");
+      res.status(conflict ? 409 : 500).json({
+        code: conflict ? "MOVER_CONFLICT" : "MOVER_CREATE_FAILED",
+        message: conflict ? "No se pudo crear el Mover por un conflicto. Actualiza la lista y reintenta." :
+          "No se pudo crear el Mover. Reintenta; si continúa, comparte la referencia con soporte.",
+        supportRef,
+      });
+    }
   });
   r.patch("/admin/companies/:companyId", ...generalizedAdmin, async (req: any, res) => {
     const data: any = { updatedAt: new Date() };
