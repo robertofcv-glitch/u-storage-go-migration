@@ -1,0 +1,143 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+import { fallbackAncillaryServices } from "@shared/ancillaryServices";
+
+test("inventory estimate rejection keeps bilingual drafts and recovers on retry without accepting stale routes", { timeout: 180_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "estimate-recovery-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ cacheDir: path.join(directory, "cache"),
+    plugins: [{ name: "estimate-recovery-identity", enforce: "pre", load(id) {
+      if (id.endsWith("/hooks/useAuth.tsx")) return "export const useAuth=()=>({user:null,isAuthenticated:false,isLoading:false}); export const useCurrentIdentity=()=>({data:{user:null},isLoading:false});";
+      if (id.endsWith("/layout/Navbar.tsx")) return "export const Navbar=()=>null;";
+    } }],
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
+  app.get("/__estimate", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/repeatQuoteBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const reference = "11111111-2222-4333-8444-555555555555";
+  try {
+    for (const language of ["en", "es"]) {
+      const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+      page.setDefaultTimeout(12_000);
+      const errors: string[] = [], writes: any[] = [], requests: any[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      let reply: any = { status: 503, json: { code: "QUOTE_BUDGET_UNAVAILABLE" } };
+      const healthy = { distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
+        trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
+        estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
+        truckRecommendation: { totalVolumeM3: 1, totalWeightKg: 20, recommendedTruck: "Synthetic truck", truckCount: 1, includedMovers: 2, estimatedHours: 1 } };
+      await page.route("**/*", async route => {
+        const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (url.origin !== origin) return route.abort();
+        if (!p.startsWith("/api/")) return route.continue();
+        if (p === "/api/ustorage/service-policy") return route.fulfill({ json: {
+          generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
+        } });
+        if (p === "/api/coverage/check") return route.fulfill({ json: { ok: true, enabled: false, revision: 0 } });
+        if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: true } });
+        if (p === "/api/clara/config") return route.fulfill({ json: { active: false } });
+        if (p === "/api/inventory-categories") return route.fulfill({ json: [
+          { id: "chairs", key: "chairs", labelEn: "Chairs", labelEs: "Sillas", icon: "Armchair", isActive: true, sortOrder: 1 },
+        ] });
+        if (p === "/api/inventory-rooms") return route.fulfill({ json: [
+          { id: "living", key: "living", labelEn: "Living room", labelEs: "Sala", icon: "Sofa", isActive: true, sortOrder: 1 },
+        ] });
+        if (p === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: null } });
+        if (p === "/api/quotes/calculate-estimate") {
+          requests.push(request.postDataJSON());
+          if (reply.network) return route.abort("failed");
+          const { gate, ...result } = reply;
+          if (gate) await gate;
+          return route.fulfill({ ...result, headers: { "X-Request-ID": reference, ...result.headers } });
+        }
+        if (p === "/api/quotes/partial") {
+          writes.push(request.postDataJSON());
+          return route.fulfill({ json: { quote: { id: "synthetic-estimate-draft" } } });
+        }
+        return route.fulfill({ json: [] });
+      });
+      await page.addInitScript(() => {
+        sessionStorage.setItem("ruku_quote_session_id", "qs_synthetic_estimate_browser");
+        sessionStorage.setItem("ruku_partial_quote_qs_synthetic_estimate_browser", "synthetic-estimate-draft");
+        sessionStorage.setItem("ruku_quote_draft_qs_synthetic_estimate_browser", JSON.stringify({
+          fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium",
+          contactName: "Synthetic guest", contactEmail: "synthetic@example.test", contactPhone: "5550000011",
+          moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20", preferredMoveDates: ["2035-11-20"], blockedMoveDates: [],
+          inventoryItems: [{ id: "chair", name: "Synthetic chair", itemName: "Synthetic chair", room: "living", category: "chairs", quantity: 2 }],
+        }));
+      });
+      await page.goto(`${origin}/__estimate?surface=public&lang=${language}`);
+      const next = page.getByTestId("button-next"), alert = page.getByTestId("driving-route-error");
+      await next.click(); await next.click();
+      const cases = [
+        { status: 503, json: { code: "QUOTE_BUDGET_UNAVAILABLE" }, text: language === "es" ? "protección" : "protection" },
+        { status: 429, json: { code: "QUOTE_BUDGET_LIMIT" }, headers: { "Retry-After": "120" }, text: language === "es" ? "cuota temporal" : "allowance" },
+        { status: 403, json: { code: "QUOTE_ACCESS_REQUIRED" }, text: language === "es" ? "acceso" : "access" },
+        { status: 422, json: { code: "NO_ROUTE" }, text: language === "es" ? "manejo" : "driving" },
+        { status: 500, json: { message: "private server text" }, text: language === "es" ? "completar" : "completed" },
+        { status: 200, json: { ...healthy, distanceSource: "default" }, text: language === "es" ? "completar" : "completed" },
+        { status: 200, body: "{bad-json", text: language === "es" ? "completar" : "completed" },
+        { network: true, text: language === "es" ? "completar" : "completed" },
+      ];
+      for (const item of cases) {
+        const { text, ...response } = item;
+        reply = response;
+        const started = Date.now();
+        await next.click();
+        await alert.waitFor();
+        assert.match(await alert.innerText(), new RegExp(text));
+        assert.doesNotMatch(await alert.innerText(), /private server text|Invalid Date/);
+        assert.equal(await alert.locator('a[href="tel:8009660000"]').count(), 1);
+        if (!("network" in item)) assert.match(await alert.innerText(), new RegExp(reference));
+        if (item.status === 429) {
+          const retry = Date.parse((await alert.locator("time").getAttribute("datetime"))!);
+          assert.ok(retry >= started + 120_000 && retry <= Date.now() + 120_000);
+        } else assert.equal(await alert.locator("time").count(), 0);
+        assert.ok(requests.at(-1).items.some((entry: any) => entry.name === "Synthetic chair" && entry.quantity === 2));
+        assert.equal(await page.getByRole("heading", { name: language === "es" ? "Podemos ayudarte a continuar" : "We can help you continue" }).count(), 0,
+          "Generic AI/manual-inventory recovery must not obscure estimate-specific guidance");
+        const local = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ruku_quote_draft_qs_synthetic_estimate_browser")!));
+        assert.equal(local.inventoryItems[0].quantity, 2);
+        // Every failure can recover using the same mounted draft and inventory.
+        reply = { status: 200, json: healthy };
+        await next.click();
+        await page.getByRole("checkbox").first().waitFor();
+        assert.equal(await alert.count(), 0);
+        await page.getByTestId("button-back").click();
+      }
+      let release!: () => void;
+      await page.getByTestId("tab-room-all").click();
+      reply = { status: 200, json: healthy, gate: new Promise<void>(resolve => { release = resolve; }) };
+      const pending = page.waitForRequest("**/api/quotes/calculate-estimate");
+      await next.click(); await pending;
+      await page.getByTestId("btn-increase-chair").click();
+      release();
+      await alert.waitFor();
+      assert.match(await alert.innerText(), language === "es" ? /completar/ : /completed/);
+      reply = { status: 200, json: healthy };
+      await next.click();
+      await page.getByRole("checkbox").first().waitFor();
+      assert.equal(requests.at(-1).items[0].quantity, 3, "Retry recalculates current inventory, not the in-flight snapshot");
+      assert.ok(writes.every(write => write.quoteSessionId === "qs_synthetic_estimate_browser"));
+      assert.ok(requests.every(request => request.quoteId === "synthetic-estimate-draft"));
+      assert.deepEqual(errors, []);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

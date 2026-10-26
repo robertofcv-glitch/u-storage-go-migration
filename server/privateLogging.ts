@@ -4,11 +4,12 @@ import type { Request, Response, NextFunction } from "express";
 import { quoteReadIdentifiers, quoteReadStages } from "./quoteReadContract";
 import { accountSchemaLogIdentifiers } from "./accountSchemaContract";
 import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
+import { budgetStages, budgetReasons } from "./services/quoteBudgetDiagnostics";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
-  "quote.budget_rejected" | "quote.budget_unavailable" |
+   "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
@@ -23,7 +24,7 @@ const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir"
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
 const codes = new Set([
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
-  "23505", "23503", "42501", "42P01", "42703", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001",
+   "23505", "23503", "42501", "42P01", "42703", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001", "28P01", "28000",
   "rate_limit_exceeded", "invalid_api_key", "authentication_error",
   "permission_error", "overloaded_error", "invalid_request_error",
 ]);
@@ -102,7 +103,7 @@ export function logEvent(event: Event, metadata: {
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery"].includes(metadata.stage)
-      || quoteReadStages.has(metadata.stage))) record.stage = metadata.stage;
+       || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event.startsWith("auth.") || event === "partner.team_schema"
       ? accountSchemaLogIdentifiers
@@ -112,7 +113,7 @@ export function logEvent(event: Event, metadata: {
       .filter(identifier => allowed.has(identifier)).slice(0, 200);
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
-  if (metadata.reason && authReasons.has(metadata.reason)) record.reason = metadata.reason;
+   if (metadata.reason && (authReasons.has(metadata.reason) || (event.startsWith("quote.budget") && budgetReasons.has(metadata.reason)))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
   if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;

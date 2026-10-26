@@ -155,7 +155,7 @@ import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExi
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
-import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation } from "./services/quoteAbuseBudgets";
+import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
 import { quoteProspects, clientProspects } from "@shared/schema";
 const getUserId = getActiveUserId;
 
@@ -290,6 +290,7 @@ export async function registerRoutes(
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
   await initializePreQuoteNotifications();
   await initializeAdminDeletion();
@@ -2931,13 +2932,10 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Items array is required" });
       }
 
-      // Get location-based pricing first (to get city's default distance)
-      const pricing = await storage.getResolvedPricing(originCity, originCountry);
-
       // Refresh the actual route for current addresses, using weekday 08:00 traffic.
       // Stored distance alone cannot establish a current driving duration.
-      let distanceKm = pricing.defaultDistanceKm; // Use city's configured default fallback
-      let distanceSource = 'default';
+      let distanceKm: number;
+      let distanceSource: string;
       let durationMinutes: number | null = null;
       let trafficDepartureTime: string | null = null;
       let trafficTimeZone: string | null = null;
@@ -2954,17 +2952,13 @@ export async function registerRoutes(
         const verifiedOwner = activeUserId && routeQuote?.userId === activeUserId;
         const verifiedAdmin = activeUserId && await storage.hasRole(activeUserId, "admin");
         if (!routeQuote || (!draftProof && !verifiedOwner && !verifiedAdmin)) {
-          return res.status(403).json({ message: "Verified quote access required" });
+          return res.status(403).json({ code: "QUOTE_ACCESS_REQUIRED", message: "Verified quote access required" });
         }
         routeFromAddress = fromAddress || routeQuote?.fromAddress;
         routeToAddress = toAddress || routeQuote?.toAddress;
-        if (routeQuote?.estimatedDistanceKm) {
-          distanceKm = parseFloat(routeQuote.estimatedDistanceKm.toString());
-          distanceSource = 'stored';
-        }
       }
       if (await reuseQuoteCalculation(req, res)) return;
-      if (routeFromAddress || routeToAddress) {
+      {
         const distanceResult = await calculateDistance(routeFromAddress, routeToAddress);
         if (!distanceResult.success) {
           return res.status(distanceFailureStatus(distanceResult.code)).json({
@@ -2988,6 +2982,7 @@ export async function registerRoutes(
           });
         }
       }
+      const pricing = await storage.getResolvedPricing(originCity, originCountry);
       
       // Debug logging for truck pricing data
       console.log('[calculate-estimate] Pricing source:', pricing.source, 'City:', originCity);
@@ -3368,7 +3363,7 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteBudgetError(res, error)) return;
       console.error("Calculate estimate error:", error);
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ code: "ESTIMATE_UNAVAILABLE", message: "Estimate temporarily unavailable" });
     }
   });
 

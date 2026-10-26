@@ -42,3 +42,17 @@ establish which query actually failed.
 **How to apply:** Correlate authored stages with request IDs, allowlist emitted
 schema identifiers, retain the original error when metadata inspection fails,
 and state explicitly when a real signed-in reproduction is unavailable.
+
+Budget incident recovery must distinguish production historical evidence,
+current same-role ledger readiness and synthetic success. A browser budget
+identity is not an authenticated account.
+
+**Why:** Historical estimate failures were conclusively localized to budget
+admission, but the old logs discarded their causes and available production
+catalog access was denied. Neither a nearby user test nor a missing-migration
+hypothesis established the underlying fault or customer attribution.
+
+**How to apply:** Preserve original classifications/stages even if rollback
+fails; use secret-existence checks and read-only prerequisites without logging
+keys or values. Keep schema/config recovery, publication and real user/provider
+retests separately approval-gated; do not raise capacity as an incident repair.

@@ -27,6 +27,7 @@ import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
+import { estimateFailure, estimateFailureMessage, verifiedEstimate, type EstimateFailure } from "@/lib/estimateRecovery";
 import { OptionalMoveOutStorageSize } from "./OptionalMoveOutStorageSize";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
@@ -222,11 +223,14 @@ export function QuoteWizard({
   };
   
   const [inventoryItems, setInventoryItems] = useState<Array<{id: string; name: string; room: string; category: string; quantity: number}>>([]);
+  const latestInventory = useRef(inventoryItems);
+  latestInventory.current = inventoryItems;
   const [estimatedCost, setEstimatedCost] = useState<{low: number; high: number; currency: string} | null>(null);
   const [drivingRoute, setDrivingRoute] = useState<{
     distanceKm: number; durationMinutes: number; departureTime: string; timeZone: string;
   } | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [estimateRecovery, setEstimateRecovery] = useState<EstimateFailure | null>(null);
   const [routeCalculating, setRouteCalculating] = useState(false);
   const [truckRecommendation, setTruckRecommendation] = useState<{
     totalWeightKg: number;
@@ -1058,12 +1062,29 @@ export function QuoteWizard({
       const isValid = await form.trigger(['homeSize']);
       if (!isValid) return;
       setInventoryVolumeEstimate(null);
+      const requestedInventory = JSON.stringify(inventoryItems);
+      const requestedFrom = form.getValues('fromAddress');
+      const requestedTo = form.getValues('toAddress');
+      const inputsStillCurrent = () => JSON.stringify(latestInventory.current) === requestedInventory &&
+        form.getValues('fromAddress') === requestedFrom && form.getValues('toAddress') === requestedTo;
+      const rejectChangedInputs = () => {
+        setDrivingRoute(null);
+        setEstimatedCost(null);
+        setTruckRecommendation(null);
+        setInventoryVolumeEstimate(null);
+        const recovery = estimateFailure(0, null, new Headers());
+        setEstimateRecovery(recovery);
+        setRouteError(estimateFailureMessage(recovery, isSpanish));
+      };
       
       // Recalculate estimate based on current inventory before moving to next step
       if (inventoryItems.length > 0 || (form.getValues('fromAddress') && form.getValues('toAddress'))) {
         setRouteCalculating(true);
         setRouteError(null);
+        setEstimateRecovery(null);
         setDrivingRoute(null);
+        setEstimatedCost(null);
+        setTruckRecommendation(null);
         try {
           const calcRes = await fetch('/api/quotes/calculate-estimate', {
             method: 'POST',
@@ -1079,18 +1100,18 @@ export function QuoteWizard({
               toAddress: form.getValues('toAddress')
             })
           });
-          const calcData = await calcRes.json();
+          const calcData = await calcRes.json().catch(() => null);
+          // Inventory controls remain editable during a request. Evidence for
+          // earlier inputs must not advance the current draft.
+          if (!inputsStillCurrent()) { rejectChangedInputs(); return; }
           setInventoryVolumeEstimate({
             signature: inventorySignature,
-            volume: calcRes.ok ? positiveStorageMeasurement(calcData.truckRecommendation?.totalVolumeM3) : null,
+            volume: calcRes.ok && verifiedEstimate(calcData) ? positiveStorageMeasurement(calcData.truckRecommendation?.totalVolumeM3) : null,
           });
-          if (!calcRes.ok || calcData.distanceSource !== 'google_maps' ||
-              typeof calcData.durationMinutes !== 'number' || typeof calcData.distanceKm !== 'number' ||
-              typeof calcData.trafficDepartureTime !== 'string' || typeof calcData.trafficTimeZone !== 'string') {
-            setEstimatedCost(null);
-            setRouteError(isSpanish
-              ? "No pudimos verificar la distancia y el tiempo de manejo. Revisa las direcciones e intenta de nuevo; no usaremos una distancia estimada."
-              : "We couldn't verify driving distance and time. Check the addresses and try again; we won't use a default distance.");
+          if (!calcRes.ok || !verifiedEstimate(calcData)) {
+            const recovery = estimateFailure(calcRes.ok ? 502 : calcRes.status, calcRes.ok ? null : calcData, calcRes.headers);
+            setEstimateRecovery(recovery);
+            setRouteError(estimateFailureMessage(recovery, isSpanish));
             return;
           }
           setDrivingRoute({
@@ -1107,9 +1128,9 @@ export function QuoteWizard({
           }
         } catch (err) {
           setEstimatedCost(null);
-          setRouteError(isSpanish
-            ? "No pudimos conectar con el servicio de rutas. Intenta de nuevo."
-            : "We couldn't connect to the routing service. Please try again.");
+          const recovery = estimateFailure(0, null, new Headers());
+          setEstimateRecovery(recovery);
+          setRouteError(estimateFailureMessage(recovery, isSpanish));
           return;
         } finally {
           setRouteCalculating(false);
@@ -1125,6 +1146,7 @@ export function QuoteWizard({
           storageSelectedUnitSnapshot: selectedStorageOption || null,
         })) return;
       }
+      if (!inputsStillCurrent()) { rejectChangedInputs(); return; }
     }
     
     if (currentStepType === 'services') {
@@ -2654,9 +2676,15 @@ export function QuoteWizard({
               </AnimatePresence>
 
               {currentStepType === 'inventory' && routeError && (
-                <p role="alert" className="text-sm text-red-700" data-testid="driving-route-error">
+                <div role="alert" className="text-sm text-red-700 space-y-2" data-testid="driving-route-error">
                   {routeError}
-                </p>
+                  {estimateRecovery?.retryAt && <p>{isSpanish ? "Intenta después de: " : "Try again after: "}
+                    <time dateTime={estimateRecovery.retryAt}>{new Date(estimateRecovery.retryAt).toLocaleString(isSpanish ? "es-MX" : "en-US")}</time>
+                  </p>}
+                  {estimateRecovery?.reference && <p>{isSpanish ? "Referencia de soporte: " : "Support reference: "}{estimateRecovery.reference}</p>}
+                  <p><a className="underline" href="tel:8009660000">{isSpanish ? "Llamar al 800 966 0000" : "Call 800 966 0000"}</a></p>
+                  <p>{isSpanish ? "Usa Siguiente para volver a intentar sin borrar tu inventario." : "Use Next to retry without clearing your inventory."}</p>
+                </div>
               )}
               <div className="flex justify-between pt-6 border-t">
                 {step > 1 ? (

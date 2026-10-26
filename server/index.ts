@@ -87,13 +87,13 @@ const placesLimiter = rateLimit({
   message: { message: "Too many requests. Please try again later." },
 });
 
-// Quote estimate: triggers Google Distance Matrix call + DB write per request.
+// Quote estimate: triggers Google Routes work + DB write per request.
 const estimateLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { message: "Too many requests. Please try again later." },
+  message: { code: "QUOTE_BUDGET_LIMIT", message: "Too many requests. Please try again later." },
 });
 
 // Storage recommendation: triggers up to two paid Google geocoding calls per request.

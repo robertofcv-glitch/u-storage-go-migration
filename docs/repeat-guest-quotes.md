@@ -148,6 +148,11 @@ is emitted. Budget storage/configuration failure denies new work explicitly.
 
 ## Verification and release requirements
 
+For the 2026-10-26 inventory-estimate incident, evidence limitations, classified
+readiness diagnostics and separately approval-gated recovery, see
+[`inventory-estimate-recovery.md`](inventory-estimate-recovery.md). Do not
+interpret budget-infrastructure 503s as exhausted allowances or bad addresses.
+
 Use `node scripts/run-isolated-tests.mjs server/quoteSubmission.integration.test.ts server/quoteBudgets.integration.test.ts server/repeatQuote.browser.test.ts`
 and the existing inventory-media, Clara recovery and public quote saving tests.
 Tests use disposable synthetic databases and mocked browser API/provider paths;
