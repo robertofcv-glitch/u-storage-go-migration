@@ -65,6 +65,7 @@ export function postSignInPath(user: DashboardIdentity, requested: string | null
   if (!parsed) return fallback;
   const { path } = parsed;
   const requestedPath = requested!;
+  if (path === "/mover/onboarding") return requestedPath;
   const roles = user.roles?.filter(role => role.isActive !== false).map(role => role.role) || [];
   if (["/", "/dashboard", "/auth/continue"].includes(path)) return fallback;
   if (isPartnerInvitationReturn(requested)) return requestedPath;

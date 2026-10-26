@@ -15,9 +15,9 @@ const matrix: Record<string, readonly PartnerPermission[]> = {
   viewer: ["company:read"],
 };
 export const partnerPermissionsForRole = (role: string): PartnerPermission[] => [...(matrix[role] || [])];
-/** Membership-only accounts are valid, but an explicitly revoked platform
- * partner profile is not resurrected by company membership. Match requireMover's
- * existing active mover/admin compatibility exception. */
+/** Preserve historical explicit security suspensions. Membership removal and
+ * ordinary profile edits must never write an inactive mover grant. Active
+ * legacy grants can clear that suspension, but never substitute for membership. */
 export function partnerProfileAccessRevoked(roles: readonly { role: string; isActive?: boolean | null }[]) {
   return !roles.some(role => role.isActive !== false && role.isActive !== null && ["mover", "admin"].includes(role.role))
     && roles.some(role => role.role === "mover" && (role.isActive === false || role.isActive === null));

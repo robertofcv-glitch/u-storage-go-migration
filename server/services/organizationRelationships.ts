@@ -126,7 +126,7 @@ export async function applyRelationship(input: RelationshipChange, fingerprint: 
           userId: user.id, role, status: "active", acceptedAt: new Date(),
           invitedBy: actorId, updatedBy: actorId,
         }).returning();
-        if (target.classification === "partner" || (target.classification === "both" && state.mirror)) {
+        if (target.classification === "partner" || target.classification === "both") {
           if (!target.moverProfileId || target.id !== target.moverProfileId) review("Destination has no unambiguous operational mover identity");
           await tx.insert(partnerCompanyMemberships).values({ ...result, companyId: target.moverProfileId })
             .onConflictDoUpdate({ target: partnerCompanyMemberships.id, set: { companyId: target.moverProfileId, userId: user.id, role, status: "active", updatedBy: actorId } });

@@ -11,7 +11,7 @@ import { requireAdmin } from "./authMiddleware";
 import { storage } from "./storage";
 import { requireCompletedStaffSignup } from "./staffSignup";
 
-test("client-only lightweight signup; new staff need provider password, existing staff stay unchanged", async t => {
+test("verified provider identity supports partner onboarding without a second password gate", async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_staff_signup_session_secret";
@@ -57,23 +57,23 @@ test("client-only lightweight signup; new staff need provider password, existing
       assert.equal(response.status, 200);
       ids[subject] = (await response.json()).id;
     }
-    await t.test("passwordless clients retain ordinary access but cannot self-grant staff access", async () => {
+    await t.test("passwordless verified accounts can create a Mover but creation never grants platform staff", async () => {
       assert.equal((await request("client", "/api/identity")).status, 200);
       assert.equal((await request("client", "/api/admin-probe")).status, 403);
-      const denied = await request("partner", "/api/auth/partner-register", {
+      const created = await request("partner", "/api/auth/partner-register", {
+        requestId: "synthetic-passwordless-0001",
         profile: { companyName: "Synthetic partner", passwordEnabled: true },
         passwordEnabled: true,
       });
-      assert.equal(denied.status, 403);
-      assert.equal((await denied.json()).code, "STAFF_SIGNUP_REQUIRED");
-      assert.equal(await storage.getMoverProfile(ids.partner), undefined);
+      assert.equal(created.status, 200);
+      assert.equal((await storage.getMoverProfile(ids.partner))?.companyName, "Synthetic partner");
       assert.equal(await storage.hasRole(ids.partner, "mover"), false);
-      assert.equal((await request("client", `/api/promote/${ids.administrator}`, {})).status, 403);
-      assert.equal(await storage.hasRole(ids.administrator, "admin"), false);
+      assert.equal(await storage.hasRole(ids.partner, "admin"), false);
     });
-    await t.test("provider password unlocks full partner onboarding and separate admin approval", async () => {
+    await t.test("explicit new creation supports multiple companies; staff grants remain separate", async () => {
       passwordEnabled.partner = true;
       assert.equal((await request("partner", "/api/auth/partner-register", {
+        requestId: "synthetic-second-mover-0002",
         profile: { companyName: "Synthetic partner", fleetSize: 2 },
       })).status, 200);
       const profile = await storage.getMoverProfile(ids.partner);
@@ -83,24 +83,20 @@ test("client-only lightweight signup; new staff need provider password, existing
       assert.equal((await request("client", `/api/promote/${ids.administrator}`, {})).status, 200);
       assert.equal((await request("administrator", "/api/admin-probe")).status, 200);
     });
-    await t.test("defense in depth blocks role/membership bypass and allows secure account recovery", async () => {
+    await t.test("verified sign-in remains valid independently of passwords and membership projections", async () => {
       passwordEnabled.administrator = false;
       const response = await request("administrator", "/api/admin-probe", undefined, "es");
-      assert.equal(response.status, 403);
-      const error = await response.json();
-      assert.equal(error.code, "STAFF_SIGNUP_REQUIRED");
-      assert.match(error.message, /contraseña/);
-      assert.equal(error.completionUrl, "/account");
+      assert.equal(response.status, 200);
       const status = await request("administrator", "/api/auth/staff-signup-status");
       assert.equal(status.status, 200);
-      assert.deepEqual(await status.json(), { ready: false });
+      assert.deepEqual(await status.json(), { ready: true });
       await storage.ensureMoverProfile(ids.member, { companyName: "Synthetic membership-only partner" });
       assert.equal(await storage.hasRole(ids.member, "mover"), false);
-      assert.equal((await request("member", "/api/identity")).status, 403);
+      assert.equal((await request("member", "/api/identity")).status, 200);
       passwordEnabled.member = true;
       assert.equal((await request("member", "/api/identity")).status, 200);
     });
-    await t.test("one-time migration preserves existing staff but never exempts later promotions on replay", async () => {
+    await t.test("legacy exemption migration does not change verified provider sign-in policy", async () => {
       await storage.addUserRole({ userId: ids.existing, role: "admin" });
       await db.execute(sql`DROP TABLE existing_staff_signup_exemptions`);
       const migration = await readFile("migrations/0018_staff_signup_policy.sql", "utf8");
@@ -111,7 +107,7 @@ test("client-only lightweight signup; new staff need provider password, existing
       const exemptions = await db.select().from(existingStaffSignupExemptions)
         .where(eq(existingStaffSignupExemptions.userId, ids.client));
       assert.equal(exemptions.length, 0);
-      assert.equal((await request("client", "/api/admin-probe")).status, 403);
+      assert.equal((await request("client", "/api/admin-probe")).status, 200);
       const existingRoles = await db.select().from(userRoles).where(eq(userRoles.userId, ids.existing));
       assert.ok(existingRoles.some(role => role.role === "admin" && role.isActive));
     });

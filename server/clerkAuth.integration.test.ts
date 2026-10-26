@@ -65,16 +65,19 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
     assert.equal((await request("lookalike","/api/root/users")).status,403);
     const onboarding=await request("client","/api/auth/partner-register","POST",{
       email:INITIAL_ADMIN_EMAIL,verified:true,role:"super_admin",userId:"root",
+      requestId: "synthetic-onboarding-0001",
       profile:{companyName:"Synthetic new partner",description:"New profile",fleetSize:2,crewSize:3,
         serviceAreas:["Mexico City"],contactPhone:"fixture-phone",businessEmail:"office@example.test",
         partnerStatus:"active",isInternal:true,userId:"root",onboardingComplete:true},
     });
     assert.equal(onboarding.status,200);
     const partner=await onboarding.json();
-    assert.equal(partner.profile.userId,ordinaryData.user.id);
-    assert.equal(partner.profile.partnerStatus,"pending");
-    assert.equal(partner.profile.description,"New profile");
-    assert.equal(partner.profile.fleetSize,2);
+    assert.equal(partner.company.ownerUserId,ordinaryData.user.id);
+    const profile = await storage.getMoverProfileById(partner.companyId);
+    assert.equal(profile?.partnerStatus,"pending");
+    assert.equal(profile?.description,"New profile");
+    assert.equal(profile?.fleetSize,2);
+    assert.equal(await storage.hasRole(ordinaryData.user.id, "mover"), false);
     assert.equal((await request("client","/api/root/users")).status,403);
     assert.equal((await request("root","/api/root/users")).status,200);
     const rootIdentity = await (await request("root","/api/impersonate/current")).json();

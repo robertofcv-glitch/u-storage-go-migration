@@ -108,23 +108,22 @@ function PartnerMoverAccess({ children }: { children: React.ReactNode }) {
   const company = usePartnerCompany();
   const identity = useCurrentIdentity();
   const user = identity.data?.user;
-  const directPartner = !!user?.roles?.some(item => item.isActive !== false && item.role === "mover")
-    || !!user?.platformRoles?.includes("admin");
   if (!identity.isLoaded || (identity.isSignedIn && identity.isLoading) || company.loading) {
     return <div className="flex min-h-[60vh] items-center justify-center"><div role="status" className="h-8 w-8 animate-pulse rounded-full bg-[#eadfea]" /></div>;
   }
   if (!identity.isSignedIn) return <Redirect to="/" replace />;
   if (identity.error || !user) return <IdentityAccessStatus />;
-  if (partnerProfileAccessRevoked([...(user.roles || []), ...(user.platformRoles || []).map(role => ({ role, isActive: true }))])) {
+  if (user.partnerProfileSuspended || partnerProfileAccessRevoked(user.roles || [])) {
     return <div role="alert" className="p-8">Mover access was revoked / El acceso de Mover fue revocado.</div>;
   }
   if (company.error) return <div role="alert" className="p-8">{location.startsWith("/mover/dashboard") ? "Could not verify Mover access. Please try again." : "Mover access could not be verified."}<button type="button" className="ml-3 underline" onClick={() => company.refetch()}>Retry</button></div>;
-  if (company.active && (directPartner || company.active.membership.status === "active")) {
+  if (company.active && company.active.membership.status === "active") {
     const role = company.active.membership.role;
     return partnerPathAllowed(role, location) ? <>{children}</> : <Redirect to={partnerLanding(role)} />;
   }
-  if (!company.active && (company.companies.length > 0 || directPartner)) return <>{children}</>;
-  return <Redirect to={roleDashboard(user)} />;
+  // This shell is also the authenticated, verified zero-company recovery
+  // destination. Its content never mounts operational pages without a company.
+  return <>{children}</>;
 }
 
 export function AdminRoute({ children }: { children: React.ReactNode }) {

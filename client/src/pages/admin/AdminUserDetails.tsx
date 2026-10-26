@@ -277,6 +277,9 @@ export default function AdminUserDetails() {
     mutationFn: ({ id, data, remove }: { id: string; data?: { role?: string; status?: string }; remove?: boolean }) => fetch(`/api/admin/users/${userId}/memberships/${id}`, { method: remove ? 'DELETE' : 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined }).then(async (res) => { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Failed to update membership'); return res.json(); }),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/memberships`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/roles`] });
+      queryClient.invalidateQueries({ queryKey: identity.queryKey });
+      queryClient.invalidateQueries({ queryKey: ["partner-companies"] });
       void invalidateOrganizationQueries(queryClient);
       toast({ title: variables.remove
         ? (lang === 'es' ? 'Membresía eliminada' : 'Membership removed')
@@ -555,14 +558,14 @@ export default function AdminUserDetails() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />{lang === 'es' ? 'Perfiles de usuario y Mover' : 'User & Mover profiles'}</CardTitle>
-              <CardDescription>{lang === 'es' ? 'Los perfiles de cliente y Mover son roles de identidad, separados de los roles de empresa y plataforma.' : 'Client and Mover profiles are identity roles, separate from company memberships and platform roles.'}</CardDescription>
+              <CardDescription>{lang === 'es' ? 'Socio se deriva de las membresías activas de Mover; no es un rol asignable de cuenta.' : 'Socio is derived from active Mover memberships, not an assignable account role.'}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               {(['client', 'mover'] as const).map((role) => {
                 const assignment = roles.find((item) => item.role === role);
                 return <div key={role} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
                   <div><p className="font-medium">{role === 'client' ? (lang === 'es' ? 'Usuario cliente' : 'Client user') : 'Mover'}</p><p className="text-xs text-muted-foreground">{assignment ? (assignment.isActive ? (lang === 'es' ? 'Activo' : 'Active') : (lang === 'es' ? 'Inactivo' : 'Inactive')) : (lang === 'es' ? 'No asignado' : 'Not assigned')}</p></div>
-                  <Switch aria-label={`${lang === 'es' ? 'Perfil' : 'Profile'} ${role}`} checked={!!assignment?.isActive} onCheckedChange={(checked) => toggleRoleMutation.mutate({ role, action: checked ? 'add' : 'remove' })} disabled={toggleRoleMutation.isPending} />
+                  {role === "mover" ? <p className="max-w-sm text-sm text-muted-foreground">{lang === "es" ? "Gestiona este acceso en Membresías de empresa." : "Manage this access in Company memberships."}</p> : <Switch aria-label={`${lang === 'es' ? 'Perfil' : 'Profile'} ${role}`} checked={!!assignment?.isActive} onCheckedChange={(checked) => toggleRoleMutation.mutate({ role, action: checked ? 'add' : 'remove' })} disabled={toggleRoleMutation.isPending} />}
                 </div>;
               })}
             </CardContent>
@@ -724,7 +727,11 @@ export default function AdminUserDetails() {
                           <span className="text-xs text-muted-foreground">{lang === 'es' ? 'Inactivo' : 'Inactive'}</span>
                         )}
                       </div>
-                      {role === 'admin' ? (
+                      {role === 'mover' ? (
+                        <span className="max-w-sm text-sm text-muted-foreground" data-testid="derived-socio-profile">
+                          {lang === 'es' ? 'Socio se deriva de membresías activas de Mover. Gestiona este acceso en Membresías de empresa.' : 'Socio is derived from active Mover memberships. Manage access in Company memberships.'}
+                        </span>
+                      ) : role === 'admin' ? (
                         canManagePlatformRoles ? (
                           <Button type="button" variant="outline" size="sm" onClick={openAdminAccess} data-testid="button-manage-admin-access">
                             {lang === 'es' ? 'Gestionar acceso administrativo' : 'Manage admin access'}

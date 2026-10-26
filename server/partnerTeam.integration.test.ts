@@ -171,7 +171,7 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal(result.status, 200);
       assert.equal(result.data.jobs.length, 1);
       assert.equal(result.data.jobs[0].originAddress, "Origin");
-      assert.deepEqual(Object.keys(result.data.jobs[0]).sort(), ["destinationAddress", "endsAt", "id", "originAddress", "serviceId", "serviceTimezone", "startsAt"]);
+      assert.deepEqual(Object.keys(result.data.jobs[0]).sort(), ["agreedServiceStart", "destinationAddress", "destinationCity", "destinationTimezone", "endsAt", "id", "originAddress", "originCity", "serviceId", "serviceTimezone", "startsAt"]);
       assert.equal(JSON.stringify(result.data).includes("PRIVATE"), false);
       assert.equal((await request(`/partner/operational/jobs/${unassigned}`, operative)).status, 404);
       assert.equal((await request(`/partner/operational/jobs/${assignment}`, helper)).status, 403);

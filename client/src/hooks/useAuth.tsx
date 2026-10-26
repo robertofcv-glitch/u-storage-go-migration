@@ -3,6 +3,7 @@ import { useAuth as useClerkAuth, useClerk } from "@clerk/react";
 import { sessionLogout } from "@/lib/sessionRecovery";
 
 export interface UserWithRoles {
+  partnerProfileSuspended?: boolean;
   id: string;
   email: string;
   fullName?: string;

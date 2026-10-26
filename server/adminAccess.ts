@@ -12,8 +12,10 @@ export async function syncAccountProfiles(userId: string, requested: string[], a
     if (requested.includes("admin") !== active.some(row => row.role === "admin"))
       throw new Error("Use administrator invitation, approval or management");
     const staff = active.some(row => !["client", "mover"].includes(row.role));
-    const selected = new Set([...requested, ...(staff ? ["client"] : [])]);
-    for (const role of ["client", "mover"]) {
+    // Ignore legacy Socio fields entirely: neither omission nor inclusion is a
+    // membership mutation or an explicit security suspension.
+    const selected = new Set([...requested.filter(role => role !== "mover"), ...(staff ? ["client"] : [])]);
+    for (const role of ["client"]) {
       const existing = current.find(row => row.role === role);
       if (existing) await tx.update(userRoles).set({ isActive: selected.has(role) }).where(eq(userRoles.id, existing.id));
       else if (selected.has(role)) await tx.insert(userRoles).values({ userId, role, grantedBy: actorId });

@@ -21,15 +21,17 @@ Show these company pickers only when the user has an option to toggle, on both M
 
 **How to apply:** Require at least two eligible contexts: two Mover companies, or Personal plus at least one client company. Personal alone or a single Mover company has no interactive company picker.
 
-Membership-derived Socio eligibility must remain distinct from an independently
-granted onboarding/profile capability.
+Socio is membership-derived only. A legacy/manual mover grant alone must not
+authorize company operations. Authenticated onboarding and zero-company
+recovery remain available without any Socio grant.
 
-**Why:** Persisting a global grant merely because a relationship exists would
-leave access behind after the last eligible membership disappears; deleting a
-global grant on removal could instead destroy separately authorized onboarding.
+**Why:** The user explicitly changed the previous independent-grant policy.
+Removing a final relationship must retire company access without becoming an
+account/profile security suspension or preventing deliberate new-company creation.
 
-**How to apply:** Derive relationship-backed profile access from current eligible
-memberships, preserving explicit grants and explicit account/profile suspensions.
+**How to apply:** Derive access from live eligible relationships; do not persist
+or revoke global Socio grants during ordinary role edits or relationship changes.
+Preserve explicit security suspensions separately, with no destructive backfill.
 
 Company selection must be captured by each request, not treated as mutable
 session-wide authority.

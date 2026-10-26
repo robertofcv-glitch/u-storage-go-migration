@@ -2,7 +2,7 @@ import { Router } from "express";
 import crypto from "crypto";
 import { db } from "./db";
 import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin, requireClient, requireMover, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
-import { companyPermission, getCompanyMemberships, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
+import { companyPermission, getCompanyMemberships, eligibleMoverUserIds, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
 import { and, eq, sql, ilike, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { activityLogs, moverProfiles, partnerCompanyMemberships, users, userRoles, companies, companyMemberships, quotes, COMPANY_CLASSIFICATIONS } from "@shared/schema";
@@ -133,7 +133,7 @@ export function registerCompanyRouter() {
   // An invitation can be accepted before a mover profile is granted, but an
   // existing membership must not bypass profile revocation on operational APIs.
   r.use("/partner", requireAuth, (req, res, next) =>
-    /^\/company\/invitations\/[^/]+\/accept$/.test(req.path) ? next() : requireMover(req, res, next));
+    req.path === "/companies" && req.method === "GET" || /^\/company\/invitations\/[^/]+\/accept$/.test(req.path) ? next() : requireMover(req, res, next));
   r.use("/admin/partner", requireAuth);
   // Generalized company administration. Legacy /admin/partner paths below are
   // intentionally retained for integrations which still use mover_profile_id.
@@ -375,10 +375,11 @@ export function registerCompanyRouter() {
       !q || `${row.name} ${row.id} ${row.accountSearch}`.toLowerCase().includes(q.toLowerCase())), contractVersion: 1 });
   });
   r.get("/admin/organization/users", ...generalizedUsers, async (_req: any, res) => {
-    const [rows, roleRows] = await Promise.all([
+    const [rows, roleRows, moverUsers] = await Promise.all([
       db.select({ user: users, membership: companyMemberships, company: companies })
         .from(users).leftJoin(companyMemberships, eq(companyMemberships.userId, users.id)).leftJoin(companies, eq(companyMemberships.companyId, companies.id)),
       db.select({ userId: userRoles.userId, role: userRoles.role }).from(userRoles).where(eq(userRoles.isActive, true)),
+      eligibleMoverUserIds(),
     ]);
     const rolesByUser = new Map<string, string[]>();
     const profileMetadata = await prospectAdminMetadata(db);
@@ -390,7 +391,7 @@ export function registerCompanyRouter() {
         ...safeUser(row.user),
         ...profileMetadata(row.user.id),
         status: row.user.isActive === false ? "suspended" : "active",
-        profiles: activeRoles.filter((role) => ["client", "mover", "admin"].includes(role)),
+        profiles: [...activeRoles.filter((role) => ["client", "admin"].includes(role)), ...(moverUsers.has(row.user.id) ? ["mover"] : [])],
         platformRoles: activeRoles.filter((role) => !["client", "mover", "admin"].includes(role)),
         memberships: [],
       };

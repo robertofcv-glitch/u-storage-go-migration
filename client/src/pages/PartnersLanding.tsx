@@ -18,10 +18,10 @@ export default function PartnersLanding() {
 
   useEffect(() => {
     if (isAuthenticated && user) {
-      const userType = (user as any).userType;
-      if (userType === "mover") {
+      const roles = user.roles?.filter(role => role.isActive !== false).map(role => role.role) || [];
+      if (roles.includes("mover")) {
         setLocation('/mover/dashboard');
-      } else if (userType === "admin") {
+      } else if (roles.includes("admin")) {
         setLocation('/admin/dashboard');
       }
     }

@@ -183,16 +183,16 @@ export async function setupAuth(app: Express) {
       const user = await storage.getUser(id);
       if (!user) return res.status(401).json({ code: "ACCOUNT_UNAVAILABLE", message: "Account unavailable" });
       const { password: _, ...safe } = user;
-      const roles = (await storage.getUserRoles(id)).filter(r => r.isActive);
-      // Membership-derived eligibility is a projection, never a durable global grant.
-      // Removing the last relationship therefore cannot revoke independent onboarding.
+      const roles = (await storage.getUserRoles(id)).filter(r => r.isActive && r.role !== "mover");
+      // Socio is a live projection, never an independent durable grant.
       const { getCompanyMemberships } = await import("./companyAuthorization");
-      if (!roles.some(role => role.role === "mover") && (await getCompanyMemberships(id)).length) {
+       if ((await getCompanyMemberships(id)).length) {
         roles.push({ role: "mover", isActive: true, source: "membership" } as any);
       }
       const { getPlatformAdminAccess } = await import("./authMiddleware");
       res.set("Cache-Control", "no-store");
-      res.json({ user: { ...safe, roles, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
+      const profileSuspended = await import("./companyAuthorization").then(m => m.hasRevokedPartnerProfile(id));
+      res.json({ user: { ...safe, roles, partnerProfileSuspended: profileSuspended, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
         isImpersonated: false, authType: "clerk" });
     } catch (error) {
       await inspectFailedDatabaseDependency(error);
@@ -227,8 +227,8 @@ export async function setupAuth(app: Express) {
       const strings = (key: string) => Array.isArray(input[key])
         ? input[key].filter((v: unknown) => typeof v === "string" && v.length < 100).slice(0, 30) : undefined;
       // Identity/owner/status/verification/grants are not browser inputs.
-      const existing = await storage.ensureMoverProfile(userId, { companyName: companyName.trim() });
-    const profile = await storage.updateMoverProfile(userId, {
+       const { provisionSelfServiceMover } = await import("./services/selfServiceMover");
+       const result = await provisionSelfServiceMover(userId, req.body.requestId, {
         companyName: companyName.trim(), description: text("description"), taxId: text("taxId",100),
         yearsInBusiness: integer("yearsInBusiness"), fleetSize: integer("fleetSize"), crewSize: integer("crewSize"),
         moveTypes: strings("moveTypes"), vehicleTypes: strings("vehicleTypes"),
@@ -236,9 +236,10 @@ export async function setupAuth(app: Express) {
         operatingHours: text("operatingHours"), contactPhone: text("contactPhone",100),
         businessEmail: text("businessEmail",254), website: text("website",500), onboardingComplete: true,
       });
-      if (!(await storage.hasRole(userId, "mover"))) await storage.addUserRole({ userId, role: "mover" });
-      await storage.ensureCompanyOwnerMembership(profile.id, userId);
-      res.json({ profile, success: true });
-    } catch { res.status(500).json({ message: "Mover onboarding failed" }); }
+      res.json({ ...result, success: true });
+    } catch (error: any) {
+      const status = error?.status || 500;
+      res.status(status).json({ message: status === 500 ? "Mover onboarding failed. Retry with the same request." : error.message });
+    }
   });
 }

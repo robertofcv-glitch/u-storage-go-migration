@@ -245,14 +245,14 @@ function ClientDashboardAccess({ children }: { children: ReactNode }) {
 function PartnerDashboardContent() {
   const company = usePartnerCompany();
   const { i18n } = useTranslation();
-  const [location] = useLocation();
+  const [location, navigate] = useLocation();
   if (company.loading || company.switching) return <SectionLoading />;
   if (company.error) return <div role="alert" className="rounded-xl border border-destructive/30 p-6">{i18n.language.startsWith("es") ? "No se pudo verificar el acceso a la empresa." : "Could not verify company access."}<button className="ml-3 underline" onClick={() => company.refetch()}>{i18n.language.startsWith("es") ? "Reintentar" : "Retry"}</button></div>;
   if (!company.active) return <section className="mx-auto w-full max-w-3xl space-y-4 rounded-2xl border border-[#e7dfea] bg-[#fbf8fc] p-5 sm:p-7">
     <p className="text-xs font-bold uppercase tracking-[.18em] text-[#754e7b]">{i18n.language.startsWith("es") ? "Contexto de empresa" : "Company context"}</p>
     <h1 className="text-2xl font-semibold text-[#382443]">{i18n.language.startsWith("es") ? "Selecciona una empresa" : "Choose a company"}</h1>
     <p className="text-sm text-muted-foreground">{i18n.language.startsWith("es") ? "No se abrirá otra empresa automáticamente. Elige una empresa a la que tengas acceso." : "Another company will not be selected automatically. Choose a company you can access."}</p>
-    {company.companies.length ? <div className="grid gap-2">{company.companies.map(item => <Button key={item.company.id} variant="outline" className="h-auto justify-between py-3 text-left" onClick={() => company.switchCompany(item.company.id)} disabled={company.switching}><span><span className="block font-semibold">{item.company.companyName}</span><span className="text-xs text-muted-foreground">{item.membership.role}</span></span><span>{i18n.language.startsWith("es") ? "Abrir" : "Open"}</span></Button>)}</div> : <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">{i18n.language.startsWith("es") ? "No hay empresas disponibles para esta cuenta." : "No companies are available for this account."}</p>}
+    {company.companies.length ? <div className="grid gap-2">{company.companies.map(item => <Button key={item.company.id} variant="outline" className="h-auto justify-between py-3 text-left" onClick={() => company.switchCompany(item.company.id)} disabled={company.switching}><span><span className="block font-semibold">{item.company.companyName}</span><span className="text-xs text-muted-foreground">{item.membership.role}</span></span><span>{i18n.language.startsWith("es") ? "Abrir" : "Open"}</span></Button>)}</div> : <><p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">{i18n.language.startsWith("es") ? "No hay empresas disponibles para esta cuenta." : "No companies are available for this account."}</p><Button onClick={() => navigate("/mover/onboarding")}>{i18n.language.startsWith("es") ? "Crear Mover" : "Create Mover"}</Button></>}
   </section>;
   const role = company.active.membership.role;
   const isOperative = role === "operative";

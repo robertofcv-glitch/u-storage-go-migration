@@ -9719,7 +9719,9 @@ Return the response as JSON with this exact format:
   app.get("/api/admin/users/:userId/roles", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
-      const roles = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
+      const roles = (await db.select().from(userRoles).where(eq(userRoles.userId, userId))).filter(r => r.role !== "mover");
+      const { getCompanyMemberships } = await import("./companyAuthorization");
+      if ((await getCompanyMemberships(userId)).length) roles.push({ role: "mover", isActive: true, source: "membership" } as any);
       const access = await getPlatformAdminAccess(userId);
       const assignedDefinitions = access.platformRoles.length
         ? await db.select().from(platformRoles).where(inArray(platformRoles.slug, access.platformRoles))
@@ -9747,9 +9749,7 @@ Return the response as JSON with this exact format:
       const { role } = req.body;
       if (!["client", "mover", "admin"].includes(role)) return res.status(400).json({ message: "Unsupported profile" });
       if (role === "mover") {
-        const { getCompanyMemberships } = await import("./companyAuthorization");
-        if (!(await getCompanyMemberships(userId)).length) return res.status(409).json({
-          message: "Assign an existing mover membership first, or use deliberate new-mover onboarding. Granting a profile does not create a business." });
+        return res.status(409).json({ code: "MEMBERSHIP_DERIVED_PROFILE", message: "Socio is derived from Mover membership. Manage company memberships instead." });
       }
       const user = req.user as any;
       if (await isManagedPlatformRole(role)) {
@@ -9789,6 +9789,7 @@ Return the response as JSON with this exact format:
     try {
       const { userId, role } = req.params;
       const user = req.user as any;
+      if (role === "mover") return res.status(409).json({ code: "MEMBERSHIP_DERIVED_PROFILE", message: "Manage company memberships instead." });
       if (role === "client" && ((await storage.hasRole(userId, "admin")) ||
           (await getPlatformAdminAccess(userId)).platformRoles.length)) {
         return res.status(409).json({ code: "ADMIN_CLIENT_ACCESS_REQUIRED" });
@@ -9849,17 +9850,14 @@ Return the response as JSON with this exact format:
         return res.status(400).json({ message: "Use Admin management to change administrator access" });
       }
       
-      if (roles.includes("mover") && !currentRoleNames.includes("mover")) {
-        const { getCompanyMemberships } = await import("./companyAuthorization");
-        if (!(await getCompanyMemberships(userId)).length) return res.status(409).json({
-          message: "Assign an existing mover membership or use new-mover onboarding before granting this profile" });
-      }
       await syncAccountProfiles(userId, roles, getCallerUserId(req)!);
       
       // If mover role is included, ensure mover profile exists
       // Profile synchronization never provisions a business.
       
-      const updatedRoles = await storage.getUserRoles(userId);
+      const updatedRoles = (await storage.getUserRoles(userId)).filter(r => r.role !== "mover");
+      const { getCompanyMemberships } = await import("./companyAuthorization");
+      if ((await getCompanyMemberships(userId)).length) updatedRoles.push({ role: "mover", isActive: true, source: "membership" } as any);
       res.json({ roles: updatedRoles });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -9870,7 +9868,8 @@ Return the response as JSON with this exact format:
   app.get("/api/admin/roles/:role/users", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
     try {
       const { role } = req.params;
-      const users = await storage.getUsersByRole(role);
+      const eligible = role === "mover" ? await import("./companyAuthorization").then(m => m.eligibleMoverUserIds()) : null;
+      const users = eligible ? (await storage.getAllUsers()).filter(user => eligible.has(user.id)) : await storage.getUsersByRole(role);
       
       // Get last activity for all users
       const lastActiveMap = await storage.getLastActiveByUserIds(users.map(u => u.id));
@@ -11132,7 +11131,7 @@ ${customRules}
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
       }
-      const roles = (await storage.getUserRoles(userId)).map(r => r.role);
+      const roles = (await storage.getUserRoles(userId)).filter(r => r.isActive && r.role !== "mover").map(r => r.role);
       const { getCompanyMemberships } = await import("./companyAuthorization");
       if (!roles.includes("mover") && (await getCompanyMemberships(userId)).length) roles.push("mover");
       res.set("Cache-Control", "no-store").json({ roles });

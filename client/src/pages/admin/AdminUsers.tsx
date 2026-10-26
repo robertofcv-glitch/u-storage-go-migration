@@ -176,7 +176,7 @@ export function AdminUsersContent() {
       preferredLanguage: user.preferredLanguage || 'es',
       isActive: user.isActive !== false,
     });
-    setEditRoles(getUserRoles(user.id));
+    setEditRoles(getUserRoles(user.id).filter(role => role !== "mover"));
     setShowDetailsDialog(true);
   };
 
@@ -447,17 +447,7 @@ export function AdminUsersContent() {
                     {i18n.language === 'es' ? 'Cliente' : 'Client'}
                   </label>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="role-mover"
-                    checked={editRoles.includes('mover')}
-                    onCheckedChange={() => toggleRole('mover')}
-                    data-testid="checkbox-role-mover"
-                  />
-                  <label htmlFor="role-mover" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                    Mover
-                  </label>
-                </div>
+                <p className="text-sm" data-testid="derived-socio-profile">{i18n.language === "es" ? "Socio: derivado de membresías activas de Mover. Gestiona este acceso en Membresías de empresa." : "Socio: derived from active Mover memberships. Manage access in Company memberships."}</p>
                 <div className="flex items-center space-x-2">
                   <Checkbox 
                     id="role-admin"

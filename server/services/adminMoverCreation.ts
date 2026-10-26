@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { db } from "../db";
-import { activityLogs, companies, companyMemberships, partnerCompanyMemberships, users } from "@shared/schema";
+import { db, getAccountDatabase } from "../db";
+import { activityLogs, companies, companyMemberships, partnerCompanyMemberships, moverProfiles, users } from "@shared/schema";
+import { hasRevokedPartnerProfile } from "../companyAuthorization";
 
 // Deletion recovery can retain a local row after provider deletion. Never infer
 // deletion from email format, membership history, or a revoked profile role.
@@ -18,20 +19,45 @@ export class MoverCreationFailure extends Error {
   }
 }
 
-export async function createAdminMover(name: string, ownerUserId: string, actorId: string) {
+export class MoverProvisioningError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+type SelfServiceCreation = { requestId: string; profile: Partial<typeof moverProfiles.$inferInsert> };
+
+export async function createAdminMover(name: string, ownerUserId: string, actorId: string, self?: SelfServiceCreation) {
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 200)
+    throw new MoverProvisioningError(400, "Company name required (maximum 200 characters)");
+  name = name.trim();
   let stage = "mover-owner-check";
-  return db.transaction(async tx => {
+  return (self ? getAccountDatabase() : db).transaction(async tx => {
     // Serializes against the deletion workflow's user UPDATE / final DELETE.
     const [owner] = await tx.select({ id: users.id }).from(users)
       .where(and(eq(users.id, ownerUserId), eligibleMoverOwner())).for("update");
     if (!owner) throw new MoverOwnerUnavailable();
+    if (self) {
+      if (await hasRevokedPartnerProfile(ownerUserId, tx))
+        throw new MoverProvisioningError(403, "Mover profile is suspended; contact support");
+      const [previous] = await tx.select().from(activityLogs).where(and(
+        eq(activityLogs.userId, ownerUserId), eq(activityLogs.action, "mover.self.created"),
+        sql`${activityLogs.details}->>'requestId' = ${self.requestId}`));
+      if (previous) {
+        if ((previous.details as any)?.name !== name)
+          throw new MoverProvisioningError(409, "This request already created a different Mover");
+        const [created] = await tx.select().from(companies).where(eq(companies.id, previous.entityId!));
+        if (!created) throw new MoverProvisioningError(409, "The previously created Mover is no longer available");
+        return created;
+      }
+    }
     const id = randomUUID();
     // Author only core company fields. A missing optional onboarding column must
     // not make administrative creation depend on INSERT DEFAULT / RETURNING *
     // for every field in the evolving ORM profile.
     stage = "mover-profile-insert";
     await tx.execute(sql`INSERT INTO mover_profiles (id, user_id, company_name, partner_status)
-      VALUES (${id}, ${ownerUserId}, ${name}, 'active')`);
+      VALUES (${id}, ${ownerUserId}, ${name}, ${self ? "pending" : "active"})`);
+    if (self) await tx.update(moverProfiles).set({
+      ...self.profile, companyName: name, onboardingComplete: true,
+    }).where(eq(moverProfiles.id, id));
     stage = "mover-company-insert";
     const [company] = await tx.insert(companies).values({
       id, name, classification: "partner", moverProfileId: id, ownerUserId,
@@ -45,12 +71,12 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
     await tx.insert(companyMemberships).values(membership).onConflictDoNothing({ target: companyMemberships.id });
     stage = "mover-audit-insert";
     await tx.insert(activityLogs).values({
-      userId: actorId, action: "company.created", entityType: "company", entityId: id,
-      companyId: id, details: { classification: "partner", ownerUserId },
+      userId: actorId, action: self ? "mover.self.created" : "company.created", entityType: "company", entityId: id,
+      companyId: id, details: { classification: "partner", ownerUserId, ...(self ? { requestId: self.requestId, name } : {}) },
     });
     return company;
   }).catch(error => {
-    if (error instanceof MoverOwnerUnavailable) throw error;
+    if (error instanceof MoverOwnerUnavailable || error instanceof MoverProvisioningError) throw error;
     throw new MoverCreationFailure(stage, error);
   });
 }

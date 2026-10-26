@@ -17,6 +17,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
+import { useCurrentIdentity } from "@/hooks/useAuth";
+import { useQueryClient } from "@tanstack/react-query";
 
 const MOVE_TYPES = [
   { id: "local", labelKey: "onboarding.moveTypes.local" },
@@ -51,6 +53,11 @@ export default function PartnerOnboarding() {
   const [_, setLocation] = useLocation();
   const { toast } = useToast();
   const { user, isAuthenticated, isLoading: authLoading, clerkSignedIn, identityError } = useAuth();
+  const identity = useCurrentIdentity();
+  const queryClient = useQueryClient();
+  // Retain the key across uncertain failures/remounts; a new completed
+  // application starts a separate, intentional creation.
+  const [newRequestId] = useState(() => crypto.randomUUID());
   useEffect(() => {
     if (isAuthenticated && sessionStorage.getItem("launch_return_to") === "/mover/onboarding") {
       sessionStorage.removeItem("launch_return_to");
@@ -94,6 +101,7 @@ export default function PartnerOnboarding() {
   const canProceed = () => {
     switch (currentStep) {
       case 1:
+        return !!formData.companyName.trim() && formData.companyName.trim().length <= 200;
       case 2:
       case 3:
       case 4:
@@ -106,15 +114,22 @@ export default function PartnerOnboarding() {
   };
 
   const handleSubmit = async () => {
-    if (!canProceed()) return;
+    if (loading || !formData.companyName.trim() || formData.companyName.trim().length > 200) {
+      setCurrentStep(1);
+      return;
+    }
     
     setLoading(true);
     try {
+      const key = `mover-creation:${user!.id}`;
+      const requestId = sessionStorage.getItem(key) || newRequestId;
+      sessionStorage.setItem(key, requestId);
       const response = await fetch('/api/auth/partner-register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept-Language': i18n.language },
         credentials: "include",
         body: JSON.stringify({
+          requestId,
           profile: {
             companyName: formData.companyName,
             description: formData.description,
@@ -154,7 +169,10 @@ export default function PartnerOnboarding() {
         description: t('onboarding.success'),
       });
       
-      setLocation('/mover/dashboard');
+      await queryClient.invalidateQueries({ queryKey: identity.queryKey });
+      await queryClient.invalidateQueries({ queryKey: ["partner-companies"] });
+      sessionStorage.removeItem(`mover-creation:${user?.id || "account"}`);
+      setLocation(`/mover/dashboard?partnerCompany=${encodeURIComponent(data.companyId)}`);
     } catch (error: any) {
       toast({
         title: t('common.error'),
@@ -177,15 +195,19 @@ export default function PartnerOnboarding() {
             </div>
             
             <div className="space-y-2">
-              <Label htmlFor="companyName">{t('onboarding.company.name')}</Label>
+              <Label htmlFor="companyName">{t('onboarding.company.name')} *</Label>
               <Input 
                 id="companyName"
+                required
+                maxLength={200}
+                aria-describedby="company-name-help"
                 value={formData.companyName}
                 onChange={(e) => updateField('companyName', e.target.value)}
                 placeholder={t('onboarding.company.namePlaceholder')}
                 className="h-11"
                 data-testid="input-company-name"
               />
+              <p id="company-name-help" className="text-xs text-muted-foreground">{i18n.language.startsWith("es") ? "Nombre de tu Mover (obligatorio). Al confirmar crearás una empresa nueva, no te unirás a una existente." : "Mover company name (required). Confirming creates a new company; it does not join an existing business."}</p>
             </div>
 
             <div className="space-y-2">
@@ -431,6 +453,7 @@ export default function PartnerOnboarding() {
   if (clerkSignedIn && identityError) {
     return <IdentityAccessStatus />;
   }
+  if (user?.partnerProfileSuspended) return <div role="alert" className="p-8">{i18n.language.startsWith("es") ? "El acceso de Socio está suspendido. Contacta a soporte." : "Socio access is suspended. Contact support."}</div>;
 
   if (!isAuthenticated) {
     const openAuth = (path: "/sign-in" | "/sign-up") => {
@@ -551,7 +574,7 @@ export default function PartnerOnboarding() {
                       className="bg-[#EF7521] hover:bg-[#3E8A9E] gap-2"
                       data-testid="button-submit"
                     >
-                      {loading ? t('common.loading') : t('onboarding.submit')} 
+                      {loading ? t('common.loading') : i18n.language.startsWith("es") ? "Crear Mover" : "Create Mover"}
                       {!loading && <Check className="h-4 w-4" />}
                     </Button>
                   )}

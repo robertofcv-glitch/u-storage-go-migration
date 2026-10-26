@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
-import { and, asc, eq, or, notInArray, inArray } from "drizzle-orm";
+import { and, asc, eq, or, notInArray, inArray, sql, isNull } from "drizzle-orm";
 import { db } from "./db";
-import { moverProfiles, partnerCompanyMemberships, companies, users, userRoles, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
+import { moverProfiles, partnerCompanyMemberships, companyMemberships, companies, users, userRoles, COMPANY_MEMBER_ROLES, COMPANY_MEMBER_STATUSES } from "@shared/schema";
 import { getActiveUserId } from "./authMiddleware";
 import { partnerPermissionsForRole, partnerProfileAccessRevoked, type PartnerPermission } from "@shared/partnerAccess";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
@@ -20,13 +20,32 @@ export async function hasRevokedPartnerProfile(userId: string, executor: Pick<ty
 
 export async function getCompanyMemberships(userId: string) {
   if (await hasRevokedPartnerProfile(userId)) return [];
+  return eligibleMemberships(userId);
+}
+
+/** Bulk identity projections use the same live company rules as authorization. */
+export async function eligibleMoverUserIds() {
+  const rows = await eligibleMemberships();
+  return new Set(rows.map(row => row.membership.userId!));
+}
+
+function eligibleMemberships(userId?: string) {
   return db.select({ company: moverProfiles, membership: partnerMembershipAccountColumns })
     .from(partnerCompanyMemberships)
     .innerJoin(moverProfiles, eq(partnerCompanyMemberships.companyId, moverProfiles.id))
     .innerJoin(companies, eq(companies.id, moverProfiles.id))
     .innerJoin(users, eq(users.id, partnerCompanyMemberships.userId))
+    .leftJoin(companyMemberships, and(eq(companyMemberships.companyId, companies.id), eq(companyMemberships.userId, users.id)))
     .where(and(
-      eq(partnerCompanyMemberships.userId, userId),
+      userId ? eq(partnerCompanyMemberships.userId, userId) : undefined,
+      eq(companies.moverProfileId, moverProfiles.id),
+      or(isNull(companyMemberships.id), and(eq(companyMemberships.status, "active"), eq(companyMemberships.role, partnerCompanyMemberships.role))),
+      // Historical inactive profile rows remain explicit suspensions. Ordinary
+      // relationship removal never writes such a row.
+      sql`(NOT EXISTS (SELECT 1 FROM user_roles denied WHERE denied.user_id = ${users.id}
+        AND denied.role = 'mover' AND denied.is_active IS NOT TRUE)
+        OR EXISTS (SELECT 1 FROM user_roles allowed WHERE allowed.user_id = ${users.id}
+          AND allowed.role IN ('mover', 'admin') AND allowed.is_active = true))`,
       eq(users.isActive, true),
       eq(partnerCompanyMemberships.status, COMPANY_MEMBER_STATUSES.ACTIVE),
       inArray(partnerCompanyMemberships.role, Object.values(COMPANY_MEMBER_ROLES)),

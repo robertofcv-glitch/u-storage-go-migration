@@ -95,9 +95,8 @@ export const requireMover = async (req: Request, res: Response, next: NextFuncti
   try {
     const [user, roles] = await Promise.all([storage.getUser(userId), storage.getUserRoles(userId)]);
     if (!user || user.isActive === false) return res.status(403).json({ message: "Active account required" });
-    if (roles.some(r => r.isActive && ["mover", "admin"].includes(r.role))) return next();
-    // Joining a partner does not provision a business or a second platform
-    // profile. Explicit profile revocation remains authoritative.
+    // Neither historical Socio grants nor platform administration confer
+    // company operations. Explicit security suspensions remain independent.
     if (partnerProfileAccessRevoked(roles)) return res.status(403).json({ message: "Mover profile access was revoked" });
     const { getCompanyMemberships } = await import("./companyAuthorization");
     if ((await getCompanyMemberships(userId)).length) return next();
