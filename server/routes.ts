@@ -2352,6 +2352,7 @@ export async function registerRoutes(
         ...endpointSelection(req.body),
       });
       let availability = null;
+      let existingUnitSizes = null;
       if (recommendation?.moveType === "into_storage") {
         const branch = await storage.getUstorageBranch(recommendation.branch.id);
         if (branch) {
@@ -2366,9 +2367,17 @@ export async function registerRoutes(
           }
         }
       }
+      if (recommendation?.moveType === "out_of_storage" && req.body.includeExistingUnitSizes === true) {
+        const branch = await storage.getUstorageBranch(recommendation.branch.id);
+        // An existing-unit comparison uses all reported sizes, not just units
+        // large enough for a proposed new rental.
+        if (branch) existingUnitSizes = await createUStorageAvailabilityAdapter().getAvailability(branch);
+      }
       res.json({
         recommendation: recommendation ? { ...recommendation, availability } : null,
         availability,
+        existingUnitSizes,
+        existingMeasurementsAvailable: await existingStorageMeasurementsReady(),
       });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
@@ -2453,6 +2462,18 @@ export async function registerRoutes(
         partner, utmSource, utmMedium, utmCampaign, utmTerm, utmContent, landingPage, referrerUrl,
          quoteSessionId, exchangeId
       } = req.body;
+      const optionalMeasurement = z.union([z.string().max(50), z.number()])
+        .transform(value => Number(value)).pipe(z.number().finite().positive()).nullable().optional();
+      const measurementInput = z.object({
+        storageExistingAreaM2: optionalMeasurement,
+        storageExistingHeightM: optionalMeasurement,
+      }).safeParse(req.body);
+      if (!measurementInput.success) return res.status(400).json({
+        code: "STORAGE_MEASUREMENTS_INVALID", message: "Optional area and height must be positive finite numbers.",
+      });
+      const measurementMetadata = Object.fromEntries(Object.entries(measurementInput.data)
+        .filter(([, value]) => value !== undefined).map(([key, value]) => [key, value === null ? null : String(value)]));
+      const hasEnteredMeasurements = Object.values(measurementMetadata).some(value => value !== null);
       const parsedStorageSizeM2 = Number.parseFloat(storageSizeM2);
       const persistedStorageSizeM2 = Number.isFinite(parsedStorageSizeM2) && parsedStorageSizeM2 > 0 && parsedStorageSizeM2 < 1000
         ? parsedStorageSizeM2.toString() : null;
@@ -2551,6 +2572,13 @@ export async function registerRoutes(
           homeSize,
           ...branchSelection,
         };
+        if (hasEnteredMeasurements) {
+          const canonical = await resolveQuoteEligibility(updateData, existingQuote);
+          if (canonical.storageMoveType !== "out_of_storage") return res.status(400).json({
+            code: "STORAGE_MEASUREMENTS_INVALID", message: "These optional measurements require a verified storage origin.",
+          });
+        }
+        Object.assign(updateData, measurementMetadata);
         
         // Only update contact fields if provided (non-logged users)
         if (contactName !== undefined) updateData.contactName = contactName;
@@ -2867,8 +2895,15 @@ export async function registerRoutes(
           
         }
         
+        if (hasEnteredMeasurements) {
+          const canonical = await resolveQuoteEligibility({ fromAddress, toAddress, ...branchSelection });
+          if (canonical.storageMoveType !== "out_of_storage") return res.status(400).json({
+            code: "STORAGE_MEASUREMENTS_INVALID", message: "These optional measurements require a verified storage origin.",
+          });
+        }
         const newQuote = await storage.createQuote({
           userId,
+          ...measurementMetadata,
           companyId: activeUserId ? (await clientWorkspace(req, true)).companyId : null,
           addOnIds: req.body.addOnIds,
           addOnQuantities: req.body.addOnQuantities,
@@ -2947,6 +2982,10 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
       if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
+      if (error?.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") return res.status(503).json({
+        code: "STORAGE_MEASUREMENTS_UNAVAILABLE", outcome: "not_saved",
+        message: "Optional storage measurements cannot be saved yet. Retry or continue without measurements.",
+      });
       if (sendQuoteSavingUnavailable(res, error)) return;
       const status = error?.status === 429 ? 429 : 500;
       if (status === 429) res.set("Retry-After", "900");

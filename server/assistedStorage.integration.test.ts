@@ -146,8 +146,56 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     await expectOk(await request(`${thirdEndpoint}/finalize`, "POST"));
     // Missing optional metadata must not break authorized lists, detail,
     // draft creation/resume, or basic saves. Positive input fails atomically.
+    const moveOutInput = {
+      fromAddress: branch.address, toAddress: "Synthetic move-out destination", fromBranchId: branch.id,
+      homeSize: "medium", storageContractStatus: "existing", quoteSessionId: `qs_${crypto.randomUUID()}`,
+      storageExistingAreaM2: 7.123, storageExistingHeightM: 3.1,
+    };
+    const moveOut = await expectOk(await request("/api/quotes/partial", "POST", moveOutInput));
+    const moveOutId = moveOut.quote.id;
+    let moveOutSaved = await storage.getQuote(moveOutId);
+    assert.equal(Number(moveOutSaved?.storageExistingAreaM2), 7.123);
+    assert.equal(Number(moveOutSaved?.storageExistingHeightM), 3.1);
+    for (const invalid of [0, -1, "Infinity", "not-a-number", true]) {
+      assert.equal((await request("/api/quotes/partial", "POST", {
+        ...moveOutInput, id: moveOutId, storageExistingAreaM2: invalid,
+      })).status, 400);
+    }
+    await expectOk(await request("/api/quotes/partial", "POST", {
+      ...moveOutInput, id: moveOutId, storageExistingHeightM: null,
+    }));
+    moveOutSaved = await storage.getQuote(moveOutId);
+    assert.equal(Number(moveOutSaved?.storageExistingAreaM2), 7.123, "Area-only measurements persist");
+    assert.equal(moveOutSaved?.storageExistingHeightM, null);
+    await expectOk(await request("/api/quotes/partial", "POST", {
+      ...moveOutInput, id: moveOutId, storageExistingAreaM2: null, storageExistingHeightM: null,
+    }));
+    assert.equal((await storage.getQuote(moveOutId))?.storageExistingAreaM2, null, "Opt-out clears recorded measurements");
+    assert.equal((await request("/api/quotes/partial", "POST", {
+      ...moveOutInput, fromAddress: "Synthetic non-storage origin", toAddress: branch.address,
+      fromBranchId: null, toBranchId: branch.id,
+    })).status, 400, "Rental sizes cannot masquerade as measured origin units");
+    await expectOk(await request("/api/quotes/partial", "POST", { ...moveOutInput, id: moveOutId }));
+    await expectOk(await request("/api/quotes/partial", "POST", {
+      id: moveOutId, quoteSessionId: moveOutInput.quoteSessionId, homeSize: "medium",
+      fromAddress: "Synthetic new origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
+    }));
+    assert.equal((await storage.getQuote(moveOutId))?.storageExistingAreaM2, null, "Endpoint changes retire old measurements");
+
     await db.execute(sql`ALTER TABLE quotes DROP COLUMN storage_existing_area_m2,
       DROP COLUMN storage_existing_height_m`);
+    const countBeforeUnavailable = await db.execute(sql`SELECT count(*)::int AS count FROM quotes`);
+    const unavailablePublic = await request("/api/quotes/partial", "POST", {
+      ...moveOutInput, quoteSessionId: `qs_${crypto.randomUUID()}`,
+    });
+    assert.equal(unavailablePublic.status, 503);
+    assert.equal((await unavailablePublic.json()).code, "STORAGE_MEASUREMENTS_UNAVAILABLE");
+    assert.deepEqual((await db.execute(sql`SELECT count(*)::int AS count FROM quotes`)).rows,
+      countBeforeUnavailable.rows, "Unavailable optional persistence never acknowledges a saved size");
+    await expectOk(await request("/api/quotes/partial", "POST", {
+      ...moveOutInput, quoteSessionId: `qs_${crypto.randomUUID()}`,
+      storageExistingAreaM2: null, storageExistingHeightM: null,
+    }));
     const beforeReads = await db.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS records FROM quotes q`);
     const list = await expectOk(await request("/api/admin/quotes"));
     assert.ok(list.quotes.some((quote: any) => quote.id === id));

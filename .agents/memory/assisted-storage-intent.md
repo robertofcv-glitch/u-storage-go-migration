@@ -23,6 +23,19 @@ separate facts.
 warehouse; an address-search result cannot establish or change the customer's
 branch identity or ownership.
 
+For moves out of a bodega, offer the customer an optional size disclosure using
+the selected U-Storage branch's scraped sizes and manual m² entry. Estimated
+height is optional; skipping the entire disclosure must not block the quote.
+
+**Why:** The user requested an optional way to cross-check the existing bodega
+size against the inventory to help select the right truck.
+
+**How to apply:** Keep origin-unit measurements distinct from a new rental,
+persist the information when supplied, and retire it on branch/direction
+changes. Use area and height only as a review signal; truck sizing remains based
+on inventory weight and volume. Never substitute a generic size catalog or
+claim the scraped listing proves ownership or current availability.
+
 **How to apply:** Verify the chosen identity against the current official catalog
 and service policy. Reject unavailable or invalid selections explicitly rather
 than substituting a nearby branch. Report unavailable rental listings honestly

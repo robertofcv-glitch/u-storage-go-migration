@@ -1171,6 +1171,13 @@ export class DatabaseStorage implements IStorage {
       const eligibility = shouldRecalculateEligibility(data, existing)
         ? await resolveQuoteEligibility(data, existing, tx, true)
         : {};
+      if (eligibility.serviceMode && (eligibility.storageBranchId !== existing.storageBranchId ||
+          eligibility.storageMoveType !== existing.storageMoveType)) {
+        // Measurements belong to the original unit context, never a new branch
+        // or the opposite direction after an endpoint edit.
+        metadata.storageExistingAreaM2 = null;
+        metadata.storageExistingHeightM = null;
+      }
       const [quote] = await tx
         .update(quotes)
         .set({ ...persistableData, ...ancillary, ...eligibility,

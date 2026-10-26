@@ -72,7 +72,11 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           if (recommendationState === "http") return route.fulfill({ status: 503,
             json: { code: "ELIGIBILITY_UNAVAILABLE", message: "Failed query SELECT private@example.test" } });
           if (recommendationState === "null") return route.fulfill({ json: { recommendation: null } });
-          return route.fulfill({ json: { recommendation: {
+          return route.fulfill({ json: {
+          existingMeasurementsAvailable: true,
+          existingUnitSizes: moveType === "out_of_storage" && request.postDataJSON().includeExistingUnitSizes
+            ? { status: available ? "available" : "unavailable", options: available ? options : [] } : null,
+          recommendation: {
           moveType, branch: recommendationState === "wrong" ? { ...branch, id: "another-nearby-branch" } : branch,
           distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },
           availability: { status: available ? "available" : "unavailable", options: available ? options : [] },
@@ -230,7 +234,8 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal("storageExistingAreaM2" in writes.at(-1), false);
       // Move-out requires no destination assessment or new rental.
       assisted = true; moveType = "out_of_storage";
-      draft = { ...draft, fromAddress: branch.address, toAddress: "Fixture destination address", storageMoveType: moveType, storageContractStatus: "existing" };
+      draft = { ...draft, fromAddress: branch.address, toAddress: "Fixture destination address", storageMoveType: moveType,
+        storageContractStatus: "existing", storageExistingAreaM2: null, storageExistingHeightM: null };
       await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
       await next.click(); await next.click();
       await page.getByTestId("storage-move-out").waitFor();
@@ -238,6 +243,46 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(await page.getByTestId("storage-availability-options").count(), 0);
       await next.click();
       assert.equal(writes.at(-1).storageExistingAreaM2, null);
+      // Public move-out: optional by default, scraped suggestions only on opt-in,
+      // manual overrides and area-only saves, readonly review and explicit skip.
+      assisted = false; volume = 12;
+      await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+      await next.click(); await next.click();
+      await page.getByTestId("optional-moveout-size").waitFor();
+      assert.equal(await page.getByTestId("moveout-size-area").count(), 0);
+      await page.getByTestId("moveout-size-opt-in").click();
+      await page.getByTestId("moveout-size-option-1").click();
+      assert.equal(recommendations.at(-1).includeExistingUnitSizes, true);
+      const optionalArea = page.getByTestId("moveout-size-area");
+      const optionalHeight = page.getByTestId("moveout-size-height");
+      assert.equal(await optionalArea.inputValue(), "10");
+      assert.equal(await optionalHeight.inputValue(), "3");
+      assert.match(await page.getByTestId("moveout-size-comparison").innerText(), /12/);
+      if (process.env.MOVEOUT_SCREENSHOT_PREFIX) {
+        await page.getByTestId("storage-move-out").screenshot({
+          path: `${process.env.MOVEOUT_SCREENSHOT_PREFIX}-${language}.png`,
+        });
+      }
+      await optionalArea.fill("0");
+      await next.click();
+      await optionalArea.waitFor();
+      await optionalArea.fill("7.123");
+      await optionalHeight.fill("");
+      available = false;
+      await page.getByRole("button", { name: language === "es" ? "Reintentar consulta" : "Retry size check" }).click();
+      await page.getByRole("alert").filter({ hasText: language === "es" ? /tamaños/ : /sizes/ }).waitFor();
+      assert.equal(await optionalArea.inputValue(), "7.123");
+      await next.click();
+      assert.equal(writes.at(-1).storageExistingAreaM2, 7.123);
+      assert.equal(writes.at(-1).storageExistingHeightM, null);
+      await page.getByTestId("moveout-size-comparison").waitFor();
+      await back.click();
+      await page.getByTestId("optional-moveout-size").getByRole("button", {
+        name: language === "es" ? /sin este dato/ : /without/i,
+      }).click();
+      await next.click();
+      assert.equal(writes.at(-1).storageExistingAreaM2, null);
+      assert.equal(writes.at(-1).storageExistingHeightM, null);
       assert.deepEqual(errors, []);
       assert.deepEqual(unexpected, []);
       await page.close();
