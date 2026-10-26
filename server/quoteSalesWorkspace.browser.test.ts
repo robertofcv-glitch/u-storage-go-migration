@@ -29,7 +29,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   const context = await browser.newContext({ reducedMotion: "reduce" });
   let permission = ["module:quotes"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
   let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0;
-  let holdAttribution = false, holdQuotes = false;
+  let holdAttribution = false, holdQuotes = false, evidenceRecovered = false;
   let releaseAttribution: (() => void) | undefined, releaseQuotes: (() => void) | undefined;
   const mutations: string[] = [], settingsReads: string[] = [];
   const quote = (id: string, commercialState: string, extra = {}) => ({
@@ -39,7 +39,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   });
   const records = () => zero ? [] : [
     ...COMMERCIAL_STAGES.map(stage => quote(stage, stage, { quoteOrigin: stage === "under_review" ? "assisted" : stage === "sent" ? "partner" : "public" })),
-    quote("review", "needs_review", { commercialEvidenceUnavailable: true }),
+    quote("review", evidenceRecovered ? "submitted_new" : "needs_review", {
+      commercialEvidenceUnavailable: !evidenceRecovered, commercialClassificationFallback: evidenceRecovered,
+    }),
     quote("legacy", "needs_review", { workflowStatus: "completed", userId: "admin-fixture", followUpOwnerId: "admin-fixture" }),
      quote("team", "submitted_new", {
        followUpOwnerId: "admin-fixture", estimatedCurrency: "USD", priceProposalCurrency: "MXN",
@@ -247,6 +249,29 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByTestId("tab-assisted-sales").click();
     await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
+    // A successful list can still have unavailable evidence. Its recovery must
+    // move the same retained record into New across list, board and filters.
+    for (const lang of ["es", "en"]) {
+      const es = lang === "es";
+      evidenceRecovered = false; await visit(lang);
+      await page.getByTestId("commercial-evidence-unavailable").waitFor();
+      assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Etapa no verificada/ : /Stage unverified/);
+      // The warning remains reachable even when New filters out unverified rows.
+      await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Nueva · 3$/ : /^New · 3$/);
+      await page.getByTestId("commercial-evidence-unavailable").waitFor();
+      assert.ok(!(await ids()).includes("review"));
+      evidenceRecovered = true;
+      await page.getByRole("button", { name: es ? "Reintentar verificación" : "Retry verification", exact: true }).click();
+      await page.getByTestId("quote-row-review").waitFor();
+      assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Nueva/ : /New/);
+      assert.equal(await page.getByTestId("commercial-evidence-unavailable").count(), 0);
+      const newIds = await ids();
+      await page.getByRole("button", { name: "Kanban", exact: true }).click();
+      assert.deepEqual(await ids(), newIds);
+      const column = page.getByRole("heading", { name: COMMERCIAL_LABELS.submitted_new[es ? "es" : "en"], exact: true }).locator("..").locator("..");
+      assert.ok(await column.getByTestId("quote-row-review").count());
+    }
+    evidenceRecovered = false;
     // Failure, loading and a real zero have different visible presentations.
     failAttribution = true; failDrafts = true; await visit(); await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("Personal overview unavailable", { exact: true }).waitFor();

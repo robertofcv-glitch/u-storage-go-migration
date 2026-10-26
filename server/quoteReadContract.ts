@@ -2,17 +2,15 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import {
   quotes, users, assistedDraftClosures, inventoryItems, quoteServices, services,
   quoteAddOns, addOns, quoteInvitations, quoteBids, moverProfiles,
-  quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
-  operationalServices, serviceCollections, quotePaymentReceipts,
 } from "@shared/schema";
+import { commercialEvidenceTables } from "./commercialEvidenceContract";
 
 // Authored query dependencies only. Never accept identifiers from a request,
 // error message, SQL text, or a database diagnostic field.
 export const quoteReadDependencies = {
   "quote-base": [quotes, users],
   "quote-closures": [assistedDraftClosures],
-  "quote-evidence": [quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
-    operationalServices, serviceCollections, quotePaymentReceipts],
+  "quote-evidence": commercialEvidenceTables,
   "quote-inventory": [inventoryItems],
   "quote-services": [quoteServices, services],
   "quote-addons": [quoteAddOns, addOns],

@@ -57,6 +57,12 @@ submission revisions retain their existing attribution.
 
 ## Rollout prerequisites
 
+For the observed 88-dependency evidence blocker, use the target-separated
+diagnosis, reviewed compatibility manifest, disposable upgrade proof and
+approval handoff in [Commercial evidence compatibility](commercial-evidence-compatibility.md).
+Successful evidence reads and the unresolved-initialization database guard are
+separate capabilities; a working preview is not proof of production readiness.
+
 1. Review and install `0064_unresolved_quote_intake.sql` only through an approved
    schema rollout after the existing commercial foundation, finance, service
    execution and `0063_commercial_outcomes.sql`. No production schema changes

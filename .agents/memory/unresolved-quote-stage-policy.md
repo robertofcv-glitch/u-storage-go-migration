@@ -21,3 +21,14 @@ future analytics whenever a saved historical request enters normal review.
 Check personal sales attribution independently of funnel totals: a historical
 reviewer can also be the original creator, which must not turn classification
 initialization into submission credit.
+
+The owner also requested that Nueva be saved permanently on eligible existing
+quotes, not only projected when read.
+
+**Why:** The user explicitly selected permanent persistence for eligible
+historical quotes.
+
+**How to apply:** Use a reviewed data-only backfill without skipping evidence
+or schema safeguards. Preserve original dates/provenance and exclude
+initialization revisions from new submission/sales credit. Confirm the actual
+target and candidate snapshot before execution.

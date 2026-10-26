@@ -84,7 +84,7 @@ function QuoteCard<T extends SalesQuoteRow>({
           className="max-w-full shrink-0 border-0 px-2 py-1 text-[10px] font-semibold leading-tight"
           style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}
         >
-          {stageLabel(stage, spanish)}
+          {quote.commercialEvidenceUnavailable ? (spanish ? "Etapa no verificada" : "Stage unverified") : stageLabel(stage, spanish)}
         </Badge>
       </div>
 
