@@ -13,6 +13,7 @@ contract, isolated fixture results and required external approvals.
 | Sessions | `SESSION_SECRET` | Present. Keep stable across deployments. |
 | Backup recovery | `MIGRATION_BACKUP_PASSPHRASE` | Present; only needed for archive recovery, not ordinary app runtime. |
 | Google Places and driving distance | Server-side `GOOGLE_PLACES_API_KEY` | Configured. Live Places and Routes checks passed. The weekday 08:00 Mexico City baseline returned 5.97 km and 29 minutes for Bellas Artes → Anthropology Museum. |
+| Browser coverage maps | Separate `VITE_GOOGLE_MAPS_API_KEY` | Owner entered the browser key through Secrets, preview was restarted, and the owner added the preview website restriction. Live preview check on 2026-10-26 verified real Google base-map tiles and server-proxied city autocomplete/details, with no provider authorization errors. Signed-in editor/private saved layers and production remain unverified. |
 | Claude primary provider | Working direct `ANTHROPIC_API_KEY`; a complete managed Anthropic pair takes precedence if present | Preserve direct Claude Sonnet 5.5 and compatible parameters (no legacy custom temperature). Missing managed Anthropic variables do not disable the existing direct connection. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
 | Gmail | Replit `google-mail` connection | Authorization attached is not proof of the sender alias or sending. Earlier token-only checks overstated connectivity. Routine status is now metadata-only, unverified, and does not fabricate aliases. Sender-alias verification and approved send tests remain outstanding. |
@@ -64,9 +65,29 @@ denied the previous legacy request; the Routes API replacement subsequently pass
 a live development check with the same securely stored key. Routes requests use a
 server-side API-key header and a minimal distance/duration field mask.
 
-No Maps JavaScript or separate Geocoding API dependency was found in the current
-source: geocoding uses Places Text Search. The Google Maps MCP integration is for
-assistant tool access, not a runtime credential for the website.
+The city coverage editor and public recovery map now use **Maps JavaScript API**
+with a separate browser-restricted `VITE_GOOGLE_MAPS_API_KEY`. Coverage place
+search remains server-proxied; there is no browser Places library dependency.
+Geocoding still uses server Places Text Search, not a separate Geocoding API.
+The Google Maps MCP integration is for assistant tool access, not a runtime
+browser credential for the website.
+
+See [Browser Maps setup](city-service-areas.md#browser-maps-setup) for the owner
+checklist. Use secure Secrets entry, restart development after configuration, and
+reload preview; production needs the browser variable in its build environment
+and a **separately approved rebuild/rollout**, not just a runtime restart.
+Missing configuration prevents the script request; that condition alone is not
+evidence of a billing or referrer failure. After secure browser-key entry and a
+preview restart on 2026-10-26, a live-browser check did establish a specific
+`RefererNotAllowedMapError`. The owner then added the exact preview HTTPS host
+(`/*`) to the key's allowed websites. A subsequent real-browser check verified
+`tilesloaded`, map idle, a visible Google base map and city search resolution
+without provider authorization errors. The key was not printed; Google Cloud
+restrictions were changed by the owner, not the agent. Successful script loading
+or map construction alone is not proof of rendering: Google reported the earlier
+failure after construction.
+Authorization/load failures are setup/retry states and never evidence that an
+address is outside coverage.
 
 ### Google code-review observations
 

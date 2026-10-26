@@ -45,13 +45,48 @@ responsible for quote-save readiness.
 
 ## Browser Maps setup
 
-The client lazy loader reads `VITE_GOOGLE_MAPS_API_KEY`. It must be a distinct
-browser-restricted Maps JavaScript API key: permit only the approved development
-and eventual published HTTP referrers, and restrict APIs to the browser APIs in
-use. Configure quotas and billing alerts. Never reuse or expose the server's
-`GOOGLE_PLACES_API_KEY`. The latter continues serving server-proxied Places
-Autocomplete, Details and Text Search. Maps loader setup errors are not
-out-of-area determinations.
+The client lazy loader reads `VITE_GOOGLE_MAPS_API_KEY`. This is **separate** from
+the server's `GOOGLE_PLACES_API_KEY`; never copy the server key into a `VITE_*`
+variable. Browser keys are inherently visible in client bundles/network requests.
+Secure entry protects the setup process, not secrecy after bundling; Google Cloud
+restrictions protect the browser credential.
+
+Owner setup (requires access to the intended Google Cloud project):
+
+1. Create/approve a **distinct** browser key, restricted to **Websites (HTTP
+   referrers)**. Allow the actual approved HTTPS preview host with `/*`, including
+   the host used when opening preview in a new tab. Do not allow all websites or
+   guess a published hostname. A task fork's preview host may differ from main.
+2. Enable and API-restrict this key to **Maps JavaScript API**. The coverage
+   editor's search calls `/api/places/autocomplete` and `/api/places/details`;
+   those are server proxies using **Places API (New)** and the server key.
+   No browser Places/search library or separate Geocoding API is used here.
+3. Confirm billing readiness, bounded quotas and billing alerts. This checklist
+   does not authorize changing Google Cloud credentials, restrictions or quotas.
+4. Enter only the approved browser key as `VITE_GOOGLE_MAPS_API_KEY` through
+   Replit **Secrets**, never chat, source, screenshots or logs. Restart the
+   **Start application** development workflow and reload preview. Retry alone
+   cannot pick up a key absent from the running Vite environment.
+5. With an authorized existing admin session, open the city editor. Confirm a
+   real Google base map, available official branch markers, saved draft/published
+   overlays and a search for a non-personal public place. Do not save, publish,
+   change policy or edit existing boundaries during this check.
+
+**Production is separate:** Vite substitutes `VITE_*` at **build time**.
+Configuring a production runtime secret or restarting an old compiled bundle
+does not update its key. Under a separately approved rollout, configure the build
+environment's browser key, approve its actual published HTTP referrer, rebuild
+and deploy. This task does not approve that rollout or production verification.
+
+Missing-key, network/timeout and Google authorization errors have separate safe
+guidance. `gm_authFailure` is observed even after map construction; authorization
+errors require the owner to check API enablement, HTTP referrers, billing and
+quotas, without assuming which failed. Retry removes failed loader state and
+reinitializes maps, not coverage data; completed local draft geometry and pending
+drawing vertices remain in memory. Reloading/restarting the page is different:
+unsaved local work is not durable across a full page reload. Save an existing
+valid draft deliberately before a restart if retaining it is necessary.
+Provider/setup failures are never out-of-area determinations.
 
 The editor uses supported native editable `google.maps.Polygon` paths,
 click-to-draw and an explicit finish action. It does not use DrawingManager or
@@ -165,3 +200,32 @@ responses. It verifies bilingual mobile recovery, real DOM focus/Escape and
 fullscreen behavior, visible-map layer configuration, markers, stale results,
 draft creation/deletion/save/preview/publish. It is **not** evidence of a live
 Google Maps render, real provider eligibility, stock or an authorized booking.
+
+Browser-map repair verification also covers missing configuration (no provider
+request), failed/empty scripts, authorization rejection before and after map
+construction, a stalled script timing out and successful retry while that old
+request remains pending. Editor retry preserves exact unsaved vertices and
+published/branch layers without re-fetching or writing coverage; public recovery
+retry retains the selected quote address. These remain synthetic checks.
+
+### Live preview check after secure browser-key entry
+
+On 2026-10-26 the owner entered `VITE_GOOGLE_MAPS_API_KEY` through Secrets and
+the development workflow was restarted. A real browser on the preview HTTPS
+origin loaded the application's actual lazy loader without substituting Google's
+script. Google initially reported **`RefererNotAllowedMapError`** after map
+construction. The owner subsequently added the exact preview host (`/*`) to the
+distinct browser key's allowed websites. The follow-up real-browser check
+verified **real base-map tiles**, `tilesloaded` and map idle, and a screenshot
+showed the Google map centered on Mexico City. There were no provider
+authorization errors. No restrictions were changed by the agent, and no
+production rebuild or deployment was performed.
+
+Server-proxied autocomplete and details for **Ciudad de México** resolved a real
+location successfully. The public coverage endpoint returned HTTP 200 with no
+public cities or branches in this isolated preview; no sample boundaries or
+markers were written to fill that gap. Signed-in editor access, private saved
+draft/published overlays and official branch rendering remain unverified with
+the real provider in that signed-in editor. The capture browser has no existing admin session, and
+authentication was not bypassed. The isolated synthetic suite verifies those
+layer/retention contracts separately; it is not a live editor sign-off.

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { loadGoogleMaps, resetGoogleMapsLoader } from "./google-maps-loader";
+import { googleMapsErrorMessage, loadGoogleMaps, onGoogleMapsFailure, resetGoogleMapsLoader } from "./google-maps-loader";
 import type { CoverageResult } from "./coverage-api";
 
 type PublicCity = { id: string; name: string; nameEs: string | null; timezone: string; geometry: { type: "MultiPolygon"; coordinates: number[][][][] } };
@@ -38,6 +38,7 @@ export function CoverageRecoveryMap({ open, evidence, isSpanish }: {
   const [mapStatus, setMapStatus] = useState<MapStatus>("loading");
   const [dataAttempt, setDataAttempt] = useState(0);
   const [mapAttempt, setMapAttempt] = useState(0);
+  const [mapError, setMapError] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -61,6 +62,12 @@ export function CoverageRecoveryMap({ open, evidence, isSpanish }: {
     if (!open || !coverage || !node.current) return;
     let active = true;
     setMapStatus("loading");
+    const reportFailure = (error: unknown) => {
+      if (!active) return;
+      setMapError(googleMapsErrorMessage(error, isSpanish));
+      setMapStatus("error");
+    };
+    const unsubscribe = onGoogleMapsFailure(reportFailure);
     loadGoogleMaps().then(google => {
       if (!active || !node.current) return;
       overlaysRef.current.forEach(item => item.setMap?.(null));
@@ -154,9 +161,12 @@ export function CoverageRecoveryMap({ open, evidence, isSpanish }: {
         map.fitBounds(bounds, 48);
       }
       setMapStatus("ready");
-    }).catch(() => { if (active) setMapStatus("error"); });
+    }).catch(reportFailure);
     return () => {
       active = false;
+      unsubscribe();
+      if (mapRef.current) window.google?.maps?.event?.clearInstanceListeners(mapRef.current);
+      mapRef.current = null;
       overlaysRef.current.forEach(item => item.setMap?.(null));
       overlaysRef.current = [];
     };
@@ -186,7 +196,7 @@ export function CoverageRecoveryMap({ open, evidence, isSpanish }: {
           <p className="mt-2 text-sm font-semibold text-[#38291f]">{text(isSpanish, "El mapa no está disponible", "The map is unavailable")}</p>
           <p className="mt-1 text-xs text-muted-foreground">{dataStatus === "error"
             ? text(isSpanish, "No pudimos cargar las zonas públicas.", "We couldn’t load the public service areas.")
-            : text(isSpanish, "No se pudo iniciar Google Maps. Verifica la clave pública del navegador.", "Google Maps could not start. Check the browser-restricted key.")}</p>
+             : mapError}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => {
             if (dataStatus === "error") setDataAttempt(value => value + 1);
             if (mapStatus === "error") retryMap();

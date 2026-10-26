@@ -66,6 +66,7 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     cacheDir: path.join(directory, "vite-cache"),
     plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
     css: { postcss: { plugins: [] } },
+    define: { "import.meta.env.VITE_GOOGLE_MAPS_API_KEY": '(window.__missingBrowserKey ? "" : "synthetic-browser-only")' },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } },
     appType: "custom",
@@ -235,8 +236,119 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     await editorPage.waitForFunction(() => (window as any).__nativeGoogleMaps?.lastMap?.polygons?.some((polygon: any) => polygon.options.editable === true));
     assert.equal(publishCalls, 1, "publish occurs only after explicit impact review");
     assert.ok(draftGeometry?.coordinates?.length === 1, "newly drawn MultiPolygon geometry is serialized and saved");
+    // Late authorization failures must not discard the unsaved local draft.
+    await editorPage.getByRole("button", { name: "Draw area" }).click();
+    await editorPage.evaluate(`(() => {
+      const map = window.__nativeGoogleMaps.lastMap;
+      const point = (lat, lng) => ({ lat: () => lat, lng: () => lng });
+      map.fire("click", { latLng: point(19.3, -99.3) });
+      map.fire("click", { latLng: point(19.3, -99.22) });
+      map.fire("click", { latLng: point(19.38, -99.22) });
+      map.fire("dblclick", {});
+    })()`);
+    await editorPage.getByRole("button", { name: "Delete area 2" }).waitFor();
+    const localPaths = () => editorPage.evaluate(() => {
+      const map = (window as any).__nativeGoogleMaps.lastMap;
+      return map.polygons.filter((p: any) => p.map === map && p.options.editable).map((p: any) => p.path.values.map((point: any) => [point.lng(), point.lat()]));
+    });
+    const unsavedPaths = await localPaths();
+    assert.equal(draftGeometry.coordinates.length, 1, "second local polygon has not been saved");
+    const beforeRetry = await editorPage.getByText(/Current draft:/).innerText();
+    await editorPage.evaluate(() => (window as any).gm_authFailure());
+    await editorPage.getByRole("alert").getByText(/Google did not authorize/).waitFor();
+    await editorPage.getByRole("button", { name: "Retry map" }).click();
+    await editorPage.getByRole("alert").waitFor({ state: "detached" });
+    assert.equal(await editorPage.getByText(/Current draft:/).innerText(), beforeRetry);
+    assert.deepEqual(await localPaths(), unsavedPaths, "retry preserves exact unsaved vertices");
+    assert.equal(await editorPage.evaluate(() => document.querySelectorAll('script[src*="maps.googleapis.com/maps/api/js"]').length), 1, "retry removes failed script instead of accumulating loaders");
+    const retriedLayers = await editorPage.evaluate(() => {
+      const map = (window as any).__nativeGoogleMaps.lastMap;
+      return { polygons: map.polygons.filter((p: any) => p.map === map).length, markers: map.markers.filter((m: any) => m.map === map).length };
+    });
+    assert.deepEqual(retriedLayers, { polygons: 3, markers: 1 });
+    await editorPage.getByPlaceholder("Search a city or place").fill("Bellas Artes");
+    await editorPage.getByRole("button", { name: "Search", exact: true }).click();
+    await editorPage.waitForFunction(() => (window as any).__nativeGoogleMaps.lastMap.center?.lat === 19.31);
     assert.deepEqual(editorErrors, []);
     await editorContext.close();
+
+    // Neither missing configuration nor failed provider startup can write coverage.
+    for (const failure of ["missing", "network", "unavailable", "authorization", "timeout"]) {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      if (failure === "missing") await page.addInitScript(() => { (window as any).__missingBrowserKey = window.name !== "configured"; });
+      if (failure === "timeout") await page.clock.install();
+      let attempts = 0;
+      let writes = 0;
+      let reads = 0;
+      let fail = true;
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.route("**/*", async route => {
+        const request = route.request();
+        if (request.url().includes("/api/admin/cities/test-city/coverage")) {
+          if (request.method() === "GET") reads++;
+          else writes++;
+        }
+        if (request.url().startsWith("https://maps.googleapis.com/")) {
+          attempts++;
+          if (fail && failure === "network") return route.abort();
+          if (fail && failure === "unavailable") return route.fulfill({ contentType: "application/javascript", body: "/* no Maps namespace */" });
+          if (fail && failure === "authorization") return route.fulfill({ contentType: "application/javascript", body: "window.gm_authFailure();" });
+          if (fail && failure === "timeout") return; // held until the page closes
+        }
+        return routeApi(route);
+      });
+      await page.goto(`${base}/?lang=en`);
+      await page.getByRole("button", { name: "Open editor" }).click();
+      if (failure === "timeout") {
+        await page.waitForFunction(() => document.querySelector('script[src*="maps.googleapis.com"]'));
+        await page.clock.fastForward(20_001);
+      }
+      const alert = page.getByRole("alert");
+      await alert.waitFor();
+      assert.match(await alert.innerText(), failure === "missing" ? /VITE_GOOGLE_MAPS_API_KEY/ : failure === "authorization" ? /Google did not authorize/ : /Google Maps could not load/);
+      assert.equal(await page.getByRole("button", { name: "Draw area" }).isDisabled(), true);
+      if (failure === "missing") assert.equal(attempts, 0, "missing configuration never requests Google");
+      if (failure === "timeout") await page.clock.resume();
+      fail = false;
+      await page.evaluate(() => { (window as any).__missingBrowserKey = false; });
+      await page.getByRole("button", { name: "Retry map" }).click();
+      if (failure === "missing") {
+        await alert.getByText(/VITE_GOOGLE_MAPS_API_KEY/).waitFor();
+        assert.equal(attempts, 0, "retry cannot configure a missing build-time key");
+        // Simulate a newly configured Vite environment on a fresh document.
+        await page.evaluate(() => { window.name = "configured"; });
+        await page.reload();
+        await page.getByRole("button", { name: "Open editor" }).click();
+      }
+      await alert.waitFor({ state: "detached", timeout: 5_000 }).catch(async error => {
+        throw new Error(`${failure} retry failed (requests=${attempts}): ${await alert.innerText()}`, { cause: error });
+      });
+      await page.waitForFunction(() => document.querySelector('[data-testid="admin-coverage-map"]')?.dataset.fakeGoogleMap === "rendered", null, { timeout: 5_000 }).catch(async error => {
+        throw new Error(`${failure} map not rendered (requests=${attempts}, errors=${errors.join(",")}): ${await page.locator("main").innerText()}`, { cause: error });
+      });
+      assert.equal(reads, failure === "missing" ? 2 : 1, "only a full page reload re-fetches saved coverage");
+      assert.equal(writes, 0, "map retry never saves or publishes coverage");
+      assert.equal(attempts, failure === "missing" ? 1 : 2);
+      assert.deepEqual(errors, []);
+
+      // Exercise the public consumer independently, including late failure recovery.
+      await page.getByTestId("coverage-address-input").fill("Outside address");
+      await page.getByTestId("suggestion-place-outside").click();
+      await page.getByRole("button", { name: "View service area" }).click();
+      const dialog = page.getByTestId("coverage-recovery-dialog");
+      await page.waitForFunction(() => document.querySelector('[data-testid="coverage-recovery-map"]')?.dataset.fakeGoogleMap === "rendered");
+      await page.evaluate(() => (window as any).gm_authFailure());
+      await dialog.getByText("The map is unavailable", { exact: true }).waitFor();
+      assert.match(await dialog.innerText(), /has not been classified as outside coverage/);
+      await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+      await dialog.getByText("The map is unavailable", { exact: true }).waitFor({ state: "detached" });
+      assert.equal(await page.getByTestId("retained-address").innerText(), "Outside Street, Test City");
+      assert.equal(writes, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
   } finally {
     await browser.close();
     await vite.close();

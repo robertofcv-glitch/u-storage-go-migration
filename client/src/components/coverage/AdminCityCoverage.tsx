@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import type { CoverageGeometry } from "./coverage-api";
-import { loadGoogleMaps, resetGoogleMapsLoader } from "./google-maps-loader";
+import { googleMapsErrorMessage, loadGoogleMaps, onGoogleMapsFailure, resetGoogleMapsLoader } from "./google-maps-loader";
 
 type Branch = { id: string; name: string; address: string; lat: number | string; lng: number | string; googlePlaceId: string; cityId: string };
 type State = {
@@ -31,6 +31,11 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
   const [geometry, setGeometry] = useState<CoverageGeometry | null>(null);
   const [loading, setLoading] = useState(true);
   const [mapError, setMapError] = useState("");
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const [mapReady, setMapReady] = useState(false);
+  const geometryRef = useRef(geometry);
+  geometryRef.current = geometry;
+  const pendingPathRef = useRef<Array<{ lat: number; lng: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const drawingRef = useRef(false);
@@ -108,6 +113,13 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
   useEffect(() => {
     if (!mapNode.current || !data) return;
     let alive = true;
+    setMapReady(false);
+    const reportFailure = (error: unknown) => {
+      if (!alive) return;
+      setMapReady(false);
+      setMapError(googleMapsErrorMessage(error, es, true));
+    };
+    const unsubscribe = onGoogleMapsFailure(reportFailure);
     loadGoogleMaps().then(google => {
       if (!alive || !mapNode.current) return;
       const firstLocatedBranch = data.branches.find(branch => branch.lat != null && branch.lng != null
@@ -116,12 +128,14 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
       const center = firstLocatedBranch && { lat: Number(firstLocatedBranch.lat), lng: Number(firstLocatedBranch.lng) };
       const map = new google.maps.Map(mapNode.current, { center: center || { lat: 23.6, lng: -102.5 }, zoom: center ? 11 : 5, mapTypeControl: false, streetViewControl: false, fullscreenControl: false });
       mapRef.current = map;
-      redraw(map, geometry, data.published, data.branches);
+      redraw(map, geometryRef.current, data.published, data.branches);
+      (map as any).__coverageDraftPath = pendingPathRef.current;
+      if (pendingPathRef.current.length) (map as any).__coverageGuide = new google.maps.Polyline({ path: pendingPathRef.current, map, strokeColor: "#c35b18", strokeWeight: 2 });
       map.addListener("click", (event: any) => {
         if (!drawingRef.current || !event.latLng) return;
         const point = { lat: event.latLng.lat(), lng: event.latLng.lng() };
         const pending = (map as any).__coverageDraftPath || [];
-        pending.push(point); (map as any).__coverageDraftPath = pending;
+        pending.push(point); (map as any).__coverageDraftPath = pending; pendingPathRef.current = pending;
         (map as any).__coverageGuide?.setMap(null);
         (map as any).__coverageGuide = new google.maps.Polyline({ path: pending, map, strokeColor: "#c35b18", strokeWeight: 2 });
       });
@@ -132,13 +146,25 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
         const poly = new google.maps.Polygon({ paths: pending, map, editable: true, fillColor: "#f58a31", fillOpacity: .24, strokeColor: "#c35b18", strokeWeight: 3, zIndex: 2 });
         const editablePath = poly.getPath();
         ["insert_at", "set_at", "remove_at"].forEach(eventName => editablePath.addListener(eventName, () => { setGeometry(serialize()); setImpact(null); }));
-        shapesRef.current.push(poly); (map as any).__coverageDraftPath = [];
+        shapesRef.current.push(poly); (map as any).__coverageDraftPath = []; pendingPathRef.current = [];
         setGeometry(serialize()); setImpact(null); setDrawing(false); drawingRef.current = false;
       });
       setMapError("");
-    }).catch(error => setMapError(error.message === "missing_key" ? tr(es, "Falta configurar la clave pública de Google Maps.", "The browser-restricted Google Maps key is not configured.") : tr(es, "No se pudo cargar Google Maps.", "Google Maps could not be loaded.")));
-    return () => { alive = false; };
-  }, [data, cityId]);
+      setMapReady(true);
+    }).catch(reportFailure);
+    return () => {
+      alive = false;
+      unsubscribe();
+      const map = mapRef.current;
+      if (map) {
+        window.google?.maps?.event?.clearInstanceListeners(map);
+        (map as any).__coverageGuide?.setMap(null);
+      }
+      [...shapesRef.current, ...publishedShapesRef.current, ...branchesRef.current].forEach(item => item.setMap(null));
+      shapesRef.current = []; publishedShapesRef.current = []; branchesRef.current = [];
+      mapRef.current = null;
+    };
+  }, [data, cityId, mapAttempt, es]);
   useEffect(() => {
     if (mapRef.current && data) redraw(mapRef.current, geometry, data.published, data.branches);
   }, [geometry, data?.published, data?.branches]);
@@ -199,7 +225,10 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
       const result = await details.json(); const point = result.location || result.geometry?.location;
       const lat = typeof point?.lat === "function" ? point.lat() : Number(point?.lat);
       const lng = typeof point?.lng === "function" ? point.lng() : Number(point?.lng);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) mapRef.current?.panTo({ lat, lng });
+      const resolvedLat = Number(point?.latitude ?? lat);
+      const resolvedLng = Number(point?.longitude ?? lng);
+      if (!Number.isFinite(resolvedLat) || !Number.isFinite(resolvedLng)) throw new Error("location");
+      mapRef.current?.panTo({ lat: resolvedLat, lng: resolvedLng });
     } catch { setMessage(tr(es, "La búsqueda de lugares no está disponible.", "Place search is unavailable.")); }
   };
 
@@ -259,12 +288,13 @@ export function AdminCityCoverage({ cityId, cityName }: { cityId: string; cityNa
     <p className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{tr(es, "La cobertura y los traslados entre ciudades son controles separados. Activa intercity solo cuando las operaciones estén preparadas.", "Coverage and intercity moves are separate controls. Enable intercity only when operations are ready.")}</p>
     <div className="mt-4 flex flex-wrap gap-2">
       <div className="flex min-w-48 flex-1 gap-2"><Input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === "Enter" && void searchCity()} placeholder={tr(es, "Buscar ciudad o lugar", "Search a city or place")} /><Button variant="outline" size="icon" onClick={() => void searchCity()} aria-label={tr(es, "Buscar", "Search")}><Search className="h-4 w-4" /></Button></div>
-      <Button variant={drawing ? "default" : "outline"} onClick={() => { const next = !drawing; drawingRef.current = next; setDrawing(next); (mapRef.current as any).__coverageDraftPath = []; if (!next) (mapRef.current as any).__coverageGuide?.setMap(null); if (next) setMessage(tr(es, "Haz clic en 3 o más puntos y doble clic para cerrar la zona.", "Click 3 or more points, then double-click to close the area.")); }}><Plus className="mr-2 h-4 w-4" />{drawing ? tr(es, "Dibujando…", "Drawing…") : tr(es, "Dibujar zona", "Draw area")}</Button>
+      <Button disabled={!mapReady} variant={drawing ? "default" : "outline"} onClick={() => { const next = !drawing; drawingRef.current = next; setDrawing(next); pendingPathRef.current = []; (mapRef.current as any).__coverageDraftPath = []; if (!next) (mapRef.current as any).__coverageGuide?.setMap(null); if (next) setMessage(tr(es, "Haz clic en 3 o más puntos y doble clic para cerrar la zona.", "Click 3 or more points, then double-click to close the area.")); }}><Plus className="mr-2 h-4 w-4" />{drawing ? tr(es, "Dibujando…", "Drawing…") : tr(es, "Dibujar zona", "Draw area")}</Button>
       <Button variant="outline" disabled={!geometry?.coordinates.length} onClick={() => { shapesRef.current.at(-1)?.setMap(null); shapesRef.current.pop(); setGeometry(serialize()); setImpact(null); }}><Trash2 className="mr-2 h-4 w-4" />{tr(es, "Eliminar última zona", "Delete last area")}</Button>
       <Button variant="outline" onClick={() => { shapesRef.current.forEach(s => s.setMap(null)); shapesRef.current = []; setGeometry(null); setImpact(null); }}><Trash2 className="mr-2 h-4 w-4" />{tr(es, "Borrar todo", "Clear all")}</Button>
     </div>
     <div className="relative mt-3 overflow-hidden rounded-xl border bg-[#eee9e1]">
-      {mapError ? <div className="flex min-h-64 flex-col items-center justify-center gap-3 p-6 text-center"><CircleHelp className="h-8 w-8 text-amber-700" /><p className="text-sm">{mapError}</p><Button variant="outline" onClick={() => { resetGoogleMapsLoader(); setMapError(""); setData(current => current ? { ...current } : current); }}><RefreshCw className="mr-2 h-4 w-4" />{tr(es, "Reintentar mapa", "Retry map")}</Button></div> : <div ref={mapNode} data-testid="admin-coverage-map" className="h-[320px] w-full sm:h-[410px]" />}
+      <div ref={mapNode} data-testid="admin-coverage-map" className="h-[320px] w-full sm:h-[410px]" />
+      {mapError && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#eee9e1] p-6 text-center"><CircleHelp className="h-8 w-8 text-amber-700" /><p className="text-sm">{mapError}</p><Button variant="outline" onClick={() => { resetGoogleMapsLoader(); setMapError(""); setMapAttempt(value => value + 1); }}><RefreshCw className="mr-2 h-4 w-4" />{tr(es, "Reintentar mapa", "Retry map")}</Button></div>}
       {drawing && <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white/95 px-3 py-2 text-xs shadow">{tr(es, "Clic para añadir puntos · doble clic para cerrar", "Click to add vertices · double-click to close")}</div>}
     </div>
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">

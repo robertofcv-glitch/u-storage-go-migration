@@ -2,6 +2,7 @@
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
 - [Launch and authentication scope](fresh-launch-policy.md) — repair Clerk on the existing platform without a separate workspace; clean-data launch remains separately approved.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
+- [Browser map recovery](browser-map-recovery.md) — separate browser-key approval from server Places; timed-out script retries must not rejoin stalled requests.
 - [City-local scheduling](city-timezone-intent.md) — quotes, services, jobs and related dates should use the relevant city's local timezone.
 - [City review authority](city-review-authority.md) — infer availability city from pickup; review contractual city authority, preserve frozen agreements, and never treat ETA as an appointment.
 - [Service-area approval boundary](service-area-intent.md) — same-city polygons supplement branch rules; coverage, intercity and production activation require separate approval.
