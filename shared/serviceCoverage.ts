@@ -72,9 +72,10 @@ export function validateCoverageGeometry(value: unknown): CoverageGeometry {
     for(const v of r) if(!Array.isArray(v)||v.length!==2||!validCoveragePoint({lng:v[0],lat:v[1]})) return invalid("coordinates");
     if(!equal(r[0],r[r.length-1])) return invalid("ring must be closed");
     if(Math.max(...r.map(v=>v[0]))-Math.min(...r.map(v=>v[0]))>180) return invalid("antimeridian wrapping unsupported");
+    // Report collapsed edges before intersection checks on their neighbours.
+    for(let i=0;i<r.length-1;i++) if(equal(r[i],r[i+1])) return invalid("duplicate vertex");
     let area=0;
     for(let i=0;i<r.length-1;i++) {
-      if(equal(r[i],r[i+1])) return invalid("duplicate vertex");
       area+=r[i][0]*r[i+1][1]-r[i+1][0]*r[i][1];
       for(let j=i+1;j<r.length-1;j++) {
         if(j===i+1 || (i===0&&j===r.length-2)) continue;

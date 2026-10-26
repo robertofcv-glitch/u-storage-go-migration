@@ -33,6 +33,12 @@ test("city interiors cannot overlap; shared borders are explicitly ambiguous",()
   assert.throws(()=>cityForCoveragePoint(cities,{lng:2,lat:1}),{code:"COVERAGE_AMBIGUOUS"});
   assert.equal(cityForCoveragePoint(cities,{lng:1,lat:1}).id,"a");
 });
+test("a collapsed closing edge is rejected rather than normalized away",()=>{
+  const g=square();
+  const ring=g.coordinates[0][0];
+  ring[ring.length-2]=[...ring[0]];
+  assert.throws(()=>validateCoverageGeometry(g),/duplicate vertex/);
+});
 test("same city default, opt-in intercity never allows uncovered coordinates",()=>{
   const cities=[{id:"a",name:"A",geometry:square()},{id:"b",name:"B",geometry:square(5,5)}];
   assert.throws(()=>evaluateCoveragePair(cities,{lng:1,lat:1},{lng:6,lat:6}),{code:"COVERAGE_INTERCITY_DISABLED"});

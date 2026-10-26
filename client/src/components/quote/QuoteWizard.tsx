@@ -23,6 +23,7 @@ import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { checkCoverage, type CoverageResult } from "@/components/coverage/coverage-api";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
@@ -711,6 +712,18 @@ export function QuoteWizard({
   // Save all current form data to the database
   const eligibilityMessage = (code?: string, fallback?: string) => {
     const messages: Record<string, { es: string; en: string }> = {
+      COVERAGE_OUTSIDE: {
+        es: "Una dirección está fuera del área de servicio. Tus datos se conservan; cambia la dirección o contacta al equipo Comercial.",
+        en: "An address is outside the service area. Your input is preserved; change the address or contact our Commercial team.",
+      },
+      COVERAGE_INTERCITY_DISABLED: {
+        es: "El origen y destino deben estar en la misma ciudad cubierta. Tus datos se conservan.",
+        en: "Pickup and destination must be in the same covered city. Your input is preserved.",
+      },
+      COVERAGE_AMBIGUOUS: {
+        es: "La dirección está en un límite compartido y requiere revisión. Tus datos se conservan.",
+        en: "This address is on a shared boundary and needs review. Your input is preserved.",
+      },
       BRANCH_UNAVAILABLE: {
         es: "La sucursal seleccionada ya no está disponible. Selecciona otra sucursal oficial.",
         en: "The selected branch is no longer available. Select another official branch.",
@@ -1035,8 +1048,10 @@ export function QuoteWizard({
           setCoverageEvidence((err as { result?: CoverageResult }).result || null);
           setCoverageRecoveryOpen(false);
           setAddressValidationError({
-            message: isSpanish ? "No pudimos confirmar la cobertura. Tu cotización sigue guardada." : "We couldn't confirm coverage. Your quote is still saved.",
-            retryable: true,
+            message: code === "COVERAGE_OUTSIDE"
+              ? (isSpanish ? "Una dirección está fuera del área de servicio. Tus datos se conservan; cambia la dirección o contacta al equipo Comercial." : "An address is outside the service area. Your input is preserved; change the address or contact our Commercial team.")
+              : (isSpanish ? "No pudimos confirmar la cobertura. Tu cotización sigue guardada." : "We couldn't confirm coverage. Your quote is still saved."),
+            retryable: !["COVERAGE_OUTSIDE", "COVERAGE_INTERCITY_DISABLED", "COVERAGE_AMBIGUOUS"].includes(code),
           });
         } else setAddressValidationError({ retryable: true });
         return;
@@ -1580,6 +1595,7 @@ export function QuoteWizard({
                   <div>
                     <p>{persistenceError.message}</p>
                     {coverageFailureCode && <Button type="button" size="sm" variant="outline" onClick={()=>setCoverageRecoveryOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</Button>}
+                    {coverageFailureCode === "COVERAGE_OUTSIDE" && <CoverageCommercialContact isSpanish={isSpanish} />}
                     {persistenceError.reference && (
                       <p className="mt-1 text-xs">
                         {isSpanish ? "Referencia de soporte" : "Support reference"}: {persistenceError.reference}
@@ -1767,6 +1783,7 @@ export function QuoteWizard({
                         {coverageFailureCode && <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setCoverageRecoveryOpen(true)}>
                           {isSpanish ? "Ver área de servicio" : "View service area"}
                         </Button>}
+                        {coverageFailureCode === "COVERAGE_OUTSIDE" && <CoverageCommercialContact isSpanish={isSpanish} />}
                         {addressValidationError.nearestName && (
                           <p className="mt-2 text-destructive">
                             {isSpanish ? "Sucursal más cercana: " : "Nearest location: "}

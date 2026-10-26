@@ -21,7 +21,10 @@ const syntheticGoogleMaps = `
     constructor(values=[]) { this.values=values.map(p => p instanceof LatLng ? p : new LatLng(p.lat,p.lng)); this.listeners={}; }
     getLength(){return this.values.length;}
     getAt(i){return this.values[i];}
-    addListener(name, fn){(this.listeners[name] ||= []).push(fn); return {remove(){}};}
+    addListener(name, fn){(this.listeners[name] ||= []).push(fn); return {remove:()=>{this.listeners[name]=this.listeners[name].filter(item=>item!==fn);}};}
+    fire(name, ...args){(this.listeners[name] || []).slice().forEach(fn=>fn(...args));}
+    insertAt(index, value){this.values.splice(index,0,value instanceof LatLng?value:new LatLng(value.lat,value.lng));this.fire("insert_at",index);}
+    setAt(index, value){this.values[index]=value instanceof LatLng?value:new LatLng(value.lat,value.lng);this.fire("set_at",index);}
   }
   class Map {
     constructor(node, options){ this.node=node; this.options=options; this.listeners={}; this.polygons=[]; this.markers=[]; this.node.dataset.fakeGoogleMap="rendered"; env.maps.push(this); env.lastMap=this; }
@@ -40,7 +43,9 @@ const syntheticGoogleMaps = `
     setMap(map){this.map=map;}
   }
   class Marker {
-    constructor(options){this.options=options;this.map=options.map;this.map?.markers.push(this);env.markers.push(this);}
+    constructor(options){this.options=options;this.map=options.map;this.listeners={};this.map?.markers.push(this);env.markers.push(this);}
+    addListener(name,fn){(this.listeners[name] ||= []).push(fn);return {remove:()=>{this.listeners[name]=this.listeners[name].filter(item=>item!==fn);}};}
+    fire(name){(this.listeners[name]||[]).slice().forEach(fn=>fn());}
     setMap(map){this.map=map;}
   }
   class OverlayView {
@@ -83,6 +88,10 @@ test("service-area recovery map, stale autocomplete protection, and native admin
   let revision = 8;
   let draftVersion = 0;
   let publishCalls = 0;
+  let previewCalls = 0;
+  let testCalls = 0;
+  let putCalls = 0;
+  let saveFailure = 0;
   const cityState = () => ({
     revision, enabled: false, allowIntercity: false, draftVersion, publishedVersion: 1,
     draft: draftGeometry,
@@ -97,14 +106,25 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     if (url.pathname === "/api/places/autocomplete") {
       const input = url.searchParams.get("input") || "";
       if (stale && input === "Old address") await new Promise(resolve => setTimeout(resolve, 450));
-      const description = input === "New address" ? "New Street, Test City" : input === "Old address" ? "Old Street, Test City" : "Outside Street, Test City";
-      const placeId = input === "New address" ? "place-new" : input === "Old address" ? "place-old" : "place-outside";
+      const descriptions: Record<string, string> = {
+        "New address": "New Street, Test City", "Old address": "Old Street, Test City",
+        "Unresolved address": "Unresolved address, Test City", "Provider issue": "Provider issue, Test City",
+        "Unknown error": "Unknown error, Test City",
+      };
+      const description = descriptions[input] || "Outside Street, Test City";
+      const placeId = input === "New address" ? "place-new" : input === "Old address" ? "place-old" : input === "Unresolved address" ? "place-unresolved" : input === "Provider issue" ? "place-provider" : input === "Unknown error" ? "place-unknown" : "place-outside";
       return route.fulfill({ json: { suggestions: [{ placeId, description, mainText: description.split(",")[0], secondaryText: "Test City" }] } });
     }
     if (url.pathname.startsWith("/api/places/details/")) {
       return route.fulfill({ json: { location: { latitude: 19.31, longitude: -99.31 } } });
     }
     if (url.pathname === "/api/coverage/check") {
+      const body = route.request().postDataJSON();
+      const address = String(body.fromAddress || "");
+      if (address.includes("Unresolved")) return route.fulfill({ status: 422, json: { ok: false, code: "COVERAGE_UNRESOLVED", revision: 14, enabled: true } });
+      if (address.includes("Provider")) return route.fulfill({ status: 503, json: { ok: false, code: "COVERAGE_PROVIDER_UNAVAILABLE", revision: 14, enabled: true } });
+      if (address.includes("Unknown")) return route.fulfill({ status: 422, json: { ok: false, code: "UNRECOGNIZED_LOOKUP_FAILURE", revision: 14, enabled: true } });
+      if (address.includes("New")) return route.fulfill({ json: { ok: true, enabled: true, revision: 14 } });
       return route.fulfill({ status: 422, json: {
         ok: false, code: "COVERAGE_OUTSIDE", revision: 14, enabled: true,
         from: { point: { lat: 19.31, lng: -99.31 }, cityId: "test-city", cityName: "Test City", timezone: "America/Mexico_City" },
@@ -120,12 +140,15 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       return route.fulfill({ json: cityState() });
     }
     if (url.pathname === "/api/admin/cities/test-city/coverage" && route.request().method() === "PUT") {
+      putCalls++;
+      if (saveFailure) return route.fulfill({status:saveFailure,json:{message:"Failed query SELECT private@example.test"}});
       const body = route.request().postDataJSON();
       assert.ok(body.expectedRevision === revision);
       draftGeometry = body.geometry; revision++; draftVersion++;
       return route.fulfill({ json: cityState() });
     }
     if (url.pathname === "/api/admin/cities/test-city/coverage/preview") {
+      previewCalls++;
       return route.fulfill({ json: { includedBranches: [{ id: "branch-1", name: "Centro" }], excludedBranches: [], editableQuoteCount: 2, immutableCommitmentsPreserved: true } });
     }
     if (url.pathname === "/api/admin/cities/test-city/coverage/publish") {
@@ -133,6 +156,7 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       return route.fulfill({ json: cityState() });
     }
     if (url.pathname === "/api/admin/cities/test-city/coverage/test") {
+      testCalls++;
       return route.fulfill({ json: { ok: true, inside: true } });
     }
     return route.fulfill({ json: {} });
@@ -151,13 +175,20 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       await page.getByTestId("suggestion-place-outside").click();
       const viewArea = page.getByRole("button", { name: lang === "es" ? "Ver área de servicio" : "View service area" });
       await viewArea.waitFor();
-      await viewArea.click();
-      const dialog = page.getByTestId("coverage-recovery-dialog");
-      await dialog.waitFor();
-      await page.getByTestId("coverage-recovery-map").waitFor({ state: "attached" });
-      await page.waitForFunction(() => document.querySelector('[data-testid="coverage-recovery-map"]')?.dataset.fakeGoogleMap === "rendered");
-      assert.match(await dialog.innerText(), lang === "es" ? /fuera del área/ : /outside the service area/);
-      assert.match(await dialog.innerText(), lang === "es" ? /misma ciudad/ : /same covered city/);
+       assert.equal(await page.getByTestId("retained-address").innerText(), "Outside Street, Test City", "confirmed outside result preserves the selected address text");
+       const outsideNotice = page.getByRole("status").filter({ hasText: lang === "es" ? /fuera del área de servicio/ : /outside the service area/ });
+       await outsideNotice.waitFor();
+       assert.equal(await outsideNotice.locator('a[href="tel:8009660000"]').count(), 1, "confirmed outside input notice links to the existing Commercial telephone channel");
+       await outsideNotice.getByRole("button", { name: lang === "es" ? "Cambiar dirección" : "Change address" }).click();
+       assert.equal(await input.evaluate(element => element === document.activeElement), true, "change-address action returns focus to the retained address input");
+       await outsideNotice.getByRole("button", { name: lang === "es" ? "Ver área de servicio" : "View service area" }).click();
+       const dialog = page.getByTestId("coverage-recovery-dialog");
+       await dialog.waitFor();
+       await page.getByTestId("coverage-recovery-map").waitFor({ state: "attached" });
+       await page.waitForFunction(() => document.querySelector('[data-testid="coverage-recovery-map"]')?.dataset.fakeGoogleMap === "rendered");
+       assert.match(await dialog.innerText(), lang === "es" ? /fuera del área/ : /outside the service area/);
+       assert.match(await dialog.innerText(), lang === "es" ? /misma ciudad/ : /same covered city/);
+       assert.equal(await dialog.locator('a[href="tel:8009660000"]').count(), 1, "confirmed outside recovery dialog includes the Commercial telephone contact");
       assert.ok(await dialog.getByText(lang === "es" ? "Ciudad Prueba" : "Test City", { exact: true }).count() > 0, "published city labels render");
       const bounds = await dialog.boundingBox();
       assert.ok(bounds && bounds.width >= 389 && bounds.height >= 843, "recovery dialog is fullscreen on a phone viewport");
@@ -188,6 +219,28 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     await stalePage.waitForTimeout(550);
     assert.equal(await stalePage.getByTestId("suggestion-place-old").count(), 0, "late autocomplete results cannot replace newer input");
     assert.equal(await stalePage.getByTestId("retained-address").innerText(), "New address");
+    await staleInput.fill("Outside address");
+    await stalePage.getByTestId("suggestion-place-outside").click();
+    const staleOutsideNotice = stalePage.getByRole("status").filter({ hasText: /outside the service area/ });
+    await staleOutsideNotice.waitFor();
+    assert.equal(await staleOutsideNotice.locator('a[href="tel:8009660000"]').count(), 1);
+    await staleInput.fill("New address");
+    await stalePage.getByTestId("suggestion-place-new").click();
+    await stalePage.waitForFunction(() => !Array.from(document.querySelectorAll('[role="status"]')).some(node => /outside the service area/i.test(node.textContent || "")));
+    assert.equal(await stalePage.locator('a[href="tel:8009660000"]').count(), 0, "successful new selection clears the previous outside denial and Commercial contact");
+
+    for (const scenario of [
+      { query: "Unresolved address", id: "place-unresolved" },
+      { query: "Provider issue", id: "place-provider" },
+      { query: "Unknown error", id: "place-unknown" },
+    ]) {
+      await staleInput.fill(scenario.query);
+      await stalePage.getByTestId(`suggestion-${scenario.id}`).waitFor();
+      await stalePage.getByTestId(`suggestion-${scenario.id}`).click();
+      await stalePage.waitForTimeout(100);
+      assert.equal(await stalePage.locator('a[href="tel:8009660000"]').count(), 0, `${scenario.query} is not presented as an outside-area denial`);
+      assert.equal(await stalePage.getByRole("status").filter({ hasText: /outside the service area/i }).count(), 0, `${scenario.query} does not show outside-area language`);
+    }
     await staleContext.close();
 
     const editorContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -211,8 +264,20 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       map.fire("click", { latLng: point(19.25, -99.35) });
       map.fire("click", { latLng: point(19.25, -99.2) });
       map.fire("click", { latLng: point(19.4, -99.2) });
-      map.fire("dblclick", {});
     })()`);
+    assert.equal(await editorPage.getByRole("button", { name: /Save draft/ }).isDisabled(), true, "save is disabled while geometry is pending");
+    const pendingRequests = { putCalls, previewCalls, testCalls, publishCalls };
+    await editorPage.getByPlaceholder("Enter a full address").fill("Test address");
+    assert.equal(await editorPage.getByRole("button", { name: "Check" }).isDisabled(), true, "address test is guarded while a polygon is pending");
+    assert.equal(await editorPage.getByRole("button", { name: /Review impact/ }).isDisabled(), true, "impact review is disabled while geometry is pending");
+    assert.deepEqual({ putCalls, previewCalls, testCalls, publishCalls }, pendingRequests, "pending geometry cannot call persistence, preview, address test, or publication");
+    await editorPage.getByRole("button", { name: /Close polygon/ }).waitFor();
+    await editorPage.evaluate(() => {
+      const map = (window as any).__nativeGoogleMaps.lastMap;
+      const start = map.markers.find((marker: any) => marker.map === map && /close the area/i.test(marker.options.title));
+      if (!start) throw new Error("distinct pending start marker was not rendered");
+      start.fire("click");
+    });
     await editorPage.getByRole("button", { name: "Delete area 1" }).waitFor();
     const layeredStyles = await editorPage.evaluate(`(() => {
       const map = window.__nativeGoogleMaps.lastMap;
@@ -227,8 +292,55 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       map.fire("click", { latLng: point(19.25, -99.35) });
       map.fire("click", { latLng: point(19.25, -99.2) });
       map.fire("click", { latLng: point(19.4, -99.2) });
-      map.fire("dblclick", {});
     })()`);
+    await editorPage.getByRole("button", { name: /Close polygon/ }).click();
+    const mvcEditResult = await editorPage.evaluate(() => {
+      const map = (window as any).__nativeGoogleMaps.lastMap;
+      const polygon = map.polygons.find((candidate: any) => candidate.map === map && candidate.options.editable);
+      const identity = polygon;
+      (window as any).__editedCoveragePolygon = polygon;
+      polygon.path.insertAt(3, { lat: 19.325, lng: -99.275 }); // midpoint on the closing edge
+      polygon.path.setAt(1, { lat: 19.255, lng: -99.2 }); // native vertex drag
+      return { sameObject: map.polygons.includes(identity) && identity === polygon, pathLength: polygon.path.getLength() };
+    });
+    assert.deepEqual(mvcEditResult, { sameObject: true, pathLength: 4 }, "native MVC midpoint insertion and vertex edits preserve polygon identity");
+    await editorPage.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await editorPage.evaluate(() => {
+      const map=(window as any).__nativeGoogleMaps.lastMap;
+      return map.polygons.find((p:any)=>p.map===map&&p.options.editable)===(window as any).__editedCoveragePolygon;
+    }),true,"React synchronization does not recreate the active polygon after the native edit");
+    const invalidWritesBefore = putCalls;
+    await editorPage.evaluate(() => {
+      const polygon=(window as any).__editedCoveragePolygon;
+      polygon.path.setAt(3,polygon.path.getAt(0));
+    });
+    await editorPage.getByRole("button", { name: /Save draft/ }).click();
+    await editorPage.getByRole("status").filter({hasText:/zero-length edge/}).waitFor();
+    assert.equal(putCalls,invalidWritesBefore,"a duplicate closing vertex cannot be silently serialized as a smaller valid polygon");
+    await editorPage.evaluate(() => {
+      const polygon = (window as any).__nativeGoogleMaps.lastMap.polygons.find((candidate: any) => candidate.map && candidate.options.editable);
+      polygon.path.setAt(1, { lat: 19.4, lng: -99.2 });
+      polygon.path.setAt(2, { lat: 19.4, lng: -99.35 });
+      polygon.path.setAt(3, { lat: 19.25, lng: -99.2 });
+    });
+    await editorPage.getByRole("button", { name: /Save draft/ }).click();
+    await editorPage.getByRole("status").filter({ hasText: /crosses itself/ }).waitFor();
+    assert.equal(putCalls, invalidWritesBefore, "invalid local geometry is not persisted");
+    await editorPage.evaluate(() => {
+      const polygon = (window as any).__nativeGoogleMaps.lastMap.polygons.find((candidate: any) => candidate.map && candidate.options.editable);
+      polygon.path.setAt(1, { lat: 19.255, lng: -99.2 });
+      polygon.path.setAt(2, { lat: 19.4, lng: -99.2 });
+      polygon.path.setAt(3, { lat: 19.325, lng: -99.275 });
+    });
+    const preservedPath=await editorPage.evaluate(() => (window as any).__editedCoveragePolygon.path.values.map((p:any)=>[p.lng(),p.lat()]));
+    for (const status of [422,409,503]) {
+      saveFailure=status;
+      await editorPage.getByRole("button", { name: "Save draft" }).click();
+      await editorPage.getByRole("status").filter({hasText:status===422?/server rejected the geometry/:status===409?/changed in another session/:/Changes were not saved/}).waitFor();
+      assert.deepEqual(await editorPage.evaluate(() => (window as any).__editedCoveragePolygon.path.values.map((p:any)=>[p.lng(),p.lat()])),preservedPath);
+      assert.doesNotMatch(await editorPage.locator("main").innerText(),/SELECT|private@example/);
+    }
+    saveFailure=0;
     await editorPage.getByRole("button", { name: "Save draft" }).click();
     await editorPage.getByRole("button", { name: "Review impact" }).click();
     await editorPage.getByText(/immutable commitments preserved: Yes/).waitFor();
@@ -236,6 +348,15 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     await editorPage.waitForFunction(() => (window as any).__nativeGoogleMaps?.lastMap?.polygons?.some((polygon: any) => polygon.options.editable === true));
     assert.equal(publishCalls, 1, "publish occurs only after explicit impact review");
     assert.ok(draftGeometry?.coordinates?.length === 1, "newly drawn MultiPolygon geometry is serialized and saved");
+    assert.equal(draftGeometry.coordinates[0][0].length, 5, "inserted midpoint and dragged corner persist in an explicitly closed GeoJSON ring");
+    await editorPage.reload();
+    await editorPage.getByRole("button", { name: "Open editor" }).click();
+    await editorPage.waitForFunction(() => document.querySelector('[data-testid="admin-coverage-map"]')?.dataset.fakeGoogleMap === "rendered");
+    const reloadedVertices = await editorPage.evaluate(() => {
+      const polygon = (window as any).__nativeGoogleMaps.lastMap.polygons.find((candidate: any) => candidate.map && candidate.options.editable);
+      return polygon.path.getLength();
+    });
+    assert.equal(reloadedVertices, 4, "reload restores every inserted and moved vertex as an editable draft");
     // Late authorization failures must not discard the unsaved local draft.
     await editorPage.getByRole("button", { name: "Draw area" }).click();
     await editorPage.evaluate(`(() => {
@@ -244,8 +365,8 @@ test("service-area recovery map, stale autocomplete protection, and native admin
       map.fire("click", { latLng: point(19.3, -99.3) });
       map.fire("click", { latLng: point(19.3, -99.22) });
       map.fire("click", { latLng: point(19.38, -99.22) });
-      map.fire("dblclick", {});
     })()`);
+    await editorPage.getByRole("button", { name: /Close polygon/ }).click();
     await editorPage.getByRole("button", { name: "Delete area 2" }).waitFor();
     const localPaths = () => editorPage.evaluate(() => {
       const map = (window as any).__nativeGoogleMaps.lastMap;
@@ -271,6 +392,27 @@ test("service-area recovery map, stale autocomplete protection, and native admin
     await editorPage.waitForFunction(() => (window as any).__nativeGoogleMaps.lastMap.center?.lat === 19.31);
     assert.deepEqual(editorErrors, []);
     await editorContext.close();
+
+    const spanishEditorContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const spanishEditorPage = await spanishEditorContext.newPage();
+    await spanishEditorPage.route("**/*", route => routeApi(route));
+    await spanishEditorPage.goto(`${base}/?lang=es`);
+    await spanishEditorPage.getByRole("button", { name: "Open editor" }).click();
+    await spanishEditorPage.waitForFunction(() => document.querySelector('[data-testid="admin-coverage-map"]')?.dataset.fakeGoogleMap === "rendered");
+    await spanishEditorPage.getByRole("button", { name: "Dibujar zona" }).click();
+    await spanishEditorPage.evaluate(`(() => {
+      const map = window.__nativeGoogleMaps.lastMap;
+      const point = (lat, lng) => ({ lat: () => lat, lng: () => lng });
+      map.fire("click", { latLng: point(19.2, -99.3) });
+      map.fire("click", { latLng: point(19.2, -99.2) });
+      map.fire("click", { latLng: point(19.2, -99.3) });
+    })()`);
+    assert.equal(await spanishEditorPage.getByRole("button", { name: /Cerrar polígono/ }).isDisabled(), true, "narrow Spanish editor keeps closure unavailable before three corners");
+    await spanishEditorPage.getByRole("status").filter({ hasText: "Esa esquina ya existe" }).waitFor();
+    assert.equal(await spanishEditorPage.getByRole("button", { name: "Cancelar zona" }).isVisible(), true, "narrow Spanish editor exposes an explicit cancel action");
+    await spanishEditorPage.getByRole("button", { name: "Cancelar zona" }).click();
+    assert.equal(await spanishEditorPage.getByRole("button", { name: "Eliminar zona 1" }).count(), 1, "canceling pending drawing preserves the saved zone");
+    await spanishEditorContext.close();
 
     // Neither missing configuration nor failed provider startup can write coverage.
     for (const failure of ["missing", "network", "unavailable", "authorization", "timeout"]) {

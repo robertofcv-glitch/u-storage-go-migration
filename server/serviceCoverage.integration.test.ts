@@ -71,12 +71,15 @@ test("published coverage contract: permissions, revisions, trusted endpoints, dr
     assert.equal(saved.status,200);
     assert.equal(saved.body.draftVersion,1);
     assert.equal((await request("/api/coverage")).body.cities.length,0,"draft must not leak");
+    assert.equal((await checkServiceCoverage({fromAddress:"Outside address"})).enabled,false,"draft alone does not enforce eligibility");
+    assert((await coveredQuoteBranches()).some(b=>b.id==="uncovered-branch"),"draft-only catalog retains non-blocking policy");
     assert.equal((await request(endpoint,"PUT",{expectedRevision:0,geometry:square(0,0)})).status,409);
     const preview=await request(endpoint+"/preview","POST",{expectedRevision:1,geometry:square(0,0)});
     assert.equal(preview.status,200);
     assert(preview.body.includedBranches.some((b:any)=>b.id==="covered-branch"));
     const published=await request(endpoint+"/publish","POST",{expectedRevision:1,expectedDraftVersion:1});
     assert.equal(published.status,200);
+    assert.equal((await checkServiceCoverage({fromAddress:"Outside address"})).enabled,false,"publication alone does not activate enforcement");
     assert.equal(published.body.audit.at(-1).actorId,"synthetic-admin");
     const enabled=await request("/api/admin/cities/coverage-policy","PATCH",{expectedRevision:2,enabled:true});
     assert.equal(enabled.status,200);
@@ -112,8 +115,14 @@ test("published coverage contract: permissions, revisions, trusted endpoints, dr
     assert.equal(unavailable.from,undefined,"unverified is not covered");
     await assert.rejects(checkServiceCoverage({fromAddress:"Provider fails"},db,{force:true}),{code:"COVERAGE_PROVIDER_UNAVAILABLE"});
     await assert.rejects(checkServiceCoverage({fromBranchId:"uncovered-branch"}),{code:"COVERAGE_OUTSIDE"});
+    await assert.rejects(checkServiceCoverage({fromAddress:"Provider fails",toBranchId:"uncovered-branch"}),{code:"COVERAGE_OUTSIDE"},
+      "a provider failure cannot hide an independently resolved outside branch ID");
     const catalog=await coveredBranches(await loadCoverageState());
     assert.deepEqual(catalog.map(b=>b.id),["covered-branch"]);
+    assert.deepEqual((await coveredQuoteBranches(db,{fromAddress:"Provider fails"})).map(b=>b.id),["covered-branch"],
+      "unresolved city context does not expose known outside warehouses");
+    await assert.rejects(resolveQuoteEligibility({fromAddress:"Inside address",toAddress:"Forged inside label",toBranchId:"uncovered-branch",isPartial:true}),
+      (e:any)=>e instanceof QuoteEligibilityError&&e.code==="COVERAGE_OUTSIDE","direct branch ID cannot bypass polygons");
     // An inactive second city can be prepared; activation is reviewed separately.
     const secondEndpoint="/api/admin/cities/coverage-b/coverage";
     let revision=(await loadCoverageState()).revision;
@@ -141,7 +150,15 @@ test("published coverage contract: permissions, revisions, trusted endpoints, dr
     await assert.rejects(resolveQuoteEligibility({fromAddress:"Outside address",toAddress:"Covered branch",toBranchId:"covered-branch",isPartial:true}),
       (e:any)=>e instanceof QuoteEligibilityError&&e.code==="COVERAGE_OUTSIDE");
     const historical=await storage.createQuote({fromAddress:"Inside address",toAddress:"Covered branch",toBranchId:"covered-branch",homeSize:"medium"});
+    const editable=await storage.createQuote({fromAddress:"Inside address",toAddress:"Covered branch",toBranchId:"covered-branch",homeSize:"medium",isPartial:true});
     const original=historical.storageBranchSnapshot;
+    // A valid, non-overlapping current revision excludes the previously valid endpoints.
+    const changed=await loadCoverageState();changed.areas["coverage-a"].published=square(2.5,0);changed.revision++;
+    await db.transaction(tx=>saveCoverageState(changed,tx));
+    await assert.rejects(storage.updateQuote(editable.id,{isPartial:false}),(e:any)=>e.code==="COVERAGE_OUTSIDE","existing draft completion reads the current publication");
+    await assert.rejects(storage.updateQuote(editable.id,{fromAddress:"Inside address"}),(e:any)=>e.code==="COVERAGE_OUTSIDE","editing existing addresses rechecks the boundary");
+    await assert.rejects(db.transaction(tx=>revalidateQuoteCoverage(historical,tx)),{code:"COVERAGE_OUTSIDE"},"new finalization cannot reuse old eligibility evidence");
+    assert.equal((await storage.getQuote(editable.id))?.isPartial,true,"denial preserves the existing editable quote");
     // Published removal doesn't mutate any quote, and unrelated updates do not revalidate history.
     const s=await loadCoverageState();s.areas["coverage-a"].published=square(5,5);s.revision++;
     await db.transaction(tx=>saveCoverageState(s,tx));

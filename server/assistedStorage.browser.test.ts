@@ -41,6 +41,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       let volume: number | null = 12;
       let available = true;
       let recommendationState = "success";
+      let coverageMode = "disabled";
       const recommendations: any[] = [];
       let draft: Record<string, any> = {
         fromAddress: "Fixture origin address", toAddress: branch.address,
@@ -64,7 +65,11 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           return route.fulfill({ json: {} });
         }
         if (!pathname.startsWith("/api/")) return route.continue();
-        if (pathname === "/api/coverage/check") return route.fulfill({json:{ok:true,enabled:false,revision:0}});
+        if (pathname === "/api/coverage/check") {
+          if(coverageMode==="outside") return route.fulfill({status:422,json:{ok:false,enabled:true,revision:15,code:"COVERAGE_OUTSIDE"}});
+          if(coverageMode==="unavailable") return route.fulfill({status:503,json:{code:"COVERAGE_PROVIDER_UNAVAILABLE"}});
+          return route.fulfill({json:{ok:true,enabled:coverageMode==="active",revision:coverageMode==="active"?16:0}});
+        }
         if (pathname === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
         if (pathname === "/api/quotes/storage-recommendation") {
@@ -85,7 +90,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
           trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
           estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
-          truckRecommendation: volume === null ? undefined : { totalVolumeM3: volume, totalWeightKg: 20, recommendedTruck: "Fixture", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
+          truckRecommendation: { totalVolumeM3: volume, totalWeightKg: 20, recommendedTruck: "Fixture", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
         } });
         if (pathname.startsWith("/api/admin/assisted-quotes/drafts/") || pathname === "/api/quotes/partial") {
           writes.push(request.postDataJSON());
@@ -103,6 +108,23 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         await next.click();
         await page.locator("#storage-contract-existing").waitFor({ state: "attached" });
       };
+      coverageMode="outside";
+      await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+      await next.click(); await next.click();
+      await page.getByText(language==="es"?/Una dirección está fuera del área de servicio/:/An address is outside the service area/).waitFor();
+      assert.equal(await page.locator("#storage-contract-existing").count(),0,"known outside coverage blocks step progression");
+      assert.equal(await page.getByTestId("button-submit-quote").count(),0);
+      await page.locator('a[href="tel:8009660000"]').first().waitFor();
+      assert.equal(await page.locator('input[value="Fixture origin address"]').count(),1,"denial retains the entered origin");
+      assert.equal(submitted,null,"geographic denial cannot submit");
+      // Retry the retained draft with unavailable lookup: capture remains allowed.
+      coverageMode="unavailable";
+      await next.click(); await next.click();
+      await page.locator("#storage-contract-existing").waitFor({state:"attached"});
+      assert.doesNotMatch(await page.locator("body").innerText(),/An address is outside the service area|Una dirección está fuera del área de servicio/);
+      coverageMode="active";
+      await services();
+      coverageMode="disabled";
       for (const failure of ["null", "wrong", "http"]) {
         recommendationState = failure;
         await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);

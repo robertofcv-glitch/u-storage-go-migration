@@ -4,9 +4,9 @@ import express from "express";
 import { createServer } from "node:http";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool, getAccountDatabase, closeAccountDatabase, closeQuoteDatabase } from "./db";
-import { ustorageBranches, ustorageSettings } from "@shared/schema";
+import { countries, cities, cityServiceCoverage, ustorageBranches, ustorageSettings } from "@shared/schema";
 import { registerRoutes } from "./routes";
-import { getStorageRecommendation } from "./services/ustorageBranchService";
+import { getStorageRecommendation, validateStorageProximity } from "./services/ustorageBranchService";
 import { safeErrorMetadata } from "./privateLogging";
 
 test("selected branch verification uses canonical identity, not address geocoding, under read-only safeguards", { timeout: 90_000 }, async t => {
@@ -116,6 +116,47 @@ test("selected branch verification uses canonical identity, not address geocodin
         assert.equal(safeErrorMetadata(error).code, "25006"); return true;
       });
       assert.equal(process.env.MIGRATION_MODE, "true");
+    });
+    await t.test("active polygons govern public lists, recommendations, matches and direct branch IDs; unavailable coverage remains optional", async () => {
+      const [country]=await setup.insert(countries).values({code:"XX",name:"Synthetic Coverage Country",nameEs:"País de prueba",currency:"MXN",currencySymbol:"$"}).returning();
+      const [city]=await setup.insert(cities).values({countryId:country.id,name:"Synthetic Coverage City",isActive:true,timezone:"America/Mexico_City"}).returning();
+      await setup.update(cities).set({isActive:false});
+      await setup.update(cities).set({isActive:true}).where(eq(cities.id,city.id));
+      await setup.update(ustorageBranches).set({lat:"0.001",lng:"0.001"}).where(eq(ustorageBranches.id,branch.id));
+      await setup.update(ustorageBranches).set({lat:"4",lng:"4"}).where(eq(ustorageBranches.id,other.id));
+      const shape={type:"MultiPolygon",coordinates:[[[[-1,-1],[2,-1],[2,2],[-1,2],[-1,-1]]]]};
+      const areas={[city.id]:{draft:shape,published:shape,draftVersion:1,publishedVersion:1}};
+      await setup.insert(cityServiceCoverage).values({id:"platform",enabled:true,revision:12,areas})
+        .onConflictDoUpdate({target:cityServiceCoverage.id,set:{enabled:true,revision:12,areas}});
+      const root=`http://127.0.0.1:${address.port}`;
+      let response=await fetch(root+"/api/ustorage/branches");
+      assert.equal(response.status,200);
+      let catalog=await response.json();
+      assert.deepEqual(catalog.branches.map((b:any)=>b.id),[branch.id]);
+      assert.equal(catalog.coverageRevision,12);
+      const proximity=await validateStorageProximity({fromAddress:"Coverage inside origin",toAddress:"Coverage inside destination"});
+      assert.equal(proximity.toMatch?.id,branch.id,"matching candidates exclude outside branches");
+      const recommendation=await getStorageRecommendation({fromAddress:"Coverage inside origin",toAddress:"Coverage inside destination"});
+      assert.equal(recommendation?.branch.id,branch.id,"nearby recommendations retain inside warehouses");
+      response=await post({...input,toBranchId:other.id});
+      assert.equal(response.status,422);assert.equal((await response.json()).code,"COVERAGE_OUTSIDE");
+      response=await fetch(root+`/api/ustorage/availability?branchId=${other.id}`);
+      assert.equal(response.status,422);assert.equal((await response.json()).code,"COVERAGE_OUTSIDE");
+      response=await post({...input,toBranchId:branch.id});
+      assert.equal(response.status,200,"inside direct branch ID remains selectable");
+      await setup.update(cityServiceCoverage).set({enabled:false});
+      catalog=await (await fetch(root+"/api/ustorage/branches")).json();
+      assert(catalog.branches.some((b:any)=>b.id===other.id),"disabled coverage does not enforce polygons");
+      await setup.update(cityServiceCoverage).set({enabled:true,areas:{}});
+      response=await fetch(root+"/api/ustorage/branches");
+      assert.equal(response.status,200,"missing geometry does not disable the branch catalog");
+      catalog=await response.json();
+      assert.equal(catalog.coverageReviewRequired,true);
+      assert(catalog.branches.some((b:any)=>b.id===other.id));
+      await setup.delete(cityServiceCoverage);
+      response=await fetch(root+"/api/ustorage/branches");
+      assert.equal(response.status,200,"unavailable coverage state keeps catalog capture usable");
+      assert.equal((await response.json()).coverageReviewRequired,true);
     });
   } finally {
     mock.restoreAll();

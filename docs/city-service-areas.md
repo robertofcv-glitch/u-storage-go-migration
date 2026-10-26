@@ -32,8 +32,10 @@ is separate from application deployment and from geographic activation.
 An entirely absent table represents **not installed**, not approved coverage:
 existing behavior remains off, public readiness is false, and admin saves refuse
 until the reviewed schema is installed. A present table missing its singleton is
-a setup failure. With enforcement enabled, a missing/invalid published boundary
-for any active city fails closed. Do not drop configuration after activation;
+a setup failure. Administrative readiness/publication checks reject a
+missing/invalid published boundary. Optional customer capture and catalog reads
+instead continue with Commercial review, without claiming verified eligibility.
+Do not drop configuration after activation;
 disable enforcement through the audited policy control if an explicitly approved
 rollback to the previous geographic behavior is needed.
 
@@ -88,10 +90,28 @@ unsaved local work is not durable across a full page reload. Save an existing
 valid draft deliberately before a restart if retaining it is necessary.
 Provider/setup failures are never out-of-area determinations.
 
-The editor uses supported native editable `google.maps.Polygon` paths,
-click-to-draw and an explicit finish action. It does not use DrawingManager or
+The editor uses supported native editable `google.maps.Polygon` paths.
+Each pending corner has a marker; the distinct starting marker and **Cerrar
+polígono / Close polygon** close the shape after three distinct corners.
+Double-click is not a finish action; double-click zoom is disabled while drawing.
+**Cancelar zona / Cancel area** removes only the pending outline. Save,
+impact review, address test and publication require closing or cancelling it
+first. Completed-zone counts never silently count an unfinished outline.
+
+Native draggable corners and midpoint insertion handles (including the closing
+edge) operate on stable MVC paths. React records edits without replacing the
+polygon during the gesture. Invalid shapes remain editable locally; validation
+prevents persistence and explains the issue. Conflicts and failed requests
+preserve local geometry. Saved GeoJSON rings are explicitly closed, with no
+duplicated closing corner in the editable path.
+
+It does not use DrawingManager or
 the removed Google Drawing Library. Multiple disconnected polygons are supported.
 Holes and antimeridian-spanning shapes are explicitly unsupported.
+Google's [native editable shapes](https://developers.google.com/maps/documentation/javascript/shapes#user-editable)
+remain the editing implementation, not a replacement toolkit. The former
+[Drawing Library](https://developers.google.com/maps/deprecations#drawing_library_deprecated_as_of_aug_8_2025)
+is unavailable as of May 2026.
 
 ## Review and publish
 
@@ -179,6 +199,16 @@ Failures use `COVERAGE_OUTSIDE`, `COVERAGE_INTERCITY_DISABLED`,
 three are geographic/policy rejections; provider/setup failures are retry/setup
 states, never a claim that an address is outside. The recovery action opens the
 in-app map without clearing form text, inventory, contacts or dates.
+
+Confirmed outside-area notices also provide a change-address action and the
+existing Commercial telephone channel, **800 966 0000**, in both languages.
+Unknown errors and unavailable/unresolved lookups are not labeled outside.
+An unavailable lookup for one endpoint cannot hide a geographic denial already
+established independently by the other endpoint's trusted location or branch ID.
+Valid published geometry continues to filter warehouses even when an address
+lookup cannot establish the context city. If the geometry/state itself cannot
+be retrieved, public branch discovery retains its optional fallback and returns
+`coverageReviewRequired: true`, not verified geographic eligibility.
 
 ## Verification
 

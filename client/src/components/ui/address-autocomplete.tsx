@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { checkCoverage, type CoverageResult } from "@/components/coverage/coverage-api";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import {
   shouldBrowseBranchCatalog,
   parsePlaceLocation,
@@ -106,12 +107,13 @@ export function AddressAutocomplete({
   const verifyCoverageSelection = async (address: string, placeId?: string, branchId?: string) => {
     if (!coverageEndpoint) return;
     const requestId = ++coverageRequestIdRef.current;
+    setCoverageFailure(null);
     const requestBody = coverageEndpoint === "from"
       ? { fromAddress: address, fromPlaceId: placeId, fromBranchId: branchId, toAddress: contextAddress, toPlaceId: contextPlaceId, toBranchId: contextBranchId }
       : { toAddress: address, toPlaceId: placeId, toBranchId: branchId, fromAddress: contextAddress, fromPlaceId: contextPlaceId, fromBranchId: contextBranchId };
     try {
       const result = await checkCoverage(requestBody);
-      if (requestId === coverageRequestIdRef.current && !result.ok) setCoverageFailure(result);
+      if (requestId === coverageRequestIdRef.current) setCoverageFailure(result.ok ? null : result);
     } catch (error) {
       if (requestId !== coverageRequestIdRef.current) return;
       const failedResult = (error as { result?: CoverageResult }).result;
@@ -523,10 +525,16 @@ export function AddressAutocomplete({
                 ? (isSpanish?"La dirección está en un límite compartido; necesitamos verificarla.":"This address is on a shared boundary and needs verification.")
                 :coverageFailure.code==="COVERAGE_INTERCITY_DISABLED"
                   ? (isSpanish?"Por ahora, origen y destino deben estar en la misma ciudad cubierta.":"For now, both endpoints must be in the same covered city.")
-                  : (isSpanish ? "Esta dirección está fuera del área de servicio." : "This address is outside the service area.")}</span>
-          <Button type="button" variant="outline" size="sm" className="h-7 bg-white text-xs" onClick={() => setCoverageDialogOpen(true)}>
+                  : coverageFailure.code === "COVERAGE_OUTSIDE"
+                    ? (isSpanish ? "Esta dirección está fuera del área de servicio. Conservamos lo que escribiste; puedes corregirla." : "This address is outside the service area. Your input is preserved; you can correct it.")
+                    : (isSpanish ? "No se pudo verificar esta dirección. Intenta de nuevo." : "This address could not be verified. Please retry.")}</span>
+          <Button type="button" variant="outline" size="sm" className="min-h-11 bg-white text-xs" onClick={() => inputRef.current?.focus()}>
+            {isSpanish ? "Cambiar dirección" : "Change address"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" className="min-h-11 bg-white text-xs" onClick={() => setCoverageDialogOpen(true)}>
             {isSpanish ? "Ver área de servicio" : "View service area"}
           </Button>
+          {coverageFailure.code === "COVERAGE_OUTSIDE" && <CoverageCommercialContact isSpanish={isSpanish} />}
         </div>
       )}
       <CoverageRecoveryDialog

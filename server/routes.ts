@@ -69,7 +69,7 @@ import {
 } from "./services/salesforceService";
 import { syncOfficialBranchCatalog, getStorageRecommendation, validateStorageProximity } from "./services/ustorageBranchService";
 import { registerCoverageRoutes, sendCoverageError } from "./coverageRoutes";
-import { loadCoverageState, coveredBranches, assertBranchCovered } from "./services/serviceCoverage";
+import { coveredQuoteBranchCatalog, assertBranchCovered } from "./services/serviceCoverage";
 import { OFFICIAL_BRANCH_CATALOG_VERSION } from "./data/officialBranchCatalog";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerSourcingRouter } from "./sourcingRouter";
@@ -2099,8 +2099,8 @@ export async function registerRoutes(
       if(typeof req.query.contextPlaceId==="string") context.fromPlaceId=req.query.contextPlaceId;
       else if(typeof req.query.contextBranchId==="string") context.fromBranchId=req.query.contextBranchId;
       else if(typeof req.query.contextAddress==="string") context.fromAddress=req.query.contextAddress;
-      const coverageState=await loadCoverageState();
-      const branches = (await coveredBranches(coverageState,db,Object.keys(context).length?context:undefined))
+      const catalog=await coveredQuoteBranchCatalog(db,Object.keys(context).length?context:undefined);
+      const branches = catalog.branches
         .filter((branch) => branch.catalogStatus === "official" && branch.isActive)
         .filter((branch) => branch.address && branch.googlePlaceId && branch.lat && branch.lng)
         .filter((branch) => {
@@ -2125,7 +2125,7 @@ export async function registerRoutes(
         catalogMode: queryTerms.length ? "search" : "browse",
         resultCount: branches.length, status: 200,
       });
-      res.set("Cache-Control","no-store").json({ branches,coverageRevision:coverageState.revision });
+      res.set("Cache-Control","no-store").json({ branches,coverageRevision:catalog.revision,coverageReviewRequired:catalog.reviewRequired });
     } catch (error: any) {
       if(sendCoverageError(res,error)) return;
       logEvent("catalog.branches_failed", { error, status: 500 }, "error");
@@ -2165,6 +2165,7 @@ export async function registerRoutes(
       }
       res.json(result);
     } catch (error) {
+      if(sendCoverageError(res,error)) return;
       console.error("U-Storage availability adapter failed:", error instanceof Error ? error.message : error);
       res.status(503).json({ status: "unavailable", options: [], retryable: true, message: "Storage availability is temporarily unavailable." });
     }
@@ -2194,6 +2195,7 @@ export async function registerRoutes(
       }
       res.json({ reservationUrl: handoff.reservationUrl, option: handoff.option });
     } catch (error) {
+      if(sendCoverageError(res,error)) return;
       console.error("U-Storage reservation handoff failed:", error instanceof Error ? error.message : error);
       res.status(503).json({ status: "unavailable", message: "Storage reservation is temporarily unavailable." });
     }

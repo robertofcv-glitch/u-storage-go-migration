@@ -11,6 +11,7 @@ import { SEO, structuredData } from "@/components/SEO";
 import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
+import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
@@ -31,8 +32,11 @@ export default function Quote() {
   const coverageRecovery=<>
     <QuotePreviousReferences isSpanish={isSpanish} />
     {coverageFailure && <div role="alert" className="mx-auto max-w-5xl rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
-      <p>{isSpanish?"Revisa el área de servicio antes de enviar. Tus datos se conservan.":"Review the service area before submitting. Your input is preserved."}</p>
+      <p>{coverageFailure.code === "COVERAGE_OUTSIDE"
+        ? (isSpanish ? "Una dirección está fuera del área de servicio. Tus datos se conservan; puedes corregirla." : "An address is outside the service area. Your input is preserved; you can correct it.")
+        : (isSpanish?"Revisa el área de servicio antes de enviar. Tus datos se conservan.":"Review the service area before submitting. Your input is preserved.")}</p>
       <button className="mt-2 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>
+      {coverageFailure.code === "COVERAGE_OUTSIDE" && <CoverageCommercialContact isSpanish={isSpanish} />}
     </div>}
     <CoverageRecoveryDialog open={coverageOpen} onOpenChange={setCoverageOpen} evidence={coverageFailure} code={coverageFailure?.code}
       onChangeAddress={()=>{setCoverageOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="step-indicator-details"]')?.click();}} />

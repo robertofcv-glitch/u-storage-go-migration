@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, MapPin } from "lucide-react";
 import type { CoverageResult } from "./coverage-api";
 import { CoverageRecoveryMap } from "./CoverageRecoveryMap";
 import "./coverage-recovery.css";
+import { CoverageCommercialContact } from "./CoverageCommercialContact";
 
 export function CoverageRecoveryDialog({ open, onOpenChange, onChangeAddress, code, evidence }: {
   open: boolean;
@@ -58,6 +59,7 @@ export function CoverageRecoveryDialog({ open, onOpenChange, onChangeAddress, co
         <DialogDescription className="text-[#66574b]">{description}</DialogDescription>
       </DialogHeader>
       <CoverageRecoveryMap open={open} evidence={evidence} isSpanish={es} />
+      {outside && <CoverageCommercialContact isSpanish={es} />}
       <div className="mt-4 flex flex-col-reverse gap-2 border-t border-[#e9ded2] pt-4 sm:flex-row sm:justify-end">
         <Button variant="outline" onClick={() => onOpenChange(false)}>{es ? "Volver a mi cotización" : "Back to my quote"}</Button>
         <Button onClick={onChangeAddress}><ArrowLeft className="mr-2 h-4 w-4" />{es ? "Cambiar dirección" : "Change address"}</Button>
