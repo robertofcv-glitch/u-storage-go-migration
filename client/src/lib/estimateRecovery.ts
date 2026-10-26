@@ -1,15 +1,20 @@
+import { quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
+
 export type EstimateFailure = {
   kind: "protection" | "allowance" | "access" | "route" | "input" | "unavailable";
   retryAt?: string;
   reference?: string;
   addressReview?: boolean;
+  safety?: boolean;
 };
 
 /** HTTP status establishes access/allowance boundaries; authored codes identify
  * routing failures, not arbitrary server messages or upstream HTTP statuses. */
 export function estimateFailure(status: number, data: any, headers: Headers, now = Date.now()): EstimateFailure {
   const code = typeof data?.code === "string" ? data.code : "";
+  const safety = ["QUOTE_BUDGET_SAFETY", "QUOTE_BUDGET_BUSY"].includes(code);
   const kind = status === 401 || status === 403 ? "access"
+    : safety ? "unavailable"
     : status === 429 ? "allowance"
     : status === 503 && code === "QUOTE_BUDGET_UNAVAILABLE" ? "protection"
     : ["INVALID_ADDRESS", "NO_ROUTE", "NOT_CONFIGURED", "ROUTES_NOT_ENABLED",
@@ -25,13 +30,16 @@ export function estimateFailure(status: number, data: any, headers: Headers, now
   const at = Number.isFinite(headerAt) ? headerAt : bodyAt;
   const reference = headers.get("X-Request-ID") || data?.supportReference;
   return {
-    kind, addressReview: kind === "route" && ["INVALID_ADDRESS", "NO_ROUTE"].includes(code),
+    kind, safety, addressReview: kind === "route" && ["INVALID_ADDRESS", "NO_ROUTE"].includes(code),
     retryAt: Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? new Date(at).toISOString() : undefined,
     reference: typeof reference === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reference) ? reference : undefined,
   };
 }
 
-export function estimateFailureMessage(failure: EstimateFailure, es: boolean) {
+export function estimateFailureMessage(failure: EstimateFailure, es: boolean, internal = false) {
+  if (failure.kind === "allowance" || failure.kind === "protection" || failure.kind === "input" || failure.safety)
+    return quoteRecoveryMessage(failure.safety ? "safety" : failure.kind === "allowance" ? "capacity"
+      : failure.kind === "input" ? "input" : "unavailable", es, internal);
   const messages = {
     protection: [
       "Estimate protection is temporarily unavailable. Please try again later; you do not need to change your addresses.",

@@ -5,6 +5,8 @@ import { sql } from "drizzle-orm";
 import { logEvent } from "../privateLogging";
 import type { createAiClient } from "../aiProvider";
 import { BudgetInfrastructureError, budgetStage, budgetFailureMetadata } from "./quoteBudgetDiagnostics";
+import { internalQuoteScope } from "./internalQuoteScope";
+import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 // Dedicated ledger connection, not a general write-scope bypass. Its only
@@ -14,7 +16,7 @@ const ledgerPool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4
 type Executor = { execute: (query: any) => Promise<any> };
 type Event = { t: number; n: number };
 type State = { events: Event[]; leases: Record<string, number> };
-type Rule = { key: string; window: number; max: number; cost: number; concurrency?: number };
+type Rule = { key: string; window: number; max: number; cost: number; concurrency?: number; safety?: boolean };
 export class QuoteBudgetError extends Error {
   readonly isQuoteBudgetError = true;
   constructor(public code: string, public retryAt?: number, public status = 429) { super(code); }
@@ -54,7 +56,7 @@ function identities(req: Request, res: Response) {
   return { visitor: anonymousVisitor(req, res), ip: req.ip || "unknown" };
 }
 function rule(subject: string, name: string, window: number, max: number, cost = 1, concurrency?: number): Rule {
-  return { key: digest(`${subject}:${name}`), window, max, cost, concurrency };
+  return { key: digest(`${subject}:${name}`), window, max, cost, concurrency, safety: subject === "global" };
 }
 /** Must be called inside a transaction. Sorted locks serialize across workers. */
 export async function reserveBudget(tx: Executor, rules: Rule[], lease?: string, now = Date.now()) {
@@ -70,21 +72,25 @@ export async function reserveBudget(tx: Executor, rules: Rule[], lease?: string,
     });
   }
   let retryAt = 0;
+  let safety = false;
   for (const r of rules) {
     const state = rows.get(r.key)!;
     const events = state.events.filter(e => e.t > now - r.window);
     let total = events.reduce((sum, e) => sum + e.n, 0);
     if (total + r.cost > r.max) {
-      if (r.cost > r.max) throw new QuoteBudgetError("QUOTE_BUDGET_INPUT", undefined, 413);
+      safety ||= !!r.safety;
+      if (r.cost > r.max) throw new QuoteBudgetError(r.safety ? "QUOTE_BUDGET_SAFETY" : "QUOTE_BUDGET_INPUT", undefined, r.safety ? 429 : 413);
       for (const event of events) {
         total -= event.n;
         if (total + r.cost <= r.max) { retryAt = Math.max(retryAt, event.t + r.window); break; }
       }
     }
-    if (r.concurrency && Object.keys(state.leases).length >= r.concurrency)
+    if (r.concurrency && Object.keys(state.leases).length >= r.concurrency) {
+      safety ||= !!r.safety;
       retryAt = Math.max(retryAt, Math.min(...Object.values(state.leases)));
+    }
   }
-  if (retryAt) throw new QuoteBudgetError("QUOTE_BUDGET_LIMIT", retryAt);
+  if (retryAt) throw new QuoteBudgetError(safety ? "QUOTE_BUDGET_SAFETY" : "QUOTE_BUDGET_LIMIT", retryAt);
   for (const [key, state] of rows) {
     // Multiple windows on the same key are constraints, not extra charges.
     state.events.push({ t: now, n: rules.find(r => r.key === key)!.cost });
@@ -173,7 +179,10 @@ export async function chargeGuestSubmission(tx: Executor, req: Request, res: Res
     rule(`v:${visitor}`, "submission", 15 * MINUTE, configured("SUBMISSIONS_15M", 2)),
     rule(`ip:${ip}`, "submission", 15 * MINUTE, configured("IP_SUBMISSIONS_15M", 40)),
     rule(`ip:${ip}`, "submission", DAY, configured("IP_SUBMISSIONS_DAY", 200)),
-  ]); } catch (error) { unavailable(error); }
+   ]); } catch (error) {
+     if (error instanceof QuoteBudgetError && error.code === "QUOTE_BUDGET_LIMIT") error.code = "QUOTE_BUDGET_SUBMISSION_LIMIT";
+     unavailable(error);
+   }
 }
 export function sendQuoteBudgetError(res: Response, error: unknown) {
   if (!(error instanceof QuoteBudgetError)) return false;
@@ -184,14 +193,8 @@ export function sendQuoteBudgetError(res: Response, error: unknown) {
   res.status(error.status).set("Cache-Control", "no-store").json({
     code: error.code, retryAt: error.retryAt ? new Date(error.retryAt).toISOString() : undefined,
      supportReference: typeof supportReference === "string" ? supportReference : undefined,
-    message: res.req.get("accept-language")?.startsWith("en")
-       ? error.status === 503
-         ? "Estimate protection is temporarily unavailable. Your input is preserved. Try again later or call 800 966 0000."
-         : "Temporary allowance reached. Your input is preserved. Call 800 966 0000 or contact our team."
-       : error.status === 503
-         ? "La protección de estimaciones no está disponible temporalmente. Tus datos se conservan. Intenta más tarde o llama al 800 966 0000."
-         : "Se alcanzó una cuota temporal. Tus datos se conservan. Llama al 800 966 0000 o contacta a nuestro equipo.",
-    contactUrl: "/quote-access", phone: "8009660000",
+    message: quoteRecoveryMessage(quoteRecoveryKind(error.code), !res.req.get("accept-language")?.startsWith("en"), res.locals.internalQuote === true),
+    ...(res.locals.internalQuote ? {} : { contactUrl: "/quote-access", phone: "8009660000" }),
   });
   return true;
 }
@@ -204,12 +207,17 @@ export async function chargeDraftCreation(req: Request, res: Response) {
     rule(`v:${visitor}`, "draft", DAY, configured("DRAFTS_DAY", 30)),
     rule(`ip:${ip}`, "draft", 15 * MINUTE, configured("IP_DRAFTS_15M", 80)),
     rule(`ip:${ip}`, "draft", DAY, configured("IP_DRAFTS_DAY", 400)),
-  ])); } catch (error) { unavailable(error); }
+   ])); } catch (error) {
+     if (error instanceof QuoteBudgetError && error.code === "QUOTE_BUDGET_LIMIT") error.code = "QUOTE_BUDGET_DRAFT_LIMIT";
+     unavailable(error);
+   }
 }
 export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): RequestHandler {
   return async (req, res, next) => {
     try {
-      const { visitor, ip } = identities(req, res);
+      const internal = await internalQuoteScope(req);
+      res.locals.internalQuote = internal;
+      const publicIdentity = internal ? undefined : identities(req, res);
       const bytes = Buffer.byteLength(JSON.stringify(req.body || {}));
       if (kind !== "upload" && (bytes > configured("INPUT_BYTES", 96_000) ||
           (req.body?.message?.length || 0) > 8000 ||
@@ -217,12 +225,8 @@ export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): Req
           Math.max(req.body?.inventory?.length || 0, req.body?.items?.length || 0, req.body?.inventoryItems?.length || 0) > 500))
         throw new QuoteBudgetError("QUOTE_BUDGET_INPUT", undefined, 413);
       const upload = kind === "upload", calculation = kind === "calculation";
-      const requestMax = configured(`${kind.toUpperCase()}_15M`, upload ? 12 : calculation ? 60 : 60);
       const lease = randomUUID();
       const rules = [
-        rule(`v:${visitor}`, kind, 15 * MINUTE, requestMax, 1, 2),
-        rule(`v:${visitor}`, kind, DAY, configured(`${kind.toUpperCase()}_DAY`, upload ? 24 : 200)),
-        rule(`ip:${ip}`, kind, 15 * MINUTE, configured(`IP_${kind.toUpperCase()}_15M`, requestMax * 10), 1, 12),
         rule("global", kind, 15 * MINUTE, configured(`GLOBAL_${kind.toUpperCase()}_15M`, 600), 1, 20),
         rule("global", kind, DAY, configured(`GLOBAL_${kind.toUpperCase()}_DAY`, 6000)),
       ];
@@ -230,8 +234,6 @@ export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): Req
         // Route/geocoding and recalculation capacity is independent of AI
         // capacity. Reserve conservative weighted work units, not currency.
         rules.push(
-          rule(`v:${visitor}`, "calculation-spend", DAY, configured("CALCULATION_SPEND_DAY", 2_000_000), 10_000),
-          rule(`ip:${ip}`, "calculation-spend", DAY, configured("IP_CALCULATION_SPEND_DAY", 20_000_000), 10_000),
           rule("global", "calculation-spend", DAY, configured("GLOBAL_CALCULATION_SPEND_DAY", 60_000_000), 10_000),
         );
       }
@@ -241,19 +243,37 @@ export function meteredQuoteBudget(kind: "chat" | "upload" | "calculation"): Req
         // The adapter may attempt both the primary and fallback provider.
         const cost = upload ? 500_000 : 200_000;
         rules.push(
-          rule(`v:${visitor}`, "spend", DAY, configured("VISITOR_SPEND_DAY", 8_000_000), cost),
-          rule(`ip:${ip}`, "spend", DAY, configured("IP_SPEND_DAY", 40_000_000), cost),
           rule("global", "spend", DAY, configured("GLOBAL_SPEND_DAY", 80_000_000), cost),
           rule("global", "provider", 15 * MINUTE, configured("GLOBAL_REQUESTS_15M", 600), 1, 20),
-          rule(`v:${visitor}`, "provider", DAY, 1000, 1, 2),
-          rule(`ip:${ip}`, "provider", DAY, 10_000, 1, 12),
         );
+      }
+      if (publicIdentity) {
+        const { visitor, ip } = publicIdentity;
+        const requestMax = configured(`${kind.toUpperCase()}_15M`, upload ? 12 : 60);
+        rules.push(
+          rule(`v:${visitor}`, kind, 15 * MINUTE, requestMax, 1, 2),
+          rule(`v:${visitor}`, kind, DAY, configured(`${kind.toUpperCase()}_DAY`, upload ? 24 : 200)),
+          rule(`ip:${ip}`, kind, 15 * MINUTE, configured(`IP_${kind.toUpperCase()}_15M`, requestMax * 10), 1, 12),
+        );
+        if (calculation) rules.push(
+          rule(`v:${visitor}`, "calculation-spend", DAY, configured("CALCULATION_SPEND_DAY", 2_000_000), 10_000),
+          rule(`ip:${ip}`, "calculation-spend", DAY, configured("IP_CALCULATION_SPEND_DAY", 20_000_000), 10_000),
+        );
+        else {
+          const cost = upload ? 500_000 : 200_000;
+          rules.push(
+            rule(`v:${visitor}`, "spend", DAY, configured("VISITOR_SPEND_DAY", 8_000_000), cost),
+            rule(`ip:${ip}`, "spend", DAY, configured("IP_SPEND_DAY", 40_000_000), cost),
+            rule(`v:${visitor}`, "provider", DAY, 1000, 1, 2),
+            rule(`ip:${ip}`, "provider", DAY, 10_000, 1, 12),
+          );
+        }
       }
       if (upload) {
         const length = Number(req.get("content-length"));
         if (!Number.isSafeInteger(length) || length <= 0 || length > 26 * 1024 * 1024)
           throw new QuoteBudgetError("QUOTE_BUDGET_UPLOAD_BYTES", undefined, 413);
-        rules.push(rule(`v:${visitor}`, "upload-bytes", DAY, configured("UPLOAD_BYTES_DAY", 100 * 1024 * 1024), length));
+        if (publicIdentity) rules.push(rule(`v:${publicIdentity.visitor}`, "upload-bytes", DAY, configured("UPLOAD_BYTES_DAY", 100 * 1024 * 1024), length));
       }
       await ledgerTransaction(async tx => {
         // Bounded opportunistic retention cleanup. Active ledgers never reset.
@@ -316,7 +336,8 @@ export function boundedQuoteAi(client: ReturnType<typeof createAiClient>, upload
  */
 export async function reuseQuoteCalculation(req: Request, res: Response): Promise<boolean> {
   if (!req.body.quoteId || typeof req.body.quoteSessionId !== "string") return false;
-  const visitor = anonymousVisitor(req, res);
+  const internal = await internalQuoteScope(req);
+  const visitor = internal ? "internal" : anonymousVisitor(req, res);
   // Retire pre-contract entries that could contain default/stored distances.
   const key = digest(`reuse:verified-route:v2:${visitor}:${(req as any).clerkLocalUserId || "guest"}:${JSON.stringify(req.body)}`);
   const now = Date.now();

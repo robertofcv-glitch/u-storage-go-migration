@@ -156,6 +156,7 @@ import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation"
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
+import { internalQuoteScope } from "./services/internalQuoteScope";
 import { quoteProspects, clientProspects } from "@shared/schema";
 const getUserId = getActiveUserId;
 
@@ -2950,7 +2951,7 @@ export async function registerRoutes(
           routeQuote.quoteSessionId === quoteSessionId &&
           (!routeQuote.userId || routeQuote.userId === activeUserId);
         const verifiedOwner = activeUserId && routeQuote?.userId === activeUserId;
-        const verifiedAdmin = activeUserId && await storage.hasRole(activeUserId, "admin");
+        const verifiedAdmin = activeUserId && await internalQuoteScope(req);
         if (!routeQuote || (!draftProof && !verifiedOwner && !verifiedAdmin)) {
           return res.status(403).json({ code: "QUOTE_ACCESS_REQUIRED", message: "Verified quote access required" });
         }

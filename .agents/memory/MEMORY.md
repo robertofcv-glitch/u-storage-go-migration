@@ -40,6 +40,7 @@
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.
 - [Quote funnel semantics](quote-funnel-semantics.md) — submission cohorts retain paid cancellation revenue and historical employee credit; legacy evidence gaps stay explicit.
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
+- [Public quote allowances](public-quote-limit-policy.md) — internal assisted work is separate from public quotas; customer sign-in policy and global safety remain independent.
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.

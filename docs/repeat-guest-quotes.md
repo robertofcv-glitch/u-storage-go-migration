@@ -139,7 +139,8 @@ consultation route. Timed errors carry `Retry-After` seconds and matching
 `retryAt`; byte/input limits and setup failures do not invent retry times.
 The accessible bilingual recovery notice preserves mounted draft/inventory
 state, offers a working `tel:8009660000`, email to the existing support mailbox,
-verified previous-reference access and manual continuation. Provider outages
+verified previous-reference access and a dismiss action, without promising
+manual continuation or AI completion for unrelated failures. Provider outages
 keep their existing distinct provider-unavailable responses.
 
 Telemetry adds only authored rejection/unavailable events with status and
@@ -173,3 +174,55 @@ safe aggregate rejection evidence, and separately evaluate a real configured
 challenge provider only if necessary. Do not activate outbound services,
 remove migration/read-only guards, or test real customer/provider traffic as
 part of this change.
+
+## Public versus internal scope
+
+Public metered visitor/IP allowances apply to guests and ordinary signed-in
+customers. Signing in alone is not a metered exemption. The existing signed-in
+draft/submission exemption is unchanged.
+
+Authorized staff with the same verified identity, active stored admin role and
+active `module:quotes` permission (or wildcard) required by assisted sales do
+not consume public visitor/IP request, concurrency, spend or daily upload-byte
+allowances. This works on shared endpoints and with an exhausted public browser
+cookie or network. Browser headers, body fields, route names, Origin and Referer
+cannot confer this classification. Authority lookup failure blocks metered
+work; it never grants an exemption. Existing record access, lifecycle,
+assisted persistence readiness and launch safeguards remain independent.
+Assisted draft creation/save/finalize already use their protected admin routes,
+not the guest draft/submission ledger.
+
+Global per-family and combined provider request/concurrency/spend ceilings,
+hard request/file sizes, provider attempt counts, cumulative input, output
+clamps and time ceilings apply to internal work too. Global admission failures
+use `QUOTE_BUDGET_SAFETY`, not public allowance copy. Exact calculation reuse
+remains behind current record access and binds staff results to the verified
+account, draft/session and exact request, without requiring a public visitor
+cookie. Guest/customer reuse retains the visitor binding.
+
+Submission exhaustion uses the approved Spanish message:
+“Has llegado a tu límite de cotizaciones. Con mucho gusto te ayudamos a
+continuar: llámanos al 800 966 0000. Tus datos se conservan.”
+English, new-draft and automatic-processing allowance wording are separately
+contextualized. Infrastructure, oversized input, already-running calculations
+and safety-capacity failures remain distinct. Only actual timed rejections
+include retry guidance. Estimate retry is disabled until its reported time;
+the generic notice has no retry shortcut. The notice never clears form data
+and offers a callable phone and previous-quote access. Internal dashboards
+suppress external assistance and retire public notice state on navigation.
+
+Additional isolated checks:
+`node scripts/run-isolated-tests.mjs server/publicQuoteScope.integration.test.ts server/quoteLimitRecovery.browser.test.ts client/src/lib/estimateRecovery.test.ts`.
+These use synthetic identities, ledgers and responses, not live provider or
+production evidence. Production verification remains pending a separately
+approved release: validate trusted proxy/signing configuration and use real
+authorized and ordinary customer sessions on a shared network. No counters,
+capacity defaults, production schema, outbound guards or pricing were changed.
+
+The public submission/repeat-quote, estimate recovery (endpoint and browser),
+assisted start/storage-finalization, quota/provider-ceiling and local Clara/media
+checks passed in isolation. The broader
+`server/assistedSalesAccess.integration.test.ts` additionally attempted during
+verification failed at the independent `/api/admin/quotes/sales-attribution`
+read (503 instead of 200), before its assisted-create checks. That attribution
+failure was not changed or represented as a passing check here.

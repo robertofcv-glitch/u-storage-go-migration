@@ -11,12 +11,19 @@ import { storage } from "./storage";
 import { installPrivateConsole, requestLogging } from "./privateLogging";
 import { inspectQuoteBudgetReadiness, ledgerTransaction } from "./services/quoteAbuseBudgets";
 import { BudgetInfrastructureError, budgetFailureMetadata } from "./services/quoteBudgetDiagnostics";
+import { clerkClient } from "@clerk/express";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
 test("estimate admission fails closed, classifies infrastructure and recovers without losing inventory", { timeout: 90_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_estimate_signing";
   process.env.GOOGLE_PLACES_API_KEY = "synthetic_route_key";
+  mock.method(clerkClient.sessions, "getSession", async () => ({ status: "active", userId: "fixture-budget-staff" }));
+  mock.method(clerkClient.users, "getUser", async () => ({
+    id: "fixture-budget-staff", primaryEmailAddressId: "primary",
+    emailAddresses: [{ id: "primary", emailAddress: INITIAL_ADMIN_EMAIL, verification: { status: "verified" } }],
+  }));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   const [quote] = await db.insert(quotes).values({
     isPartial: true, quoteSessionId: "qs_synthetic_estimate", fromAddress: "Synthetic origin",
@@ -41,7 +48,8 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
   const app = express();
   app.use(requestLogging, express.json());
   app.use((req, _res, next) => {
-    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: null, sessionId: null }),
+    const subject = req.get("fixture-staff") === "true" ? "fixture-budget-staff" : null;
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: subject, sessionId: subject }),
       { [Symbol.for("@clerk/express.auth")]: true });
     next();
   });
@@ -53,9 +61,9 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     const address = server.address(); assert.ok(address && typeof address !== "string");
     const input = { items: [{ name: "Synthetic chair", quantity: 2 }], quoteId: quote.id,
       quoteSessionId: quote.quoteSessionId, fromAddress: quote.fromAddress, toAddress: quote.toAddress };
-    const send = async (body = input, language = "en") => {
+    const send = async (body = input, language = "en", staff = false) => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/quotes/calculate-estimate`, {
-        method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, "Accept-Language": language },
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, "Accept-Language": language, "fixture-staff": String(staff) },
         body: JSON.stringify(body),
       });
       cookie ||= response.headers.get("set-cookie")?.split(";")[0] || "";
@@ -70,7 +78,7 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     assert.equal(failure.supportReference, unavailable.headers.get("x-request-id"));
     assert.equal(unavailable.headers.get("retry-after"), null);
     assert.equal(failure.retryAt, undefined);
-    assert.match(failure.message, /protection.*unavailable/);
+    assert.match(failure.message, /couldn't start automatic processing/);
     assert.equal(routeCalls, 0);
     assert.deepEqual(await storage.getInventoryByQuote(quote.id), initialInventory);
     const event = lines.map(line => JSON.parse(line)).find(line => line.event === "quote.budget_unavailable" && line.requestId === failure.supportReference);
@@ -129,6 +137,17 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     assert.ok(Number(limited.headers.get("retry-after")) > 0);
     assert.equal((await limited.json()).code, "QUOTE_BUDGET_LIMIT");
     assert.equal(routeCalls, count);
+    const internal = await send(input, "en", true);
+    assert.equal(internal.status, 200, await internal.clone().text());
+    assert.equal(internal.headers.getSetCookie().some(value => value.startsWith("usg_visitor=")), false);
+    const internalCalls = routeCalls;
+    assert.equal(internalCalls, count + 1, "staff cannot replay another visitor/account's cached result");
+    assert.equal((await send(input, "en", true)).status, 200);
+    assert.equal(routeCalls, internalCalls, "internal exact replay does not require public identity");
+    assert.equal((await send()).status, 429, "staff activity neither clears nor changes public allowance");
+    const unauthorized = await send({ ...input, quoteId: "00000000-0000-4000-8000-000000000000" }, "en", true);
+    assert.equal(unauthorized.status, 403, "internal scope does not replace record access");
+    assert.equal(routeCalls, internalCalls);
     assert.deepEqual(await storage.getInventoryByQuote(quote.id), initialInventory);
     const all = lines.join("\n");
     assert.doesNotMatch(all, /synthetic_estimate_signing|synthetic_route_key|wrong-proof|invalid-synthetic-config|Synthetic origin|Synthetic chair|SELECT |DELETE FROM |127\.0\.0\.1/);

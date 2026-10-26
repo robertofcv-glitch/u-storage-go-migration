@@ -29,6 +29,7 @@ import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
 import { estimateFailure, estimateFailureMessage, verifiedEstimate, type EstimateFailure } from "@/lib/estimateRecovery";
 import { OptionalMoveOutStorageSize } from "./OptionalMoveOutStorageSize";
+import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import {
@@ -231,6 +232,15 @@ export function QuoteWizard({
   } | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [estimateRecovery, setEstimateRecovery] = useState<EstimateFailure | null>(null);
+  const [estimateRetryBlocked, setEstimateRetryBlocked] = useState(false);
+  useEffect(() => {
+    const remaining = estimateRecovery?.retryAt ? Date.parse(estimateRecovery.retryAt) - Date.now() : 0;
+    setEstimateRetryBlocked(remaining > 0);
+    if (remaining > 0) {
+      const timer = setTimeout(() => setEstimateRetryBlocked(false), Math.min(remaining, 2_147_483_647));
+      return () => clearTimeout(timer);
+    }
+  }, [estimateRecovery]);
   const [routeCalculating, setRouteCalculating] = useState(false);
   const [truckRecommendation, setTruckRecommendation] = useState<{
     totalWeightKg: number;
@@ -861,10 +871,12 @@ export function QuoteWizard({
           setCoverageRecoveryOpen(true);
         }
         setPersistenceError({
-          message: code?.startsWith("COVERAGE_")
+          message: code?.startsWith("QUOTE_BUDGET_")
+            ? quoteRecoveryMessage(quoteRecoveryKind(code), isSpanish, assistedMode)
+            : code?.startsWith("COVERAGE_")
             ? (isSpanish?"Revisa el área de servicio. Tus datos se conservan.":"Review the service area. Your input is preserved.")
             :eligibilityMessage(code, data.message),
-          retryable: res.status >= 500 || code === "ELIGIBILITY_UNAVAILABLE",
+          retryable: (res.status >= 500 && !code?.startsWith("QUOTE_BUDGET_")) || code === "ELIGIBILITY_UNAVAILABLE",
           reference: res.headers.get("X-Request-ID") || undefined,
         });
         if (["BRANCH_UNAVAILABLE", "BRANCH_NOT_FOUND", "DIRECTION_DISABLED", "GENERAL_MOVES_DISABLED", "BRANCH_MOVES_DISABLED"].includes(code)) {
@@ -1074,7 +1086,7 @@ export function QuoteWizard({
         setInventoryVolumeEstimate(null);
         const recovery = estimateFailure(0, null, new Headers());
         setEstimateRecovery(recovery);
-        setRouteError(estimateFailureMessage(recovery, isSpanish));
+        setRouteError(estimateFailureMessage(recovery, isSpanish, assistedMode));
       };
       
       // Recalculate estimate based on current inventory before moving to next step
@@ -1111,7 +1123,7 @@ export function QuoteWizard({
           if (!calcRes.ok || !verifiedEstimate(calcData)) {
             const recovery = estimateFailure(calcRes.ok ? 502 : calcRes.status, calcRes.ok ? null : calcData, calcRes.headers);
             setEstimateRecovery(recovery);
-            setRouteError(estimateFailureMessage(recovery, isSpanish));
+            setRouteError(estimateFailureMessage(recovery, isSpanish, assistedMode));
             return;
           }
           setDrivingRoute({
@@ -1130,7 +1142,7 @@ export function QuoteWizard({
           setEstimatedCost(null);
           const recovery = estimateFailure(0, null, new Headers());
           setEstimateRecovery(recovery);
-          setRouteError(estimateFailureMessage(recovery, isSpanish));
+          setRouteError(estimateFailureMessage(recovery, isSpanish, assistedMode));
           return;
         } finally {
           setRouteCalculating(false);
@@ -2682,8 +2694,8 @@ export function QuoteWizard({
                     <time dateTime={estimateRecovery.retryAt}>{new Date(estimateRecovery.retryAt).toLocaleString(isSpanish ? "es-MX" : "en-US")}</time>
                   </p>}
                   {estimateRecovery?.reference && <p>{isSpanish ? "Referencia de soporte: " : "Support reference: "}{estimateRecovery.reference}</p>}
-                  <p><a className="underline" href="tel:8009660000">{isSpanish ? "Llamar al 800 966 0000" : "Call 800 966 0000"}</a></p>
-                  <p>{isSpanish ? "Usa Siguiente para volver a intentar sin borrar tu inventario." : "Use Next to retry without clearing your inventory."}</p>
+                  {!assistedMode && <p><a className="underline" href="tel:8009660000">{isSpanish ? "Llamar al 800 966 0000" : "Call 800 966 0000"}</a></p>}
+                  {estimateRecovery?.kind !== "allowance" && !estimateRecovery?.retryAt && <p>{isSpanish ? "Usa Siguiente para volver a intentar sin borrar tu inventario." : "Use Next to retry without clearing your inventory."}</p>}
                 </div>
               )}
               <div className="flex justify-between pt-6 border-t">
@@ -2699,7 +2711,7 @@ export function QuoteWizard({
                   <Button 
                     type="button" 
                     onClick={advanceOnce}
-                    disabled={addressValidating || routeCalculating || isAdvancingStep}
+                    disabled={addressValidating || routeCalculating || isAdvancingStep || (currentStepType === "inventory" && estimateRetryBlocked)}
                     className="text-base px-8"
                     style={{ backgroundColor: primaryColor, color: '#FBF9F6' }}
                     data-testid="button-next"

@@ -22,7 +22,7 @@ test("status and stable code distinguish protection, allowances, access, routing
     for (const es of [false, true]) {
       const message = estimateFailureMessage(failure, es);
       assert.match(message, es ? /se conservan/ : /preserved/);
-      if (kind === "protection" || kind === "unavailable") assert.match(message, es ? /no necesitas cambiar/ : /do not need to change/);
+      if (kind === "unavailable") assert.match(message, es ? /no necesitas cambiar/ : /do not need to change/);
     }
   }
 });

@@ -1,3 +1,4 @@
+import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -257,6 +258,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       const data = await response.json();
       
       if (!response.ok) {
+        if (data.code?.startsWith("QUOTE_BUDGET_") || data.code === "FILE_TOO_LARGE")
+          throw new ClaraRequestError(quoteRecoveryMessage(quoteRecoveryKind(data.code), isSpanish,
+            window.location.pathname.startsWith("/admin")), data.code);
         throw new Error(data.message || 'Upload failed');
       }
       
@@ -302,9 +306,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       setMessages(prev => [...prev, {
         id: (Date.now() + 1).toString(),
         role: 'agent',
-        content: isSpanish 
-          ? `Lo siento, hubo un error procesando el archivo. Por favor intenta de nuevo o describe los artículos manualmente.`
-          : `Sorry, there was an error processing the file. Please try again or describe the items manually.`,
+        content: err instanceof ClaraRequestError ? err.message : isSpanish
+          ? "No pudimos procesar el archivo. Tu inventario no cambió. Intenta más tarde."
+          : "We couldn't process this file. Your inventory is unchanged. Please try again later.",
         timestamp: new Date()
       }]);
     } finally {
@@ -485,6 +489,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        if (errorData.code?.startsWith("QUOTE_BUDGET_"))
+          throw new ClaraRequestError(quoteRecoveryMessage(quoteRecoveryKind(errorData.code), isSpanish,
+            window.location.pathname.startsWith("/admin")), errorData.code);
         if (errorData.code === "AI_NOT_CONFIGURED" || errorData.code === "AI_DISABLED") {
           const message = claraUnavailableResponse(
             errorData.code === "AI_DISABLED" ? "disabled" : "not_configured", i18n.language

@@ -10,11 +10,16 @@ import { freshLaunchState, quotes, ustorageBranches } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
+import { meteredQuoteBudget } from "./services/quoteAbuseBudgets";
 
 test("assisted storage measurements: real authenticated routes, persistence, validation and finalization", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_assisted_storage_session_secret";
+  for (const kind of ["CALCULATION", "CHAT", "UPLOAD"]) {
+    process.env[`QUOTE_BUDGET_${kind}_15M`] = "1";
+    process.env[`QUOTE_BUDGET_IP_${kind}_15M`] = "1";
+  }
   // Exercise the reviewed migration itself; ORM export does not install CHECKs.
   const measurementMigration = await readFile("migrations/0023_assisted_existing_storage.sql", "utf8");
   await db.execute(sql.raw(measurementMigration));
@@ -27,6 +32,8 @@ test("assisted storage measurements: real authenticated routes, persistence, val
   }));
   const app = express();
   app.use(express.json());
+  for (const kind of ["calculation", "chat", "upload"] as const)
+    app.post(`/fixture/public/${kind}`, meteredQuoteBudget(kind), (_req, res) => res.json({ ok: true }));
   app.use((req, _res, next) => {
     (req as any).auth = Object.assign(() => ({
       tokenType: "session_token", userId: "fixture-root", sessionId: "fixture-root",
@@ -38,8 +45,9 @@ test("assisted storage measurements: real authenticated routes, persistence, val
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`;
+  let publicCookie = "";
   const request = (url: string, method = "GET", body?: unknown) => fetch(`${base}${url}`, {
-    method, headers: { "Content-Type": "application/json" },
+    method, headers: { "Content-Type": "application/json", Cookie: publicCookie },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const expectOk = async (response: Response) => {
@@ -47,6 +55,14 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     return response.json();
   };
   try {
+    for (const kind of ["calculation", "chat", "upload"]) {
+      const first = await request(`/fixture/public/${kind}`, "POST", {});
+      assert.equal(first.status, 200);
+      publicCookie ||= first.headers.getSetCookie().find(value => value.startsWith("usg_visitor="))!.split(";")[0];
+      assert.equal((await request(`/fixture/public/${kind}`, "POST", {})).status, 429);
+    }
+    // The rest of this real authenticated create/save/finalize journey shares
+    // the exhausted browser cookie and network, without resetting allowances.
     await expectOk(await request("/api/impersonate/current"));
     const [branch] = await db.select().from(ustorageBranches);
     assert.ok(branch);
@@ -226,6 +242,10 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     await db.execute(sql`ALTER TABLE quotes DROP COLUMN from_address`);
     assert.equal((await request("/api/admin/quotes")).status, 503, "Required-column drift is still a failure");
   } finally {
+    for (const kind of ["CALCULATION", "CHAT", "UPLOAD"]) {
+      delete process.env[`QUOTE_BUDGET_${kind}_15M`];
+      delete process.env[`QUOTE_BUDGET_IP_${kind}_15M`];
+    }
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await pool.end();

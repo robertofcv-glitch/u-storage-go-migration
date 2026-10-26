@@ -82,8 +82,8 @@ test("inventory estimate rejection keeps bilingual drafts and recovers on retry 
       const next = page.getByTestId("button-next"), alert = page.getByTestId("driving-route-error");
       await next.click(); await next.click();
       const cases = [
-        { status: 503, json: { code: "QUOTE_BUDGET_UNAVAILABLE" }, text: language === "es" ? "protección" : "protection" },
-        { status: 429, json: { code: "QUOTE_BUDGET_LIMIT" }, headers: { "Retry-After": "120" }, text: language === "es" ? "cuota temporal" : "allowance" },
+        { status: 503, json: { code: "QUOTE_BUDGET_UNAVAILABLE" }, text: language === "es" ? "procesamiento automático" : "automatic processing" },
+        { status: 429, json: { code: "QUOTE_BUDGET_LIMIT" }, headers: { "Retry-After": "1" }, text: language === "es" ? "límite de estimaciones" : "limit for automatic" },
         { status: 403, json: { code: "QUOTE_ACCESS_REQUIRED" }, text: language === "es" ? "acceso" : "access" },
         { status: 422, json: { code: "NO_ROUTE" }, text: language === "es" ? "manejo" : "driving" },
         { status: 500, json: { message: "private server text" }, text: language === "es" ? "completar" : "completed" },
@@ -103,7 +103,9 @@ test("inventory estimate rejection keeps bilingual drafts and recovers on retry 
         if (!("network" in item)) assert.match(await alert.innerText(), new RegExp(reference));
         if (item.status === 429) {
           const retry = Date.parse((await alert.locator("time").getAttribute("datetime"))!);
-          assert.ok(retry >= started + 120_000 && retry <= Date.now() + 120_000);
+          assert.ok(retry >= started + 1_000 && retry <= Date.now() + 1_000);
+          assert.equal(await next.isDisabled(), true, "active allowance must not offer an immediate retry");
+          await page.waitForFunction(() => !(document.querySelector('[data-testid="button-next"]') as HTMLButtonElement)?.disabled);
         } else assert.equal(await alert.locator("time").count(), 0);
         assert.ok(requests.at(-1).items.some((entry: any) => entry.name === "Synthetic chair" && entry.quantity === 2));
         assert.equal(await page.getByRole("heading", { name: language === "es" ? "Podemos ayudarte a continuar" : "We can help you continue" }).count(), 0,
