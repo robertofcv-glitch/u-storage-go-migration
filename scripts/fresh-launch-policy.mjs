@@ -47,7 +47,7 @@ export const excludeTables = [
   "delivery_operations", "crm_release_approvals", "whatsapp_status_receipts", "worker_runs",
   "auth_identities", "initial_admin_claims",
   "client_prospects", "quote_prospects", "quote_client_intakes",
-  "existing_staff_signup_exemptions", "guest_quote_submissions", "quote_access_rate_limits", "pre_quote_notifications", "admin_deletion_operations",
+  "existing_staff_signup_exemptions", "guest_quote_submissions", "quote_access_rate_limits", "quote_abuse_budgets", "pre_quote_notifications", "admin_deletion_operations",
   "fresh_launch_state",
   "support_store_identity", "support_staff",
   "support_mailboxes", "support_switch_previews", "support_tickets", "support_email_messages",

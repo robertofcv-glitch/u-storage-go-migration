@@ -24,6 +24,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
     other: { email: "other@example.test" },
     collision: { email: "historical@example.test" },
     unverified: { email: "quote-owner@example.test", verified: false },
+    repeat: { email: "repeat-guest@example.test" },
   };
   let revoked = false;
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: revoked ? "revoked" : "active", userId: subject }));
@@ -82,6 +83,95 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await storage.getQuote(assisted.id))?.isPartial, true);
     });
     const guest = await draft();
+    await t.test("another guest quote uses an independent reference and quotas never alter the first receipt", async () => {
+      let cookie = "";
+      const send = async (path: string, data: any) => {
+        const response = await fetch(`${base}${path}`, {
+          method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: JSON.stringify(data),
+        });
+        const issued = response.headers.get("set-cookie");
+        if (issued) cookie = issued.split(";")[0];
+        return response;
+      };
+      const first = fields(undefined, provider.repeat.email), second = fields(undefined, provider.repeat.email), third = fields(undefined, provider.repeat.email);
+      const create = async (input: ReturnType<typeof fields>) => {
+        const response = await send("/api/quotes/partial", input);
+        assert.equal(response.status, 200, await response.clone().text());
+        const id = (await response.json()).quote.id as string;
+        const saved = await send("/api/quotes/partial", { ...input, id });
+        assert.equal(saved.status, 200, await saved.clone().text());
+        return id;
+      };
+      const firstId = await create(first);
+      const submitted = await send(`/api/quotes/${firstId}/submit`, first);
+      assert.equal(submitted.status, 200);
+      const firstReceipt = await submitted.json();
+      const immutable = await storage.getQuote(firstId);
+      const secondId = await create(second);
+      assert.notEqual(firstId, secondId);
+      const secondSubmission = await send(`/api/quotes/${secondId}/submit`, second);
+      assert.equal(secondSubmission.status, 200);
+      assert.notEqual((await secondSubmission.json()).reference, firstReceipt.reference);
+      const thirdId = await create(third);
+      const denied = await send(`/api/quotes/${thirdId}/submit`, third);
+      assert.equal(denied.status, 429);
+      assert.ok(Number(denied.headers.get("retry-after")) > 0);
+      assert.equal((await storage.getQuote(thirdId))?.isPartial, true);
+      assert.equal((await storage.getInventoryByQuote(thirdId)).length, 1);
+      const retry = await send(`/api/quotes/${firstId}/submit`, first);
+      assert.equal(retry.status, 200);
+      assert.deepEqual(await retry.json(), firstReceipt);
+      const autosave = await send("/api/quotes/partial", { ...first, contactEmail: "never-saved@example.test", inventoryItems: [] });
+      assert.equal(autosave.status, 200);
+      assert.deepEqual(await autosave.json(), { submitted: true, reference: firstReceipt.reference });
+      assert.deepEqual(await storage.getQuote(firstId), immutable);
+      assert.equal((await storage.getInventoryByQuote(firstId))[0].quantity, 3);
+      assert.equal((await request(`/api/quotes/${firstId}`)).status, 401);
+      assert.equal((await request("/api/quote-access/claim", { reference: firstReceipt.reference, email: provider.repeat.email }, "repeat")).status, 200,
+        "Submission exhaustion never disables verified consultation");
+      assert.equal((await request(`/api/quotes/${firstId}`, undefined, "repeat")).status, 200);
+      assert.equal((await request(`/api/quotes/${secondId}`, undefined, "repeat")).status, 403,
+        "Consulting one reference never silently claims another quote");
+    });
+    await t.test("direct upload calls enforce file count and byte caps before providers", async () => {
+      const many = new FormData();
+      many.append("file", new Blob(["synthetic"]), "a.txt");
+      many.append("file", new Blob(["synthetic"]), "b.txt");
+      const countDenied = await fetch(`${base}/api/clara/inventory-upload`, { method: "POST", body: many });
+      assert.equal(countDenied.status, 400);
+      const large = new FormData();
+      large.append("file", new Blob([new Uint8Array(26 * 1024 * 1024)]), "large.txt");
+      const sizeDenied = await fetch(`${base}/api/clara/inventory-upload`, { method: "POST", body: large });
+      assert.equal(sizeDenied.status, 413);
+      assert.equal((await sizeDenied.json()).code, "QUOTE_BUDGET_UPLOAD_BYTES");
+    });
+    await t.test("different drafts concurrently finalizing for one visitor share one atomic allowance", async () => {
+      let cookie = "";
+      const send = async (path: string, input: any) => {
+        const result = await fetch(`${base}${path}`, { method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(input) });
+        cookie ||= result.headers.get("set-cookie")?.split(";")[0] || "";
+        return result;
+      };
+      const drafts = [];
+      for (let i = 0; i < 3; i++) {
+        const input = fields(undefined, `concurrent-${i}@example.test`);
+        const response = await send("/api/quotes/partial", input);
+        assert.equal(response.status, 200);
+        const { quote } = await response.json();
+        assert.equal((await send("/api/quotes/partial", { ...input, id: quote.id })).status, 200);
+        drafts.push({ id: quote.id, input });
+      }
+      const results = await Promise.all(drafts.map(draft => send(`/api/quotes/${draft.id}/submit`, draft.input)));
+      assert.equal(results.filter(result => result.status === 200).length, 2);
+      assert.equal(results.filter(result => result.status === 429).length, 1);
+      for (let i = 0; i < drafts.length; i++) {
+        const record = await storage.getQuote(drafts[i].id);
+        assert.equal(record?.isPartial, results[i].status === 429);
+        if (results[i].status === 200) assert.equal((await send(`/api/quotes/${drafts[i].id}/submit`, drafts[i].input)).status, 200);
+      }
+    });
     const [prospect] = await db.select().from(quoteProspects).where(eq(quoteProspects.quoteId, guest.id));
     assert.ok(prospect.userId, "first public draft persists a durable prospect, not ownership");
     assert.equal((await db.select().from(clientProspects).where(eq(clientProspects.userId, prospect.userId)))[0].state, "unclaimed");

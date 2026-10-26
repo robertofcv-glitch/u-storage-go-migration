@@ -1,0 +1,165 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+import { fallbackAncillaryServices } from "@shared/ancillaryServices";
+
+test("real public, partner, embed and reservation pages restart on mobile/desktop in both languages, keeping verified references", { timeout: 240_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "repeat-quotes-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ cacheDir: path.join(directory, "cache"),
+    plugins: [{ name: "repeat-guest-identity", enforce: "pre", load(id) {
+      if (id.endsWith("/hooks/useAuth.tsx")) return "export const useAuth=()=>({user:null,isAuthenticated:false,isLoading:false}); export const useCurrentIdentity=()=>({data:{user:null},isLoading:false});";
+      if (id.endsWith("/layout/Navbar.tsx")) return "export const Navbar=()=>null;";
+    } }],
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
+  app.get(["/__repeat", "/mudanza/reserva"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/repeatQuoteBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  try {
+    for (const surface of ["public", "partner", "embed", "reservation"]) for (const language of ["en", "es"]) {
+      const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+      page.setDefaultTimeout(12_000);
+      const errors: string[] = [], writes: any[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("console", message => {
+        if (message.type() === "error" && !message.text().includes("status of 429")) errors.push(message.text());
+      });
+      let blocked = false;
+      const drafts = new Map<string, string>();
+      await page.route("**/*", async route => {
+        const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (url.origin !== origin) return route.abort();
+        if (!p.startsWith("/api/")) return route.continue();
+        if (p === "/api/ustorage/service-policy") return route.fulfill({ json: {
+          generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
+        } });
+        if (p === "/api/coverage/check") return route.fulfill({ json: { ok: true, enabled: false, revision: 0 } });
+        if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: true } });
+        if (p === "/api/clara/config") return route.fulfill({ json: { active: false } });
+        if (p === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: null } });
+        if (p === "/api/quotes/calculate-estimate") return route.fulfill({ json: {
+          distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
+          trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
+          estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
+          truckRecommendation: { totalVolumeM3: 1, totalWeightKg: 20, recommendedTruck: "Synthetic truck", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
+        } });
+        if (p === "/api/quotes/partial") {
+          const body = request.postDataJSON(); writes.push(body);
+          if (!drafts.has(body.quoteSessionId)) drafts.set(body.quoteSessionId, `draft-${drafts.size + 1}`);
+          return route.fulfill({ json: { quote: { id: drafts.get(body.quoteSessionId) } } });
+        }
+        if (/\/api\/quotes\/[^/]+\/submit/.test(p)) {
+          if (blocked) return route.fulfill({ status: 429, json: { code: "QUOTE_BUDGET_LIMIT", retryAt: "2035-11-21T10:00:00Z", message: "Temporary limit" } });
+          return route.fulfill({ json: { reference: "RK-SECOND" } });
+        }
+        return route.fulfill({ json: [] });
+      });
+      await page.addInitScript(({ surface }) => {
+        if (sessionStorage.getItem("seeded")) return;
+        sessionStorage.setItem("seeded", "true");
+        const name = surface === "partner" ? "public" : surface;
+        const key = surface === "reservation" ? "ruku_reservation_quote_session_id" : "ruku_quote_session_id";
+        sessionStorage.setItem(key, "qs_original_synthetic_identity");
+        sessionStorage.setItem("ruku_partial_quote_qs_original_synthetic_identity", "original-draft");
+        sessionStorage.setItem("ruku_quote_draft_qs_original_synthetic_identity", JSON.stringify({ inventoryItems: [{ name: "Original sofa" }] }));
+        sessionStorage.setItem("quote_reference_history", JSON.stringify(["RK-ORIGINAL"]));
+        history.replaceState({ ...history.state, quoteReceipt: { surface: name, reference: "RK-ORIGINAL" } }, "");
+      }, { surface });
+      const url = `${origin}/__repeat?surface=${surface}&lang=${language}${surface === "partner" ? "&partner=u-storage" : ""}`;
+      await page.goto(url);
+      await page.waitForFunction(() => document.getElementById("root")?.textContent).catch(error => {
+        throw new Error(`${surface}/${language}: ${errors.join("; ")}; ${error.message}`);
+      });
+      assert.deepEqual(errors, []);
+      const restart = page.getByTestId("button-another-quote");
+      await restart.waitFor();
+      assert.equal(await restart.innerText(), language === "es" ? "Solicitar otra cotización" : "Create another quote");
+      const box = await restart.boundingBox(); assert.ok(box && box.height >= 44 && box.width <= (language === "es" ? 390 : 1280));
+      if (language === "es") assert.ok(box.y + box.height <= 844 - 128,
+        "Mobile restart remains above the fold with room for the application header and bottom navigation");
+      assert.equal(await page.locator('a[href="/quote-access?reference=RK-ORIGINAL"]').count(), 1);
+      await restart.dblclick();
+      await page.getByTestId("button-next").waitFor();
+      const sessionKey = surface === "reservation" ? "ruku_reservation_quote_session_id" : "ruku_quote_session_id";
+      const nextId = await page.evaluate(key => sessionStorage.getItem(key), sessionKey);
+      assert.ok(nextId && nextId !== "qs_original_synthetic_identity");
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("ruku_partial_quote_qs_original_synthetic_identity")), null);
+      assert.equal(await page.getByText("Original sofa", { exact: true }).count(), 0);
+      assert.equal(await page.locator('a[href="/quote-access?reference=RK-ORIGINAL"]').count(), 1);
+      // Resume browser-entered synthetic input on the new session, not the old
+      // record. The actual wizard, autosaves and page submit handler run below.
+      await page.evaluate(id => {
+        sessionStorage.setItem(`ruku_quote_draft_${id}`, JSON.stringify({
+          fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium",
+          contactName: "Synthetic guest", contactEmail: "repeat@example.test", contactPhone: "5550000011",
+          moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
+          preferredMoveDates: ["2035-11-20"], blockedMoveDates: [],
+          inventoryItems: [{ id: "chair", name: "Synthetic chair", itemName: "Synthetic chair", room: "living", category: "chairs", quantity: 2 }],
+        }));
+      }, nextId!);
+      // Embedded hero starts collapsed after reload; reservation removes unsafe
+      // URL parameters, so restore the fixture's selector before this reload.
+      await page.goto(`${url}&resumed=1`);
+      if (surface === "embed") await page.getByTestId("button-hero-quote").click();
+      for (let step = 0; step < 3; step++) await page.getByTestId("button-next").click();
+      await page.getByRole("checkbox").first().waitFor();
+      await page.getByTestId("button-next").click();
+      const submit = page.getByTestId("button-submit-quote");
+      await submit.waitFor().catch(async error => {
+        throw new Error(`${surface}/${language}: ${errors.join("; ")}; writes=${writes.length}; ${await page.locator("body").innerText()}; ${error.message}`);
+      });
+      blocked = true;
+      await submit.click();
+      const alert = page.getByRole("alert").filter({ hasText: language === "es" ? "Podemos ayudarte" : "We can help" });
+      await alert.waitFor();
+      assert.equal(await alert.locator('a[href="tel:8009660000"]').count(), 1);
+      assert.equal(await alert.locator('a[href="/quote-access"]').count(), 1);
+      assert.equal(await alert.locator("time").getAttribute("datetime"), "2035-11-21T10:00:00Z");
+      await alert.getByRole("button").click();
+      blocked = false;
+      await submit.click();
+      await page.getByText("RK-SECOND", { exact: true }).waitFor();
+      assert.ok(writes.length > 0 && writes.every(body => body.quoteSessionId === nextId));
+      if (surface === "partner" || surface === "embed") assert.ok(writes.some(body => body.partner === "u-storage"));
+      await page.reload();
+      await page.getByTestId("button-another-quote").waitFor();
+      assert.equal(await page.getByText("RK-SECOND", { exact: true }).count(), 1);
+      assert.equal(await page.locator('a[href="/quote-access?reference=RK-ORIGINAL"]').count(), 1);
+      if (surface === "public" && language === "en") {
+        const nextTab = page.context().waitForEvent("page");
+        await page.evaluate(url => { window.open(url, "_blank"); }, url);
+        const child = await nextTab;
+        await child.getByTestId("button-another-quote").waitFor();
+        await child.getByTestId("button-another-quote").click();
+        await child.getByTestId("button-next").waitFor();
+        const childIdentity = await child.evaluate(() => sessionStorage.getItem("ruku_quote_session_id"));
+        assert.ok(childIdentity && childIdentity !== nextId);
+        assert.equal(await page.getByText("RK-SECOND", { exact: true }).count(), 1,
+          "Restarting a cloned tab never changes the original confirmation");
+        await child.close();
+        await page.goBack();
+        await page.getByTestId("button-another-quote").waitFor().catch(async error => {
+          throw new Error(`Back navigation restored ${page.url()}: ${await page.locator("body").innerText()}; ${error.message}`);
+        });
+        assert.equal(await page.getByText("RK-SECOND", { exact: true }).count(), 1);
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

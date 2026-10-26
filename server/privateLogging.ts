@@ -8,6 +8,7 @@ import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+  "quote.budget_rejected" | "quote.budget_unavailable" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |

@@ -92,6 +92,12 @@ export const quoteAccessRateLimits = pgTable("quote_access_rate_limits", {
   lastAttemptAt: timestamp("last_attempt_at").notNull(),
   attempts: integer("attempts").notNull(),
 }, table => [index("idx_quote_access_rate_window").on(table.windowStartedAt)]);
+// Bounded rolling ledgers and expiring leases; no IPs, contacts or prompts.
+export const quoteAbuseBudgets = pgTable("quote_abuse_budgets", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  state: jsonb("state").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, table => [index("idx_quote_abuse_expiry").on(table.expiresAt)]);
 export const adminPermissions = pgTable("admin_permissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }).unique(),

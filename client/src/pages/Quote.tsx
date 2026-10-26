@@ -12,12 +12,16 @@ import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSign
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
+import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
+import { restartQuote } from "@/lib/quoteRestart";
+import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
 
 export default function Quote() {
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [receipt, setReceipt] = useState<string | null>(() => sessionStorage.getItem("quote_submission_receipt"));
+  const [receipt, setReceipt] = useQuoteReceipt("public");
   const submitting = useRef(false);
   const { toast } = useToast();
   const { user, isAuthenticated, isLoading } = useAuth();
@@ -25,6 +29,7 @@ export default function Quote() {
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [coverageOpen,setCoverageOpen]=useState(false);
   const coverageRecovery=<>
+    <QuotePreviousReferences isSpanish={isSpanish} />
     {coverageFailure && <div role="alert" className="mx-auto max-w-5xl rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
       <p>{isSpanish?"Revisa el área de servicio antes de enviar. Tus datos se conservan.":"Review the service area before submitting. Your input is preserved."}</p>
       <button className="mt-2 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>
@@ -80,6 +85,7 @@ export default function Quote() {
         }
         const result = await linkResponse.json();
         sessionStorage.setItem("quote_submission_receipt", result.reference);
+        rememberQuoteReceipt("public", result.reference);
         setReceipt(result.reference);
       } else {
         // For logged-in users, we should always have a partialQuoteId from the wizard
@@ -144,12 +150,9 @@ export default function Quote() {
   if (receipt) return (
     <div className="min-h-screen bg-[#FBF9F6]">
       <Navbar />
-      <QuoteSubmissionConfirmation reference={receipt} isSpanish={isSpanish} />
-      <div className="text-center pb-10">
-        <button className="underline text-[#4E2069]" onClick={() => {
-          sessionStorage.removeItem("quote_submission_receipt"); setReceipt(null);
-        }}>{isSpanish ? "Solicitar otra cotización" : "Request another quote"}</button>
-      </div>
+      <QuoteSubmissionConfirmation reference={receipt} isSpanish={isSpanish} onRestart={() => {
+        restartQuote("public"); setRestoredDraft(undefined); setReceipt(""); window.scrollTo(0, 0);
+      }} />
     </div>
   );
 

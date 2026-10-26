@@ -87,6 +87,11 @@ export async function prepareInventoryAudio(buffer: Buffer): Promise<Buffer> {
     const input = join(dir, "input");
     const output = join(dir, "voice.mp3");
     await writeFile(input, buffer);
+    const metadata = JSON.parse(await runMediaCommand("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", input]));
+    const duration = Number(metadata.format?.duration);
+    const maxDuration = Number(process.env.QUOTE_BUDGET_AUDIO_SECONDS || 300);
+    if (!Number.isFinite(maxDuration) || maxDuration <= 0 || !Number.isFinite(duration) || duration <= 0 || duration > maxDuration)
+      throw new MediaProcessingError("AUDIO_TOO_LONG", "Use an audio recording of up to five minutes, or continue with manual inventory.");
     await runMediaCommand("ffmpeg", ["-nostdin", "-v", "error", "-i", input, "-vn", "-ac", "1", "-ar", "24000", "-b:a", "64k", output]);
     const audio = await readFile(output);
     if (!audio.length || audio.length > 25 * 1024 * 1024) {
@@ -104,6 +109,9 @@ export async function extractInventoryVideoFrames(buffer: Buffer, maxFrames = 10
     await writeFile(input, buffer);
     const metadata = JSON.parse(await runMediaCommand("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", input]));
     const duration = Number(metadata.format?.duration);
+    const maxDuration = Number(process.env.QUOTE_BUDGET_VIDEO_SECONDS || 600);
+    if (!Number.isFinite(maxDuration) || maxDuration <= 0 || duration > maxDuration)
+      throw new MediaProcessingError("VIDEO_TOO_LONG", "Use a video of up to ten minutes, or continue with manual inventory.");
     if (!metadata.streams?.some((stream: { codec_type?: string }) => stream.codec_type === "video") ||
         !Number.isFinite(duration) || duration <= 0) {
       throw new MediaProcessingError("INVALID_VIDEO", "No playable video stream was found.");

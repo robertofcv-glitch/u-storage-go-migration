@@ -9,7 +9,10 @@ import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
 import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
-import { readQuoteReceipt, rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
+import { restartQuote } from "@/lib/quoteRestart";
+import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
 import { calendarDate, dayInZone } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 
@@ -29,8 +32,9 @@ function safeDate(value: string | null, timezone?: string, accepted = false) {
 
 export default function MudanzaReserva() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
-  const [reference, setReference] = useState(() => readQuoteReceipt("reservation"));
+  const [reference, setReference] = useQuoteReceipt("reservation");
   const [state, setState] = useState<ExchangeState>(reference ? "submitted" : "loading");
+  useEffect(() => { if (reference) setState("submitted"); }, [reference]);
   const [message, setMessage] = useState("");
   const [context, setContext] = useState<ReservationContext | undefined>();
   const [manualUnitCode, setManualUnitCode] = useState("");
@@ -56,14 +60,14 @@ export default function MudanzaReserva() {
   const { isAuthenticated } = useAuth();
   const { toast } = useToast();
   const { i18n } = useTranslation();
-  const quoteSessionId = useMemo(() => {
+  const [quoteSessionId, setQuoteSessionId] = useState(() => {
     const key = "ruku_reservation_quote_session_id";
     const existing = sessionStorage.getItem(key);
     if (existing) return existing;
     const id = `reservation_qs_${crypto.randomUUID()}`;
     sessionStorage.setItem(key, id);
     return id;
-  }, []);
+  });
 
   const track = (event: string, extra: Record<string, unknown> = {}) => {
     fetch("/api/ustorage/reservations/events", {
@@ -253,7 +257,11 @@ export default function MudanzaReserva() {
           </div>
         )}
         {state === "submitted" && (
-          <QuoteSubmissionConfirmation reference={reference} isSpanish={i18n.language.startsWith("es")} />
+          <QuoteSubmissionConfirmation reference={reference} isSpanish={i18n.language.startsWith("es")} onRestart={() => {
+            setQuoteSessionId(restartQuote("reservation", true)); setReference(""); setRestoredDraft(undefined);
+            setContext(undefined); setManualUnitCode(""); setManualUnitSize(""); setManualRentalStart("");
+            setRentalCityId(""); setMessage("missing"); setState("manual"); window.scrollTo(0, 0);
+          }} />
         )}
         {(state === "ready" || state === "manual") && (
           <>
@@ -272,6 +280,7 @@ export default function MudanzaReserva() {
               <p className="mt-3 text-xs text-slate-500">Puedes acceder desde el inicio de renta; coordinaremos la entrega de tu mudanza por separado.</p>
             </section>
           )}
+          <QuotePreviousReferences isSpanish={i18n.language.startsWith("es")} />
           <QuoteWizard
             submitBeforeAccess
             isSubmitting={isSubmitting}

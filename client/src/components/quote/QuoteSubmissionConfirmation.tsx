@@ -1,13 +1,16 @@
 import { Link } from "wouter";
+import { QuotePreviousReferences } from "./QuotePreviousReferences";
 
 type QuoteSubmissionConfirmationProps = {
   reference: string;
   isSpanish: boolean;
+  onRestart?: () => void;
 };
 
 export function QuoteSubmissionConfirmation({
   reference,
   isSpanish,
+  onRestart,
 }: QuoteSubmissionConfirmationProps) {
   const accessHref = `/quote-access?reference=${encodeURIComponent(reference)}`;
 
@@ -62,6 +65,10 @@ export function QuoteSubmissionConfirmation({
                   : "Your request was submitted successfully. You can leave this page; there’s no need to create an account now."}
               </p>
 
+              {onRestart && <button type="button" data-testid="button-another-quote" onClick={onRestart}
+                className="mt-5 min-h-12 w-full rounded-xl bg-[#4E2069] px-5 py-3 text-sm font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">
+                {isSpanish ? "Solicitar otra cotización" : "Create another quote"}
+              </button>}
               <div className="mt-8 rounded-2xl border border-dashed border-[#CBBBD3] bg-[#F8F4FA] px-5 py-4 sm:px-6">
                 <p className="m-0 text-[11px] font-bold uppercase tracking-[0.16em] text-[#6D6075]">
                   {isSpanish ? "Tu número de referencia" : "Your reference number"}
@@ -138,6 +145,7 @@ export function QuoteSubmissionConfirmation({
           </aside>
         </section>
 
+        <div className="mt-5"><QuotePreviousReferences isSpanish={isSpanish} exclude={reference} /></div>
         <section
           aria-labelledby="contact-recovery-title"
           className="mt-5 grid gap-4 rounded-2xl border border-[#E4DCE7] bg-[#F8F5F1] px-5 py-5 sm:grid-cols-[auto_1fr] sm:items-start sm:px-7 sm:py-6"

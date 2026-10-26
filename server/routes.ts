@@ -155,6 +155,7 @@ import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExi
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
+import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation } from "./services/quoteAbuseBudgets";
 import { quoteProspects, clientProspects } from "@shared/schema";
 const getUserId = getActiveUserId;
 
@@ -2252,7 +2253,7 @@ export async function registerRoutes(
   });
 
   // Public: get a storage recommendation for a move (used by quote wizard step 4)
-  app.post("/api/quotes/storage-recommendation", async (req: Request, res: Response) => {
+  app.post("/api/quotes/storage-recommendation", meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
     try {
       const { fromAddress, toAddress, volumeM3 } = req.body;
       if (typeof fromAddress !== 'string' || typeof toAddress !== 'string' ||
@@ -2310,7 +2311,7 @@ export async function registerRoutes(
   });
 
   // Public: booking rule — origin OR destination must be near a U-Storage branch
-  app.post("/api/quotes/validate-storage-address", async (req: Request, res: Response) => {
+  app.post("/api/quotes/validate-storage-address", meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
     try {
       const { fromAddress, toAddress } = req.body;
       if (typeof fromAddress !== 'string' || typeof toAddress !== 'string' ||
@@ -2368,7 +2369,7 @@ export async function registerRoutes(
   // Create or update partial quote (for lead capture)
   // - Logged-in users: Creates quote immediately after step 1 with userId
   // - Guests: durable non-authorizing prospect association; userId stays empty.
-  app.post("/api/quotes/partial", lockQuoteDraft, resolvePartialQuoteRetry, async (req: Request, res: Response) => {
+  app.post("/api/quotes/partial", meteredQuoteBudget("calculation"), lockQuoteDraft, resolvePartialQuoteRetry, async (req: Request, res: Response) => {
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
@@ -2922,7 +2923,7 @@ export async function registerRoutes(
   });
 
   // Calculate estimate based on inventory items (dual weight + volume estimation)
-  app.post("/api/quotes/calculate-estimate", async (req: Request, res: Response) => {
+  app.post("/api/quotes/calculate-estimate", meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
     try {
       const { items, originCity, originCountry, quoteSessionId, fromAddress, toAddress, quoteId } = req.body;
       
@@ -2962,6 +2963,7 @@ export async function registerRoutes(
           distanceSource = 'stored';
         }
       }
+      if (await reuseQuoteCalculation(req, res)) return;
       if (routeFromAddress || routeToAddress) {
         const distanceResult = await calculateDistance(routeFromAddress, routeToAddress);
         if (!distanceResult.success) {
@@ -3364,6 +3366,7 @@ export async function registerRoutes(
 
       res.json(result);
     } catch (error: any) {
+      if (sendQuoteBudgetError(res, error)) return;
       console.error("Calculate estimate error:", error);
       res.status(500).json({ message: error.message });
     }
@@ -7201,7 +7204,7 @@ ONLY return valid JSON, no explanations.`;
   });
 
   // Resolve pricing for a location (public, used by Clara)
-  app.get("/api/pricing/resolve", async (req: Request, res: Response) => {
+  app.get("/api/pricing/resolve", meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
     try {
       const { city, country } = req.query;
       const pricing = await storage.getResolvedPricing(
@@ -7907,7 +7910,7 @@ ONLY return valid JSON, no explanations.`;
   // ---------- CLARA AI CHAT (Inventory Assistant) ----------
 
   // Clara chat endpoint for inventory collection and cost estimation
-  app.post("/api/clara/chat", async (req: Request, res: Response) => {
+  app.post("/api/clara/chat", meteredQuoteBudget("chat"), async (req: Request, res: Response) => {
     try {
       const { message, conversationHistory, inventory, language = 'es', originCity, originCountry } = req.body;
 
@@ -7939,7 +7942,7 @@ ONLY return valid JSON, no explanations.`;
       // Get active AI pricing prompt for additional instructions
       const aiPricingPrompt = await storage.getActiveAiPricingPrompt('global');
 
-      const openai = createAiClient();
+      const openai = boundedQuoteAi(createAiClient());
 
       // Build the system prompt
       const isSpanish = typeof language === "string" && language.toLowerCase().startsWith("es");
@@ -8213,7 +8216,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           model: resolveAiModel(config.model),
           messages,
           response_format: { type: "json_object" },
-          max_tokens: config.maxTokens || 2048,
+          max_tokens: Math.min(config.maxTokens || 2048, 4096),
           validateJson: isClaraResponse,
         },
         // Normalize initial and recovered additions identically.
@@ -8431,6 +8434,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         isComplete: parsed.isComplete || false
       });
     } catch (error: any) {
+      if (sendQuoteBudgetError(res, error)) return;
       const failure = claraFailureResponse(error, req.body?.language);
       console.warn("[Clara] Chat request failed:", { code: failure.body.code, status: failure.status });
       res.status(failure.status).json(failure.body);
@@ -8465,12 +8469,12 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
   });
 
   // Clara inventory file upload endpoint
-  app.post("/api/clara/inventory-upload", async (req: Request, res: Response) => {
+  app.post("/api/clara/inventory-upload", meteredQuoteBudget("upload"), async (req: Request, res: Response) => {
     try {
       const multer = (await import('multer')).default;
       const upload = multer({ 
         storage: multer.memoryStorage(),
-        limits: { fileSize: 25 * 1024 * 1024 } // 25MB limit
+        limits: { fileSize: 25 * 1024 * 1024, files: 1, fields: 5, fieldSize: 1024, parts: 6 }
       }).single('file');
 
       upload(req, res, async (err: any) => {
@@ -8547,7 +8551,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
             .replace(/\{\{CONTENT\}\}/g, content ? content.substring(0, 8000) : '');
         };
 
-        const openai = createAiClient();
+        const openai = boundedQuoteAi(createAiClient(), true);
 
         let extractedText = '';
         let parsedItems: any[] = [];
@@ -9084,6 +9088,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
           });
 
         } catch (parseError: any) {
+          if (sendQuoteBudgetError(res, parseError)) return;
           console.warn('File parsing failed:', parseError instanceof MediaProcessingError ? parseError.code : 'FILE_ANALYSIS_FAILED');
           res.status(parseError instanceof MediaProcessingError ? 400 : 502).json({
             code: parseError instanceof MediaProcessingError ? parseError.code : 'FILE_ANALYSIS_FAILED',

@@ -28,7 +28,10 @@ import { isEmbedded, useEmbedResize } from "@/lib/embed";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { clearManagedQuoteDraft, takeManagedQuoteDraft } from "@/lib/managedSignup";
 import { QuoteSubmissionConfirmation } from "@/components/quote/QuoteSubmissionConfirmation";
-import { readQuoteReceipt, rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
+import { restartQuote } from "@/lib/quoteRestart";
+import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
 
 const PARTNER_ID = "u-storage";
 const PRIMARY = "#FF6C00";
@@ -53,8 +56,9 @@ export default function UStorageEmbed() {
   const [toBranch, setToBranch] = useState<UStorageBranch | null>(null);
   const { policy } = useStorageServicePolicy();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [reference, setReference] = useState(() => readQuoteReceipt("embed"));
+  const [reference, setReference] = useQuoteReceipt("embed");
   const [submitted, setSubmitted] = useState(Boolean(reference));
+  useEffect(() => { setSubmitted(Boolean(reference)); }, [reference]);
   const submissionPending = useRef(false);
   const [wizardStarted, setWizardStarted] = useState(false);
   const [signupNotice, setSignupNotice] = useState("");
@@ -322,7 +326,11 @@ export default function UStorageEmbed() {
       )}
 
       {submitted ? (
-        <QuoteSubmissionConfirmation reference={reference} isSpanish={isSpanish} />
+        <QuoteSubmissionConfirmation reference={reference} isSpanish={isSpanish} onRestart={() => {
+          restartQuote("embed"); setRestoredDraft(undefined); setReference(""); setSubmitted(false);
+          setFromAddress(""); setToAddress(""); setFromBranch(null); setToBranch(null);
+          setWizardStarted(true); hasInteractedWithWizard.current = false; scrollParentTop();
+        }} />
       ) : (
         <>
           {/* Hero */}
@@ -453,6 +461,7 @@ export default function UStorageEmbed() {
                     {t("Enviando tu cotización…", "Submitting your quote…")}
                   </div>
                 )}
+                <QuotePreviousReferences isSpanish={isSpanish} />
                 <QuoteWizard
                   submitBeforeAccess
                   isSubmitting={isSubmitting}

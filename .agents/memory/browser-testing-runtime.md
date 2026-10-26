@@ -159,3 +159,24 @@ application initialization deliberately used a fixed Spanish default.
 **How to apply:** Choose language explicitly in the synthetic initialization or
 through the real language control, including after full reloads, and assert a
 translated UI label.
+
+When traversing the quote wizard in browser fixtures, wait for the ancillary
+catalog controls to render before trying to leave the services step.
+
+**Why:** Fast synthetic clicks can reach that step while its catalog is still
+loading; the valid availability guard refuses to advance. Treat that separately
+from unavailable services or a broken submit flow.
+
+**How to apply:** Wait for actual catalog controls, not just the step header.
+Stub complete route evidence as well as estimated prices; the wizard correctly
+refuses progression without verified driving distance and time.
+
+Test browser back/forward-cache restoration explicitly for submit-first flows.
+
+**Why:** Chromium can restore a still-mounted wizard from before submission,
+even when refresh shows the correct receipt. Its cached capability can now refer
+to a submitted quote and must not be treated as an editable active draft.
+
+**How to apply:** Navigate back after submission and independently restart a
+cloned tab; verify receipt/draft separation rather than assuming reload coverage
+also covers cached-document restoration.

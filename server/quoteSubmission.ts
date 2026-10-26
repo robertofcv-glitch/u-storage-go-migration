@@ -15,6 +15,7 @@ import { logEvent } from "./privateLogging";
 import { enqueuePreQuoteReceipts, preQuoteEmailAvailability, wakePreQuoteNotificationWorker } from "./services/preQuoteNotifications";
 import { validateAncillarySubmission } from "./services/ancillaryServices";
 import { assertProspectWriteReady, sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
+import { chargeGuestSubmission, chargeDraftCreation, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -68,8 +69,11 @@ export const resolvePartialQuoteRetry: RequestHandler = async (req, res, next) =
       (res.locals as any).releaseQuoteDraft?.(); return;
     }
     if (bySession) req.body.id = bySession.id;
+    if (!bySession && !req.body.id) await chargeDraftCreation(req, res);
     next();
   } catch (error) {
+    (res.locals as any).releaseQuoteDraft?.();
+    if (sendQuoteBudgetError(res, error)) return;
     logEvent("quote.persistence_failed", { error, quoteStage: "draft-lookup", status: 503 }, "error");
     (res.locals as any).releaseQuoteDraft?.();
     res.status(503).json({ message: copyFor(req).unavailable });
@@ -94,6 +98,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
       if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
       await resolveQuoteEligibility({isPartial:false}, quote, tx, true);
+      await chargeGuestSubmission(tx, req, res);
       const contactEmail = quoteContactEmailSchema.safeParse(quote.contactEmail);
       // Session possession may submit an unowned draft, but may not claim it.
       const canClaim = Boolean(userId && verifiedEmail && contactEmail.success && verifiedEmail === contactEmail.data);
@@ -118,6 +123,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
     res.once("finish", wakePreQuoteNotificationWorker);
     res.set("Cache-Control", "no-store").json(receipt);
   } catch (error) {
+    if (sendQuoteBudgetError(res, error)) return;
     if ((error as any)?.code === "ADD_ON_CONFIGURATION") {
       res.status((error as any).status || 409).json({ message: (error as Error).message, code: "ADD_ON_CONFIGURATION" });
       return;

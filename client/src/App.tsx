@@ -18,6 +18,7 @@ import { getClientSidebarLinks } from "@/lib/clientSidebar";
 import { getPartnerSidebarLinks } from "@/lib/partnerSidebar";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { Toaster } from "@/components/ui/toaster";
+import { QuoteLimitRecovery } from "@/components/quote/QuoteLimitRecovery";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProtectedRoute, MoverRoute, AdminRoute } from "@/components/ProtectedRoute";
 import { usePageTracking } from "@/hooks/usePageTracking";
@@ -325,6 +326,7 @@ function App() {
       <SessionQueries>
         <TooltipProvider>
           <Toaster />
+          <QuoteLimitRecovery />
           <ConditionalAnalytics />
           <PageTracker />
           <IdentityGate>

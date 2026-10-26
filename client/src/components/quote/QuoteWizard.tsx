@@ -834,6 +834,10 @@ export function QuoteWizard({
           credentials: "include",
            body: JSON.stringify({ ...requestBody, id, assistedSessionId: assistedSessionId || undefined }),
         });
+        // Save browser-entered input before attempting the network write, so a
+        // budget rejection followed by refresh cannot discard unsent inventory.
+        if (submitBeforeAccess && !assistedMode)
+          sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify(requestBody));
         const pending = assistedMode ? assistedSaveQueue.current.then(send, send) : send();
         if (assistedMode) assistedSaveQueue.current = pending.catch(() => {});
         const response = await pending;
@@ -867,6 +871,14 @@ export function QuoteWizard({
         return false;
       }
       setPersistenceError(null);
+      if (data.submitted) {
+        setPersistenceError({
+          message: isSpanish ? "Esta cotización ya se envió. Usa Solicitar otra cotización desde la confirmación; tus cambios no se enviaron."
+            : "This quote was already submitted. Use Create another quote from confirmation; your changes were not submitted.",
+          retryable: false, reference: data.reference,
+        });
+        return false;
+      }
       if (submitBeforeAccess && !assistedMode) {
         sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify(requestBody));
       }

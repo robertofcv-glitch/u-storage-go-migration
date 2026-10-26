@@ -66,7 +66,8 @@ export async function createClaraReply(options: {
     // Adopt the entire recovered transaction, never mix its prose/additions
     // with stale removals or completion metadata from the first response.
     if (!hasMissingAddition(options.message, recovered, options.itemNames)) return recovered;
-  } catch {
+  } catch (error) {
+    if (typeof (error as any)?.code === "string" && (error as any).code.startsWith("QUOTE_BUDGET_")) throw error;
     // A failed recovery must not leave a success claim or partial mutations.
   }
   return {
