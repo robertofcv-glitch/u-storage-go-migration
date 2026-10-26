@@ -56,6 +56,31 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
       return body.quotes[0];
     };
     assert.equal((await read()).commercialEvidenceUnavailable, false);
+    await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name)
+      VALUES ('fixture-mover','fixture-customer','Historical Mover')`);
+    await db.execute(sql`INSERT INTO quote_invitations(id,quote_id,mover_profile_id,status,email_status,message)
+      VALUES ('fixture-invitation','fixture-saved','fixture-mover','accepted','sent','Original invitation')`);
+    await db.execute(sql`INSERT INTO quote_bids(id,quote_id,mover_profile_id,invitation_id,amount,notes)
+      VALUES ('fixture-bid','fixture-saved','fixture-mover','fixture-invitation',1200,'Original bid')`);
+    await db.execute(sql`ALTER TABLE quote_bids DROP COLUMN round_id, DROP COLUMN bid_terms;
+      ALTER TABLE quote_invitations DROP COLUMN round_id, DROP COLUMN delivery_evidence`);
+    const retained = await read();
+    assert.equal(retained.biddingMetadataUnavailable, true);
+    assert.equal(retained.bids[0].notes, "Original bid");
+    assert.equal(retained.invitations[0].message, "Original invitation");
+    assert.deepEqual(retained.bids[0].biddingMetadataAvailability, { roundId: false, bidTerms: false });
+    const retainedDetail = await request(`${path}/fixture-saved`);
+    assert.equal(retainedDetail.status, 200);
+    assert.equal((await retainedDetail.json()).quote.bids[0].amount, "1200.00");
+    const denied = await fetch(`http://127.0.0.1:${address.port}${path}/fixture-saved/sourcing/bidding/close`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${address.port}` },
+      body: JSON.stringify({ key: "fixture-command", expectedVersion: 0, expectedReviewVersion: 0,
+        expectedCommercialVersion: 0, roundId: "unknown" }),
+    });
+    assert.equal(denied.status, 503);
+    const filtered = await request(`${path}?status=${retained.commercialState}`);
+    assert.equal(filtered.status, 200);
+    assert.equal((await filtered.json()).quotes[0].bids[0].notes, "Original bid");
     // Absent optional measurements match the existing rehearsal. Remove a
     // commercial dependency only in this disposable, marker-verified fixture.
     await db.execute(sql`ALTER TABLE quote_offer_revisions RENAME COLUMN snapshot TO fixture_retained_snapshot`);
@@ -83,6 +108,15 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
     identity = "fixture-client";
     assert.equal((await request(path)).status, 403);
     assert.equal((await request(`${path}/fixture-saved`)).status, 403);
+    const client = await (await request("/api/impersonate/current")).json();
+    await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES (${client.user.id},'client')`);
+    await db.execute(sql`INSERT INTO quotes(id,user_id,from_address,to_address,home_size,service_mode,is_partial)
+      VALUES ('fixture-client-owned',${client.user.id},'Synthetic origin','Synthetic destination','studio','general_move',false)`);
+    const preference = await fetch(`http://127.0.0.1:${address.port}/api/client/quotes/fixture-client-owned/preferences`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bidRankings: [{ bidId: "fixture-bid", rank: 1 }] }),
+    });
+    assert.equal(preference.status, 409, "Historical read compatibility must not reopen direct bid writes");
     assert.ok(logs.map(line => JSON.parse(line)).some(event =>
       event.stage === "quote-base" && event.missingIdentifiers?.includes("quotes.commercial_stage")));
     assert.ok(!logs.join("\n").includes("customer@example.test"));

@@ -2551,6 +2551,8 @@ export interface ResolvedPricing {
 
 // Quote with full details for admin view
 export interface QuoteWithDetails extends Quote {
+  /** Historical rows are retained; missing optional bidding evidence is unknown. */
+  biddingMetadataUnavailable?: boolean;
   /** Read-only commercial projection; not a persisted column. */
   commercialState?: import("./quoteLifecycle").CommercialState;
   /** Evidence schema is incomplete; never infer sent/payment status. */
@@ -2561,10 +2563,18 @@ export interface QuoteWithDetails extends Quote {
   inventoryItems?: InventoryItem[];
   quoteServices?: { id: string; service: Service; createdByAdminId?: string | null; followUpOwnerId?: string | null; creator?: User | null; followUpOwner?: User | null }[];
   quoteAddOns?: { addOn: AddOn }[];
-  invitations?: (QuoteInvitation & { moverProfile: MoverProfile })[];
-  bids?: (QuoteBid & { moverProfile: MoverProfile })[];
+  invitations?: (QuoteInvitationRead & { moverProfile: MoverProfile })[];
+  bids?: (QuoteBidRead & { moverProfile: MoverProfile })[];
   assignedMover?: MoverProfile | null;
 }
+
+/** Read DTOs only. Availability never grants authority to issue commands. */
+export type QuoteInvitationRead = QuoteInvitation & {
+  biddingMetadataAvailability: { roundId: boolean; deliveryEvidence: boolean };
+};
+export type QuoteBidRead = QuoteBid & {
+  biddingMetadataAvailability: { roundId: boolean; bidTerms: boolean };
+};
 
 // SEO Settings table - stores configurable SEO and digital marketing settings
 export const seoSettings = pgTable("seo_settings", {

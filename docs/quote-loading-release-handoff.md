@@ -1,3 +1,203 @@
+## Current handoff: retained bidding schema (2026-10-26)
+
+**Status: code compatibility is tested in disposable fixtures; published recovery
+is pending a separately approved release and real authorized list/detail reads.**
+No managed database was mutated, no feature was activated, and no production
+publication or restart was performed for this repair. Earlier rehearsal results
+below are historical observations, not evidence about today's published target.
+
+### Incident boundary and current destination
+
+The supplied published incident is `/api/admin/quotes` 503 / PostgreSQL 42703 at
+2026-10-26 03:08 UTC, request
+`99179961-1011-4055-aea4-673669ab63af`. Its authored metadata diagnostics name
+`quote_bids.round_id`, `quote_bids.bid_terms`, `quote_invitations.round_id`,
+and `quote_invitations.delivery_evidence`. The storage list/detail used complete
+bid/invitation ORM rows, even with bidding independently disabled.
+
+Read-only deployment metadata during this repair showed a successful public
+Autoscale release created at 02:59:01 UTC, successful at 03:02:11 UTC
+(build `19b2f67b-afe1-4269-b9d1-d5dfcde82dae`). This establishes a published build
+before the incident, **not** a source SHA or proof of today's signed-in result.
+Production catalog inspection was attempted but unavailable because this
+session lacks authenticated production database access. The incident's
+production catalog inventory therefore remains unrefreshed, not assumed fixed.
+
+The workspace's `Start application` workflow was **not started** at inspection.
+There was no running workflow backend whose old process could explain a current
+preview API failure. Its configured launcher selects a marker-verified local
+rehearsal, not the managed workspace database. Do not confuse either target with
+production, and do not apply a migration to compensate for an old process.
+
+The latest merged destination remains `shared/schema.ts`,
+`shared/sourcingSchema.ts`, and the reviewed `0064_direct_sourcing.sql` /
+`0065_sourcing_bidding.sql` definitions and database guards. History inspection
+confirmed the newer direct-sourcing and bidding changes are present. Sourcing
+exports, quote/invitation/bid relationships, preference fields, review metadata,
+modern UI and versioned workflows are retained; no verified accidental schema
+export or relationship removal was found to restore.
+
+Read-only **managed development** catalog inspection found:
+
+| Dependency | Current observation (not a production claim) |
+| --- | --- |
+| Bids / invitations | Exactly the four independently staged columns above absent; other ORM bid/invitation columns, including client preference fields, present |
+| Sourcing destination | `sourcing_launch`, `sourcing_commitments`, `sourcing_commands`, `sourcing_rounds` absent |
+| Keys / indexes / guards | Bid/invitation primary-key indexes present; no sourcing indexes or sourcing triggers installed |
+| Discard closures | Table absent; existing explicit absence handling permits reads, not discards |
+| Commercial evidence | Optional gaps: `quote_offer_revisions.snapshot`, `.payment_request`, `.prepared_at`; `quote_customer_decisions.delivery_key`; `service_collections.offer_revision_id`; `quote_final_offer_states` and `quote_payment_receipts` absent |
+| Other authored base/related quote reads | No additional missing identifiers found in the current quote-read dependency inventory |
+
+Existing commercial-read capability checks continue marking unavailable evidence
+explicitly. No evidence was reconstructed. This source database inspection does
+not replace the target-specific readiness work or certify every optional
+financial/execution table. Preview-preflight, compiled-release testing and
+multi-target release gates remain their existing separate work items.
+
+### Minimal additive reconciliation proposal — not executed
+
+**For the observed four-column quote-read gap only**, the exact forward additions
+already specified in reviewed migration 0065 are:
+
+```sql
+ALTER TABLE quote_invitations ADD COLUMN IF NOT EXISTS round_id varchar;
+ALTER TABLE quote_invitations ADD COLUMN IF NOT EXISTS delivery_evidence jsonb;
+ALTER TABLE quote_bids ADD COLUMN IF NOT EXISTS round_id varchar;
+ALTER TABLE quote_bids ADD COLUMN IF NOT EXISTS bid_terms jsonb;
+```
+
+These are an approval/review inventory, not a new production migration runner.
+They are **not necessary for compatibility viewing**, and applying just these
+four columns is **not full sourcing reconciliation**. They must remain nullable,
+without data copies, inferred delivery, rewritten historical IDs, invented round
+packets, defaults that manufacture evidence, or launch updates.
+
+For the separately approved complete destination, reconcile the actual target
+against reviewed 0064 and 0065, preserving any already-installed additions:
+
+* 0064: `quotes.sourcing_required` (false default), `.sourcing_version` (0 default),
+  `dispatch_assignments.sourcing_commitment_id`; complete sourcing launch,
+  commitments and command tables; primary keys on their `id` columns.
+* 0065: the four columns above; `sourcing_launch.bidding_enabled` (false default);
+  `sourcing_commitments.round_id` / `.bid_id`; complete sourcing rounds table
+  with its `id` primary key and immutable packet/winner evidence.
+* Unique indexes: `sourcing_one_current(quote_id) WHERE current`,
+  `sourcing_quote_version(quote_id,version)`,
+  `sourcing_command_key(quote_id,key)`,
+  `sourcing_round_current(quote_id) WHERE current`,
+  `sourcing_round_invitee(round_id,mover_profile_id) WHERE round_id IS NOT NULL`,
+  `sourcing_round_bid(round_id,mover_profile_id) WHERE round_id IS NOT NULL`;
+  preserve `sourcing_partner(mover_profile_id,current)` and
+  `sourcing_one_active_assignment(quote_id)` with the reviewed active-assignment
+  predicate. Preserve original quote/invitation/bid ownership foreign keys.
+  The reviewed sourcing tables deliberately use soft IDs; do not invent a
+  different FK contract as an incident workaround.
+* Reviewed enabled triggers and functions:
+  `sourcing_packet_guard` → `guard_sourcing_packet`,
+  `sourcing_command_guard` → `guard_sourcing_command`,
+  `sourcing_quote_guard` → `guard_sourcing_quote` (0064);
+  `sourcing_round_guard` → `guard_sourcing_round`,
+  `sourcing_bid_guard` → `guard_round_bid` (0065).
+  ORM export installs neither their reviewed bodies nor their protections.
+
+Before target-specific approval, inspect `information_schema.columns`,
+`pg_constraint`, `pg_index` / `pg_indexes`, and `pg_trigger` with
+`pg_get_triggerdef` / `pg_get_functiondef`. Validate types, nullability, defaults,
+key columns, uniqueness, partial predicates, validity, enabled trigger events
+and reviewed function bodies, not names/counts alone. Unexpected types, orphaned
+references or duplicate candidate keys require explicit review, never deleting
+business rows to make an index install. No schema reconciliation is authorized
+by the compatibility patch.
+
+For managed targets, use the platform's separately approved schema/publishing
+flow; do not add an application migration runner, build hook, request DDL or
+startup repair. Review the exact additive target diff, reject unrelated
+destructive changes, preserve optional installed columns, and explicitly account
+for reviewed SQL guards that an ORM diff alone does not supply. Do not install
+the entire sourcing/finance set just to restore quote visibility.
+
+### Compatibility contract and strict commands
+
+Historical bid/invitation helpers now directly select every required historical
+column while extracting only the four staged fields from PostgreSQL whole-row
+JSON. Installed modern values (including partial upgrades and JSON payloads)
+remain intact; absence never creates a successful empty bid/invitation array.
+Each row reports `biddingMetadataAvailability` by field, distinguishing absent
+schema from installed-null evidence. List/detail report
+`biddingMetadataUnavailable` when a returned historical row has unavailable
+metadata; this is a read marker, **not a global bidding capability or approval**.
+Empty historical collections remain genuinely empty. Both current sales views
+and retained admin views show the bilingual notice for affected records.
+
+Only these four optional fields have compatibility treatment. Missing base or
+required historical columns still fail with the existing authored stage,
+allowlisted identifiers, HTTP 503 and retry. Unexpected errors and authorization
+failures are not swallowed. Discarded drafts, customer/mover scope, quote
+permissions, sent-offer immutability, payment and dispatch remain authoritative.
+
+Modern bidding commands additionally require complete destination columns,
+primary keys, usable unique indexes, enabled reviewed guard functions and the
+independent reviewed bidding launch record. Missing schema/guards returns 503;
+absent rollout approval remains 409. A same-named no-op guard is rejected.
+Commercial selected-bid validation fails closed if this schema is unavailable.
+The historical client-preference direct UPDATE adapter is read-only too: safer
+historical reads must not reopen a write path on a database without bid guards.
+
+### Verification and approval boundary
+
+Disposable tests exercise nonempty historical invitations/bids with the exact
+four-column gap, authorized HTTP list/detail/filter and retry, received/sent
+cards and Kanban, partial metadata fidelity, forward 0064/0065 installation and
+reapplication, complete modern field reads, denied commands/transport, disabled
+or replaced guards, missing indexes, required-column diagnostics, retained draft
+closures, and unchanged historical data across reads/rejected commands.
+
+The runnable regression packet is:
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/quoteBiddingCompatibility.integration.test.ts \
+  server/previewQuoteLoading.integration.test.ts \
+  server/previewQuoteLoading.browser.test.ts \
+  server/adminQuoteVisibility.integration.test.ts \
+  server/sourcingCompatibility.integration.test.ts \
+  server/sourcingBidding.integration.test.ts \
+  server/sourcing.integration.test.ts \
+  server/services/finalOffers.db.test.ts \
+  server/services/quoteFinance.db.test.ts
+npm run check
+```
+
+After a separately approved minimal current-code release:
+
+1. Record the actual deployed build/source identity and target label. Confirm it
+   contains this compatibility code; do not use a hot-reloaded client as proof
+   the backend restarted. Refresh target catalog metadata without customer data.
+2. With a **real authorized session**, request `/api/admin/quotes`, exercise
+   received/sent filtering and Kanban, open a retained historical quote, and
+   verify nonempty original invitations/bids, ownership and available metadata.
+3. Confirm unavailable evidence is explicit and unsupported actions remain
+   denied. Verify unauthorized reads remain 401/403 and discarded drafts remain
+   inaccessible. Do not perform live test writes, deliveries or payments.
+4. Correlate real response status/time with safe authored diagnostics. If the
+   read still fails, use its exact allowlisted stage and missing identifiers;
+   never suppress required-schema errors or claim success from an empty list.
+
+**Outstanding:** authenticated production catalog inspection, separate release
+approval/publication, and real authorized published list/detail verification.
+An isolated browser fixture or public sign-in screenshot is not that evidence.
+
+The local rehearsal workflow was subsequently started with the existing
+configured launcher and came up cleanly (`server.started`, port 5000). A
+signed-out screenshot of `/admin/dashboard/quotes` reached the public landing
+page, not the admin UI; no authentication bypass was added. Signed-in UI behavior
+was verified only with controlled synthetic browser sessions. Typecheck, retained
+schema/HTTP tests, bilingual quote/Kanban browser tests, existing bidding
+integration/browser tests, historical sourcing compatibility, direct sourcing,
+final-offer and quote-finance regression files passed across disposable runs.
+
+---
+
 # Quote-loading compatibility release handoff
 
 ## Preview investigation — October 23, 2026

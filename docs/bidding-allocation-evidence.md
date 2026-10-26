@@ -1,5 +1,22 @@
 # Bidding and direct fallback
 
+## Staged schema viewing
+
+Historical invitation/bid reads do not require the independently staged round,
+terms or delivery-evidence columns. They preserve installed values and expose
+per-field `biddingMetadataAvailability`; an unavailable field is unknown, not
+proof of no invitation, bid, delivery or terms. The quote-viewing compatibility
+path never grants write authority. All current-schema fields and versioned
+sourcing workflows remain the intended destination.
+
+Modern bidding commands check complete columns, primary keys, usable unique
+indexes and enabled reviewed guard function bodies separately from the reviewed
+launch record. Missing guards/schema deny commands, including transport, even
+if a launch row exists; schema installation alone never activates bidding.
+See [quote loading handoff](quote-loading-release-handoff.md) for target-labelled
+observations, exact additive reconciliation inventory, disposable tests, and
+pending authorized published verification.
+
 ## Rollout boundary
 
 New bidding uses the existing quote, invitations, bids, sourcing commitment,

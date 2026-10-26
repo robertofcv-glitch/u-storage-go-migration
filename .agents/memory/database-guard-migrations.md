@@ -3,6 +3,18 @@ name: Database guard migrations
 description: ORM schema generation does not reproduce database-enforced business guards or classify newly added history for clean launch.
 ---
 
+Schema installation and feature activation are separate approvals. Retained
+schema compatibility must move toward the latest reviewed destination, not
+standardize the application on an older model or fabricate missing evidence.
+
+**Why:** The user explicitly required historical quote viewing to recover
+without installing or activating sourcing/commercial features just for reads,
+while preserving recently merged metadata and business protections.
+
+**How to apply:** Inspect the named target read-only, preserve installed optional
+metadata field by field, and distinguish tested code compatibility from actual
+schema reconciliation and real authorized published recovery.
+
 Treat database functions and triggers as separately reviewed migration
 deliverables; an ORM schema export or push is not proof the guards are installed.
 

@@ -1,5 +1,6 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
+import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -313,6 +314,7 @@ export function QuotesManagement() {
             </TabsList>
 
             <TabsContent value={statusFilter}>
+              {!isError && <BiddingReadNotice unavailable={allQuotes?.some(quote => quote.biddingMetadataUnavailable)} spanish={lang === "es"} />}
               {!isError && allQuotes?.some(quote => quote.commercialEvidenceUnavailable) && (
                 <div role="status" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                   {lang === "es"

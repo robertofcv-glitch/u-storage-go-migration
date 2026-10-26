@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
+import { biddingSchemaReady } from "./biddingSchemaReadiness";
 import { quotes, sourcingRounds, quoteInvitations, quoteBids, sourcingCommitments,
   moverProfiles, partnerCompanyMemberships, companies, users } from "@shared/schema";
 import { companyPermission } from "../companyAuthorization";
@@ -44,9 +45,18 @@ export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: tru
 }).strict();
 
 export async function biddingLaunchEnabled(tx: any = db) {
+  if (!await biddingSchemaReady(tx)) return false;
   const { sourcingLaunch } = await import("@shared/schema");
   const row = await tx.query.sourcingLaunch.findFirst({ where: eq(sourcingLaunch.id, "bidding") });
   return row?.biddingEnabled === true && !!row.reviewedBy && !!row.evidenceReference;
+}
+async function requireBiddingCommand(tx: any) {
+  if (!await biddingSchemaReady(tx))
+    throw new SourcingError("Bidding schema and database guards are unavailable; historical quotes remain readable.", 503);
+  const { sourcingLaunch } = await import("@shared/schema");
+  const row = await tx.query.sourcingLaunch.findFirst({ where: eq(sourcingLaunch.id, "bidding") });
+  if (row?.biddingEnabled !== true || !row.reviewedBy || !row.evidenceReference)
+    fail("New bidding is independently disabled");
 }
 export async function currentRound(tx: any, quoteId: string) {
   return tx.query.sourcingRounds.findFirst({ where: and(eq(sourcingRounds.quoteId, quoteId), eq(sourcingRounds.current, true)) });
@@ -58,6 +68,7 @@ async function nowAtDatabase(tx: any): Promise<Date> {
 export async function closeDueRound(tx: any, r: any) {
   const now = await nowAtDatabase(tx);
   if (r?.status === "open" && r.deadline <= now) {
+    await requireBiddingCommand(tx);
     const [closed] = await tx.update(sourcingRounds).set({ status: "closed", closedAt: now })
       .where(and(eq(sourcingRounds.id, r.id), eq(sourcingRounds.status, "open"))).returning();
     return closed || r;
@@ -90,6 +101,7 @@ export async function biddingPreview(quoteId: string) {
 export async function openRound(quoteId: string, input: unknown, actorId: string) {
   const b = roundInput.parse(input), payloadHash = hash({ b, actorId, kind: "open_round" });
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); reviewStage(q); await protect(tx, q);
@@ -151,6 +163,7 @@ export function invitationMessage(r: any) {
 export async function closeRound(quoteId: string, input: unknown, actorId: string) {
   const b = roundCommand.parse(input), payloadHash = hash({ b, actorId, kind: "close_round" });
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b);
@@ -174,6 +187,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
   if (b.expectedCompanyId !== companyId) throw new SourcingError("Company changed; reopen invitation", 403);
   const payloadHash = hash({ b, actorId, companyId, membershipId, kind: "bid_response" });
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     await partnerAuthority(tx, actorId, companyId, membershipId);
     const invitation = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.quoteId, quoteId),
@@ -222,6 +236,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
   });
 }
 export async function selectedBidIssue(tx: any, q: any, c: any) {
+  if (!await biddingSchemaReady(tx)) return "bidding_schema_unavailable";
   const r = c.roundId && await tx.query.sourcingRounds.findFirst({ where: eq(sourcingRounds.id, c.roundId) });
   const bid = c.bidId && await tx.query.quoteBids.findFirst({ where: eq(quoteBids.id, c.bidId) });
   return !r?.current || r.status !== "selected" || r.selectedBidId !== c.bidId || !bid ||
@@ -234,6 +249,7 @@ export async function selectedBidIssue(tx: any, q: any, c: any) {
 export async function selectBid(quoteId: string, input: unknown, actorId: string) {
   const b = bidSelectionInput.parse(input), payloadHash = hash({ b, actorId, kind: "select_bid" });
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); reviewStage(q); await protect(tx, q);
@@ -266,6 +282,7 @@ export async function selectBid(quoteId: string, input: unknown, actorId: string
 export async function fallbackToDirect(quoteId: string, input: unknown, actorId: string) {
   const b = fallbackInput.parse(input), payloadHash = hash({ b, actorId, kind: "fallback" });
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); await protect(tx, q); reviewStage(q);
@@ -327,6 +344,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
   let claim: any;
   let attempted = false;
   await db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const i = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.id, invitationId), eq(quoteInvitations.quoteId, quoteId)) });
     if (!i?.roundId) fail("New round invitation not found");
@@ -345,6 +363,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
   });
   try {
     return await db.transaction(async tx => {
+      await requireBiddingCommand(tx);
       const q = await lockedQuote(tx, quoteId);
       const delivery = await tx.query.quoteInvitations.findFirst({ where: eq(quoteInvitations.id, claim.id) });
       if (delivery?.emailStatus !== "sending") fail("Interrupted dispatch was retired; do not send");
@@ -374,6 +393,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
  * retired before that dispatcher can revalidate and call its transport. */
 export async function parkBidInvitation(quoteId: string, invitationId: string, actorId: string) {
   return db.transaction(async tx => {
+    await requireBiddingCommand(tx);
     await lockedQuote(tx, quoteId);
     const i = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.id, invitationId), eq(quoteInvitations.quoteId, quoteId)) });
     if (!i?.roundId || !["sending", "review"].includes(i.emailStatus || "")) fail("No interrupted invitation to review");

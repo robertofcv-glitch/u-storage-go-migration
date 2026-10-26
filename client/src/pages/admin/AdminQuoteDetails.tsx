@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -96,6 +97,7 @@ interface QuoteDetails {
   status: string | null;
   workflowStatus: string | null;
   commercialStage?: string | null;
+  biddingMetadataUnavailable?: boolean;
   commercialState?: import("@shared/quoteLifecycle").CommercialState;
   estimatedCost: string | null;
   estimatedCostHigh: string | null;
@@ -834,6 +836,7 @@ export default function AdminQuoteDetails() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="flex flex-col gap-4 lg:gap-6">
+        <BiddingReadNotice unavailable={quote.biddingMetadataUnavailable} spanish={lang === "es"} />
         <div className="flex flex-wrap gap-2">
           {cleanupReturn && <Button variant="outline" onClick={returnAfterCleanup}>{lang === "es" ? "Volver al registro y actualizar vista previa" : "Return to record and refresh preview"}</Button>}
           <SuperAdminDelete kind="quotes" id={quote.id} onDeleted={returnAfterCleanup} />

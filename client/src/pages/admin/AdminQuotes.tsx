@@ -28,11 +28,13 @@ import {
 import { SalesOverview } from "@/components/quote/sales/SalesOverview";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
 import { LifecycleGuide } from "@/components/quote/sales/LifecycleGuide";
+import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 
 type Quote = SalesQuoteRow & {
   id: string;
   isPartial?: boolean | null;
   commercialEvidenceUnavailable?: boolean;
+  biddingMetadataUnavailable?: boolean;
   commercialState?: string;
   commercialStage?: string | null;
   followUpOwnerId?: string | null;
@@ -357,6 +359,7 @@ export default function AdminQuotes() {
                   </div>
                   : cohort === "mine" && attributionQuery.isLoading ? <div className="space-y-2" aria-label={spanish ? "Cargando atribución personal" : "Loading personal attribution"}><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-20" /></div>
                   : displayed.some(quote => quote.commercialEvidenceUnavailable) && <div role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{spanish ? "Algunas etapas comerciales no pudieron verificarse. Estos registros permanecen en revisión; no se infirió una etapa ni se modificó la información." : "Some commercial stages could not be verified. These records remain in review; no stage was inferred and no data was changed."}</div>}
+                {!quotesQuery.isError && <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />}
                 {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={id => setLocation(`/admin/dashboard/quotes/${id}`)} onDelete={quote => <SuperAdminDelete key={`delete-${quote.id}`} kind="quotes" id={quote.id} compact />} /> :
                   <div className="rounded-xl border border-dashed bg-[#fbf9fc] px-5 py-12 text-center">
                     <FileText className="mx-auto h-8 w-8 text-[#8d7d96]" />

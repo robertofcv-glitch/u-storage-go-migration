@@ -23,6 +23,8 @@ import {
   type QuoteInvitation,
   type InsertQuoteInvitation,
   type QuoteBid,
+  type QuoteBidRead,
+  type QuoteInvitationRead,
   type InsertQuoteBid,
   type QuoteStatusHistory,
   type InsertQuoteStatusHistory,
@@ -107,6 +109,7 @@ import { db } from "./db";
 import { captureQuoteProspect, registerProspectReturn } from "./services/clientProspects";
 import { assertProspectWriteReady } from "./services/quoteProspectReadiness";
 import { quoteReadStage } from "./quoteReadDiagnostics";
+import { quoteBidReadProjection, quoteInvitationReadProjection } from "./quoteBiddingReadProjection";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
   users,
@@ -233,7 +236,7 @@ export interface IStorage {
   getMoverProfile(userId: string): Promise<MoverProfile | undefined>;
   getMoverProfileById(id: string): Promise<MoverProfile | undefined>;
   updateMoverProfileById(id: string, data: Partial<MoverProfile>): Promise<MoverProfile>;
-  getBidsByMoverProfileId(moverProfileId: string): Promise<QuoteBid[]>;
+  getBidsByMoverProfileId(moverProfileId: string): Promise<QuoteBidRead[]>;
   getRatingsByMoverProfileId(moverProfileId: string): Promise<RatingWithDetails[]>;
   getAllMoverProfiles(): Promise<Array<MoverProfile & { user: User }>>;
   createMoverProfile(profile: InsertMoverProfile): Promise<MoverProfile>;
@@ -366,22 +369,22 @@ export interface IStorage {
   updateQuoteWorkflow(id: string, data: Partial<Quote>, actorId?: string, note?: string): Promise<Quote>;
   
   // Quote invitations
-  getQuoteInvitation(id: string): Promise<QuoteInvitation | undefined>;
-  getQuoteInvitations(quoteId: string): Promise<(QuoteInvitation & { moverProfile: MoverProfile })[]>;
+  getQuoteInvitation(id: string): Promise<QuoteInvitationRead | undefined>;
+  getQuoteInvitations(quoteId: string): Promise<(QuoteInvitationRead & { moverProfile: MoverProfile })[]>;
   createQuoteInvitation(invitation: InsertQuoteInvitation): Promise<QuoteInvitation>;
   createBulkQuoteInvitations(invitations: InsertQuoteInvitation[]): Promise<QuoteInvitation[]>;
   updateQuoteInvitation(id: string, data: Partial<QuoteInvitation>): Promise<QuoteInvitation>;
-  getMoverInvitations(moverProfileId: string): Promise<(QuoteInvitation & { quote: Quote })[]>;
-  getMoverInvitationsWithDetails(moverProfileId: string): Promise<(QuoteInvitation & { quote: Quote & { inventoryItems?: any[] } })[]>;
+  getMoverInvitations(moverProfileId: string): Promise<(QuoteInvitationRead & { quote: Quote })[]>;
+  getMoverInvitationsWithDetails(moverProfileId: string): Promise<(QuoteInvitationRead & { quote: Quote & { inventoryItems?: any[] } })[]>;
   
   // Quote bids
-  getQuoteBid(id: string): Promise<QuoteBid | undefined>;
-  getQuoteBids(quoteId: string): Promise<(QuoteBid & { moverProfile: MoverProfile })[]>;
-  getApprovedBidsForClient(quoteId: string): Promise<(QuoteBid & { moverProfile: MoverProfile })[]>;
+  getQuoteBid(id: string): Promise<QuoteBidRead | undefined>;
+  getQuoteBids(quoteId: string): Promise<(QuoteBidRead & { moverProfile: MoverProfile })[]>;
+  getApprovedBidsForClient(quoteId: string): Promise<(QuoteBidRead & { moverProfile: MoverProfile })[]>;
   createQuoteBid(bid: InsertQuoteBid): Promise<QuoteBid>;
   updateQuoteBid(id: string, data: Partial<QuoteBid>): Promise<QuoteBid>;
-  getBidsByMover(moverProfileId: string): Promise<QuoteBid[]>;
-  getBidsByMoverWithDetails(moverProfileId: string): Promise<(QuoteBid & { quote: Quote })[]>;
+  getBidsByMover(moverProfileId: string): Promise<QuoteBidRead[]>;
+  getBidsByMoverWithDetails(moverProfileId: string): Promise<(QuoteBidRead & { quote: Quote })[]>;
   acceptBid(bidId: string, quoteId: string): Promise<void>;
   adminReviewBid(bidId: string, status: 'approved' | 'rejected', adminId: string, note?: string): Promise<QuoteBid>;
   clientSelectBid(quoteId: string, bidId: string): Promise<Quote>;
@@ -1019,9 +1022,9 @@ export class DatabaseStorage implements IStorage {
     return results.map(r => ({ ...r.profile, user: r.user }));
   }
 
-  async getBidsByMoverProfileId(moverProfileId: string): Promise<QuoteBid[]> {
+  async getBidsByMoverProfileId(moverProfileId: string): Promise<QuoteBidRead[]> {
     return db
-      .select()
+      .select(quoteBidReadProjection)
       .from(quoteBids)
       .where(eq(quoteBids.moverProfileId, moverProfileId))
       .orderBy(desc(quoteBids.createdAt));
@@ -1843,6 +1846,8 @@ export class DatabaseStorage implements IStorage {
         quoteAddOns: addOnsList.map(a => ({ addOn: a })),
         invitations: invitationsList,
         bids: bidsList,
+        biddingMetadataUnavailable: [...invitationsList, ...bidsList].some(row =>
+          Object.values(row.biddingMetadataAvailability).some(available => !available)),
         assignedMover,
       });
     }
@@ -1898,6 +1903,8 @@ export class DatabaseStorage implements IStorage {
       quoteAddOns: addOnsList.map(a => ({ addOn: a })),
       invitations: invitationsList,
       bids: bidsList,
+      biddingMetadataUnavailable: [...invitationsList, ...bidsList].some(row =>
+        Object.values(row.biddingMetadataAvailability).some(available => !available)),
       assignedMover,
     };
   }
@@ -1948,19 +1955,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Get single quote invitation by ID
-  async getQuoteInvitation(id: string): Promise<QuoteInvitation | undefined> {
+  async getQuoteInvitation(id: string): Promise<QuoteInvitationRead | undefined> {
     const [invitation] = await db
-      .select()
+      .select(quoteInvitationReadProjection)
       .from(quoteInvitations)
       .where(eq(quoteInvitations.id, id));
     return invitation || undefined;
   }
 
   // Quote invitations
-  async getQuoteInvitations(quoteId: string): Promise<(QuoteInvitation & { moverProfile: MoverProfile })[]> {
+  async getQuoteInvitations(quoteId: string): Promise<(QuoteInvitationRead & { moverProfile: MoverProfile })[]> {
     const results = await db
       .select({
-        invitation: quoteInvitations,
+        invitation: quoteInvitationReadProjection,
         moverProfile: moverProfiles,
       })
       .from(quoteInvitations)
@@ -1995,10 +2002,10 @@ export class DatabaseStorage implements IStorage {
     return invitation;
   }
 
-  async getMoverInvitations(moverProfileId: string): Promise<(QuoteInvitation & { quote: Quote })[]> {
+  async getMoverInvitations(moverProfileId: string): Promise<(QuoteInvitationRead & { quote: Quote })[]> {
     const results = await db
       .select({
-        invitation: quoteInvitations,
+        invitation: quoteInvitationReadProjection,
         quote: quotes,
       })
       .from(quoteInvitations)
@@ -2013,19 +2020,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Get single quote bid by ID
-  async getQuoteBid(id: string): Promise<QuoteBid | undefined> {
+  async getQuoteBid(id: string): Promise<QuoteBidRead | undefined> {
     const [bid] = await db
-      .select()
+      .select(quoteBidReadProjection)
       .from(quoteBids)
       .where(eq(quoteBids.id, id));
     return bid || undefined;
   }
 
   // Quote bids
-  async getQuoteBids(quoteId: string): Promise<(QuoteBid & { moverProfile: MoverProfile })[]> {
+  async getQuoteBids(quoteId: string): Promise<(QuoteBidRead & { moverProfile: MoverProfile })[]> {
     const results = await db
       .select({
-        bid: quoteBids,
+        bid: quoteBidReadProjection,
         moverProfile: moverProfiles,
       })
       .from(quoteBids)
@@ -2060,18 +2067,18 @@ export class DatabaseStorage implements IStorage {
     return bid;
   }
 
-  async getBidsByMover(moverProfileId: string): Promise<QuoteBid[]> {
+  async getBidsByMover(moverProfileId: string): Promise<QuoteBidRead[]> {
     return db
-      .select()
+      .select(quoteBidReadProjection)
       .from(quoteBids)
       .where(eq(quoteBids.moverProfileId, moverProfileId))
       .orderBy(desc(quoteBids.createdAt));
   }
 
-  async getBidsByMoverWithDetails(moverProfileId: string): Promise<(QuoteBid & { quote: Quote })[]> {
+  async getBidsByMoverWithDetails(moverProfileId: string): Promise<(QuoteBidRead & { quote: Quote })[]> {
     const results = await db
       .select({
-        bid: quoteBids,
+        bid: quoteBidReadProjection,
         quote: quotes,
       })
       .from(quoteBids)
@@ -2145,10 +2152,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Get invitations with full quote details for partner dashboard
-  async getMoverInvitationsWithDetails(moverProfileId: string): Promise<(QuoteInvitation & { quote: Quote & { inventoryItems?: any[] } })[]> {
+  async getMoverInvitationsWithDetails(moverProfileId: string): Promise<(QuoteInvitationRead & { quote: Quote & { inventoryItems?: any[] } })[]> {
     const results = await db
       .select({
-        invitation: quoteInvitations,
+        invitation: quoteInvitationReadProjection,
         quote: quotes,
       })
       .from(quoteInvitations)
@@ -2177,10 +2184,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Get approved bids for client to select from
-  async getApprovedBidsForClient(quoteId: string): Promise<(QuoteBid & { moverProfile: MoverProfile })[]> {
+  async getApprovedBidsForClient(quoteId: string): Promise<(QuoteBidRead & { moverProfile: MoverProfile })[]> {
     const results = await db
       .select({
-        bid: quoteBids,
+        bid: quoteBidReadProjection,
         moverProfile: moverProfiles,
       })
       .from(quoteBids)

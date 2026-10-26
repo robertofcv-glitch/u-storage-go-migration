@@ -1384,87 +1384,9 @@ export async function registerRoutes(
 
   // Set client bid preferences (ranking order)
   app.put("/api/client/quotes/:quoteId/preferences", requireClient, async (req: Request, res: Response) => {
-    try {
-      const userId = getUserId(req);
-      const { quoteId } = req.params;
-      const { bidRankings } = req.body; // Array of { bidId: string, rank: number }
-      
-      if (!userId) {
-        return res.status(401).json({ message: "User not found" });
-      }
-      
-      // Validate input
-      if (!Array.isArray(bidRankings)) {
-        return res.status(400).json({ message: "bidRankings must be an array" });
-      }
-      
-      const quote = await storage.getQuote(quoteId);
-      if (!quote) {
-        return res.status(404).json({ message: "Quote not found" });
-      }
-      
-      // Verify ownership
-      if (quote.userId !== userId) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-      
-      // Only allow ranking when quote is in bidding/selection phase
-      const allowedStatuses = ['bidding_open', 'bidding_closed', 'selection'];
-      if (!allowedStatuses.includes(quote.workflowStatus || '')) {
-        return res.status(400).json({ message: "Cannot set preferences for quotes not in bidding phase" });
-      }
-      
-      // Get all bids for this quote
-      const allBids = await storage.getQuoteBids(quoteId);
-      const allBidIds = new Set(allBids.map(b => b.id));
-      const submittedBidIds = new Set(
-        allBids
-          .filter(b => b.status === 'submitted' || b.status === 'accepted' || b.status === 'selected')
-          .map(b => b.id)
-      );
-      
-      // Validate all bidIds exist and belong to this quote
-      for (const ranking of bidRankings) {
-        // Allow ranking any bid that belongs to this quote (even if status changed)
-        if (!allBidIds.has(ranking.bidId)) {
-          return res.status(400).json({ message: `Invalid bid ID: ${ranking.bidId}` });
-        }
-        if (typeof ranking.rank !== 'number' || ranking.rank < 1) {
-          return res.status(400).json({ message: "Rank must be a positive number" });
-        }
-      }
-      
-      // Update each bid's preference rank
-      const now = new Date();
-      for (const ranking of bidRankings) {
-        await db.update(quoteBids)
-          .set({ 
-            clientPreferenceRank: ranking.rank,
-            clientPreferenceUpdatedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(quoteBids.id, ranking.bidId));
-      }
-      
-      // Clear rank from any bids not in the rankings
-      const rankedBidIds = new Set(bidRankings.map((r: any) => r.bidId));
-      for (const bidId of submittedBidIds) {
-        if (!rankedBidIds.has(bidId)) {
-          await db.update(quoteBids)
-            .set({ 
-              clientPreferenceRank: null,
-              clientPreferenceUpdatedAt: null,
-              updatedAt: now,
-            })
-            .where(eq(quoteBids.id, bidId));
-        }
-      }
-      
-      res.json({ success: true, message: "Preferences saved successfully" });
-    } catch (error: any) {
-      console.error("Error saving bid preferences:", error);
-      res.status(500).json({ message: error.message });
-    }
+    // Compatibility reads must not re-enable the old direct bid UPDATE path
+    // on databases that have not installed the round-bid guard.
+    return res.status(409).json({ message: "Historical bidding is read-only; use reviewed sourcing rounds." });
   });
 
   // Create a new quote for authenticated user

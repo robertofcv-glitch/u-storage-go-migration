@@ -33,8 +33,16 @@ test("real admin quote page retries and shows saved quotes with truthful unavail
     id: "synthetic-saved", quoteNumber: "SYN-SAVED", userId: "synthetic-customer",
     fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio",
     isPartial: false, commercialState: "needs_review", commercialEvidenceUnavailable: true,
+    biddingMetadataUnavailable: true,
     createdAt: "2026-01-01T12:00:00Z", inventoryItems: [{ id: "i", itemName: "Chair", quantity: 7 }],
-    quoteServices: [], quoteAddOns: [], invitations: [], bids: [],
+    quoteServices: [], quoteAddOns: [],
+    invitations: [{ id: "historical-invitation", status: "accepted", emailStatus: "sent",
+      moverProfile: { id: "historical-mover", companyName: "Historical Mover" },
+      roundId: null, deliveryEvidence: null,
+      biddingMetadataAvailability: { roundId: false, deliveryEvidence: false } }],
+    bids: [{ id: "historical-bid", amount: "1200.00", currency: "MXN", status: "submitted",
+      notes: "Original bid", moverProfile: { id: "historical-mover", companyName: "Historical Mover" },
+      roundId: null, bidTerms: null, biddingMetadataAvailability: { roundId: false, bidTerms: false } }],
     user: { id: "synthetic-customer", fullName: "Synthetic customer" },
   };
   await context.route("**/*", route => {
@@ -47,7 +55,9 @@ test("real admin quote page retries and shows saved quotes with truthful unavail
     } } });
     if (p === "/api/admin/quotes") {
       requests++;
-      return route.fulfill(fail ? { status: 503, json: { code: "QUOTE_LIST_UNAVAILABLE" } } : { json: { quotes: [quote] } });
+       return route.fulfill(fail ? { status: 503, json: { code: "QUOTE_LIST_UNAVAILABLE" } } : { json: { quotes: [
+         quote, { ...quote, id: "synthetic-sent", quoteNumber: "SYN-SENT", commercialState: "sent", commercialStage: "sent" },
+       ] } });
     }
     if (p === "/api/admin/quotes/synthetic-saved") return route.fulfill({ json: { quote } });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: { drafts: [] } });
@@ -73,10 +83,17 @@ test("real admin quote page retries and shows saved quotes with truthful unavail
       await page.getByTestId("quote-row-synthetic-saved").waitFor();
       assert.equal(requests, before + 1);
       assert.equal(await retry.count(), 0);
-      await page.getByRole("status").filter({ hasText: lang === "es" ? "No se han modificado" : "no payments have been confirmed" }).waitFor();
-      await page.getByTestId("button-view-quote-synthetic-saved").click();
+      const notice = lang === "es" ? "Las invitaciones y propuestas históricas están disponibles." : "Historical invitations and bids are available.";
+      await page.getByRole("status").filter({ hasText: notice }).waitFor();
+      await page.getByTestId("quote-row-synthetic-sent").waitFor();
+      await page.getByRole("button", { name: "Kanban", exact: true }).click();
+      await page.getByRole("region", { name: lang === "es" ? "Tablero Kanban de solo lectura" : "Read-only quote board" }).waitFor();
+      await page.getByTestId("quote-row-synthetic-saved").waitFor();
+      await page.getByTestId("quote-row-synthetic-sent").waitFor();
+      await page.getByTestId("quote-row-synthetic-saved").getByRole("button", { name: /^(Abrir|Open)$/ }).click();
       await page.waitForURL("**/admin/dashboard/quotes/synthetic-saved");
       await page.getByText("SYN-SAVED", { exact: false }).first().waitFor();
+      await page.getByRole("status").filter({ hasText: notice }).waitFor();
     }
     assert.deepEqual(errors, []);
   } catch (error) {
