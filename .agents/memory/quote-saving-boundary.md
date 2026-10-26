@@ -91,3 +91,15 @@ earlier preparation report.
 **How to apply:** Reconcile current read-only catalog evidence, live readiness
 and the actual deployment database association before recommending another
 publish. Preserve the target-specific approval boundary.
+
+Do not call the live quote-saving issue fixed on task merge or successful
+Publish alone. Require a complete production schema recheck, live application
+writer readiness, and an authorized persisted save/retry verification.
+
+**Why:** The user explicitly asked to ensure the missing pieces are fixed after
+the repair task and republish, following repeated code updates without a working
+live save.
+
+**How to apply:** Keep development preparation, publication and verified live
+capture as separate outcomes. Do not replay a customer's failed submission or
+lift outbound safeguards to verify saving.

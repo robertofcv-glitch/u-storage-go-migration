@@ -2,6 +2,49 @@
 
 ## Status and evidence
 
+### Current outcome — approved development repair verified, production pending
+
+On 2026-10-26 UTC (2026-10-25 Mexico City), the owner approved preparing only
+the missing quote-saving structures in managed development. The bounded
+transaction committed the three prospect tables and the two quote fields
+listed below. An initial verification-statement syntax error rolled the first
+attempt back; absence was confirmed again before the corrected transaction.
+
+Inside the successful transaction, preservation checks verified all 2,004
+pre-existing column/constraint/index/noninternal-trigger definitions, existing
+quote/user/role record fingerprints and counts (14 / 28 / 41), and the quote
+sequence value/called flag. No old record, guard or optional metadata changed.
+New tables remain empty; existing quotes have sourcing defaults false / 0.
+
+A separate, post-commit managed-development inspection checked the current
+authored readiness contract: every required quote, prospect, identity and
+rate-limit column; the three primary keys, four foreign keys, two validated
+checks; the valid/ready partial unique email index and its predicate; and
+quote-sequence USAGE. It returned **zero missing requirements**. Types,
+nullability and defaults of all additions were also inspected.
+
+A subsequent production read-only inspection still finds these additions
+absent. Production was not mutated or published. The earlier incident and
+historical preparation reports below are retained as history, not current
+readiness evidence.
+
+**Release acceptance gates:** The owner explicitly asked to ensure the missing
+pieces are fixed after the repair task and republish. Do not mark the live issue
+fixed merely because development is ready, code is merged or Publish succeeds:
+
+1. Confirm the deployment database target and review Publish's generated schema
+   diff: only the three prospect tables with required structures and the two
+   quote fields are allowed. Never overwrite production with development data.
+   Stop if the expected additions are missing or unrelated destructive changes
+   appear.
+2. After Publish, repeat the complete readiness-contract inspection against
+   production read-only, and require the actual application startup to report
+   `quote.schema_checked` with `result: ready` (including writer readiness).
+3. Verify an authorized public quote-save/retry with an explicitly approved test
+   contact, confirm persistence and no duplicate draft, and correlate its request
+   with the improved logs. Preserve all outbound/payment/worker launch guards.
+   A preview or inspection-role success does not satisfy this live gate.
+
 ### Latest incident inspection — 2026-10-26 01:54–01:59 UTC
 
 The newly published code still fails closed at quote-write readiness. The
@@ -32,7 +75,7 @@ are emitted. Disposable integration tests exercise exact missing-object
 correlation; the bilingual browser test verifies retained inputs and retry
 session identity, with the current coverage API represented explicitly.
 
-### Current outcome — development preparation complete, live rollout pending
+### Historical preparation report — superseded by current inspections above
 
 **On 2026-10-25 the owner explicitly approved adding the three prospect tables
 and two required quote columns to managed development only. That bounded change
