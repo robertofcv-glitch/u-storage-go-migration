@@ -421,7 +421,7 @@ export async function validateStorageProximity(params: {
   fromAddress: string;
   toAddress: string;
 }): Promise<StorageProximityResult> {
-  const {checkServiceCoverage,coveredBranches,loadCoverageState}=await import("./serviceCoverage");
+  const {checkServiceCoverage,coveredQuoteBranches}=await import("./serviceCoverage");
   await checkServiceCoverage(params);
   const settings = await storage.getUstorageSettings();
   if (!settings.branchMovesEnabled) {
@@ -433,7 +433,7 @@ export async function validateStorageProximity(params: {
       radiusKm: parseFloat(settings.matchRadiusKm?.toString() || "2"),
     };
   }
-  const branches = (await coveredBranches(await loadCoverageState(),undefined,{fromAddress:params.fromAddress})).filter(
+  const branches = (await coveredQuoteBranches(undefined,{fromAddress:params.fromAddress})).filter(
     (b) => b.isActive && b.catalogStatus === "official" && b.address && b.googlePlaceId && b.lat && b.lng,
   );
   if (branches.length === 0) {
@@ -488,7 +488,7 @@ export async function getStorageRecommendation(params: {
   toAddress: string;
   volumeM3?: number;
 } & QuoteEndpointSelection): Promise<StorageRecommendation | null> {
-  const {checkServiceCoverage,coveredBranches,loadCoverageState}=await import("./serviceCoverage");
+  const {checkServiceCoverage,coveredQuoteBranches}=await import("./serviceCoverage");
   await checkServiceCoverage(params,undefined,{requireBoth:true});
   // A selected official endpoint is an identity, not an address-search hint.
   // Reuse the canonical policy/catalog validation; never switch it to a nearby
@@ -502,7 +502,7 @@ export async function getStorageRecommendation(params: {
   const settings = await storage.getUstorageSettings();
   if (!settings.branchMovesEnabled || (!settings.intoStorageEnabled && !settings.outOfStorageEnabled)) return null;
 
-  const branches = (await coveredBranches(await loadCoverageState(),undefined,{fromAddress:params.fromAddress})).filter(
+  const branches = (await coveredQuoteBranches(undefined,{fromAddress:params.fromAddress})).filter(
     (b) => b.isActive && b.catalogStatus === "official" && b.address && b.googlePlaceId && b.lat && b.lng,
   );
   if (branches.length === 0) return null;

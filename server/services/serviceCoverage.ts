@@ -94,7 +94,27 @@ export async function canonicalCoverageBranch(id:string, executor:any=db) {
     throw new CoverageError("COVERAGE_UNRESOLVED");
   return {branch,point};
 }
+/** Coverage is optional for capture, not a promise of operational service.
+ * A savepoint keeps a failed optional SQL read from poisoning the quote writer.
+ * Admin test/publication paths remain strict; known geographic denials remain denials. */
+async function optionalCoverage<T>(executor:any, work:(tx:any)=>Promise<T>, fallback:()=>T):Promise<T> {
+  try {
+    return await executor.transaction(work);
+  } catch(error) {
+    if(error instanceof CoverageError &&
+      ["COVERAGE_OUTSIDE","COVERAGE_INTERCITY_DISABLED","COVERAGE_AMBIGUOUS"].includes(error.code)) throw error;
+    return fallback();
+  }
+}
+function coverageReview() {
+  return {ok:true as const,enabled:false,revision:0,from:undefined,to:undefined,
+    reviewRequired:true as const,reason:"COVERAGE_UNVERIFIED" as const};
+}
 export async function checkServiceCoverage(input: EndpointInput, executor:any=db, options:{lock?:boolean;requireBoth?:boolean;force?:boolean}={}) {
+  if(options.force) return checkServiceCoverageStrict(input,executor,options);
+  return optionalCoverage(executor, tx=>checkServiceCoverageStrict(input,tx,options),coverageReview);
+}
+async function checkServiceCoverageStrict(input: EndpointInput, executor:any, options:{lock?:boolean;requireBoth?:boolean;force?:boolean}) {
   const state=await loadCoverageState(executor,options.lock);
   if(!state.enabled && !options.force) return {ok:true as const,enabled:false,revision:state.revision,from:undefined,to:undefined};
   const areas=await publishedCoverage(state,executor);
@@ -123,6 +143,14 @@ export async function checkServiceCoverage(input: EndpointInput, executor:any=db
     throw error;
   }
 }
+/** Quote-only branch discovery. Catalog reads and branch policy stay mandatory;
+ * only the optional polygon/context lookup is allowed to degrade. */
+export async function coveredQuoteBranches(executor:any=db, context?:EndpointInput) {
+  const fallback=():CoverageState=>({revision:0,enabled:false,allowIntercity:false,installed:false,areas:{},audit:[]});
+  const state=await optionalCoverage(executor,tx=>loadCoverageState(tx),fallback);
+  const result=await optionalCoverage(executor,tx=>coveredBranches(state,tx,context),()=>null);
+  return result ?? coveredBranches(fallback(),executor);
+}
 /** New editable finalization only; do not call from historical reads/payment receipts. */
 export async function revalidateQuoteCoverage(quote:any,executor:any) {
   return checkServiceCoverage({
@@ -139,6 +167,7 @@ export async function coveredBranches(state:CoverageState, executor:any=db, cont
   let contextCity:string|undefined;
   if(context && !state.allowIntercity) {
     const result=await checkServiceCoverage(context,executor);
+    if(!result.enabled) return eligible;
     contextCity=result.from?.cityId || result.to?.cityId;
   }
   return eligible.flatMap((branch:any)=>{

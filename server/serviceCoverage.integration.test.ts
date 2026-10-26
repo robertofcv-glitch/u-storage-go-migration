@@ -6,7 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { cities, countries, cityServiceCoverage, ustorageBranches } from "@shared/schema";
 import { registerCoverageRoutes } from "./coverageRoutes";
-import { checkServiceCoverage, loadCoverageState, coveredBranches, saveCoverageState, CoverageError, revalidateQuoteCoverage, selectCoverageSearchCandidate } from "./services/serviceCoverage";
+import { checkServiceCoverage, loadCoverageState, coveredBranches, coveredQuoteBranches, saveCoverageState, CoverageError, revalidateQuoteCoverage, selectCoverageSearchCandidate } from "./services/serviceCoverage";
 import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
 import { storage } from "./storage";
 import type { CoverageGeometry } from "@shared/serviceCoverage";
@@ -106,7 +106,11 @@ test("published coverage contract: permissions, revisions, trusted endpoints, dr
     const forged=await request("/api/coverage/check","POST",{fromPlaceId:"outside-place",lat:1,lng:1,eligible:true,toBranchId:"covered-branch"});
     assert.equal(forged.status,422);assert.equal(forged.body.code,"COVERAGE_OUTSIDE");
     assert.equal(forged.body.from.point.lat,4);
-    await assert.rejects(checkServiceCoverage({fromAddress:"Provider fails"}),{code:"COVERAGE_PROVIDER_UNAVAILABLE"});
+    const unavailable=await checkServiceCoverage({fromAddress:"Provider fails"});
+    assert.equal(unavailable.ok,true);
+    assert.equal("reviewRequired" in unavailable && unavailable.reviewRequired,true);
+    assert.equal(unavailable.from,undefined,"unverified is not covered");
+    await assert.rejects(checkServiceCoverage({fromAddress:"Provider fails"},db,{force:true}),{code:"COVERAGE_PROVIDER_UNAVAILABLE"});
     await assert.rejects(checkServiceCoverage({fromBranchId:"uncovered-branch"}),{code:"COVERAGE_OUTSIDE"});
     const catalog=await coveredBranches(await loadCoverageState());
     assert.deepEqual(catalog.map(b=>b.id),["covered-branch"]);
@@ -143,10 +147,23 @@ test("published coverage contract: permissions, revisions, trusted endpoints, dr
     await db.transaction(tx=>saveCoverageState(s,tx));
     assert.deepEqual((await storage.getQuote(historical.id))?.storageBranchSnapshot,original);
     await storage.updateQuote(historical.id,{clientNotes:"Historical notes remain editable"});
-    // Missing geometry after activation fails closed.
+    // Optional coverage must not block capture when configuration is incomplete.
     const missing=await loadCoverageState();missing.areas={};
     await db.transaction(tx=>saveCoverageState(missing,tx));
-    await assert.rejects(checkServiceCoverage({fromAddress:"Inside address"}),{code:"COVERAGE_SETUP_UNAVAILABLE"});
+    assert.equal((await checkServiceCoverage({fromAddress:"Inside address"})).ok,true);
+    assert.equal((await request("/api/coverage/check","POST",{fromAddress:"Inside address"})).status,200);
+    assert((await coveredQuoteBranches()).some(b=>b.id==="covered-branch"),"catalog remains available without polygons");
+    await assert.rejects(checkServiceCoverage({fromAddress:"Inside address"},db,{force:true}),{code:"COVERAGE_SETUP_UNAVAILABLE"});
+    // Recover an actual SQL failure inside an existing quote transaction.
+    await db.transaction(async tx=>{
+      const failingReader={transaction:(work:(reader:any)=>Promise<unknown>)=>tx.transaction(inner=>work({
+        execute:()=>inner.execute(sql`SELECT coverage_missing_test_column FROM city_service_coverage`),
+      }))};
+      const result=await checkServiceCoverage({fromAddress:"Inside address"},failingReader);
+      assert.equal(result.ok,true);
+      assert.equal("reviewRequired" in result && result.reviewRequired,true);
+      await tx.execute(sql`SELECT 1`);
+    });
     // Concurrent publication waits for a locked validation/persistence transaction.
     let release!:()=>void;const hold=new Promise<void>(r=>release=r);
     let acquired!:()=>void;const acquiredPromise=new Promise<void>(r=>acquired=r);

@@ -3,9 +3,10 @@ name: Service-area approval boundary
 description: Owner-required same-city geography and independent rollout/booking safeguards.
 ---
 
-The owner requires both endpoints inside the same active city's published service
-area for now. Intercity geography is future-facing and must stay off unless
-separately approved; permitting geography does not approve intercity operations.
+When coverage is configured and successfully checked, both endpoints must be
+inside the same active city's published service area. Intercity geography is
+future-facing and must stay off unless separately approved; permitting geography
+does not approve intercity operations.
 
 **Why:** The owner explicitly separated geographic eligibility from pricing,
 dispatch and operational readiness.
@@ -22,3 +23,17 @@ they do not replace or relax them.
 **How to apply:** Keep geographic and branch/availability errors distinct. New
 boundaries may affect editable quotes but must not retroactively rewrite frozen
 offers, paid bookings, contractual city or timezone evidence.
+
+Missing coverage configuration or errors retrieving coverage must not block
+quote capture. Continue without claiming geographic verification; Commercial is
+the fallback review.
+
+**Why:** The owner explicitly instructed: "if coverage is not set then ignore it"
+and "if error retrieving coverage then we don't require it", because the
+commercial team is the fail-safe.
+
+**How to apply:** Make optional coverage lookup failures non-blocking in public
+and assisted capture, estimation, and quote revalidation. Preserve actual
+successful outside-zone/intercity denials, mandatory branch and pricing rules,
+authentication and operational approval. Administrative boundary publication
+and map authorization remain separate, strict concerns.
