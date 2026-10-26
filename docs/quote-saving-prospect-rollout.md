@@ -2,6 +2,36 @@
 
 ## Status and evidence
 
+### Latest incident inspection — 2026-10-26 01:54–01:59 UTC
+
+The newly published code still fails closed at quote-write readiness. The
+reported screenshot's request was found at 01:54:50 UTC: the partial-save
+request returned 503 before the save handler. Startup reports all columns
+missing from the three prospect tables. This is not a contact validation,
+address-resolution or insert failure.
+
+Fresh read-only inspections through both managed database query targets returned
+no columns for the three prospect tables or for `quotes.sourcing_required` and
+`quotes.sourcing_version`. These observations supersede the earlier claimed
+development-preparation state below: do not assume that preparation still
+exists, or that another code-only publish will fix it. The live readiness
+evidence independently agrees on the absent prospect prerequisites; confirm
+the deployment's database association before the schema release.
+
+No managed schema or customer data was changed during this investigation.
+Next action requires bounded target-specific approval: prepare only the reviewed
+additions in managed development, inspect the schema diff in Publish, and apply
+only that additive diff (never overwrite data). Production execution remains
+user-controlled through Publish. A live successful save has not been verified.
+
+Diagnostics now retain authored missing column/key/check/index/sequence labels
+and the readiness blocking reason on failed requests, alongside request IDs and
+support references. Startup checks report prospect and base-quote gaps together.
+No raw SQL, error messages, contact data, database URLs or arbitrary identifiers
+are emitted. Disposable integration tests exercise exact missing-object
+correlation; the bilingual browser test verifies retained inputs and retry
+session identity, with the current coverage API represented explicitly.
+
 ### Current outcome — development preparation complete, live rollout pending
 
 **On 2026-10-25 the owner explicitly approved adding the three prospect tables

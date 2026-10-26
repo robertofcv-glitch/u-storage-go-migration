@@ -34,22 +34,29 @@ export async function initializeQuotePersistence() {
   setQuotePersistenceReady(false);
   if (process.env.FRESH_LAUNCH_MODE === "true" || process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return;
   if (process.env.QUOTE_SAVING_REPAIR_APPROVAL !== QUOTE_SAVING_REPAIR_DIGEST) {
-    logEvent("quote.schema_repair", { result: "blocked" }, "warn");
+    setQuotePersistenceReady(false, { reason: "quote-approval-required" });
+    logEvent("quote.schema_repair", { result: "blocked", reason: "quote-approval-required" }, "warn");
     return;
   }
   try {
     // New mandatory dependencies cannot be installed by the older, separately
     // approved repair payload. Fail closed before any legacy repair DDL.
     const prospectMissing = await inspectProspectWriteReadiness(getAccountDatabase());
-    if (prospectMissing.length) {
-      for (const item of prospectMissing)
-        logEvent("quote.schema_checked", { result: "not-ready", ...item }, "error");
-      return;
-    }
+    // Inspect both contracts before returning, so one missing feature does not
+    // hide a second gap until the next publish. These are read-only probes.
     let missing = await inspectQuotePersistenceSchema();
+    if (prospectMissing.length || missing.length) setQuotePersistenceReady(false, { reason: "quote-schema-not-ready",
+      missingIdentifiers: [
+        ...prospectMissing.flatMap(item => item.missingIdentifiers),
+        ...missing.flatMap(item => item.columns.map(column => `${item.table}.${column}`)),
+      ] });
+    for (const item of prospectMissing)
+      logEvent("quote.schema_checked", { result: "not-ready", ...item }, "error");
     for (const item of missing) logEvent("quote.schema_checked", {
       result: "not-ready", component: item.table, missingCount: item.columns.length,
+      missingIdentifiers: item.columns.map(column => `${item.table}.${column}`),
     }, "error");
+    if (prospectMissing.length) return;
     // Refuse unknown schema drift rather than running a general migration.
     const canRepair = missing.every(item => item.table === "quotes"
       ? !item.absent && item.columns.every(column => repairableQuoteColumns.has(column))
@@ -75,12 +82,14 @@ export async function initializeQuotePersistence() {
       logEvent("quote.schema_repair", { result: "completed" });
     }
     if (!(await inspectQuoteWriterReadiness())) {
-      logEvent("quote.schema_checked", { result: "not-ready" }, "error");
+      setQuotePersistenceReady(false, { reason: "quote-writer-read-only" });
+      logEvent("quote.schema_checked", { result: "not-ready", reason: "quote-writer-read-only" }, "error");
       return;
     }
     setQuotePersistenceReady(true);
     logEvent("quote.schema_checked", { result: "ready" });
   } catch (error) {
-    logEvent("quote.schema_repair", { result: "failed", error }, "error");
+    setQuotePersistenceReady(false, { reason: "quote-inspection-failed" });
+    logEvent("quote.schema_repair", { result: "failed", reason: "quote-inspection-failed", error }, "error");
   }
 }

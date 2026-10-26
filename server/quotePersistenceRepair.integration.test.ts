@@ -187,9 +187,16 @@ test("approved quote repair preserves legacy data and enables only quote request
       const sequenceBefore = await allocation();
       await admin.execute(sql.raw(disable));
       try {
-        assert.ok((await inspectProspectWriteReadiness(admin)).length > 0);
+        const gaps = await inspectProspectWriteReadiness(admin);
+        assert.ok(gaps.length > 0);
+        assert.ok(gaps.every(gap => gap.missingIdentifiers.length === gap.missingCount));
         const blocked = await post("/api/quotes/partial", input);
         assert.equal(blocked.status, 503);
+        const payload = await blocked.json();
+        const failure = logs.map(line => JSON.parse(line)).findLast(record =>
+          record.event === "quote.persistence_failed" && record.supportReference === payload.supportReference);
+        assert.equal(failure.reason, "quote-schema-not-ready");
+        assert.deepEqual(failure.missingIdentifiers, [...new Set(gaps.flatMap(gap => gap.missingIdentifiers))]);
         assert.deepEqual(await allocation(), sequenceBefore);
       } finally { await admin.execute(sql.raw(restoreGuard)); }
     }

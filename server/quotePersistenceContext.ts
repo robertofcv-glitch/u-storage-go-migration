@@ -10,7 +10,13 @@ export function isAssistedDiscardApproved() {
   return process.env.ASSISTED_DISCARD_APPROVAL === ASSISTED_DISCARD_APPROVAL;
 }
 let approvedAndReady = false;
-export function setQuotePersistenceReady(ready: boolean) { approvedAndReady = ready; }
+let readinessDiagnostic: { reason: string; missingIdentifiers: string[] } = {
+  reason: "quote-initializing", missingIdentifiers: [],
+};
+export function setQuotePersistenceReady(ready: boolean, diagnostic?: { reason: string; missingIdentifiers?: string[] }) {
+  approvedAndReady = ready;
+  readinessDiagnostic = { reason: diagnostic?.reason ?? "quote-initializing", missingIdentifiers: diagnostic?.missingIdentifiers ?? [] };
+}
 export function hasQuoteWriteScope() {
   const scope = context.getStore();
   return scope?.active === true && (scope.operation === "discard" ? isAssistedDiscardApproved() : approvedAndReady);
@@ -73,8 +79,8 @@ export const authorizedIntakePersistenceAccess: RequestHandler = (req, res, next
 function enterQuoteWriteScope(res: Parameters<RequestHandler>[1], next: Parameters<RequestHandler>[2]) {
   if (!approvedAndReady) {
     const supportReference = randomUUID();
-    logEvent("quote.persistence_failed", { quoteStage: "readiness", status: 503, supportReference }, "error");
-    return res.status(503).json({ code: "QUOTE_SAVING_UNAVAILABLE", outcome: "not_saved", supportReference,
+    logEvent("quote.persistence_failed", { quoteStage: "readiness", status: 503, supportReference, ...readinessDiagnostic }, "error");
+    return res.set("Cache-Control", "no-store").status(503).json({ code: "QUOTE_SAVING_UNAVAILABLE", outcome: "not_saved", supportReference,
       message: res.req.get("accept-language")?.startsWith("en")
         ? "Quote saving is temporarily unavailable while setup is completed. Please try again later."
         : "Guardar cotizaciones no está disponible mientras se completa la configuración. Intenta más tarde." });

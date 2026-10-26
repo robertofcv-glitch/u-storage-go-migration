@@ -79,3 +79,15 @@ Publish compares managed database catalogs, not an isolated preview or the ORM
 source alone. When post-merge intentionally skips the restored managed target,
 preparing that target needs its own bounded approval; do not change the global
 migration policy to make an already-correct schema export take effect.
+
+Recheck the current catalogs even when an earlier handoff reports development
+preparation complete. Treat the earlier report as historical, not proof that
+Publish currently has the required source schema.
+
+**Why:** A later code publish still failed quote readiness; fresh inspections
+found the required additions absent from both managed query targets despite an
+earlier preparation report.
+
+**How to apply:** Reconcile current read-only catalog evidence, live readiness
+and the actual deployment database association before recommending another
+publish. Preserve the target-specific approval boundary.

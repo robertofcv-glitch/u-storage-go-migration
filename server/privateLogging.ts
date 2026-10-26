@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { quoteReadIdentifiers, quoteReadStages } from "./quoteReadContract";
 import { accountSchemaLogIdentifiers } from "./accountSchemaContract";
+import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -75,6 +76,8 @@ const authReasons = new Set([
   "schema-not-ready", "account-mode-disabled", "session-revoked", "identity-mismatch",
   "email-unverified", "staff-signup-required", "account-link-review", "account-inactive",
   "repair-digest-mismatch", "repair-not-applied",
+  "quote-approval-required", "quote-schema-not-ready", "quote-writer-read-only",
+  "quote-inspection-failed", "quote-initializing",
 ]);
 
 export function logEvent(event: Event, metadata: {
@@ -100,7 +103,9 @@ export function logEvent(event: Event, metadata: {
       || quoteReadStages.has(metadata.stage))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event.startsWith("auth.") || event === "partner.team_schema"
-      ? accountSchemaLogIdentifiers : quoteReadIdentifiers;
+      ? accountSchemaLogIdentifiers
+      : ["quote.schema_checked", "quote.schema_repair", "quote.persistence_failed"].includes(event)
+        ? quotePersistenceIdentifiers : quoteReadIdentifiers;
     record.missingIdentifiers = [...new Set(metadata.missingIdentifiers)]
       .filter(identifier => allowed.has(identifier)).slice(0, 200);
   }
@@ -153,7 +158,8 @@ export function normalizedRoute(req: Request): string {
     // Exact authored account endpoints can fail in middleware before Express
     // has matched a route. Never emit arbitrary paths or query parameters.
     const path = req.originalUrl?.split("?")[0];
-    return ["/api/impersonate/current", "/api/auth/user"].includes(path) ? path : "/[unmatched]";
+    return ["/api/impersonate/current", "/api/auth/user", "/api/quotes/partial",
+      "/api/quotes/calculate-estimate", "/api/quote-access/prepare", "/api/quote-access/claim"].includes(path) ? path : "/[unmatched]";
   }
   // Routers mounted at the fixed /api prefix use relative route templates.
   // No other baseUrl is trusted: nested mounts can contain personal values.

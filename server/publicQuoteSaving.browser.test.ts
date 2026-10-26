@@ -49,6 +49,9 @@ test("public quote setup failure retains bilingual contact inputs and retries th
         if (p === "/api/ustorage/service-policy") return route.fulfill({ json: {
           generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
         } });
+        if (p === "/api/coverage/check") return route.fulfill({ json: {
+          ok: true, enabled: false, revision: 0,
+        } });
         if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (request.method() === "GET" && [
           "/api/scheduling/cities", "/api/inventory-categories", "/api/inventory-rooms",

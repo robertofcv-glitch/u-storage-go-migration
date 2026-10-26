@@ -15,6 +15,27 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("quote diagnostics expose authored missing prerequisites, not arbitrary database identifiers", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("quote.schema_checked", {
+      result: "not-ready", reason: "quote-schema-not-ready", component: "quote_client_intakes",
+      missingIdentifiers: ["quote_client_intakes.quote_id", "client_prospects.index.claimable_email",
+        "quote_prospects.fk.user_id", ...privateValues],
+    }, "error");
+    assert.deepEqual(JSON.parse(lines[0]).missingIdentifiers, [
+      "quote_client_intakes.quote_id", "client_prospects.index.claimable_email", "quote_prospects.fk.user_id",
+    ]);
+    assert.equal(JSON.parse(lines[0]).reason, "quote-schema-not-ready");
+    assertPrivate(lines);
+    for (const path of ["/api/quotes/partial", "/api/quote-access/prepare"]) {
+      assert.equal(normalizedRoute({ originalUrl: path + "?email=" + privateValues[3] } as any), path);
+    }
+    assert.equal(normalizedRoute({ originalUrl: "/api/quotes/" + privateValues[3] } as any), "/[unmatched]");
+  } finally { restore(); }
+});
+
 test("auth diagnostics expose only authored reasons, schema components and bounded error classifications", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));
