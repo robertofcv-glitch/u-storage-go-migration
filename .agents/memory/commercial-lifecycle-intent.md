@@ -59,9 +59,18 @@ using, independently of a successful code merge or task-workspace test.
 **Why:** Repeated disabled-button reports came from missing target-local schema
 and operation activation even after an isolated task reported success. A local
 preview repair does not establish managed development or published readiness.
+Later, the owner's reported hostname was confirmed to be the current preview,
+while its standalone inspector was green and its signed-in UI still reported
+missing safeguards. Production catalog findings did not explain that preview
+contradiction.
 
 **How to apply:** Verify the current preview's selected target after restart,
 prepare the separately approved managed development schema for Publish, and
 recheck production safeguards and writer readiness after publication. Preserve
 the separate operation approval and general read-only/outbound restrictions;
 never describe a prepared release as a verified live discard.
+Also distinguish standalone capability calculations from authenticated request
+results, even on the same hostname. Resolve contradictory evidence through the
+actual request path; do not substitute production diagnosis or another schema
+activation for a successful authenticated synthetic discard in the reported
+preview. If that session is unavailable, report verification as blocked.
