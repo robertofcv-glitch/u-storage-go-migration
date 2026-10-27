@@ -7,6 +7,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
+import { commercialOutcomeReport } from "@shared/commercialOutcome";
 
 test("actual Quotes cards: accessible bilingual discard, cancel, errors, replenishment and stale direct entry", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "assisted-discard-browser-"));
@@ -56,6 +57,10 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     } });
     if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
     if (p === "/api/admin/quotes/sales-attribution") return route.fulfill({ json: { mine: [], unknown: [], scope: "all_available_history" } });
+    if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ json: commercialOutcomeReport({
+      quotes: [], services: [], completions: [], offers: [], receipts: [],
+      cancellations: [], refunds: [], financeEvents: [],
+    }) });
     if (p.endsWith("/eligible-owners")) return route.fulfill({ json: { teamMembers: [] } });
     if (["/api/inventory-categories", "/api/truck-types", "/api/quote-workflow-statuses"].includes(p)) return route.fulfill({ json: [] });
     return route.fulfill({ json: {} });

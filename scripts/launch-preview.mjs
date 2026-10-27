@@ -67,9 +67,23 @@ try {
     await verification.query(await readFile(resolve("migrations", file), "utf8"));
   }
   await verification.end();
+  // This operation was separately approved only for a specific prepared preview.
+  // Never inherit its approval from another target or authorize schema on startup.
+  let discardApproval;
+  try {
+    const approval = JSON.parse(await readFile(`${root}/assisted-discard-approval.json`, "utf8"));
+    if (approval.datasetDigest === bundle.datasetDigest &&
+        approval.manifestDigest === bundle.manifestDigest &&
+        approval.operation === "owned-assisted-draft-discard-v1") {
+      discardApproval = approval.operation;
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   // Outbound boundaries remain enabled regardless of parent environment.
   child = spawn(process.execPath,["--import","tsx","server/index.ts"],{
-    stdio:"inherit",env:{...process.env,NODE_ENV:"development",MIGRATION_MODE:"true",FRESH_LAUNCH_MODE:"true",DATABASE_URL:url},
+    stdio:"inherit",env:{...process.env,NODE_ENV:"development",MIGRATION_MODE:"true",FRESH_LAUNCH_MODE:"true",DATABASE_URL:url,
+      ASSISTED_DISCARD_APPROVAL:discardApproval ?? ""},
   });
   for(const signal of ["SIGINT","SIGTERM"]) process.once(signal,()=>child.kill(signal));
   child.once("exit",code=>{process.exitCode=code ?? 1;});

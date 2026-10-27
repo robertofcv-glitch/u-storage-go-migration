@@ -4,6 +4,7 @@ import { db, inDatabaseTransaction } from "../db";
 import type { Quote } from "@shared/schema";
 import { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
 import { getPlatformAdminAccess } from "../authMiddleware";
+import { isAssistedDiscardApproved } from "../quotePersistenceContext";
 export { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
 
 export async function assistedDiscardActor(actorId: string, activeRole?: string | null) {
@@ -33,6 +34,7 @@ export class AssistedDraftError extends Error {
 
 /** Read-only capability check. Never install migrations at application startup. */
 export async function assistedDiscardReady() {
+  if (!isAssistedDiscardApproved()) return false;
   const readiness = await inspectAssistedDiscardReadiness();
   return readiness.schemaReady && readiness.writable;
 }

@@ -38,3 +38,13 @@ passed when run alone. The application correctly enforced its deadline.
 **How to apply:** Distinguish fixture scheduling sensitivity from product
 regressions. Preserve authoritative deadlines and report both the initial
 failure and isolated result; do not silently relax production guards.
+
+A workspace-configured database inspection does not identify the preview's
+database when its launcher overrides the child process connection.
+
+**Why:** A launch preview used a separate prepared local target, so inspecting
+the inherited source connection could not establish its readiness or approval.
+
+**How to apply:** Trace the running launch command to the selected target before
+requesting target-specific activation. Bind local approval to the prepared
+snapshot rather than letting a replacement dataset inherit it.

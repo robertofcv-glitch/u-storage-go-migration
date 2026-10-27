@@ -70,7 +70,63 @@ regular admin quote-detail route show the same explicit closed-draft state
 without exposing its edit controls. Database guards also
 protect reachable generic/legacy mutation routes and stale wizard autosaves.
 
-## Production rollout prerequisites — NOT executed here
+## Approved local preview activation
+
+The owner explicitly approved installing the protections and enabling discard
+in the identified development preview. Its URL matched the current workspace's
+preview domain. The running `dev:launch` workflow selects a marker-verified,
+loopback launch database on port 55439; it does **not** use the inherited
+workspace/source connection. Its backend started after the relevant source
+files were saved. An unauthenticated draft-list request returned 401, so no
+signed-in list response or customer record was inspected.
+
+SELECT-only catalog inspection of that actual local target found 33 blockers:
+the closure table/columns, keys/references/nullability, and all 27 guards were
+missing. All required quote and audit columns were already present. The target
+had 21 relevant child tables and both history tables installed. The reviewed
+migrations install five functions and 27 triggers. These are additive safeguards,
+not a historical data repair.
+
+After the explicit approval, the bounded local release command was:
+
+```sh
+node scripts/activate-preview-assisted-discard.mjs \
+  --approve-preview-schema --approve-preview-discard
+```
+
+It verifies dataset/rehearsal/manifest agreement and the database setup marker,
+connects only to the explicit loopback preview, and applies only migrations
+0022 and 0026 together with a 2-second lock timeout and 15-second statement
+timeout. No general runner or ORM push is used. Operation approval is recorded
+separately in an ignored, credential-free private receipt bound to the prepared
+dataset and manifest. The launcher loads that receipt on restart; it neither
+installs discard schema on startup nor inherits approval from another target.
+A replacement dataset requires its own approval.
+
+Fresh-launch requests now require independent discard approval too; previously
+that mode bypassed the approval check. Both API aliases and the direct service
+readiness check fail closed when approval is absent. Existing-platform requests
+still use the request-only dedicated writer, with the general pool read-only.
+
+After activation and one workflow restart, SELECT-only inspection reported
+`schemaReady=true`, no blockers, operation approval present, writer writable,
+and `discardAvailable=true`. The local fresh-launch general pool was already
+writable before this work and was not changed. That must not be confused with
+the intentionally read-only source/general pool in existing-platform mode.
+No source/production database, outbound, payment or worker settings were changed.
+
+Focused isolated server tests cover both aliases, original creator versus
+follow-up owner/other staff, superadmin, independent approval in both deployment
+modes, submitted/committed denial, exactly one retained closure event on retry,
+stale sessions and concurrent writers. Rendered desktop/mobile tests cover
+Spanish/English confirmation, errors, disabled infrastructure, success and list
+refresh. Their current sales-results fixture was updated to match the current
+dashboard contract. No synthetic or customer records were created/discarded on
+the approved preview; all mutation tests used disposable isolated databases.
+The signed-in preview UI was not verified because no authorized browser session
+was available. Production activation remains separate and unapproved.
+
+## Production rollout prerequisites — not executed on production
 
 1. Inspect the intended target **read-only before activation**. From an authorized
    environment configured to that target, run
@@ -108,6 +164,8 @@ protect reachable generic/legacy mutation routes and stale wizard autosaves.
    This flag is **not** schema approval and executes no migration.
    `QUOTE_SAVING_REPAIR_APPROVAL` alone cannot authorize discard; discard approval
    cannot authorize quote saving. Neither flag enables global writes.
+   Fresh-launch mode also requires explicit operation approval; it does not
+   authorize discard merely by having a writable connection.
    In `CLERK_ACCOUNT_MODE=existing-platform`, outside fresh-launch mode,
    only the two exact discard POST aliases enter a dedicated writer context,
    after staff access, original-creator/superadmin authorization and confirmation.

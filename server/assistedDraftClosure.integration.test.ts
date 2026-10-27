@@ -11,9 +11,11 @@ import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { assistedDiscardReady, discardAssistedDraft, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { ASSISTED_DISCARD_APPROVAL } from "./quotePersistenceContext";
 
 test("real assisted routes: retained discard, authorization, rollout, stale and concurrent writers", { timeout: 120_000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.ASSISTED_DISCARD_APPROVAL = ASSISTED_DISCARD_APPROVAL;
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_assisted_session_secret";
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
@@ -96,6 +98,24 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
         await db.execute(sql`SET LOCAL transaction_read_only=on`);
         assert.equal(await assistedDiscardReady(), false, "read-only safeguards must not be relaxed by discard");
       });
+    });
+    await t.test("fresh preview still requires independent operation approval through both aliases", async () => {
+      delete process.env.ASSISTED_DISCARD_APPROVAL;
+      try {
+        assert.equal(await assistedDiscardReady(), false);
+        for (const prefix of prefixes) {
+          const payload = await (await request(prefix)).json();
+          assert.equal(payload.discard.available, false);
+          assert.equal(payload.discard.reason, "approval_required");
+          const response = await request(`${prefix}/${draft.id}/discard`, "POST", { confirm: true });
+          assert.equal(response.status, 503);
+          assert.equal((await response.json()).reason, "approval_required");
+        }
+        assert.equal((await db.select().from(assistedDraftClosures)).length, 0);
+      } finally {
+        process.env.ASSISTED_DISCARD_APPROVAL = ASSISTED_DISCARD_APPROVAL;
+      }
+      assert.equal((await (await request(prefixes[0])).json()).discard.available, true);
     });
     await t.test("original creator needs no management grant; follow-up assignee, other sales and ordinary manager are denied", async () => {
       for (const prefix of prefixes) {

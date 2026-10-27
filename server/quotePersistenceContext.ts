@@ -28,13 +28,13 @@ export function isAssistedDiscardRoute(method: string, path: string) {
 
 // Install only after authentication, per-record authorization and confirmation.
 export const assistedDiscardAccess: RequestHandler = (req, res, next) => {
-  if (!isAssistedDiscardRoute(req.method, req.path) ||
-      process.env.FRESH_LAUNCH_MODE === "true" ||
-      process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return next();
+  if (!isAssistedDiscardRoute(req.method, req.path)) return next();
   if (!isAssistedDiscardApproved()) return res.status(503).json({
     code: "ASSISTED_DISCARD_UNAVAILABLE", reason: "approval_required",
     message: "Discard requires separate write approval. Nothing changed.",
   });
+  if (process.env.FRESH_LAUNCH_MODE === "true" ||
+      process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return next();
   runWriteScope("discard", res, next);
 };
 

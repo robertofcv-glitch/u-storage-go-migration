@@ -3992,7 +3992,7 @@ export async function registerRoutes(
       assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardReadiness(),
     ]);
     const scoped = process.env.FRESH_LAUNCH_MODE !== "true" && process.env.CLERK_ACCOUNT_MODE === "existing-platform";
-    const approved = !scoped || isAssistedDiscardApproved();
+    const approved = isAssistedDiscardApproved();
     const writable = scoped ? approved && await inspectQuoteWriterReadiness().catch(() => false) : readiness.writable;
     const reason = !readiness.schemaReady ? "schema_unavailable" : !approved ? "approval_required" : !writable ? "writer_unavailable" : null;
     const drafts = quotes.map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
