@@ -130,7 +130,7 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       const payload = await list.json();
       assert.equal(payload.drafts.find((q: any) => q.id === draft.id).discard.allowed, true);
       const otherList = await (await request(prefixes[1], "GET", undefined, "other")).json();
-      assert.equal(otherList.drafts.find((q: any) => q.id === draft.id).discard.allowed, false);
+      assert.ok(!otherList.drafts.some((q: any) => q.id === draft.id), "follow-up owner cannot see another creator's draft");
       const noCreator = await create({ createdByAdminId: null, followUpOwnerId: identities.sales });
       assert.equal((await request(`${prefixes[0]}/${noCreator.id}/discard`, "POST", { confirm: true }, "sales")).status, 403);
       assert.equal((await request(`${prefixes[1]}/${noCreator.id}/discard`, "POST", { confirm: true }, "root")).status, 200);

@@ -30,13 +30,17 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
   const context = await browser.newContext();
   let removed = new Set<string>(), requests = 0, resumes = 0, fail = false, allowed = true, available = true;
   let reason: string | null = null, failureCode = "ASSISTED_DISCARD_FAILED";
+  let actor: "root" | "sales" = "root";
   let release: (() => void) | undefined;
   const fixture = async (route: any) => {
     const p = new URL(route.request().url()).pathname;
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: {
-      id: "admin-fixture", email: "admin@example.test", roles: [{ role: "super_admin" }], platformRoles: ["super_admin"], effectivePermissions: ["*"],
+      id: "admin-fixture", email: "admin@example.test",
+      roles: [{ role: actor === "root" ? "super_admin" : "commercial" }],
+      platformRoles: [actor === "root" ? "super_admin" : "commercial"],
+      effectivePermissions: actor === "root" ? ["*"] : ["module:quotes"],
     } } });
     if (p.endsWith("/discard")) {
       requests++;
@@ -52,7 +56,8 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     if (p === "/api/admin/quotes/draft-0") return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: {
-      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed: allowed && i !== 1 } })).filter(d => !removed.has(d.id)),
+      scope: actor === "root" ? "all" : "own",
+      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed } })).filter(d => !removed.has(d.id) && (actor === "root" || d.id === "draft-0")),
       discard: { allowed, available, reason },
     } });
     if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
@@ -82,7 +87,8 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.getByTestId("tab-assisted-sales").click();
       const first = page.getByTestId("assisted-draft-draft-0");
       await first.waitFor();
-      assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).count(), 0, "another salesperson's card has no discard action");
+      await page.getByRole("heading", { name: spanish ? "Todos los borradores" : "All drafts", exact: true }).waitFor();
+      assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).isEnabled(), true, "superadmin can discard another salesperson's draft");
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "the dedicated draft workspace shows all drafts");
       assert.equal(await page.locator("button button").count(), 0);
       const beforeCancel = requests;
@@ -156,6 +162,11 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     await page.reload();
     await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
+    reason = "schema_unavailable";
+    await page.reload();
+    await page.getByTestId("tab-assisted-sales").click();
+    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
     available = true; reason = null; removed.clear();
     for (const [code, text] of [
       ["ASSISTED_DISCARD_UNAVAILABLE", "Discard is unavailable because of write safeguards or write approval."],
@@ -171,6 +182,18 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.getByRole("alert").filter({ hasText: text }).waitFor();
       await page.getByRole("button", { name: "Keep draft", exact: true }).click();
     }
+    actor = "sales"; fail = false; removed.clear();
+    for (const lang of ["es", "en"]) {
+      await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
+      await page.getByTestId("tab-assisted-sales").click();
+      await page.getByRole("heading", { name: lang === "es" ? "Mis borradores" : "My drafts", exact: true }).waitFor();
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 1);
+      assert.equal(await page.getByTestId("assisted-draft-draft-1").count(), 0);
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Descartar borrador" : "Discard draft", exact: true }).isEnabled(), true);
+    }
+    actor = "root";
+    await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
+    await page.getByTestId("tab-assisted-sales").click();
     allowed = false;
     await page.reload(); await page.getByTestId("tab-assisted-sales").click(); await page.getByTestId("assisted-draft-draft-1").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).count(), 0);

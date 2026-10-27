@@ -29,6 +29,18 @@ approved. When adding audit/idempotency/approval history, classify those tables
 as excluded from clean-launch exports; the export inventory deliberately fails
 closed on unclassified tables.
 
+Publication of a table is also not proof that its custom functions and triggers
+reached production.
+
+**Why:** The discard-history table appeared in production while none of its
+required guards did, even though the managed development database had them.
+The feature consequently remained blocked for superadmins after publication.
+
+**How to apply:** Verify production catalogs independently after Publish. Do not
+recommend an unchanged republish as a proven solution to missing custom SQL
+objects. Preserve the readiness gate; resolve the supported migration path
+with platform support rather than adding production DDL scripts or startup hooks.
+
 Compare the workspace development database, isolated launch-preview database,
 and production separately before approving publishing schema changes.
 

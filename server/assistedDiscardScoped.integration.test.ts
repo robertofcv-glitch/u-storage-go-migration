@@ -32,7 +32,7 @@ test("owned discard has independent approval and a request-only writer under exi
     actors[subject] = user;
     await setup.insert(authIdentities).values({ subject, userId: user.id, initialVerifiedEmail: user.email! });
     await setup.insert(userRoles).values({ userId: user.id, role: subject === "client" ? "client" : "admin" });
-    if (["sales", "other"].includes(subject)) await setup.insert(userRoles).values({ userId: user.id, role: "commercial" });
+    if (["sales", "other", "manager"].includes(subject)) await setup.insert(userRoles).values({ userId: user.id, role: "commercial" });
     await setup.insert(adminPermissions).values({
       userId: user.id, canManageQuotes: subject === "manager",
       canManageUsers: false, canManageMovers: false, isSuperAdmin: subject === "root",
@@ -82,6 +82,56 @@ test("owned discard has independent approval and a request-only writer under exi
   };
   try {
     const draft = await create();
+    await t.test("superadmin sees all drafts; ordinary users see only immutable own drafts, including direct links", async () => {
+      const [otherDraft] = await setup.insert(quotes).values({
+        quoteOrigin: "assisted", createdByAdminId: actors.other.id, actingEmployeeId: actors.other.id,
+        followUpOwnerId: actors.sales.id, isPartial: true, commercialStage: "draft",
+        fromAddress: "Synthetic other origin", toAddress: "Synthetic other destination", homeSize: "studio",
+        serviceMode: "general_point_to_point",
+      }).returning();
+      const [unknownCreator] = await setup.insert(quotes).values({
+        quoteOrigin: "assisted", isPartial: true, commercialStage: "draft", followUpOwnerId: actors.sales.id,
+        fromAddress: "Synthetic unknown origin", toAddress: "Synthetic unknown destination", homeSize: "studio",
+        serviceMode: "general_point_to_point",
+      }).returning();
+      const [manualDraft] = await setup.insert(quotes).values({
+        quoteOrigin: "manual_admin", createdByAdminId: actors.sales.id, isPartial: true,
+        fromAddress: "Synthetic manual origin", toAddress: "Synthetic manual destination", homeSize: "studio",
+        serviceMode: "general_point_to_point",
+      }).returning();
+      for (const prefix of prefixes) {
+        for (const [subject, expectedIds] of [
+          ["root", [draft.id, otherDraft.id, unknownCreator.id]],
+          ["sales", [draft.id]], ["other", [otherDraft.id]], ["manager", []],
+        ] as const) {
+          const result = await call(prefix, "GET", subject);
+          assert.equal(result.status, 200, await result.clone().text());
+          const payload = await result.json();
+          assert.deepEqual(payload.drafts.map((q: any) => q.id).sort(), [...expectedIds].sort(), subject);
+          assert.equal(payload.scope, subject === "root" ? "all" : "own");
+          assert.ok(payload.drafts.every((q: any) => q.discard.allowed));
+          const general = await (await call("/api/admin/quotes", "GET", subject)).json();
+          assert.deepEqual(general.quotes.filter((q: any) => q.quoteOrigin === "assisted" && q.isPartial)
+            .map((q: any) => q.id).sort(), [...expectedIds].sort());
+          assert.equal(general.quotes.some((q: any) => q.id === manualDraft.id), subject === "root" || subject === "sales",
+            "the general list must not expose a different creator's non-assisted draft");
+        }
+        for (const subject of ["other", "manager"]) {
+          for (const [suffix, method] of [["", "GET"], ["", "PATCH"], ["/resume", "POST"],
+            ["/finalize", "POST"], ["/follow-ups", "POST"], ["/follow-up-owner", "PATCH"]]) {
+            const response = await call(`${prefix}/${draft.id}${suffix}`, method, subject, method === "GET" ? undefined : {});
+            assert.equal(response.status, 403, `${method} ${prefix}${suffix}/${subject}: ${await response.clone().text()}`);
+            assert.equal((await response.json()).code, "ASSISTED_DRAFT_FORBIDDEN");
+          }
+        }
+        assert.equal((await call(`${prefix}/${unknownCreator.id}`, "GET", "sales")).status, 403);
+        assert.equal((await call(`${prefix}/${draft.id}`, "GET", "sales")).status, 200);
+        assert.equal((await call(`${prefix}/${otherDraft.id}`, "GET", "root")).status, 200);
+        assert.equal((await call(`${prefix}/${unknownCreator.id}`, "GET", "root")).status, 200);
+      }
+      assert.equal((await call(`/api/admin/quotes/${draft.id}`, "GET", "manager")).status, 403);
+      assert.equal((await call(`/api/admin/quotes/${manualDraft.id}`, "GET", "manager")).status, 403);
+    });
     await t.test("read-only inspection lists real fixture blockers without installing anything", async () => {
       const before = await inspectAssistedDiscardReadiness();
       assert.equal(before.writable, false);

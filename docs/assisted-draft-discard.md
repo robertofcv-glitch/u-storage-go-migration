@@ -31,6 +31,14 @@ grant is required. The service repeats authorization under the parent-row lock,
 **before returning an existing closure**, so an unauthorized retry cannot read
 another person's closure. Actor identity comes only from the authenticated caller.
 
+Draft visibility follows the same immutable creator boundary: a superadmin sees
+all assisted drafts; other Sales users see only their own. The server filters
+both draft-list aliases and partial drafts in the general quote list/export.
+Direct assisted draft reads, resume, save, finalize and follow-up routes enforce
+the same rule before entering a write scope. Submitted quote review/follow-up
+permissions remain separate. The response supplies `scope: "all" | "own"` for
+the localized “All drafts” / “My drafts” heading.
+
 The draft-list response supplies authoritative **per-card**
 `drafts[].discard.allowed` and global infrastructure `discard.available` /
 `discard.reason` values. Global `discard.allowed` is only a compatibility summary,
@@ -39,6 +47,21 @@ never used to authorize cards. Reasons distinguish `schema_unavailable`,
 and discard, a localized identified confirmation, busy state, success and an
 explicit retry/check-status error. Success invalidates affected lists; all
 remaining drafts are fetched, so the six-card preview replenishes.
+
+## Live activation blocker verified on 2026-10-27 UTC
+
+The managed development database contains all five reviewed discard functions
+and nineteen enabled guards for its installed tables. Read-only production
+inspection now finds the closure table **present but zero enabled discard
+guards**. Table publication therefore has not established this feature's
+production readiness. This is an infrastructure block, not a lack of superadmin
+authority; the UI now distinguishes that condition explicitly.
+
+Do not claim the live action is repaired or recommend an unchanged republish as
+a proven fix. The reviewed custom functions/triggers must reach production via
+a supported migration path, with platform migration support if Publish omits
+them. Do not overwrite customer data, remove the readiness requirement, run
+production DDL from scripts, or add deploy/startup schema mutation hooks.
 
 ## Concurrency and retained history
 

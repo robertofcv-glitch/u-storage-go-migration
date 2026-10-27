@@ -14,18 +14,30 @@ export async function assistedDiscardActor(actorId: string, activeRole?: string 
     sales: access.effectivePermissions.includes("module:quotes"),
   };
 }
-export function canDiscardAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "createdByAdminId">,
+export function canAccessQuoteDraft(quote: Pick<Quote, "createdByAdminId">,
   actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
-  return quote.quoteOrigin === "assisted" &&
-    (actor.superadmin || (actor.sales && !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId));
+  return actor.superadmin || (actor.sales && !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId);
 }
+export function canAccessAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "createdByAdminId">,
+  actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
+  return quote.quoteOrigin === "assisted" && canAccessQuoteDraft(quote, actor);
+}
+export const canDiscardAssistedDraft = canAccessAssistedDraft;
 
-export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null) {
+export async function assertAssistedDraftAccess(id: string, actorId: string, activeRole?: string | null, operation: "access" | "discard" = "access") {
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, id));
   const actor = await assistedDiscardActor(actorId, activeRole);
   if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+  // Submitted quotes keep their existing review/follow-up authority. The
+  // ownership restriction here is for drafts, not the shared sales pipeline.
+  if (operation === "access" && !quote.isPartial) return;
   if (!canDiscardAssistedDraft(quote, actor))
-    throw new AssistedDraftError("ASSISTED_DISCARD_FORBIDDEN", 403, "Only the original creator or a superadmin may discard this draft.");
+    throw new AssistedDraftError(operation === "discard" ? "ASSISTED_DISCARD_FORBIDDEN" : "ASSISTED_DRAFT_FORBIDDEN",
+      403, "Only the original creator or a superadmin may access this draft.");
+}
+
+export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null) {
+  return assertAssistedDraftAccess(id, actorId, activeRole, "discard");
 }
 
 export class AssistedDraftError extends Error {

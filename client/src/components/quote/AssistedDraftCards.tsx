@@ -62,9 +62,13 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }
     {drafts.some(d => d.discard?.allowed) && !discard?.available && <p role="status" className="mb-3 text-sm">{
       discard?.reason === "approval_required"
         ? (spanish ? "Tienes permiso para descartar tus borradores, pero falta la autorización de escritura para esta función. Pide a un administrador verificar la activación." : "You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.")
+        : discard?.reason === "schema_unavailable"
+          ? (spanish ? "Tu permiso para descartar está reconocido, pero faltan las protecciones de la base de datos en este sitio. Esto también bloquea a los superadministradores. Ningún borrador cambió." : "Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.")
+        : discard?.reason === "writer_unavailable"
+          ? (spanish ? "Tu permiso para descartar está reconocido, pero la conexión de escritura para descartar no está disponible. Ningún borrador cambió." : "Your discard permission is recognized, but the discard write connection is unavailable. No draft was changed.")
         : (spanish ? "Descartar no está disponible. Pide a un administrador verificar la actualización y las protecciones de escritura." : "Discard is unavailable. Ask an administrator to check the update and write safeguards.")
     }</p>}
-    {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "Los borradores de tu equipo aparecerán aquí." : "Your team's drafts will appear here."}</p> :
+    {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "No hay borradores disponibles para tu cuenta." : "There are no drafts available for your account."}</p> :
       <div className="grid gap-2 md:grid-cols-2">{(limit == null ? drafts : drafts.slice(0, limit)).map(draft =>
         <div key={draft.id} data-testid={`assisted-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
           <div className="flex items-start justify-between gap-2"><strong className="break-words">{label(draft)}</strong><Badge className="bg-[#4e2069]">{spanish ? "Asistida" : "Assisted"}</Badge></div>

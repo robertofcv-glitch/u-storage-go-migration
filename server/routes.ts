@@ -95,7 +95,7 @@ import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
-import { AssistedDraftError, inspectAssistedDiscardReadiness, assistedDiscardActor, canDiscardAssistedDraft, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { AssistedDraftError, inspectAssistedDiscardReadiness, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
 import { inspectQuoteWriterReadiness } from "./db";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
@@ -3904,6 +3904,22 @@ export async function registerRoutes(
   // All staff with access to the Sales workspace can use assisted sales.
   // Never creates an account for walk-in/phone-only leads.
   const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), assistedPersistenceAccess] as any;
+  // Original-creator scope applies to direct links and mutations as well as the
+  // list. Follow-up reassignment and quote-management grants do not transfer it.
+  const assistedDraftGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        await assertAssistedDraftAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+        next();
+      } catch (error) {
+        if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+        res.status(503).json({ code: "ASSISTED_DRAFT_ACCESS_UNAVAILABLE", message: "Draft access could not be verified. Nothing changed." });
+      }
+    }, assistedPersistenceAccess] as any;
+  const visibleAssistedDrafts = async <T extends { quoteOrigin?: string | null; isPartial?: boolean | null; createdByAdminId?: string | null }>(items: T[], req: Request) => {
+    const actor = await assistedDiscardActor(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+    return items.filter(q => !q.isPartial || canAccessQuoteDraft({ createdByAdminId: q.createdByAdminId ?? null }, actor));
+  };
   const assistedEvent = (quoteId: string, actionType: string, actorId?: string, metadata: Record<string, unknown> = {}) =>
     storage.createQuoteActivityLog({ quoteId, actionType, actorType: "admin", actorId, description: actionType, metadata });
   app.get(["/api/admin/assisted-quotes/starts/:startKey", "/api/admin/quotes/assisted/starts/:startKey"], ...assistedGuard, async (req: Request, res: Response) => {
@@ -3940,7 +3956,7 @@ export async function registerRoutes(
     res.json({ teamMembers: await eligibleQuoteOwners() });
   });
 
-  app.patch(["/api/admin/assisted-quotes/drafts/:id/follow-up-owner", "/api/admin/quotes/assisted/drafts/:id/follow-up-owner"], ...assistedGuard, requireAdminPermission("canManageQuotes"), async (req: Request, res: Response) => {
+  app.patch(["/api/admin/assisted-quotes/drafts/:id/follow-up-owner", "/api/admin/quotes/assisted/drafts/:id/follow-up-owner"], ...assistedDraftGuard, requireAdminPermission("canManageQuotes"), async (req: Request, res: Response) => {
     try {
       const body = z.object({ followUpOwnerId: z.string().min(1).nullable(),
         expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150) }).strict().parse(req.body);
@@ -3952,7 +3968,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post(["/api/admin/assisted-quotes/drafts/:id/follow-ups", "/api/admin/quotes/assisted/drafts/:id/follow-ups"], ...assistedGuard, async (req: Request, res: Response) => {
+  app.post(["/api/admin/assisted-quotes/drafts/:id/follow-ups", "/api/admin/quotes/assisted/drafts/:id/follow-ups"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     const quote = await storage.getQuote(req.params.id);
     if (!quote || quote.quoteOrigin !== "assisted") return res.status(404).json({ message: "Assisted quote not found" });
     if (quote.isPartial) return res.status(409).json({ message: "Submit the quote before recording follow-up" });
@@ -3996,9 +4012,11 @@ export async function registerRoutes(
     const approved = isAssistedDiscardApproved();
     const writable = scoped ? approved && await inspectQuoteWriterReadiness().catch(() => false) : readiness.writable;
     const reason = !readiness.schemaReady ? "schema_unavailable" : !approved ? "approval_required" : !writable ? "writer_unavailable" : null;
-    const drafts = quotes.map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
+    const drafts = quotes.filter(q => canAccessAssistedDraft(q, actor))
+      .map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
     res.set("Cache-Control", "no-store").json({
-      drafts, discard: { allowed: drafts.some(q => q.discard.allowed), available: reason === null, reason },
+      drafts, scope: actor.superadmin ? "all" : "own",
+      discard: { allowed: drafts.some(q => q.discard.allowed), available: reason === null, reason },
     });
   });
 
@@ -4033,7 +4051,7 @@ export async function registerRoutes(
     } catch (error) { assistedStartFailure(res, error); }
   });
 
-  app.get(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedGuard, async (req: Request, res: Response) => {
+  app.get(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     try {
       const quote = await storage.getQuoteWithDetails(req.params.id);
       if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
@@ -4046,7 +4064,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedGuard, async (req: Request, res: Response) => {
+  app.patch(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     try {
       const actorId = getCallerUserId(req);
       const parsed = assistedQuoteDraftSchema.safeParse(req.body || {});
@@ -4137,7 +4155,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post(["/api/admin/assisted-quotes/drafts/:id/resume", "/api/admin/quotes/assisted/drafts/:id/resume"], ...assistedGuard, async (req: Request, res: Response) => {
+  app.post(["/api/admin/assisted-quotes/drafts/:id/resume", "/api/admin/quotes/assisted/drafts/:id/resume"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     try {
       const quote = await withActiveAssistedDraft(req.params.id, async draft => {
         await storage.createQuoteActivityLog({
@@ -4153,7 +4171,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post(["/api/admin/assisted-quotes/drafts/:id/finalize", "/api/admin/quotes/assisted/drafts/:id/finalize"], ...assistedGuard, async (req: Request, res: Response) => {
+  app.post(["/api/admin/assisted-quotes/drafts/:id/finalize", "/api/admin/quotes/assisted/drafts/:id/finalize"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     try {
       const finalized = await withActiveAssistedDraft(req.params.id, async quote => {
       if (!quote.isPartial) return quote; // Preserve finalized-response retries without another event.
@@ -4187,7 +4205,8 @@ export async function registerRoutes(
   app.get("/api/admin/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
     try {
       const { status } = req.query;
-      const quotes = await storage.getAdminQuotesList(status as string | undefined);
+      const quotes = await visibleAssistedDrafts(await storage.getAdminQuotesList(status as string | undefined), req);
+      res.set("Cache-Control", "no-store");
       res.json({ quotes });
     } catch (error: any) {
       logEvent("quote.list_failed", { error }, "error");
@@ -4220,7 +4239,7 @@ export async function registerRoutes(
       const status = typeof req.query.status === "string" && req.query.status !== "all"
         ? req.query.status
         : undefined;
-      const quotes = await storage.getAdminQuotesList(status);
+      const quotes = await visibleAssistedDrafts(await storage.getAdminQuotesList(status), req);
       const csv = quoteOperationsCsv(quotes);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="quote-operations-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -4451,6 +4470,11 @@ export async function registerRoutes(
       const quote = await storage.getQuoteWithDetails(id);
       if (!quote) {
         return res.status(404).json({ message: "Quote not found" });
+      }
+      if (quote.isPartial) {
+        const actor = await assistedDiscardActor(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+        if (!canAccessQuoteDraft(quote, actor))
+          throw new AssistedDraftError("ASSISTED_DRAFT_FORBIDDEN", 403, "Only the original creator or a superadmin may access this draft.");
       }
       res.json({ quote });
     } catch (error: any) {

@@ -39,16 +39,19 @@ The exploratory validity and refund discussion has been superseded by the approv
 
 **How to apply:** Consult the current approval ledger and preserve the separate production-activation boundary. TOKU integration remains separate work; do not include its implementation in the lifecycle overhaul.
 
-Sales staff may discard only drafts they originally created, even after
-follow-up reassignment. Superadmins may discard any eligible draft individually.
+Ordinary users should see only drafts they originally created and may discard
+their own eligible drafts, even after follow-up reassignment. Superadmins should
+see all drafts and may discard any eligible draft individually.
 Discard retains history; it is not permanent deletion or bulk closure.
 
-**Why:** The owner explicitly requested owned-draft discard and a superadmin
-override without unrelated permission grants.
+**Why:** The owner clarified: superadmins should see all drafts and be able to
+discard them; each user should only see their own drafts and discard those.
 
 **How to apply:** Use immutable original assisted creator evidence, never mutable
 follow-up assignment. Deny ordinary staff when creator evidence is missing;
-quote-management permission alone is not discard authority.
+quote-management permission alone is not discard authority. Enforce ownership
+on server-side lists and direct draft access, not just button visibility. Do not
+restrict the separate shared submitted-quote workflow with this draft rule.
 
 Discard activation must be verified in the environment the user is actually
 using, independently of a successful code merge or task-workspace test.

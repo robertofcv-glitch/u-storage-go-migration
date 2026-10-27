@@ -44,6 +44,7 @@ type Quote = SalesQuoteRow & {
 type Attribution = { mine: string[]; unknown: string[]; scope: "all_available_history" };
 type AssistedPayload = {
   drafts: AssistedDraftCard[];
+  scope?: "all" | "own";
   discard?: { allowed: boolean; available: boolean; reason?: string | null };
   summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null };
 };
@@ -126,6 +127,7 @@ export default function AdminQuotes() {
         throw new Error("Assisted draft collection unavailable");
       return Array.isArray(payload) ? { drafts: payload } : {
         drafts: payload.drafts || payload.quotes || [],
+        scope: payload.scope,
         summary: payload.summary,
         discard: payload.discard,
       };
@@ -268,7 +270,7 @@ export default function AdminQuotes() {
             </>}
             <div className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div><h3 className="font-semibold">{spanish ? "Borradores accesibles" : "Accessible drafts"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Todos los borradores parciales disponibles; separados de la colección enviada." : "All accessible partial drafts, kept separate from submitted quotes."}</p></div>
+                <div><h3 className="font-semibold">{assistedQuery.data?.scope === "all" ? (spanish ? "Todos los borradores" : "All drafts") : (spanish ? "Mis borradores" : "My drafts")}</h3><p className="text-xs text-muted-foreground">{assistedQuery.data?.scope === "all" ? (spanish ? "Como superadministrador puedes ver y descartar cualquier borrador asistido elegible." : "As a superadmin, you can view and discard any eligible assisted draft.") : (spanish ? "Solo los borradores que creaste; puedes continuarlos o descartarlos." : "Only drafts you created; you can resume or discard them.")}</p></div>
                 <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
               </div>
               {quotesQuery.isLoading && <div role="status" className="mt-3 text-sm text-muted-foreground">{spanish ? "Cargando otros borradores parciales…" : "Loading other partial drafts…"}</div>}
