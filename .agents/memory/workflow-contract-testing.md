@@ -48,3 +48,16 @@ the inherited source connection could not establish its readiness or approval.
 **How to apply:** Trace the running launch command to the selected target before
 requesting target-specific activation. Bind local approval to the prepared
 snapshot rather than letting a replacement dataset inherit it.
+
+Do not treat a merged task's activation report as a main-preview runtime
+attestation. A repair in one workspace does not establish readiness in another.
+
+**Why:** An earlier successful local activation report coexisted with an absent
+receipt and missing schema in a later workspace. Without a recorded target
+fingerprint, the evidence could not establish where the historical activation
+ran or why its local state differed.
+
+**How to apply:** Record the environment and dataset fingerprint with activation
+evidence. Inspect the actual reported workspace after merge; require its own
+target-specific approval if needed. Never transfer private approval receipts or
+claim signed-in success from disposable tests or capability calculations.

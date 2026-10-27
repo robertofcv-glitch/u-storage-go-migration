@@ -70,7 +70,114 @@ regular admin quote-detail route show the same explicit closed-draft state
 without exposing its edit controls. Database guards also
 protect reachable generic/legacy mutation routes and stale wizard autosaves.
 
-## Approved local preview activation
+## Current task-preview reconciliation — 2026-10-27 UTC
+
+**Scope:** the observations below measure the current task workspace only.
+They are not main-workspace or published-site verification. Merging this code
+does not carry a task workspace's local PostgreSQL state or its ignored private
+approval receipt into another workspace. Do not copy that receipt to another
+target, automatically activate discard during startup, or cite a task's success
+as evidence that the main preview has been repaired.
+
+The previous report below did not record a dataset fingerprint or a durable
+main-runtime attestation. Current evidence cannot prove where that activation
+ran, whether its dataset later changed, or why its local state is absent.
+The established mismatch is **merged activation code/report versus absent
+target-local activation state**, not a proven launcher persistence defect.
+Process start times alone do not establish its historical cause.
+
+### Target and bounded repair actually observed
+
+- Socket ownership identified PID 811 as the sole port-5000 backend in this
+  task workspace before repair. It was a child of the managed `dev:launch`
+  launcher. The two competing processes mentioned in the original investigation
+  were not present here; no processes were manually killed.
+- Its actual selected connection matched the verified loopback prepared target.
+  Dataset digest:
+  `4cd868e2692dd9c2969376898581f1ae76b5f951554da2305f8a2006cc3fdb45`.
+  Manifest digest:
+  `a3e737d5b2f0e4c6d84469881f1c1aab4620968a5c568a72f592f625cd5f3451`.
+  Bundle, manifest, rehearsal and database setup marker agreed.
+- Before repair, the private receipt was absent (`ENOENT`), the actual backend
+  lacked independent approval, and SELECT-only inspection found the closure
+  table absent, zero discard guards, and 33 readiness blockers. The selected
+  fresh-launch pool was already writable. All required quote/audit columns
+  were present; the reviewed migrations needed no compatibility backfill.
+- The owner separately approved schema and discard activation for **this exact
+  task-preview dataset**, and allowed clearly labeled synthetic drafts. Only
+  the existing bounded activation command was run: migrations 0022 and 0026
+  within its transaction, then the target-bound private operation receipt.
+  No general schema runner, data repair, or change to real drafts was performed.
+- One normal managed workflow restart replaced PID 811 with PID 4859. The new
+  sole listener selected the same verified dataset and manifest and loaded
+  the receipt. SELECT-only inspection then reported `schemaReady=true`,
+  `writable=true`, `blockers=[]`, `operationApproved=true` and calculated
+  `discardAvailable=true`. Startup reported `target_receipt_verified`.
+  This establishes restart persistence **in this workspace on this dataset**.
+- `MIGRATION_MODE=true` and `FRESH_LAUNCH_MODE=true` remain set by the existing
+  launcher. The already-writable local pool was not made more permissive.
+  Source/general read-only behavior, outbound restrictions, payment/worker
+  activation and production configuration were not changed.
+
+### Reproduce evidence in the workspace being reported
+
+```sh
+node scripts/inspect-preview-assisted-discard.mjs
+```
+
+This is read-only: it identifies the unique port-5000 listener via socket
+ownership, verifies its working directory and actual prepared-target selection,
+checks setup metadata/marker and private receipt, and runs the existing
+SELECT-only readiness inspector without starting routes, workers or migrations.
+It outputs fingerprints and boolean readiness, never connection credentials.
+It refuses ambiguous listeners, wrong targets or mismatched prepared metadata.
+`discardAvailable` is a capability calculation, **not an authenticated API
+response or a successful discard**.
+
+Run this command in the **main workspace itself** after merging, before
+claiming its preview is repaired. If missing schema or approval is found there,
+identify that exact dataset/environment and obtain target-specific approval
+before using the bounded activation command. The approval above is not an
+automatic main-workspace or production rollout. Restart only through the
+managed workflow, then re-run inspection against the actual listener.
+
+### Verification limits
+
+The actual unauthenticated preview draft-list request returned 401. No
+authorized creator, superadmin or second salesperson browser sessions were
+available. Synthetic record approval does not supply those sessions or permit
+mocking authentication in the running app. No synthetic or real drafts were
+created/discarded on this prepared preview. **Enabled signed-in cards,
+confirmation, refreshed counts and retained closure history were not verified
+end-to-end here or in the main preview.**
+
+The receipt regression uses temporary directories and covers absent
+workspace-local state, target/manifest/operation mismatch, malformed receipts,
+and repeated receipt loading across restart. Existing server/browser suites
+exercise creator versus follow-up-owner authority, superadmin, retained
+closure, stale resume, retries, counts and UI confirmation using disposable
+databases and mocked provider/API fixtures. Those results must not be labeled
+as signed-in preview evidence. To finish actual preview acceptance, use
+authorized sessions and separately approved synthetic records on that target;
+check both API aliases, denied owners, retry/stale entry, card/count refresh
+and retained history. Never modify a customer draft as a test.
+
+### Checks run for this reconciliation
+
+- `node --test scripts/previewDiscardApproval.test.mjs`: passed.
+- `node scripts/run-isolated-tests.mjs server/assistedDiscardScoped.integration.test.ts server/assistedDraftClosure.integration.test.ts server/assistedDraftClosure.browser.test.ts`:
+  all three files passed (18 tests including nested subtests). These use fresh
+  disposable databases, not the prepared preview.
+- `git diff --check`: passed.
+- `npm run check`: initially blocked by an unrelated Mover invitation state
+  update missing `active`. After synchronization with the newer main-workspace
+  invitation fix, the command passed. Conflict resolution retained that main
+  file unchanged; this task contributes no Mover invitation changes.
+- A screenshot of `/admin/dashboard/quotes` without a session displayed the
+  public landing page, not the signed-in dashboard. It establishes only that
+  the running public app renders, not that authenticated discard was exercised.
+
+## Earlier activation report — not current-main-preview evidence
 
 The owner explicitly approved installing the protections and enabling discard
 in the identified development preview. Its URL matched the current workspace's
