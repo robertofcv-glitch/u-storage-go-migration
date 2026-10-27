@@ -22,3 +22,4 @@ client/public/brand/v1/logos/*
 !client/public/brand/v1/logos/official-color.svg
 exports/
 screenshots/
+/generated-artifacts/
