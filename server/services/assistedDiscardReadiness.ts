@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { db } from "../db";
+import { db, inspectQuoteWriter } from "../db";
+import { isAssistedDiscardApproved } from "../quotePersistenceContext";
 
 const children = [
   "inventory_items", "quote_services", "quote_add_ons", "quote_intake_attachments",
@@ -64,8 +65,26 @@ export async function inspectAssistedDiscardReadiness(database = db) {
       ) <> 3
     )
     SELECT current_setting('transaction_read_only')='off' AS writable,
+      md5(json_build_array(current_database(), inet_server_addr()::text,
+        inet_server_port(), current_user)::text) AS target_fingerprint,
       coalesce((SELECT json_agg(reason ORDER BY reason) FROM blockers), '[]'::json) AS blockers`);
   const blockers = result.rows[0]?.blockers as string[];
   if (!Array.isArray(blockers)) throw new Error("Discard readiness inspection failed");
-  return { schemaReady: blockers.length === 0, writable: result.rows[0]?.writable === true, blockers };
+  return { schemaReady: blockers.length === 0, writable: result.rows[0]?.writable === true, blockers,
+    targetFingerprint: result.rows[0]?.target_fingerprint as string, checkedAt: new Date().toISOString() };
+}
+
+/** SELECT-only capability for list requests. Inspect both safeguards and
+ * writability on the same selected target/role, never two independent pools.
+ * Mutations still recheck readiness inside their own locked transaction. */
+export async function inspectAssistedDiscardCapability() {
+  const operationApproved = isAssistedDiscardApproved();
+  const scoped = process.env.FRESH_LAUNCH_MODE !== "true" &&
+    process.env.CLERK_ACCOUNT_MODE === "existing-platform";
+  const readiness = operationApproved && scoped
+    ? await inspectQuoteWriter(inspectAssistedDiscardReadiness)
+    : await inspectAssistedDiscardReadiness();
+  const reason = !readiness.schemaReady ? "schema_unavailable"
+    : !operationApproved ? "approval_required" : !readiness.writable ? "writer_unavailable" : null;
+  return { ...readiness, operationApproved, available: reason === null, reason };
 }

@@ -20,7 +20,7 @@ import { audioConfigured, getServiceReadiness } from "./services/serviceReadines
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
-import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess, isAssistedDiscardApproved } from "./quotePersistenceContext";
+import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -95,8 +95,8 @@ import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
-import { AssistedDraftError, inspectAssistedDiscardReadiness, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
-import { inspectQuoteWriterReadiness } from "./db";
+import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { inspectAssistedDiscardCapability } from "./services/assistedDiscardReadiness";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
 import { z } from "zod";
@@ -4010,21 +4010,31 @@ export async function registerRoutes(
   });
 
   app.get(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
     const quotes = (await storage.getAdminQuotesList()).filter((q: any) => q.quoteOrigin === "assisted" && q.isPartial);
     const actorId = getCallerUserId(req)!;
     const [actor, readiness] = await Promise.all([
-      assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardReadiness(),
+      assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardCapability(),
     ]);
-    const scoped = process.env.FRESH_LAUNCH_MODE !== "true" && process.env.CLERK_ACCOUNT_MODE === "existing-platform";
-    const approved = isAssistedDiscardApproved();
-    const writable = scoped ? approved && await inspectQuoteWriterReadiness().catch(() => false) : readiness.writable;
-    const reason = !readiness.schemaReady ? "schema_unavailable" : !approved ? "approval_required" : !writable ? "writer_unavailable" : null;
     const drafts = quotes.filter(q => canAccessAssistedDraft(q, actor))
       .map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
     res.set("Cache-Control", "no-store").json({
       drafts, scope: actor.superadmin ? "all" : "own",
-      discard: { allowed: drafts.some(q => q.discard.allowed), available: reason === null, reason },
+      discard: { allowed: drafts.some(q => q.discard.allowed), available: readiness.available, reason: readiness.reason,
+        checkedAt: readiness.checkedAt,
+        // Authenticated superadmin only. No URLs, credentials, actor/customer
+        // values or raw errors; blockers are authored catalog dependencies.
+        ...(actor.superadmin ? { diagnostics: {
+          targetFingerprint: readiness.targetFingerprint, schemaReady: readiness.schemaReady,
+          writable: readiness.writable, operationApproved: readiness.operationApproved, blockers: readiness.blockers,
+        } } : {}),
+      },
     });
+    } catch {
+      res.status(503).json({ code: "ASSISTED_DISCARD_INSPECTION_UNAVAILABLE",
+        message: "Draft availability could not be checked. Retry to refresh; no draft changed." });
+    }
   });
 
   const discardFailure = (res: Response, error: unknown) => res.status(error instanceof AssistedDraftError ? error.status : 503).json({

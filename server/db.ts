@@ -19,8 +19,10 @@ if (!process.env.DATABASE_URL) {
   );
 }
 
+// Every pool in this process must use the same startup-selected target.
+const connectionString = process.env.DATABASE_URL;
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString,
   // The restored source remains read-only even for incidental public telemetry.
   ...(process.env.FRESH_LAUNCH_MODE !== "true" &&
       process.env.NODE_ENV !== "test" ? { options: "-c default_transaction_read_only=on" } : {}),
@@ -83,7 +85,7 @@ let quoteDb: typeof readOnlyDb | undefined;
 function getQuoteDatabase(): typeof readOnlyDb {
   if (!quoteDb) {
     quotePool = new Pool({
-      connectionString: process.env.DATABASE_URL, max: 4,
+      connectionString, max: 4,
       connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
       ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
     });
@@ -97,6 +99,10 @@ export async function inspectQuoteWriterReadiness() {
   const result = await getQuoteDatabase().execute(
     (await import("drizzle-orm")).sql`SELECT current_setting('transaction_read_only')='off' AS writable`);
   return result.rows[0]?.writable === true;
+}
+/** Inspect the selected writer without entering or granting a request write scope. */
+export async function inspectQuoteWriter<T>(inspect: (database: typeof readOnlyDb) => Promise<T>): Promise<T> {
+  return inspect(getQuoteDatabase());
 }
 // Existing services continue to use db; only an approved, active quote request
 // can select the dedicated writer. General application writes stay read-only.
@@ -122,7 +128,7 @@ export function getAccountDatabase(): typeof db {
   if (process.env.CLERK_ACCOUNT_MODE !== "existing-platform") return db;
   if (!accountDb) {
     accountPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString,
       connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
       ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
     });

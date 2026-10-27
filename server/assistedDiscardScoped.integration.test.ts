@@ -173,6 +173,18 @@ test("owned discard has independent approval and a request-only writer under exi
     await t.test("both aliases serialize closure, record the real creator once and reject unauthorized retries", async () => {
       const list = await (await call(prefixes[0])).json();
       assert.equal(list.discard.available, true, "general connection stays read-only while dedicated writer is ready");
+      assert.equal(list.discard.diagnostics, undefined, "ordinary Sales cannot read infrastructure diagnostics");
+      const direct = await inspectAssistedDiscardReadiness(setup);
+      for (const prefix of prefixes) {
+        const response = await call(prefix, "GET", "root");
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const rootList = await response.json();
+        assert.deepEqual(rootList.discard.diagnostics, {
+          targetFingerprint: direct.targetFingerprint, schemaReady: true,
+          writable: true, operationApproved: true, blockers: [],
+        }, "schema and writability use the writer target, not the read-only general pool");
+        assert.ok(Number.isFinite(Date.parse(rootList.discard.checkedAt)));
+      }
       const before = (await setup.select().from(quotes).where(eq(quotes.id, draft.id)))[0];
       const results = await Promise.all(Array.from({ length: 6 }, (_, i) =>
         call(`${prefixes[i % 2]}/${draft.id}/discard`, "POST", "sales", { confirm: true })));

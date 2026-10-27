@@ -167,7 +167,15 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
-    available = true; reason = null; removed.clear();
+    // The page stays mounted while readiness changes. A read-only recheck must
+    // replace the old schema warning without a reload or mutation.
+    const beforeRecheck = requests;
+    available = true; reason = null;
+    await page.getByRole("button", { name: "Recheck availability", exact: true }).click();
+    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isEnabled(), true);
+    assert.equal(requests, beforeRecheck, "recheck never discards a draft");
+    removed.clear();
     for (const [code, text] of [
       ["ASSISTED_DISCARD_UNAVAILABLE", "Discard is unavailable because of write safeguards or write approval."],
       ["ASSISTED_DISCARD_FORBIDDEN", "Only the original creator or a superadmin may discard this draft."],

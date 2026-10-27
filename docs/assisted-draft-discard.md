@@ -200,6 +200,120 @@ and retained history. Never modify a customer draft as a test.
   public landing page, not the signed-in dashboard. It establishes only that
   the running public app renders, not that authenticated discard was exercised.
 
+## Refresh and consistent capability inspection — 2026-10-27
+
+The owner requested continuing and delivering the code without access to real
+signed-in testing. This delivery therefore does **not** establish that the
+reported main-preview failure is repaired. Authenticated preview acceptance,
+including final target-local activation if genuinely necessary, is deferred.
+No activation was repeated in this task.
+
+### Evidence and changes
+
+The assisted draft query inherited the global `staleTime: Infinity` and disabled
+window-focus refresh. Although it refreshed on mounting, a mounted page had no
+explicit readiness recheck and could keep displaying an old infrastructure
+failure after target readiness changed. This is a confirmed code-level refresh
+gap, **not proof that stale state caused the owner's particular screenshot**.
+
+- Draft readiness now becomes stale immediately and rechecks on mount, window
+  focus and reconnect. Requests explicitly bypass the browser cache. The existing
+  list response remains `Cache-Control: no-store`.
+- “Volver a verificar disponibilidad” / “Recheck availability” performs only the
+  authenticated list read. It does not resume, create or discard a draft.
+  A failed refresh shows the existing retry state rather than presenting an old
+  capability as current. Discard controls wait while a check is in progress.
+  Failed discard requests invalidate the draft capability as well.
+- In existing-platform mode, an approved discard list now inspects the dedicated
+  writer's schema and writability in the **same query**. It no longer combines
+  schema inspection from the general read-only pool with a separate writer
+  boolean. Other modes inspect their existing selected connection. This is
+  SELECT-only and grants no request write scope. Mutations still recheck inside
+  the locked transaction and require the original confirmation and authorization.
+- All pools retain the startup-selected database configuration rather than
+  independently reading a possibly changed environment when initialized later.
+- Superadmin list responses include a checked time and bounded diagnostics:
+  an opaque target/role fingerprint, readiness booleans, operation approval and
+  authored catalog blockers. The UI exposes them in “Availability details.”
+  Ordinary Sales responses omit infrastructure diagnostics. The same fingerprint
+  appears in the standalone inspection so observations can be compared without
+  copying database addresses, connection strings, tokens or customer payloads.
+  Fingerprints are diagnostic references, **not approval receipts**.
+
+Both assisted aliases continue to use the established original-creator scope.
+No draft/customer history, commercial authority, approval receipt, database guard,
+outbound restriction or general write policy was changed.
+
+### Verification scope
+
+`npm run check` passed. The following focused packet passed all four files in
+fresh disposable synthetic databases with fixture authentication:
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/assistedDraftClosure.integration.test.ts \
+  server/assistedDiscardScoped.integration.test.ts \
+  server/assistedQuoteStart.integration.test.ts \
+  server/assistedDraftClosure.browser.test.ts
+```
+
+New assertions cover clearing a schema warning without reloading or submitting a
+discard, diagnostic exclusion for ordinary Sales, and matching the dedicated
+writer's target/readiness through both list aliases while the general pool
+remains read-only. Existing checks cover confirmation cancellation, one retained
+audit event, denied owners, superadmin discard, stale save/resume, idempotent
+retries and assisted start.
+
+After the coherent change, the managed `Start application` workflow restarted
+successfully on the existing prepared target. Startup recognized the existing
+receipt; the SELECT-only listener inspector reported approval, complete schema,
+writable access and no blockers, with the new target fingerprint. The
+unauthenticated development-host draft request still returned HTTP 401, and the
+browser screenshot still showed only the public landing page. This verifies
+startup and standalone capability in this task workspace, **not signed-in
+main-preview persistence**.
+
+The main preview's authorized sessions remain unavailable to the task. No real
+preview synthetic discard was performed. Do not treat disposable fixture checks,
+standalone readiness or the public screenshot as signed-in acceptance evidence.
+
+## Earlier investigation on 2026-10-27 — authenticated access unavailable
+
+This investigation ran in an isolated task workspace, not in the main workspace
+serving the owner's authenticated preview. No code repair or discard activation
+was performed: there is not yet evidence identifying the cause of the reported
+disagreement between the signed-in cards and standalone readiness.
+
+- The managed application workflow was initially not started. Starting it using
+  its existing `npm run dev:launch` configuration succeeded. Its existing
+  target-bound receipt was recognized; no receipt was created or changed.
+- `node scripts/inspect-preview-assisted-discard.mjs` then reported
+  `preparedTargetVerified=true`, `operationApproved=true`, `schemaReady=true`,
+  `writable=true`, `blockers=[]` and `discardAvailable=true`. These are
+  **this fork's standalone capabilities**, not the main preview's authenticated
+  request result or evidence of a successful discard.
+- A request through this workspace's development hostname to
+  `/api/admin/assisted-quotes/drafts` returned HTTP 401. The browser capture of
+  `/admin/dashboard/quotes` rendered the public landing page. No authorized
+  superadmin or Sales session was available to the investigation.
+- `node scripts/run-isolated-tests.mjs server/assistedDraftClosure.integration.test.ts server/assistedDiscardScoped.integration.test.ts server/assistedQuoteStart.integration.test.ts`
+  passed all three files on fresh synthetic databases. These tests use fixture
+  authentication; they do not supply an authorized session on the actual preview.
+- `npm run check` passed, including the dropdown audit.
+- No synthetic or customer draft was created, discarded or modified on the
+  prepared preview. No production inspection, activation or deployment was
+  attempted.
+
+**Acceptance remains blocked, not complete.** Resume in the main workspace with
+authorized superadmin and Sales browser sessions. First capture a fresh
+authenticated draft-list result and compare its readiness reason with that
+listener's selected target and standalone inspection. Do not export session
+cookies, bearer tokens or customer payloads. Only after establishing the cause,
+repair it and exercise the approved labeled synthetic drafts through the actual
+authenticated routes, including restart persistence and the full acceptance
+matrix above. Do not substitute another standalone inspection, another private
+receipt or another fixture pass for this evidence.
+
 ## Earlier activation report — not current-main-preview evidence
 
 The owner explicitly approved installing the protections and enabling discard

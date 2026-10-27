@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AssistedDraftCards, type AssistedDraftCard } from "@/components/quote/AssistedDraftCards";
+import { AssistedDraftCards, type AssistedDraftCard, type AssistedDiscardCapability } from "@/components/quote/AssistedDraftCards";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { useAuth } from "@/hooks/useAuth";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
@@ -45,7 +45,7 @@ type Attribution = { mine: string[]; unknown: string[]; scope: "all_available_hi
 type AssistedPayload = {
   drafts: AssistedDraftCard[];
   scope?: "all" | "own";
-  discard?: { allowed: boolean; available: boolean; reason?: string | null };
+  discard?: AssistedDiscardCapability;
   summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null };
 };
 
@@ -117,9 +117,12 @@ export default function AdminQuotes() {
   const assistedQuery = useQuery<AssistedPayload>({
     queryKey: ["/api/admin/assisted-quotes/drafts"],
     enabled: assistedAccess,
+    staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     queryFn: async ({ signal }) => {
-      const response = await fetch("/api/admin/assisted-quotes/drafts", { credentials: "include", signal });
+      const response = await fetch("/api/admin/assisted-quotes/drafts", { credentials: "include", cache: "no-store", signal });
       if (!response.ok) throw new Error("Could not load assisted drafts");
       const body = await response.json();
       const payload = body.data || body;
@@ -281,7 +284,7 @@ export default function AdminQuotes() {
               {assistedAccess && assistedQuery.isError ? <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>{spanish ? "No se pudieron cargar los borradores de ventas asistidas." : "Assisted-sales drafts could not be loaded."}</span><Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
               </div> : assistedAccess && assistedQuery.isLoading ? <div className="workspace-skeleton mt-3 h-24" /> : <div className="mt-3 space-y-3">
-                {assistedAccess && <AssistedDraftCards drafts={assistedDrafts} discard={assistedQuery.data?.discard} spanish={spanish} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} limit={null} />}
+                {assistedAccess && <AssistedDraftCards drafts={assistedDrafts} discard={assistedQuery.data?.discard} spanish={spanish} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} limit={null} checking={assistedQuery.isFetching} recheck={() => { void assistedQuery.refetch(); }} />}
               </div>}
                 {!quotesQuery.isError && otherDrafts.map(draft => <div key={draft.id} className="mt-3 flex flex-col justify-between gap-3 rounded-lg border bg-[#fbf9fc] p-3 sm:flex-row sm:items-center">
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{draft.quoteNumber || draft.id.slice(0, 8)}</span><Badge variant="secondary">{spanish ? "Borrador parcial" : "Partial draft"}</Badge></div><p className="mt-1 truncate text-sm">{draft.contactName || draft.user?.fullName || draft.contactEmail || draft.user?.email || (spanish ? "Cliente sin nombre" : "Unnamed customer")}</p><p className="text-xs text-muted-foreground">{draft.fromAddress || "—"} <span className="text-[#ff6c00]">→</span> {draft.toAddress || "—"}</p></div>

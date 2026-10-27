@@ -12,8 +12,17 @@ export type AssistedDraftCard = {
   discard?: { allowed: boolean };
 };
 
-export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }: {
-  drafts: AssistedDraftCard[]; discard?: { allowed: boolean; available: boolean; reason?: string | null }; spanish: boolean; open: (id: string) => void; limit?: number | null;
+export type AssistedDiscardCapability = {
+  allowed: boolean; available: boolean; reason?: string | null; checkedAt?: string;
+  diagnostics?: {
+    targetFingerprint: string; schemaReady: boolean; writable: boolean;
+    operationApproved: boolean; blockers: string[];
+  };
+};
+
+export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, checking = false, recheck }: {
+  drafts: AssistedDraftCard[]; discard?: AssistedDiscardCapability; spanish: boolean; open: (id: string) => void; limit?: number | null;
+  checking?: boolean; recheck?: () => void;
 }) {
   const queries = useQueryClient();
   const [selected, setSelected] = useState<AssistedDraftCard | null>(null);
@@ -49,6 +58,10 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }
         queries.invalidateQueries({ queryKey: ["/api/client/dashboard"], exact: true }),
       ]);
     } catch (failure) {
+      // An old enabled capability is not authority after a failed mutation.
+      // Refresh the list; the server remains authoritative on every retry.
+      void queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] });
+      void queries.invalidateQueries({ queryKey: ["/api/admin/quotes/assisted/drafts"] });
       const code = failure instanceof Error ? failure.message : "";
       setError(code === "ASSISTED_DISCARD_FORBIDDEN"
         ? (spanish ? "Solo el creador original o un superadministrador puede descartar este borrador." : "Only the original creator or a superadmin may discard this draft.")
@@ -58,6 +71,22 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }
     } finally { pending.current = false; setBusy(false); }
   };
   return <>
+    {recheck && <Button type="button" variant="outline" size="sm" className="mb-3" disabled={checking || busy} onClick={recheck}>
+      {checking ? (spanish ? "Verificando disponibilidad…" : "Checking availability…") : (spanish ? "Volver a verificar disponibilidad" : "Recheck availability")}
+    </Button>}
+    {discard?.diagnostics && <details className="mb-3 break-words text-xs text-muted-foreground">
+      <summary className="cursor-pointer">{spanish ? "Detalles de disponibilidad" : "Availability details"}</summary>
+      <dl className="mt-2 space-y-1">
+        <div><dt className="inline">{spanish ? "Verificado: " : "Checked: "}</dt><dd className="inline">{discard.checkedAt}</dd></div>
+        <div><dt className="inline">{spanish ? "Referencia del destino: " : "Target reference: "}</dt><dd className="inline font-mono">{discard.diagnostics.targetFingerprint}</dd></div>
+        {([
+          [spanish ? "Protecciones" : "Safeguards", discard.diagnostics.schemaReady],
+          [spanish ? "Conexión de escritura" : "Write connection", discard.diagnostics.writable],
+          [spanish ? "Autorización de la operación" : "Operation approval", discard.diagnostics.operationApproved],
+        ] as const).map(([title, ready]) => <div key={title}><dt className="inline">{title}: </dt><dd className="inline">{ready ? (spanish ? "Lista" : "Ready") : (spanish ? "No disponible" : "Unavailable")}</dd></div>)}
+        {discard.diagnostics.blockers.length > 0 && <div><dt>{spanish ? "Protecciones pendientes:" : "Missing safeguards:"}</dt><dd><ul className="list-inside list-disc">{discard.diagnostics.blockers.map(blocker => <li key={blocker} className="font-mono">{blocker}</li>)}</ul></dd></div>}
+      </dl>
+    </details>}
     {success && <p role="status" className="mb-3 text-sm">{spanish ? "Borrador descartado. Su historial se conserva." : "Draft discarded. Its history is retained."}</p>}
     {drafts.some(d => d.discard?.allowed) && !discard?.available && <p role="status" className="mb-3 text-sm">{
       discard?.reason === "approval_required"
@@ -75,7 +104,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }
           <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (spanish ? "Equipo de ventas" : "Sales team")} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => open(draft.id)}>{spanish ? "Continuar borrador" : "Resume draft"}</Button>
-            {draft.discard?.allowed && <Button type="button" variant="ghost" disabled={!discard?.available || busy} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
+            {draft.discard?.allowed && <Button type="button" variant="ghost" disabled={!discard?.available || busy || checking} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
           </div>
         </div>)}</div>}
     <AlertDialog open={!!selected} onOpenChange={value => { if (!value && !pending.current) setSelected(null); }}>
@@ -87,7 +116,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6 }
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{spanish ? "Conservar borrador" : "Keep draft"}</AlertDialogCancel>
-          <Button type="button" variant="destructive" disabled={busy} onClick={discardDraft}>{busy ? (spanish ? "Descartando…" : "Discarding…") : (spanish ? "Descartar borrador" : "Discard draft")}</Button>
+          <Button type="button" variant="destructive" disabled={busy || checking || !discard?.available} onClick={discardDraft}>{busy ? (spanish ? "Descartando…" : "Discarding…") : (spanish ? "Descartar borrador" : "Discard draft")}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
