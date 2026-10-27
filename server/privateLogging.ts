@@ -102,7 +102,7 @@ export function logEvent(event: Event, metadata: {
       "local-identity", "preferences", "staff-signup", "client-company", "account-response",
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
-      "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery"].includes(metadata.stage)
+      "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access"].includes(metadata.stage)
        || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event.startsWith("auth.") || event === "partner.team_schema"
@@ -156,7 +156,10 @@ export function installPrivateConsole(sink?: (line: string) => void): () => void
 export function normalizedRoute(req: Request): string {
   // Only authored Express templates are logged. Unknown paths may contain
   // emails/tokens; never fall back to path, originalUrl, baseUrl or query.
-  const template = req.route?.path;
+  // Express retains an array for aliases. Use the first authored template as
+  // the canonical route; never substitute a concrete request path or ID.
+  const authored = req.route?.path;
+  const template = Array.isArray(authored) ? authored[0] : authored;
   if (typeof template !== "string" || !/^\/[a-zA-Z0-9_/:.*{}-]*$/.test(template)) {
     // Exact authored account endpoints can fail in middleware before Express
     // has matched a route. Never emit arbitrary paths or query parameters.

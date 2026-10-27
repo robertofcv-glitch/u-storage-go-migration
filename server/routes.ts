@@ -3940,6 +3940,7 @@ export async function registerRoutes(
         next();
       } catch (error) {
         if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
+        logEvent("quote.persistence_failed", { error, stage: "assisted-access", status: 503 }, "error");
         res.status(503).json({ code: "ASSISTED_DRAFT_ACCESS_UNAVAILABLE", message: "Draft access could not be verified. Nothing changed." });
       }
     }, assistedPersistenceAccess] as any;

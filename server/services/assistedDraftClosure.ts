@@ -25,7 +25,12 @@ export function canAccessAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "creat
 export const canDiscardAssistedDraft = canAccessAssistedDraft;
 
 export async function assertAssistedDraftAccess(id: string, actorId: string, activeRole?: string | null, operation: "access" | "discard" = "access") {
-  const [quote] = await db.select().from(quotes).where(eq(quotes.id, id));
+  // Authorization must not depend on inventory, pricing or other intake fields.
+  // Missing ownership evidence must still fail closed.
+  const [quote] = await db.select({
+    id: quotes.id, quoteOrigin: quotes.quoteOrigin,
+    isPartial: quotes.isPartial, createdByAdminId: quotes.createdByAdminId,
+  }).from(quotes).where(eq(quotes.id, id));
   const actor = await assistedDiscardActor(actorId, activeRole);
   if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
   // Submitted quotes keep their existing review/follow-up authority. The

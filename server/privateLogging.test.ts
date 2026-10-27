@@ -309,6 +309,52 @@ test("untrusted error fields and unknown routes fail closed", () => {
   assert.equal(normalizedRoute({ originalUrl: `/api/auth/user/${privateValues[3]}` } as any), "/[unmatched]");
   assert.equal(normalizedRoute({ baseUrl: "/api", route: { path: "/companies/:id" } } as any), "/api/companies/:id");
   assert.equal(normalizedRoute({ baseUrl: `/api/${privateValues[3]}`, route: { path: "/details" } } as any), "/details");
+  assert.equal(normalizedRoute({ route: { path: ["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"] },
+    originalUrl: `/api/admin/assisted-quotes/drafts/${privateValues[3]}?token=${privateValues[1]}` } as any),
+  "/api/admin/assisted-quotes/drafts/:id");
+  assert.equal(normalizedRoute({ baseUrl: "/api", route: { path: ["/admin/users/:userId", "/admin/accounts/:userId"] } } as any), "/api/admin/users/:userId");
+  assert.equal(normalizedRoute({ route: { path: [] }, originalUrl: `/${privateValues[3]}` } as any), "/[unmatched]");
+  assert.equal(normalizedRoute({ route: { path: [privateValues[3]] } } as any), "/[unmatched]");
+});
+
+test("draft access failures stay closed and log classifications without exception contents", async () => {
+  const source = ts.createSourceFile("routes.ts", readFileSync("server/routes.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  let guard = "";
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === "assistedDraftGuard") {
+      let value = node.initializer!;
+      while (ts.isAsExpression(value)) value = value.expression;
+      assert.ok(ts.isArrayLiteralExpression(value));
+      guard = value.elements[3].getText(source);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(guard);
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const failure = new Error(privateValues.join(" "), { cause: { code: "42703", query: sensitive } });
+    class ControlledDraftError extends Error {}
+    const js = ts.transpile(`const handler = ${guard}`, { target: ts.ScriptTarget.ES2022 });
+    let deny = true;
+    const handler = new Function("assertAssistedDraftAccess", "getCallerUserId", "AssistedDraftError", "logEvent",
+      `${js}; return handler`)(async () => { if (deny) throw failure; }, () => "synthetic-actor", ControlledDraftError, logEvent);
+    const res = { statusCode: 200, body: null as any,
+      status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+    let nextCount = 0;
+    await handler({ params: { id: "synthetic-draft" }, session: {} }, res, () => nextCount++);
+    assert.equal(nextCount, 0);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.code, "ASSISTED_DRAFT_ACCESS_UNAVAILABLE");
+    assert.equal(JSON.parse(lines[0]).stage, "assisted-access");
+    assert.equal(JSON.parse(lines[0]).code, "42703");
+    assertPrivate(lines);
+    assertPrivate([JSON.stringify(res.body)]);
+    deny = false;
+    await handler({ params: { id: "synthetic-draft" }, session: {} }, res, () => nextCount++);
+    assert.equal(nextCount, 1);
+  } finally { restore(); }
 });
 
 test("fatal failures exit without Node printing the unsanitized error", () => {
