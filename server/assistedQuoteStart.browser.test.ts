@@ -116,6 +116,30 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
     return { context, page, state, fields };
   };
   try {
+    for (const es of [false, true]) await t.test(`public Iniciada restores the same customer and saved route (${es ? "es" : "en"})`, async () => {
+      const { context, page, state } = await open(es);
+      try {
+        state.saved.set("synthetic-public-start", { quote: {
+          id: "saved-public", quoteNumber: "RK-SYNTHETIC", quoteOrigin: "public", isPartial: true,
+          userId: alice.id, createdByAdminId: null, actingEmployeeId: null,
+          contactName: alice.fullName, contactEmail: alice.email, contactPhone: alice.phone,
+          fromAddress: "Saved synthetic public origin", toAddress: "Saved synthetic public destination",
+          homeSize: "medium", inventoryItems: [{ name: "Retained synthetic chair", quantity: 2, room: "living" }],
+          moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-03",
+          preferredMoveDates: ["2035-01-02"],
+        } });
+        await page.goto(`${origin}/admin/dashboard/quotes/assisted/saved-public?lang=${es ? "es" : "en"}`);
+        await page.getByRole("heading", { name: alice.fullName, exact: true }).waitFor();
+        await page.getByText(es ? "Iniciada" : "Started", { exact: true }).first().waitFor();
+        const body = await page.locator("body").innerText();
+        assert.match(body, es ? /solicitud pública/i : /public request/i);
+        assert.match(body, /RK-SYNTHETIC/);
+        await page.waitForFunction(() => [...document.querySelectorAll("input")].some(input => input.value === "Saved synthetic public origin"));
+        assert.equal(state.starts.length, 0, "continuing never creates a replacement or customer account");
+        assert.ok(state.requests.includes("POST /api/admin/assisted-quotes/drafts/saved-public/resume"));
+        assert.equal(state.requests.some(request => /finalize|register|sign-up/.test(request)), false);
+      } finally { await context.close(); }
+    });
     await t.test("selection fills all fields; clearing and switching remove the old identity and contact", async () => {
       const { context, page, state, fields: f } = await open();
       try {
@@ -222,11 +246,11 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
           await page.reload();
         } else {
           assert.equal(await f.name.isDisabled(), true);
-          await page.getByRole("button", { name: "Recover draft", exact: true }).click();
+          await page.getByRole("button", { name: "Recover quote", exact: true }).click();
         }
-        await page.getByRole("button", { name: "Open saved draft", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Open Started quote", exact: true }).waitFor();
         if (reload) assert.equal(await f.name.inputValue(), "", "Recovery needs no reconstructed customer data");
-        await page.getByRole("button", { name: "Open saved draft", exact: true }).click();
+        await page.getByRole("button", { name: "Open Started quote", exact: true }).click();
         await page.getByRole("heading", { name: "Unconfirmed synthetic contact" }).waitFor();
         assert.equal(state.saved.size, 1); assert.equal(state.starts.length, 1, "Key-only lookup does not issue another start");
         assert.equal(await page.evaluate(() => sessionStorage.getItem("ruku_assisted_start_key")), null);
@@ -240,7 +264,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         await page.goto(`${origin}/admin/dashboard/quotes`);
         await page.getByTestId("tab-assisted-sales").click();
         await page.getByRole("button", { name: "New assisted sale" }).click();
-        await page.getByRole("button", { name: "Acknowledge saved draft and start another" }).click();
+        await page.getByRole("button", { name: "Acknowledge saved quote and start another" }).click();
         assert.equal(await f.name.inputValue(), "");
         assert.equal(await page.evaluate(() => sessionStorage.getItem("ruku_assisted_start_key")), null);
         await f.name.fill("Different newly acknowledged lead"); await f.phone.fill("5588888888"); await f.start.click();
@@ -262,7 +286,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         state.recoveryMode = "normal"; await f.start.click();
         await page.getByRole("status").filter({ hasText: "A previous start is already saved" }).waitFor();
         assert.equal(state.saved.size, 1); assert.equal(state.starts[1].startKey, state.starts[0].startKey);
-        await page.getByRole("button", { name: "Acknowledge saved draft and start another" }).click();
+        await page.getByRole("button", { name: "Acknowledge saved quote and start another" }).click();
         await f.name.fill("Different input after reload"); await f.phone.fill("5588888888"); await f.start.click();
         await page.getByRole("heading", { name: "Different input after reload" }).waitFor();
         assert.equal(state.saved.size, 2); assert.notEqual(state.starts[2].startKey, state.starts[0].startKey);
@@ -277,8 +301,8 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         await page.getByRole("alert").filter({ hasText: "We couldn't check the previous start" }).waitFor();
         assert.doesNotMatch(await page.locator("body").innerText(), /SELECT|private@example/);
         assert.equal(await f.name.isDisabled(), true);
-        state.recoveryMode = "normal"; await page.getByRole("button", { name: "Recover draft", exact: true }).click();
-        await page.getByRole("button", { name: "Open saved draft", exact: true }).click();
+        state.recoveryMode = "normal"; await page.getByRole("button", { name: "Recover quote", exact: true }).click();
+        await page.getByRole("button", { name: "Open Started quote", exact: true }).click();
         await page.getByRole("heading", { name: "Recoverable contact" }).waitFor();
         assert.equal(state.saved.size, 1); assert.equal(state.starts.length, 1);
       } finally { await context.close(); }

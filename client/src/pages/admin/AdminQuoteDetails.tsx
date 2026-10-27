@@ -813,7 +813,7 @@ export default function AdminQuoteDetails() {
           <AlertCircle className="h-12 w-12 text-red-500" />
           <p className="text-lg text-muted-foreground">
             {discardedDraft
-              ? (lang === 'es' ? 'Este borrador fue descartado. Su historial se conserva y no puede continuarse.' : 'This draft was discarded. Its history is retained and it cannot be resumed.')
+              ? (lang === 'es' ? 'Esta cotización fue descartada. Su historial se conserva y no puede continuarse.' : 'This quote was discarded. Its history is retained and it cannot be continued.')
               : (lang === 'es' ? 'Cotización no encontrada' : 'Quote not found')}
           </p>
           <Button variant="outline" onClick={() => setLocation('/admin/dashboard/quotes')} data-testid="button-back-not-found">
@@ -836,6 +836,8 @@ export default function AdminQuoteDetails() {
       : (lang === "es" ? "Verificando etapa comercial" : "Verifying commercial stage");
   const pendingQuoteAction = quotePendingAction({ ...quote, commercialState: commercialStage }, lang);
   const homeLabel = homeSizeLabels[quote.homeSize]?.[lang] || quote.homeSize;
+  const isStartedDraft = commercialStage === "draft";
+  const draftOrigin = (quote.quoteOrigin || "").toLowerCase();
   
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
@@ -863,11 +865,13 @@ export default function AdminQuoteDetails() {
                      {lang === 'es' ? getStorageMoveContext(quote).labels.directionEs : getStorageMoveContext(quote).labels.directionEn}
                    </Badge>
                  )}
-                {quote.isPartial && (
+                 {isStartedDraft && (
                   <Badge variant="outline" className="border-amber-500 text-amber-600">
-                    {lang === 'es' ? 'Incompleto' : 'Incomplete'}
+                     {lang === 'es' ? 'Iniciada' : 'Started'}
                   </Badge>
                 )}
+                 {isStartedDraft && draftOrigin === "public" && <Badge variant="outline">{lang === "es" ? "Origen · Pública" : "Source · Public"}</Badge>}
+                 {isStartedDraft && draftOrigin === "assisted" && <Badge variant="outline">{lang === "es" ? "Origen · Asistida" : "Source · Assisted"}</Badge>}
                 {countdownText && (
                   <Badge className="bg-orange-500 text-white animate-pulse" data-testid="bidding-countdown">
                     <Clock className="h-3 w-3 mr-1" />
@@ -881,6 +885,11 @@ export default function AdminQuoteDetails() {
             </div>
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-2">
+            {isStartedDraft && ["public", "assisted"].includes(draftOrigin) && (
+              <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quote.id)}`)} data-testid="button-continue-started-quote">
+                {lang === "es" ? "Continuar solicitud" : "Continue request"}
+              </Button>
+            )}
             {<Button variant="outline" size="sm" onClick={() => { setQuoteWorkspaceTab("stage"); setTimeout(() => document.querySelector('[data-testid="commercial-guard-controls"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} data-testid="button-record-follow-up">
               <Clock className="h-4 w-4 mr-2" />
               {lang === 'es' ? 'Registrar contacto' : 'Record contact'}

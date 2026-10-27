@@ -23,7 +23,7 @@ test("admin workspace resolves shared localized labels for all commercial and ex
       assert.notEqual(COMMERCIAL_LABELS[resolved][lang], state);
     }
   }
-  assert.equal(COMMERCIAL_LABELS[quoteWorkspaceStage({ isPartial: true })].es, "Borrador");
+  assert.equal(COMMERCIAL_LABELS[quoteWorkspaceStage({ isPartial: true })].es, "Iniciada");
   assert.equal(COMMERCIAL_LABELS[quoteWorkspaceStage({ commercialStage: "closed_won" })].en, "Historical record — review required");
 });
 

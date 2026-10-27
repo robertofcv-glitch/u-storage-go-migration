@@ -205,11 +205,11 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     assert.equal(await tracker.count(), 1, "exactly one tracker across all workspaces");
     assert.equal(await summary.getByTestId("quote-lifecycle-tracker").count(), 1);
     assert.equal(await page.getByRole("heading", { name: lang === "es" ? "Ciclo de la cotización" : "Quote lifecycle", exact: true }).count(), 1);
-    const linear = ["submitted_new", "under_review", "sent", "confirmed", "completed"];
+    const linear = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed"];
     const index = expected ? linear.indexOf(expected) : -1;
     assert.equal(await tracker.locator('[data-state="complete"]').count(), Math.max(0, index));
     assert.equal(await tracker.locator('[aria-current="step"]').count(), index >= 0 ? 1 : 0,
-      "draft, historical, terminal and unverified states never imply successful progress");
+      "Started is the first step; historical, terminal and unverified states never imply successful progress");
     if (expected) assert.equal((await page.getByTestId("quote-lifecycle-status").textContent())?.trim(), COMMERCIAL_LABELS[expected][lang]);
     assert.ok(await summary.evaluate(element => {
       const tabs = document.querySelector('[role="tablist"]')!;
@@ -222,12 +222,15 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      // A bounded matrix exercises this repair without claiming the much broader
      // editor/payment/accessibility journey below has passed.
      const intakeMatrixOnly = process.env.QUOTE_INTAKE_MATRIX_ONLY === "true";
-     for (const width of intakeMatrixOnly ? [1440, 390] : [1440, 390, 320]) {
+     const startedMatrixOnly = process.env.QUOTE_STARTED_MATRIX_ONLY === "true";
+     const boundedMatrix = intakeMatrixOnly || startedMatrixOnly;
+     for (const width of boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
-         for (stage of intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+         for (stage of startedMatrixOnly ? ["draft", "submitted_new"] as const : intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
           if (intakeMatrixOnly) console.info("Intake matrix case", width, lang, stage);
           if (intakeMatrixOnly) origin = { commercialStage: "submitted_new", workflowStatus: "submitted", commercialState: "submitted_new" };
+          if (startedMatrixOnly) origin = { quoteOrigin: "public" };
           await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`, { waitUntil: "domcontentloaded" });
           if (intakeMatrixOnly) console.info("Intake matrix page loaded");
            const tabs = page.locator('nav[role="tablist"]');
@@ -323,8 +326,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            }), "existing quote-header actions stay readable within the viewport");
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
         }
-     if (intakeMatrixOnly) {
-       console.info("Nueva/under-review matrix only: full editor/payment journey intentionally not run");
+     if (boundedMatrix) {
+       console.info(`${startedMatrixOnly ? "Iniciada/Nueva" : "Nueva/under-review"} matrix only: full editor/payment journey intentionally not run`);
        if (width === 390 && lang === "es") return;
        continue;
      }
@@ -617,7 +620,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     assert.equal(await page.getByTestId("quote-row-workspace-fixture").count(), 1);
     await page.getByRole("combobox", { name: "Filter by current follow-up owner" }).click();
     await page.getByRole("option", { name: "Unassigned", exact: true }).click();
-    await page.getByText("No matching quotes", { exact: true }).waitFor();
+     await page.getByText("No matching work", { exact: true }).waitFor();
     stage = "submitted_new";
     incomplete = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);

@@ -14,8 +14,9 @@ type QuoteLifecycleSummaryProps = {
   nextAction: string;
 };
 
-const linearStages = ["submitted_new", "under_review", "sent", "confirmed", "completed"] as const;
+const linearStages = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed"] as const;
 const stageLabels: Record<(typeof linearStages)[number], { en: string; es: string }> = {
+  draft: { en: "Started", es: "Iniciada" },
   submitted_new: { en: "New", es: "Nueva" },
   under_review: { en: "In review", es: "En revisión" },
   sent: { en: "Sent", es: "Enviada" },

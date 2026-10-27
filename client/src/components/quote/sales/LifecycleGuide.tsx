@@ -1,11 +1,13 @@
-import { ArrowRight, BadgeCheck, CircleAlert, FileCheck2, FileText, Send, XCircle } from "lucide-react";
+import { ArrowRight, BadgeCheck, CircleAlert, CircleDot, FileCheck2, FileText, Send, XCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS } from "@shared/quoteSalesWorkspace";
 
-const stages: CommercialStage[] = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"];
-const icons = [FileText, CircleAlert, Send, BadgeCheck, FileCheck2, XCircle, XCircle];
+type GuideStage = "draft" | CommercialStage;
+const stages: GuideStage[] = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"];
+const icons = [CircleDot, FileText, CircleAlert, Send, BadgeCheck, FileCheck2, XCircle, XCircle];
 const copy = {
+  draft: { en: "Started, not submitted. The saved route stays on this same request while staff continue the capture wizard; it is not yet a sale or a personal verified submission.", es: "Iniciada, aún no enviada. La ruta guardada permanece en esta misma solicitud mientras el equipo continúa la captura; todavía no es una venta ni un envío personal verificado." },
   submitted_new: { en: "A submitted request enters the sales queue.", es: "La solicitud enviada entra a la cola comercial." },
   under_review: { en: "The team validates details and prepares an offer.", es: "El equipo valida los detalles y prepara una oferta." },
   sent: { en: "A customer offer is recorded after successful delivery evidence.", es: "La oferta se registra después de contar con evidencia de envío exitoso." },
@@ -32,9 +34,9 @@ export function LifecycleGuide({ spanish }: { spanish: boolean }) {
             <CardContent className="flex gap-3 p-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}16` }}><Icon className="h-5 w-5" /></span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{terminal ? (spanish ? "Rama" : "Branch") : `0${index + 1}`}</span><h3 className="font-semibold">{COMMERCIAL_LABELS[stage][lang]}</h3></div>
+                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{terminal ? (spanish ? "Rama" : "Branch") : stage === "draft" ? (spanish ? "Inicio" : "Start") : `0${index}`}</span><h3 className="font-semibold">{COMMERCIAL_LABELS[stage][lang]}</h3></div>
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{copy[stage][lang]}</p>
-                {index < 4 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
+                {index < 5 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
               </div>
             </CardContent>
           </Card>;
@@ -50,8 +52,8 @@ export function LifecycleGuide({ spanish }: { spanish: boolean }) {
           <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Requiere pago completo verificado, asociado a la oferta y moneda vigentes." : "Requires verified full payment tied to the current offer and currency."}</p>
         </div>
         <div className="rounded-xl border border-[#697384]/25 bg-[#f4f5f7] p-4">
-          <div className="flex items-center gap-2 font-semibold"><CircleAlert className="h-4 w-4 text-[#697384]" />{spanish ? "Borradores e historial" : "Drafts and history"}</div>
-          <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Los borradores aún no son oportunidades enviadas. Los registros históricos no verificados requieren conciliación antes de cambiar de etapa." : "Drafts are not submitted opportunities. Unverified historical records need reconciliation before a stage change."}</p>
+          <div className="flex items-center gap-2 font-semibold"><CircleAlert className="h-4 w-4 text-[#697384]" />{spanish ? "Iniciadas e historial" : "Started quotes and history"}</div>
+          <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Las cotizaciones en Iniciada aún no se han enviado. Los registros históricos no verificados requieren conciliación antes de cambiar de etapa." : "Started quotes are not submitted yet. Unverified historical records need reconciliation before a stage change."}</p>
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{spanish ? "Los cambios controlados se realizan desde el detalle de la cotización y respetan las protecciones comerciales y de pago." : "Controlled changes happen in quote details and retain commercial and payment safeguards."}</p>

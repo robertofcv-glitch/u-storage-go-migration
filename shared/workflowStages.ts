@@ -55,7 +55,7 @@ export const SERVICE_STAGE_TRANSITIONS: Record<ServiceStage, readonly ServiceSta
 };
 
 export const QUOTE_STAGE_LABELS: Record<QuoteStage, { en: string; es: string; descriptionEn: string; descriptionEs: string }> = {
-  draft: { en: "Draft", es: "Borrador", descriptionEn: "Quote is being prepared.", descriptionEs: "La cotización está en preparación." },
+  draft: { en: "Started", es: "Iniciada", descriptionEn: "Unfinished request; complete and submit it before review.", descriptionEs: "Solicitud incompleta; complétala y envíala antes de revisión." },
   submitted_new: { en: "New", es: "Nueva", descriptionEn: "Submitted request, not an unfinished draft.", descriptionEs: "Solicitud enviada, no es un borrador incompleto." },
   under_review: { en: "Under review", es: "En revisión", descriptionEn: "The team is reviewing the request.", descriptionEs: "El equipo está revisando la solicitud." },
   sent: { en: "Sent to customer", es: "Enviada al cliente", descriptionEn: "The offer has been sent.", descriptionEs: "La oferta fue enviada." },

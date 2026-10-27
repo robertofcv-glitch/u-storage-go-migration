@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, inDatabaseTransaction } from "./db";
-import { freshLaunchState, users, userRoles, adminPermissions, quotes, inventoryItems, assistedDraftClosures, quoteActivityLog, operationalServices, quotePaymentReceipts, platformRoles, platformRoleModules } from "@shared/schema";
+import { freshLaunchState, users, userRoles, adminPermissions, quotes, inventoryItems, assistedDraftClosures, quoteActivityLog, operationalServices, quotePaymentReceipts, platformRoles, platformRoleModules, guestQuoteSubmissions, preQuoteNotifications } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
@@ -75,6 +75,70 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       await db.insert(inventoryItems).values({ quoteId: quote.id, itemName: "Retained chair", room: "living", quantity: 3 });
       return quote;
     };
+    await t.test("Sales continues public Iniciada on the same identity; only valid submission establishes Nueva once", async () => {
+      await storage.updateUstorageSettings({ generalMovesEnabled: true });
+      for (const owner of [customer.id, null]) {
+        const started = await create({ quoteOrigin: "public", userId: owner, leadCustomerId: null,
+          actingEmployeeId: null, createdByAdminId: null, followUpOwnerId: null,
+          moveAvailabilityStart: null, moveAvailabilityEnd: null });
+        const endpoint = `${prefixes[0]}/${started.id}`;
+        const listResponse = await request("/api/admin/quotes", "GET", undefined, "sales");
+        assert.equal(listResponse.status, 200, await listResponse.clone().text());
+        const list = await listResponse.json();
+        const initial = list.quotes.find((q: any) => q.id === started.id);
+        assert.equal(initial.commercialState, "draft");
+        assert.equal((await request(`${endpoint}/resume`, "POST", {}, "sales")).status, 200);
+        assert.equal((await request(`${prefixes[1]}/${started.id}`, "GET", undefined, "other")).status, 200);
+        for (const denied of [null, "client", "viewer"]) {
+          assert.ok([401, 403].includes((await request(`${endpoint}/resume`, "POST", {}, denied)).status));
+        }
+        assert.equal((await request(`${endpoint}/finalize`, "POST", {}, "sales")).status, 400);
+        assert.equal((await storage.getQuote(started.id))?.isPartial, true, "invalid intake remains Iniciada");
+        const saved = await request(endpoint, "PATCH", {
+          customerName: "Phone-verified synthetic customer",
+          moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-03",
+          preferredMoveDates: ["2035-01-02"], blockedMoveDates: [],
+        }, "sales");
+        assert.equal(saved.status, 200, await saved.clone().text());
+        const afterSave = await storage.getQuote(started.id);
+        assert.equal(afterSave?.userId, owner);
+        assert.equal(afterSave?.quoteOrigin, "public");
+        assert.equal(afterSave?.actingEmployeeId, null, "collaboration is not original employee provenance");
+        assert.equal(afterSave?.createdByAdminId, null);
+        assert.equal(afterSave?.isPartial, true, "autosave does not submit");
+        const responses = await Promise.all(["sales", "other"].map(actor =>
+          request(`${endpoint}/finalize`, "POST", {}, actor)));
+        for (const response of responses) assert.equal(response.status, 200, await response.clone().text());
+        const submitted = await storage.getQuote(started.id);
+        assert.equal(submitted?.id, started.id);
+        assert.equal(submitted?.quoteNumber, started.quoteNumber);
+        assert.equal(submitted?.isPartial, false);
+        assert.equal(submitted?.commercialStage, "submitted_new");
+        assert.equal(submitted?.userId, owner);
+        assert.equal(submitted?.quoteOrigin, "public");
+        assert.equal(submitted?.commercialSentAt, null);
+        assert.equal(submitted?.commercialConfirmedAt, null);
+        const events = await storage.getQuoteActivityLog(started.id);
+        assert.equal(events.filter(event => event.actionType === "quote_submitted").length, 1);
+        const receipts = await db.select().from(guestQuoteSubmissions).where(eq(guestQuoteSubmissions.quoteId, started.id));
+        assert.equal(receipts.length, owner ? 0 : 1, "real guest submission remains claimable, without assigning the employee");
+        if (receipts.length) assert.equal(receipts[0].claimedAt, null);
+        assert.equal((await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, started.id))).length, 0,
+          "phone completion does not enable customer messaging");
+        const finalList = await (await request("/api/admin/quotes", "GET", undefined, "sales")).json();
+        assert.equal(finalList.quotes.filter((q: any) => q.id === started.id).length, 1);
+        assert.equal(finalList.quotes.find((q: any) => q.id === started.id).commercialState, "submitted_new");
+        assert.equal((await request(endpoint, "PATCH", { customerName: "Stale draft" }, "sales")).status, 409);
+        assert.equal((await request(`${endpoint}/discard`, "POST", { confirm: true }, "root")).status, 404,
+          "public records never acquire assisted-only discard authority");
+      }
+      const unresolved = await create({ quoteOrigin: "unknown", createdByAdminId: null, actingEmployeeId: null });
+      const unresolvedList = await (await request("/api/admin/quotes", "GET", undefined, "sales")).json();
+      assert.equal(unresolvedList.quotes.filter((q: any) => q.id === unresolved.id).length, 1,
+        "all saved drafts are visible, including legacy starts requiring source review");
+      assert.equal((await request(`${prefixes[0]}/${unresolved.id}/resume`, "POST", {}, "sales")).status, 404,
+        "visibility cannot invent missing source authority");
+    });
     const draft = await create({ createdByAdminId: identities.sales, actingEmployeeId: identities.sales, followUpOwnerId: identities.other });
     await t.test("missing table or guards disables only discard, not quote visibility", async () => {
       assert.equal(await assistedDiscardReady(), false, "ORM export does not install guards");
@@ -130,7 +194,8 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
       const payload = await list.json();
       assert.equal(payload.drafts.find((q: any) => q.id === draft.id).discard.allowed, true);
       const otherList = await (await request(prefixes[1], "GET", undefined, "other")).json();
-      assert.ok(!otherList.drafts.some((q: any) => q.id === draft.id), "follow-up owner cannot see another creator's draft");
+      assert.equal(otherList.drafts.find((q: any) => q.id === draft.id)?.discard.allowed, false,
+        "Sales can continue another creator's started quote, but cannot discard it");
       const noCreator = await create({ createdByAdminId: null, followUpOwnerId: identities.sales });
       assert.equal((await request(`${prefixes[0]}/${noCreator.id}/discard`, "POST", { confirm: true }, "sales")).status, 403);
       assert.equal((await request(`${prefixes[1]}/${noCreator.id}/discard`, "POST", { confirm: true }, "root")).status, 200);

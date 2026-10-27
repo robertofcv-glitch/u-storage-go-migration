@@ -56,8 +56,8 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     if (p === "/api/admin/quotes/draft-0") return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: {
-      scope: actor === "root" ? "all" : "own",
-      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed } })).filter(d => !removed.has(d.id) && (actor === "root" || d.id === "draft-0")),
+      scope: "all",
+      drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, quoteOrigin: "assisted", contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed: allowed && (actor === "root" || i === 0) } })).filter(d => !removed.has(d.id)),
       discard: { allowed, available, reason },
     } });
     if (p === "/api/admin/quotes/drafts/discard-capability") return route.fulfill({
@@ -86,14 +86,14 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
   };
   try {
     for (const width of [1440, 390]) for (const lang of ["es", "en"]) {
-      const spanish = lang === "es", name = spanish ? "Descartar borrador" : "Discard draft";
+      const spanish = lang === "es", name = spanish ? "Descartar cotización" : "Discard quote";
       removed = new Set(); allowed = true; available = true; fail = false;
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
       await page.getByTestId("tab-assisted-sales").click();
       const first = page.getByTestId("assisted-draft-draft-0");
       await first.waitFor();
-      await page.getByRole("heading", { name: spanish ? "Todos los borradores" : "All drafts", exact: true }).waitFor();
+      await page.getByRole("heading", { name: spanish ? "Cotizaciones iniciadas" : "Started quotes", exact: true }).waitFor();
       assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).isEnabled(), true, "superadmin can discard another salesperson's draft");
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "the dedicated draft workspace shows all drafts");
       const publicCard = page.getByTestId("partial-draft-public-0");
@@ -103,7 +103,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await publicCard.getByRole("button", { name, exact: true }).click();
       const publicDialog = page.getByRole("alertdialog");
       await publicDialog.getByText("Synthetic public lead", { exact: false }).waitFor();
-      await publicDialog.getByRole("button", { name: spanish ? "Conservar borrador" : "Keep draft" }).click();
+      await publicDialog.getByRole("button", { name: spanish ? "Conservar cotización" : "Keep quote" }).click();
       assert.equal(requests, beforePublicCancel, "cancel never writes the customer draft");
       await publicCard.getByRole("button", { name, exact: true }).click();
       const beforePublic = requests;
@@ -120,7 +120,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await dialog.waitFor();
       await dialog.getByText(/Synthetic lead 0/).waitFor();
       assert.match(await dialog.innerText(), spanish ? /historial/ : /history/);
-      await dialog.getByRole("button", { name: spanish ? "Conservar borrador" : "Keep draft" }).click();
+      await dialog.getByRole("button", { name: spanish ? "Conservar cotización" : "Keep quote" }).click();
       assert.equal(requests, beforeCancel, "cancel does not submit");
       assert.equal(await first.count(), 1);
       assert.equal(resumes, 0, "discard never opens or resumes the wizard");
@@ -141,7 +141,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await waitForRequest(before);
       assert.equal(requests, before + 1);
       release!();
-      await page.getByRole("status").filter({ hasText: spanish ? "Borrador descartado" : "Draft discarded" }).waitFor();
+      await page.getByRole("status").filter({ hasText: spanish ? "Cotización descartada" : "Quote discarded" }).waitFor();
       await first.waitFor({ state: "detached" });
       await page.getByTestId("assisted-draft-draft-6").waitFor();
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 6);
@@ -166,12 +166,12 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     for (const lang of ["es", "en"]) {
       await page.goto(`${base}/admin/dashboard/quotes/assisted/draft-0?lang=${lang}`);
-      await page.getByRole("alert").filter({ hasText: lang === "es" ? "fue descartado" : "was discarded" }).waitFor();
+      await page.getByRole("alert").filter({ hasText: lang === "es" ? "fue descartada" : "was discarded" }).waitFor();
       assert.equal(await page.getByRole("button", { name: /Start quote|Empezar cotización/ }).count(), 0);
       await page.getByRole("button", { name: lang === "es" ? "Cotizaciones" : "Quotes", exact: true }).click();
       assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
       await page.goto(`${base}/admin/dashboard/quotes/draft-0?lang=${lang}`);
-      await page.getByText(lang === "es" ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.", { exact: true }).waitFor();
+      await page.getByText(lang === "es" ? "Esta cotización fue descartada. Su historial se conserva y no puede continuarse." : "This quote was discarded. Its history is retained and it cannot be continued.", { exact: true }).waitFor();
       await page.getByTestId("button-back-not-found").click();
       assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
     }
@@ -179,56 +179,58 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
     await page.getByTestId("tab-assisted-sales").click();
     await page.getByText("Discard is unavailable. Ask an administrator to check the update and write safeguards.").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Discard quote", exact: true }).first().isDisabled(), true);
     reason = "approval_required";
     await page.reload();
     await page.getByTestId("tab-assisted-sales").click();
-    await page.getByText("You have permission to discard your drafts, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
+    await page.getByText("You have permission to discard your Started quotes, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
     reason = "schema_unavailable";
     await page.reload();
     await page.getByTestId("tab-assisted-sales").click();
-    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isDisabled(), true);
+    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No quote was changed.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Discard quote", exact: true }).first().isDisabled(), true);
     // The page stays mounted while readiness changes. A read-only recheck must
     // replace the old schema warning without a reload or mutation.
     const beforeRecheck = requests;
     available = true; reason = null;
     await page.getByRole("button", { name: "Recheck availability", exact: true }).click();
-    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No draft was changed.").waitFor({ state: "detached" });
-    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).first().isEnabled(), true);
+    await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No quote was changed.").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Discard quote", exact: true }).first().isEnabled(), true);
     assert.equal(requests, beforeRecheck, "recheck never discards a draft");
     removed.clear();
     for (const [code, text] of [
       ["ASSISTED_DISCARD_UNAVAILABLE", "Discard is unavailable because of write safeguards or write approval."],
-      ["ASSISTED_DISCARD_FORBIDDEN", "Only the original creator or a superadmin may discard this draft."],
+      ["ASSISTED_DISCARD_FORBIDDEN", "Only the original creator or a superadmin may discard this quote."],
     ]) {
       failureCode = code; fail = true;
       await page.reload();
       await page.getByTestId("tab-assisted-sales").click();
-      await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard draft", exact: true }).click();
+      await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard quote", exact: true }).click();
       const before = requests;
-      await page.getByRole("alertdialog").getByRole("button", { name: "Discard draft", exact: true }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard quote", exact: true }).click();
       await waitForRequest(before); release!();
       await page.getByRole("alert").filter({ hasText: text }).waitFor();
-      await page.getByRole("button", { name: "Keep draft", exact: true }).click();
+      await page.getByRole("button", { name: "Keep quote", exact: true }).click();
     }
     actor = "sales"; fail = false; removed.clear();
     for (const lang of ["es", "en"]) {
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
       await page.getByTestId("tab-assisted-sales").click();
-      await page.getByRole("heading", { name: lang === "es" ? "Mis borradores" : "My drafts", exact: true }).waitFor();
-      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 1);
-      assert.equal(await page.getByTestId("assisted-draft-draft-1").count(), 0);
+      await page.getByRole("heading", { name: lang === "es" ? "Cotizaciones iniciadas" : "Started quotes", exact: true }).waitFor();
+      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7);
+      assert.equal(await page.getByTestId("assisted-draft-draft-1").count(), 1);
       assert.equal(await page.getByTestId("partial-draft-public-0").count(), 0, "ordinary sales has no superadmin customer discard card");
-      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Descartar borrador" : "Discard draft", exact: true }).isEnabled(), true);
+      assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: lang === "es" ? "Descartar cotización" : "Discard quote", exact: true }).count(), 0,
+        "shared quote visibility never grants a colleague's discard right");
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Descartar cotización" : "Discard quote", exact: true }).isEnabled(), true);
     }
     actor = "root";
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
     await page.getByTestId("tab-assisted-sales").click();
     allowed = false;
     await page.reload(); await page.getByTestId("tab-assisted-sales").click(); await page.getByTestId("assisted-draft-draft-1").waitFor();
-    assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Discard draft", exact: true }).count(), 0);
-    await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Resume draft" }).click();
+    assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Discard quote", exact: true }).count(), 0);
+    await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Continue quote" }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");
     assert.deepEqual(errors, []);
   } catch (error) {

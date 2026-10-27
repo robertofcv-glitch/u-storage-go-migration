@@ -7,6 +7,15 @@ import { toPartnerSafeQuote } from "./dispatchDtos";
 import { quoteOperationsCsv, toQuoteOperationsRow } from "./quoteOperationsExport";
 import { renderStorageMoveContext } from "../emailService";
 
+test("CSV explicitly distinguishes Iniciada from submitted Nueva without changing raw workflow", () => {
+  const draft = toQuoteOperationsRow({ id: "synthetic-draft", isPartial: true, workflowStatus: "intake" });
+  assert.equal(draft.commercial_state, "draft");
+  assert.equal(draft.commercial_stage_es, "Iniciada");
+  assert.equal(draft.workflow_status, "intake");
+  const submitted = toQuoteOperationsRow({ id: "synthetic-submitted", isPartial: false, commercialState: "submitted_new", workflowStatus: "intake" });
+  assert.equal(submitted.commercial_stage_es, "Nueva");
+});
+
 const branch = {
   id: "branch-1",
   externalId: "UST-001",

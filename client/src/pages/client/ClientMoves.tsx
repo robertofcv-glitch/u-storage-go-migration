@@ -1,5 +1,6 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { quoteDateLabel } from "@shared/quoteDateDisplay";
+import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,9 @@ import { CSS } from "@dnd-kit/utilities";
 
 interface Quote {
   id: string;
+  isPartial?: boolean | null;
+  commercialState?: string | null;
+  commercialStage?: string | null;
   quoteNumber: string | null;
   fromAddress: string | null;
   toAddress: string | null;
@@ -473,9 +477,9 @@ export default function ClientMoves() {
 
   const quotes = data?.quotes || [];
   if (isError) return <DashboardLayout links={sidebarLinks} userType="client"><div role="alert"><p>{lang === "es" ? "No se pudieron cargar las mudanzas." : "Could not load moves."}</p><Button onClick={() => refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div></DashboardLayout>;
-  const receivingOffers = quotes.filter(q => ['bidding_open', 'bidding_closed'].includes(q.workflowStatus || ''));
-  const activeMoves = quotes.filter(q => ['selection', 'confirmed', 'scheduled', 'in_progress'].includes(q.workflowStatus || ''));
-  const completedMoves = quotes.filter(q => q.workflowStatus === 'completed');
+  const receivingOffers = quotes.filter(q => !isSalesDraft(q) && ['bidding_open', 'bidding_closed'].includes(q.workflowStatus || ''));
+  const activeMoves = quotes.filter(q => !isSalesDraft(q) && ['selection', 'confirmed', 'scheduled', 'in_progress'].includes(q.workflowStatus || ''));
+  const completedMoves = quotes.filter(q => !isSalesDraft(q) && q.workflowStatus === 'completed');
 
   const selectedQuote = quotes.find(q => q.id === selectedQuoteId);
   const bids = quoteDetails?.quote?.bids || [];

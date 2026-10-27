@@ -72,6 +72,25 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
     await db.execute(sql`UPDATE users SET is_active=false WHERE id='inactive-sa'`);
     await initializeAdminDeletion();
 
+    await t.test("public and assisted Iniciada use the same quote deletion guards and exact confirmation", async () => {
+      for (const origin of ["public", "assisted"]) {
+        const id = `started-delete-${origin}`;
+        await db.execute(sql`INSERT INTO quotes(id,quote_number,from_address,to_address,home_size,
+          service_mode,user_id,is_partial,quote_origin)
+          VALUES(${id},${`TEST-${id}`},'Synthetic origin','Synthetic destination','medium',
+            'general_move','target',true,${origin})`);
+        const p = await preview("quotes", id);
+        assert.equal(p.canDelete, true);
+        for (const actor of ["ordinary-admin", "client", "inactive-sa"]) {
+          assert.equal((await remove(p, actor)).status, 403);
+        }
+        assert.equal((await remove(p, "sa", { confirmation: "DELETE some-other-quote" })).body.code, "CONFIRMATION_MISMATCH");
+        assert.equal((await db.execute(sql`SELECT commercial_stage FROM quotes WHERE id=${id}`)).rows[0].commercial_stage, "draft");
+        assert.equal((await remove(p)).status, 200);
+        assert.equal((await db.execute(sql`SELECT id FROM quotes WHERE id=${id}`)).rows.length, 0);
+        assert.equal((await db.execute(sql`SELECT id FROM users WHERE id='target'`)).rows.length, 1);
+      }
+    });
     await t.test("malformed historical company names have exact ID-specific confirmations and all existing guards", async () => {
       // The current schema forbids NULL. Model older nullable installations only
       // inside this disposable database, then restore the constraint.

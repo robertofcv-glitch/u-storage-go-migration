@@ -49,19 +49,36 @@ The exploratory validity and refund discussion has been superseded by the approv
 
 **How to apply:** Consult the current approval ledger and preserve the separate production-activation boundary. TOKU integration remains separate work; do not include its implementation in the lifecycle overhaul.
 
-Ordinary users should see only drafts they originally created and may discard
-their own eligible drafts, even after follow-up reassignment. Superadmins should
-see all drafts and may discard any eligible draft individually.
-Discard retains history; it is not permanent deletion or bulk closure.
+Unfinished moving requests started by customers or assisted sales need the
+visible stage **Iniciada**. The Commercial team must see and finish these drafts
+with the customer on the phone so they become formal quotes and eventually
+closed sales. This supersedes the earlier creator-only visibility/continuation
+rule for public and assisted drafts, not the separate discard permission.
+The owner also specified that all drafts become Iniciada quotes and receive the
+same quote visualizations and deletion treatment, rather than remaining hidden
+in a separate draft-only workspace.
+Iniciada replaces the former user-facing “Drafts” category and terminology; it
+must not be introduced as a second category alongside Drafts.
 
-**Why:** The owner clarified: superadmins should see all drafts and be able to
-discard them; each user should only see their own drafts and discard those.
+**Why:** The owner requested this after discovering that a saved customer draft
+was absent from received quotes, and explicitly requested a thorough canvas of
+the Commercial flow and all affected platform views.
+
+**How to apply:** Keep Iniciada visibly separate from actual submission and
+sales credit. Preserve customer ownership and original source/creator when a
+colleague continues a draft. Keep active Sales workspace authorization, normal
+submission validation, and protection of discarded records.
+
+Ordinary users may discard only their own eligible assisted drafts, even after
+follow-up reassignment. Superadmins may discard any eligible assisted draft
+individually. Discard retains history; it is not deletion or bulk closure.
+
+**Why:** The owner's earlier creator-only discard policy was not replaced by
+the request for team collaboration.
 
 **How to apply:** Use immutable original assisted creator evidence, never mutable
-follow-up assignment. Deny ordinary staff when creator evidence is missing;
-quote-management permission alone is not discard authority. Enforce ownership
-on server-side lists and direct draft access, not just button visibility. Do not
-restrict the separate shared submitted-quote workflow with this draft rule.
+follow-up assignment or current collaborator identity. Shared visibility and
+continuation do not confer another creator's discard right.
 
 Discard activation must be verified in the environment the user is actually
 using, independently of a successful code merge or task-workspace test.

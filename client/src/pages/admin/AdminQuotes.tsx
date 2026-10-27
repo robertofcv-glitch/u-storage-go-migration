@@ -22,6 +22,7 @@ import {
 import {
   matchesSalesStage,
   partitionSalesQuotes,
+  salesStage,
   salesStageCounts,
   type SalesStage,
 } from "@shared/quoteSalesWorkspace";
@@ -50,7 +51,8 @@ type AssistedPayload = {
 };
 
 const englishStages: Record<string, string> = {
-  all: "All submitted",
+  all: "All work",
+  draft: "Started",
   active: "Active",
   booked: "Confirmed bookings",
   won: "Completed services",
@@ -58,7 +60,8 @@ const englishStages: Record<string, string> = {
   needs_review: "Needs review",
 };
 const spanishStages: Record<string, string> = {
-  all: "Todas las enviadas",
+  all: "Todo el trabajo",
+  draft: "Iniciada",
   active: "Activas",
   booked: "Reservas confirmadas",
   won: "Servicios realizados",
@@ -181,6 +184,18 @@ export default function AdminQuotes() {
     () => partition.drafts.filter(quote => !assistedIds.has(quote.id)),
     [partition.drafts, assistedIds],
   );
+  const worklist = useMemo(() => {
+    const unique = new Map<string, Quote>();
+    for (const quote of [...submitted, ...partition.drafts]) unique.set(quote.id, quote);
+    for (const draft of assistedDrafts) {
+      if (!unique.has(draft.id)) unique.set(draft.id, {
+        ...draft,
+        isPartial: true,
+        quoteOrigin: (draft as AssistedDraftCard & { quoteOrigin?: string | null }).quoteOrigin,
+      } as Quote);
+    }
+    return [...unique.values()];
+  }, [submitted, partition.drafts, assistedDrafts]);
   const mineIds = useMemo(() => new Set(attributionQuery.data?.mine || []), [attributionQuery.data?.mine]);
   const unknownAttributionCount = useMemo(() => new Set(attributionQuery.data?.unknown || []).size, [attributionQuery.data?.unknown]);
   const personalQuotes = useMemo(() => submitted.filter(quote => mineIds.has(quote.id)), [submitted, mineIds]);
@@ -197,16 +212,17 @@ export default function AdminQuotes() {
     requestAnimationFrame(() => receivedTab.current?.focus());
   };
 
-  const filteredBase = useMemo(() => submitted.filter(quote => {
-    const customer = [quote.contactName, quote.contactEmail, quote.user?.fullName, quote.user?.email].filter(Boolean).join(" ").toLocaleLowerCase();
+  const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
+    const customer = [quote.contactName, quote.contactEmail, quote.contactPhone, quote.user?.fullName, quote.user?.email, quote.user?.phone].filter(Boolean).join(" ").toLocaleLowerCase();
     const haystack = [quote.quoteNumber, quote.id, quote.fromAddress, quote.toAddress, customer].filter(Boolean).join(" ").toLocaleLowerCase();
     return (!search.trim() || haystack.includes(search.trim().toLocaleLowerCase())) &&
       matchesQuoteOwner({ followUpOwnerId: quote.followUpOwnerId, followUpOwner: quote.followUpOwner }, ownerFilter, user?.id) &&
       (cohort === "all" || mineIds.has(quote.id));
-  }), [submitted, search, ownerFilter, user?.id, cohort, mineIds]);
+  }), [submitted, worklist, search, ownerFilter, user?.id, cohort, mineIds]);
   const displayed = useMemo(() => filteredBase.filter(quote => matchesSalesStage(quote, stageFilter)), [filteredBase, stageFilter]);
   const counts = useMemo(() => salesStageCounts(filteredBase), [filteredBase]);
   const filterCountsUnavailable = quotesQuery.isError || quotesQuery.isLoading ||
+    (cohort === "all" && assistedAccess && (assistedQuery.isError || assistedQuery.isLoading)) ||
     (cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading));
 
   const stageCount = (stage: string) => {
@@ -235,23 +251,23 @@ export default function AdminQuotes() {
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight">{t("dashboard.admin.nav.quotes")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Organiza solicitudes recibidas, oportunidades y seguimiento." : "Organize incoming requests, opportunities and follow-up."}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Continúa solicitudes guardadas y organiza oportunidades enviadas sin confundir un inicio con una venta." : "Continue saved requests and organize submitted opportunities without mistaking a start for a sale."}</p>
           </div>
           <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
-            <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye borradores e ignora los filtros de esta página" : "Export all operations; includes drafts and ignores this page’s filters"}>
+            <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
               <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
             </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye borradores; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes drafts; search, attribution, owner and selected stage filters do not apply."}</p></div>
+          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>
         </header>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="grid h-auto w-full grid-cols-3 rounded-xl bg-[#eee8f1] p-1">
             <TabsTrigger value="assisted" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-assisted-sales">
-              <UserRoundPlus className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Venta asistida y borradores" : "Assisted sales & drafts"}
+              <UserRoundPlus className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Venta asistida" : "Assisted sales"}
             </TabsTrigger>
             <TabsTrigger ref={receivedTab} value="received" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-received-quotes">
-              <FileText className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Cotizaciones recibidas" : "Received quotes"}
-              <span className="ml-1 rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px]">{quotesQuery.isError || quotesQuery.isLoading ? "—" : submitted.length}</span>
+              <FileText className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Solicitudes y cotizaciones" : "Requests & quotes"}
+              <span className="ml-1 rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px]">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && (assistedQuery.isLoading || assistedQuery.isError)) ? "—" : worklist.length}</span>
             </TabsTrigger>
             <TabsTrigger value="stages" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-quote-stages">
               <CalendarClock className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Etapas de cotización" : "Quote stages"}
@@ -263,7 +279,7 @@ export default function AdminQuotes() {
               <div className="relative z-10">
                 <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ffb37a]">{spanish ? "Captura y preparación" : "Capture & preparation"}</p>
                 <h2 className="mt-1 text-2xl text-white">{spanish ? "Deja lista la siguiente oportunidad." : "Get the next opportunity ready."}</h2>
-                <p className="mt-1 text-sm text-white/75">{spanish ? "Los borradores permanecen separados de las cotizaciones enviadas." : "Drafts stay separate from submitted quotes."}</p>
+                <p className="mt-1 text-sm text-white/75">{spanish ? "Las cotizaciones en Iniciada aún no se han enviado. Continúalas sin cambiar su folio." : "Started quotes are not submitted yet. Continue them without changing their reference."}</p>
               </div>
               {assistedAccess && <Button onClick={() => setLocation("/admin/dashboard/quotes/assisted")} className="relative z-10 shrink-0 border-0 bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
                 <Plus className="mr-2 h-4 w-4" />{spanish ? "Nueva venta asistida" : "New assisted sale"}
@@ -289,23 +305,23 @@ export default function AdminQuotes() {
             </>}
             <div className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div><h3 className="font-semibold">{assistedQuery.data?.scope === "all" ? (spanish ? "Todos los borradores" : "All drafts") : (spanish ? "Mis borradores" : "My drafts")}</h3><p className="text-xs text-muted-foreground">{superadmin ? (spanish ? "Puedes descartar borradores elegibles de cualquier usuario, incluidos clientes. Se conserva su historial; no se descartan cotizaciones enviadas ni compromisos." : "You can discard eligible drafts from any user, including customers. History is retained; submitted quotes and commitments stay protected.") : (spanish ? "Solo los borradores que creaste; puedes continuarlos o descartarlos." : "Only drafts you created; you can resume or discard them.")}</p></div>
+                 <div><h3 className="font-semibold">{spanish ? "Cotizaciones iniciadas" : "Started quotes"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Son las mismas cotizaciones de la lista y el Kanban, en etapa Iniciada. El equipo puede continuarlas; descartar conserva su historial y requiere autorización." : "These are the same quotes shown in the list and Kanban, at Started. The team can continue them; discarding retains their history and requires authorization."}</p></div>
                 <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
               </div>
-              {quotesQuery.isLoading && <div role="status" className="mt-3 text-sm text-muted-foreground">{spanish ? "Cargando otros borradores parciales…" : "Loading other partial drafts…"}</div>}
+              {quotesQuery.isLoading && <div role="status" className="mt-3 text-sm text-muted-foreground">{spanish ? "Cargando cotizaciones iniciadas…" : "Loading started quotes…"}</div>}
               {quotesQuery.isError && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>{spanish ? "No se pudieron cargar otros borradores parciales." : "Other partial drafts could not be loaded."}</span>
+                <span>{spanish ? "No se pudieron cargar las cotizaciones iniciadas." : "Started quotes could not be loaded."}</span>
                 <Button variant="outline" size="sm" onClick={() => quotesQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
               </div>}
               {assistedAccess && assistedQuery.isError ? <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>{spanish ? "No se pudieron cargar los borradores de ventas asistidas." : "Assisted-sales drafts could not be loaded."}</span><Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
+                <span>{spanish ? "No se pudieron cargar las cotizaciones iniciadas por venta asistida." : "Assisted started quotes could not be loaded."}</span><Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
               </div> : assistedAccess && assistedQuery.isLoading ? <div className="workspace-skeleton mt-3 h-24" /> : <div className="mt-3 space-y-3">
                 {assistedAccess && <AssistedDraftCards drafts={assistedDrafts} discard={assistedQuery.data?.discard} spanish={spanish} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} limit={null} checking={assistedQuery.isFetching} recheck={() => { void assistedQuery.refetch(); }} />}
               </div>}
-                {superadmin && otherDrafts.length > 0 && !quotesQuery.isError && <section className="mt-4 space-y-3" aria-label={spanish ? "Borradores de clientes y otros orígenes" : "Customer and other drafts"}>
-                  <h4 className="text-sm font-semibold">{spanish ? "Borradores de clientes y otros orígenes" : "Customer and other drafts"}</h4>
+                {superadmin && otherDrafts.length > 0 && !quotesQuery.isError && <section className="mt-4 space-y-3" aria-label={spanish ? "Iniciadas de clientes y otros orígenes" : "Customer and other Started quotes"}>
+                  <h4 className="text-sm font-semibold">{spanish ? "Iniciadas de clientes y otros orígenes" : "Customer and other Started quotes"}</h4>
                   {allDraftDiscardQuery.isError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-                    <span>{spanish ? "No se pudo verificar la disponibilidad para descartar estos borradores." : "Discard availability for these drafts could not be checked."}</span>
+                    <span>{spanish ? "No se pudo verificar la disponibilidad para descartar estas cotizaciones iniciadas." : "Discard availability for these Started quotes could not be checked."}</span>
                     <Button variant="outline" size="sm" onClick={() => { void allDraftDiscardQuery.refetch(); }}>{spanish ? "Reintentar" : "Retry"}</Button>
                   </div> : null}
                   <AssistedDraftCards assisted={false} drafts={otherDrafts.map(draft => ({
@@ -313,15 +329,22 @@ export default function AdminQuotes() {
                     customerEmail: draft.contactEmail || draft.user?.email || undefined, discard: { allowed: true },
                   }))} discard={allDraftDiscardQuery.isError ? undefined : allDraftDiscardQuery.data}
                     discardBasePath="/api/admin/quotes/drafts" spanish={spanish} limit={null}
-                    open={id => setLocation(`/admin/dashboard/quotes/${id}`)}
+                    open={id => {
+                      const quote = otherDrafts.find(item => item.id === id);
+                      setLocation(["public", "assisted"].includes(quote?.quoteOrigin || "")
+                        ? `/admin/dashboard/quotes/assisted/${encodeURIComponent(id)}` : `/admin/dashboard/quotes/${id}`);
+                    }}
                     checking={allDraftDiscardQuery.isFetching || allDraftDiscardQuery.isLoading}
                     recheck={() => { void allDraftDiscardQuery.refetch(); }} />
                 </section>}
                 {!superadmin && !quotesQuery.isError && otherDrafts.map(draft => <div key={draft.id} className="mt-3 flex flex-col justify-between gap-3 rounded-lg border bg-[#fbf9fc] p-3 sm:flex-row sm:items-center">
-                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{draft.quoteNumber || draft.id.slice(0, 8)}</span><Badge variant="secondary">{spanish ? "Borrador parcial" : "Partial draft"}</Badge></div><p className="mt-1 truncate text-sm">{draft.contactName || draft.user?.fullName || draft.contactEmail || draft.user?.email || (spanish ? "Cliente sin nombre" : "Unnamed customer")}</p><p className="text-xs text-muted-foreground">{draft.fromAddress || "—"} <span className="text-[#ff6c00]">→</span> {draft.toAddress || "—"}</p></div>
-                  <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/${draft.id}`)}>{spanish ? "Ver detalle" : "View details"}</Button>
+                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{draft.quoteNumber || draft.id.slice(0, 8)}</span><Badge variant="secondary">{COMMERCIAL_LABELS.draft[lang]}</Badge>{draft.quoteOrigin && <Badge variant="outline">{draft.quoteOrigin === "public" ? (spanish ? "Origen · Pública" : "Source · Public") : draft.quoteOrigin === "assisted" ? (spanish ? "Origen · Asistida" : "Source · Assisted") : draft.quoteOrigin}</Badge>}</div><p className="mt-1 truncate text-sm">{draft.contactName || draft.user?.fullName || draft.contactEmail || draft.user?.email || (spanish ? "Cliente sin nombre" : "Unnamed customer")}</p><p className="text-xs text-muted-foreground">{draft.contactPhone || draft.user?.phone || ""}</p><p className="text-xs text-muted-foreground">{draft.fromAddress || "—"} <span className="text-[#ff6c00]">→</span> {draft.toAddress || "—"}</p></div>
+                   {["public", "assisted"].includes(draft.quoteOrigin || "")
+                     ? <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(draft.id)}`)}>{spanish ? "Continuar" : "Continue"}</Button>
+                     : <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/${draft.id}`)}>{spanish ? "Ver detalle" : "View details"}</Button>}
+                   <SuperAdminDelete kind="quotes" id={draft.id} compact />
                 </div>)}
-                {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay borradores accesibles por ahora." : "There are no accessible drafts right now."}</p>}
+                {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay cotizaciones en Iniciada por ahora." : "There are no Started quotes right now."}</p>}
             </div>
             {assistedAccess && <div className="rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#4e2069]">{spanish ? "Métricas del equipo · ventas asistidas" : "Team metrics · assisted sales"}</p>
@@ -330,7 +353,7 @@ export default function AdminQuotes() {
                 {teamMetricsQuery.data?.firstFollowUpCount != null && <Badge variant="outline">{teamMetricsQuery.data.firstFollowUpCount} {spanish ? "primeras atenciones" : "first follow-ups"}</Badge>}
                 {teamMetricsQuery.data?.submittedToFirstFollowUp?.averageMs != null && <Badge variant="outline">{spanish ? "Promedio" : "Average"} · {Math.round(teamMetricsQuery.data.submittedToFirstFollowUp.averageMs / 60000)}m</Badge>}
                 {assistedQuery.data?.summary?.assisted != null && <Badge variant="outline">{assistedQuery.data.summary.assisted} {spanish ? "asistidas" : "assisted"}</Badge>}
-                {assistedQuery.data?.summary?.drafts != null && <Badge variant="outline">{assistedQuery.data.summary.drafts} {spanish ? "borradores asistidos" : "assisted drafts"}</Badge>}
+                {assistedQuery.data?.summary?.drafts != null && <Badge variant="outline">{assistedQuery.data.summary.drafts} {spanish ? "cotizaciones iniciadas por venta asistida" : "assisted Started quotes"}</Badge>}
                 {assistedQuery.data?.summary?.averageMinutesToFirstFollowUp != null && <Badge variant="outline">{spanish ? "Primera atención promedio" : "Avg. first follow-up"} · {Math.round(assistedQuery.data.summary.averageMinutesToFirstFollowUp)}m</Badge>}
               </div>}
             </div>}
@@ -339,9 +362,9 @@ export default function AdminQuotes() {
           <TabsContent value="received" id="received-quotes-panel" className="mt-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="workspace-kicker">{spanish ? "Oportunidades enviadas" : "Submitted opportunities"}</p>
-                <h2 className="text-xl font-semibold">{t("dashboard.admin.allQuotes")}</h2>
-                <p className="text-xs text-muted-foreground">{spanish ? "Las cotizaciones enviadas incluyen origen público, Movers y ventas asistidas." : "Submitted quotes include public, Mover and assisted origins."}</p>
+                <p className="workspace-kicker">{spanish ? "Trabajo comercial del equipo" : "Team sales worklist"}</p>
+                <h2 className="text-xl font-semibold">{spanish ? "Solicitudes y oportunidades" : "Requests & opportunities"}</h2>
+                <p className="text-xs text-muted-foreground">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
               </div>
               <div className="inline-flex rounded-lg border bg-card p-1" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
                 <Button type="button" size="sm" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
@@ -356,7 +379,7 @@ export default function AdminQuotes() {
               </div>
               <Select value={cohort} onValueChange={value => setCohort(value as "all" | "mine")}>
                 <SelectTrigger aria-label={spanish ? "Atribución de envío" : "Submission attribution"}><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">{spanish ? "Todo el equipo" : "All team quotes"}</SelectItem><SelectItem value="mine">{spanish ? "Mis envíos verificados" : "My verified submissions"}</SelectItem></SelectContent>
+                <SelectContent><SelectItem value="all">{spanish ? "Todo el equipo" : "All team work"}</SelectItem><SelectItem value="mine">{spanish ? "Mis envíos verificados" : "My verified submissions"}</SelectItem></SelectContent>
               </Select>
               <Select value={ownerFilter} onValueChange={setOwnerFilter}>
                 <SelectTrigger aria-label={spanish ? "Filtrar por responsable actual" : "Filter by current follow-up owner"}><SelectValue /></SelectTrigger>
@@ -370,18 +393,18 @@ export default function AdminQuotes() {
               <Select value={stageFilter} onValueChange={setStageFilter}>
                 <SelectTrigger data-testid="select-status-filter" aria-label={spanish ? "Filtrar por etapa comercial" : "Filter by commercial stage"}><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {["all", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
+                  {["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
             {(cohort !== "all" || ownerFilter !== "all" || stageFilter !== "all" || search) && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {quotesQuery.isError || quotesQuery.isLoading ? "—" : submitted.length} {spanish ? "cotizaciones enviadas" : "submitted quotes"}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
+              <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {filterCountsUnavailable ? "—" : (cohort === "mine" ? submitted.length : worklist.length)} {cohort === "mine" ? (spanish ? "envíos verificados" : "verified submissions") : (spanish ? "registros de trabajo del equipo" : "team work records")}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
               <Button variant="ghost" size="sm" onClick={allQuotes}>{spanish ? "Volver a todas las cotizaciones" : "Back to all quotes"}</Button>
             </div>}
 
             <Card className="overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-[#f9f7fa] px-4 py-3">
-                <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-[#4e2069]" />{spanish ? "Cotizaciones enviadas" : "Submitted quotes"}</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-[#4e2069]" />{spanish ? "Trabajo comercial" : "Sales worklist"}</CardTitle>
                 <Badge variant="outline">{filterCountsUnavailable ? "—" : displayed.length}</Badge>
               </CardHeader>
               <CardContent className="p-3 sm:p-4">
@@ -395,13 +418,25 @@ export default function AdminQuotes() {
                   </div>
                   : cohort === "mine" && attributionQuery.isLoading ? <div className="space-y-2" aria-label={spanish ? "Cargando atribución personal" : "Loading personal attribution"}><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-20" /></div>
                   : submitted.some(quote => quote.commercialEvidenceUnavailable) && <div role="status" data-testid="commercial-evidence-unavailable" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{spanish ? "Las cotizaciones sin etapa formal aparecen en Nueva. La verificación de evidencia sigue pendiente para algunas; no se confirman pagos ni se eliminan obligaciones." : "Quotes without a formal stage appear in New. Evidence verification remains pending for some; no payments are confirmed or obligations removed."} <Button variant="outline" size="sm" onClick={() => quotesQuery.refetch()}>{spanish ? "Reintentar verificación" : "Retry verification"}</Button></div>}
+                {assistedAccess && assistedQuery.isLoading && <p role="status" className="mb-3 rounded-lg border border-[#4e2069]/15 bg-[#f7f3f8] p-3 text-sm text-muted-foreground">{spanish ? "Cargando cotizaciones iniciadas para completar la lista del equipo…" : "Loading Started quotes to complete the team worklist…"}</p>}
+                {assistedAccess && assistedQuery.isError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                  <span>{spanish ? "La lista base sigue disponible, pero algunas cotizaciones iniciadas no se pudieron cargar; los totales de trabajo pueden estar incompletos." : "The base list is available, but some Started quotes could not be loaded; team work totals may be incomplete."}</span>
+                  <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
+                </div>}
                 {!quotesQuery.isError && <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />}
-                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={id => setLocation(`/admin/dashboard/quotes/${id}`)} onDelete={quote => <SuperAdminDelete key={`delete-${quote.id}`} kind="quotes" id={quote.id} compact />} /> :
+                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={(id, quote) => {
+                  const origin = (quote?.quoteOrigin || "").toLowerCase();
+                  const isDraft = quote ? salesStage(quote) === "draft" : false;
+                  const route = isDraft && (origin === "public" || origin === "assisted")
+                    ? `/admin/dashboard/quotes/assisted/${encodeURIComponent(id)}`
+                    : `/admin/dashboard/quotes/${id}`;
+                  setLocation(route);
+                }} onDelete={quote => <SuperAdminDelete key={`delete-${quote.id}`} kind="quotes" id={quote.id} compact />} /> :
                   <div className="rounded-xl border border-dashed bg-[#fbf9fc] px-5 py-12 text-center">
                     <FileText className="mx-auto h-8 w-8 text-[#8d7d96]" />
-                    <p className="mt-3 font-semibold">{submitted.length === 0 ? (spanish ? "Aún no hay cotizaciones enviadas" : "No submitted quotes yet") : (spanish ? "No hay coincidencias" : "No matching quotes")}</p>
-                    <p className="mt-1 text-sm text-muted-foreground">{submitted.length === 0 ? (spanish ? "Las solicitudes aparecerán aquí después de enviarse." : "Requests will appear here once submitted.") : (spanish ? "Prueba cambiando la búsqueda o los filtros." : "Try adjusting your search or filters.")}</p>
-                    {submitted.length > 0 && <Button variant="ghost" size="sm" className="mt-2" onClick={allQuotes}>{spanish ? "Limpiar filtros" : "Clear filters"}</Button>}
+                    <p className="mt-3 font-semibold">{worklist.length === 0 ? (spanish ? "Aún no hay solicitudes" : "No requests yet") : (spanish ? "No hay coincidencias" : "No matching work")}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{worklist.length === 0 ? (spanish ? "Las solicitudes aparecerán aquí al guardarse o enviarse." : "Requests appear here when saved or submitted.") : (spanish ? "Prueba cambiando la búsqueda o los filtros." : "Try adjusting your search or filters.")}</p>
+                    {worklist.length > 0 && <Button variant="ghost" size="sm" className="mt-2" onClick={allQuotes}>{spanish ? "Limpiar filtros" : "Clear filters"}</Button>}
                   </div>)}
               </CardContent>
             </Card>

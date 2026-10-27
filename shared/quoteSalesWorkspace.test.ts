@@ -1,6 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { partitionSalesQuotes, salesStage, salesStageCounts, salesSummary, matchesSalesStage, SALES_STAGES } from "./quoteSalesWorkspace";
+import { classifyHistoricalQuote } from "./quoteLifecycle";
+import { quoteWorkspaceStage } from "./quoteWorkspace";
+
+test("public intake draft stays outside received quotes despite a folio and legacy Nueva label", () => {
+  const draft = {
+    id: "synthetic-public-intake",
+    quoteNumber: "SYNTHETIC-000037",
+    quoteOrigin: "public",
+    isPartial: true,
+    commercialStage: null,
+    workflowStatus: "intake",
+  };
+  const original = { ...draft };
+  const noSubmissionEvidence = {
+    currentSend: false, fullyPaid: false, successfulServiceCompletion: false,
+    cancelled: false, previouslyConfirmed: false,
+  };
+  const classification = classifyHistoricalQuote(draft, noSubmissionEvidence);
+  assert.equal(classification.stage, "draft");
+  assert.equal(classification.reason, "unfinished_draft");
+  for (const commercialEvidenceUnavailable of [false, true]) {
+    const projected = { ...draft, commercialState: classification.stage, commercialEvidenceUnavailable };
+    const result = partitionSalesQuotes([projected, projected]);
+    assert.deepEqual(result.submitted, []);
+    assert.deepEqual(result.drafts, [projected]);
+    assert.equal(quoteWorkspaceStage(projected), "draft", "detail and collection agree on draft classification");
+    assert.equal(salesSummary([projected]).total, 0);
+    assert.equal(salesStage(projected), "draft");
+    assert.equal(matchesSalesStage(projected, "draft"), true);
+    assert.equal(matchesSalesStage(projected, "active"), false);
+    assert.equal(salesStageCounts([projected, projected]).draft, 1);
+  }
+  assert.deepEqual(draft, original, "read classification never submits or resets the stored quote");
+});
+
+test("submitted Nueva appears once without final-offer send evidence while public draft remains separate", () => {
+  const noOfferEvidence = { currentSend: false, fullyPaid: false };
+  const submitted = {
+    id: "synthetic-submitted", quoteOrigin: "public",
+    isPartial: false, commercialStage: null, workflowStatus: "intake",
+  };
+  const classification = classifyHistoricalQuote(submitted, noOfferEvidence);
+  assert.equal(classification.stage, "submitted_new");
+  const projected = { ...submitted, commercialState: classification.stage };
+  const draft = { id: "synthetic-draft", quoteOrigin: "public", isPartial: true, commercialState: "draft" };
+  const result = partitionSalesQuotes([projected, draft, projected]);
+  assert.deepEqual(result.submitted, [projected]);
+  assert.deepEqual(result.drafts, [draft]);
+  assert.equal(quoteWorkspaceStage(projected), "submitted_new");
+  assert.equal(matchesSalesStage(projected, "submitted_new"), true);
+  assert.equal(matchesSalesStage(projected, "active"), true);
+  assert.equal(salesStageCounts(result.submitted).submitted_new, 1);
+  assert.equal(salesStageCounts(result.submitted).sent, 0);
+});
 
 test("sales collections partition all origins, deduplicate drafts and keep historical ambiguity submitted", () => {
   const records = [
@@ -24,7 +78,7 @@ test("sales collections partition all origins, deduplicate drafts and keep histo
 });
 
 test("current-state personal counts reconcile and paid cancellation is closed, not won", () => {
-  const records = SALES_STAGES.map((stage, i) => ({ id: String(i), commercialState: stage }));
+  const records = SALES_STAGES.filter(stage => stage !== "draft").map((stage, i) => ({ id: String(i), commercialState: stage }));
   records.push({ id: "6", commercialState: "lost" });
   const result = salesSummary([...records, { id: "draft", commercialState: "draft" }]);
   assert.deepEqual(result, { total: 8, active: 3, booked: 1, won: 1, closed: 2, review: 1 });

@@ -1,8 +1,9 @@
 import { COMMERCIAL_STAGES, type CommercialStage, type CommercialState } from "./quoteLifecycle";
 
-export type SalesStage = CommercialStage | "needs_review";
-export const SALES_STAGES: SalesStage[] = [...COMMERCIAL_STAGES, "needs_review"];
+export type SalesStage = CommercialStage | "needs_review" | "draft";
+export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
 export const SALES_STAGE_COLORS: Record<SalesStage, string> = {
+  draft: "#796089",
   submitted_new: "#603080", under_review: "#a35400", sent: "#265fa6",
   confirmed: "#157347", completed: "#12605a", cancelled: "#b42338", lost: "#63576e", needs_review: "#746018",
 };
@@ -24,6 +25,7 @@ export function isSalesDraft(q: SalesQuoteLike): boolean {
 }
 
 export function salesStage(q: SalesQuoteLike): SalesStage {
+  if (isSalesDraft(q)) return "draft";
   const state = q.commercialState ?? q.commercialStage;
   if (COMMERCIAL_STAGES.includes(state as CommercialStage)) return state as CommercialStage;
   // Also normalize older successful list responses that stranded unstaged
@@ -49,13 +51,15 @@ export function partitionSalesQuotes<T extends SalesQuoteLike>(quotes: T[], assi
 
 export function salesStageCounts(quotes: SalesQuoteLike[]): Record<SalesStage, number> {
   const counts = Object.fromEntries(SALES_STAGES.map(stage => [stage, 0])) as Record<SalesStage, number>;
-  for (const q of new Map(quotes.map(q => [q.id, q])).values()) if (!isSalesDraft(q)) counts[salesStage(q)]++;
+  for (const q of new Map(quotes.map(q => [q.id, q])).values()) counts[salesStage(q)]++;
   return counts;
 }
 
 export function salesSummary(quotes: SalesQuoteLike[]) {
   const c = salesStageCounts(quotes);
-  return { total: Object.values(c).reduce((a, b) => a + b, 0),
+  // Started requests are visible in the team worklist, never counted as sales
+  // submissions, verified personal credit, or conversion.
+  return { total: Object.values(c).reduce((a, b) => a + b, 0) - c.draft,
     active: c.submitted_new + c.under_review + c.sent, booked: c.confirmed, won: c.completed,
     closed: c.cancelled + c.lost, review: c.needs_review };
 }

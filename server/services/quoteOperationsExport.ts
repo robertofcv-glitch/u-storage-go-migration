@@ -1,6 +1,8 @@
 import { getStorageMoveContext, type StorageMoveQuoteLike } from "@shared/storageMoveContext";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { salesStage, type SalesQuoteLike } from "@shared/quoteSalesWorkspace";
 
-type OperationsQuote = StorageMoveQuoteLike & {
+type OperationsQuote = StorageMoveQuoteLike & SalesQuoteLike & {
   id: string;
   quoteNumber?: string | null;
   workflowStatus?: string | null;
@@ -19,6 +21,9 @@ export function toQuoteOperationsRow(quote: OperationsQuote) {
     quote_id: quote.id,
     quote_number: quote.quoteNumber ?? "",
     workflow_status: quote.workflowStatus ?? "",
+    commercial_state: salesStage(quote),
+    commercial_stage_es: COMMERCIAL_LABELS[salesStage(quote)].es,
+    commercial_stage_en: COMMERCIAL_LABELS[salesStage(quote)].en,
     service_mode: context.serviceMode,
     is_storage_connected: context.isBranchConnected ? "true" : "false",
     move_direction: context.direction ?? "",

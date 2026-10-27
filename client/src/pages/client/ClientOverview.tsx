@@ -9,6 +9,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
 import { formatAppointment } from "@shared/cityTime";
 import { useClientFetch } from "@/components/client/ClientWorkspace";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 
 interface Quote {
   id: string;
@@ -18,6 +20,9 @@ interface Quote {
   moveDate: string | null;
   homeSize: string | null;
   workflowStatus: string | null;
+  isPartial?: boolean | null;
+  commercialState?: string | null;
+  commercialStage?: string | null;
   createdAt: string | null;
 }
 
@@ -185,8 +190,8 @@ export default function ClientOverview() {
                       </p>
                     </div>
                     <div className="ml-auto">
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusBadge(quote.workflowStatus)}`}>
-                        {getStatusLabel(quote.workflowStatus, t)}
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${isSalesDraft(quote) ? "bg-purple-100 text-purple-800" : getStatusBadge(quote.workflowStatus)}`}>
+                        {isSalesDraft(quote) ? COMMERCIAL_LABELS.draft[i18n.language.startsWith("es") ? "es" : "en"] : getStatusLabel(quote.workflowStatus, t)}
                       </span>
                     </div>
                   </div>

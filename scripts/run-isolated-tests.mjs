@@ -11,6 +11,11 @@ import pg from "pg";
 const env = Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG"].flatMap(key =>
   process.env[key] ? [[key, process.env[key]]] : []));
 Object.assign(env, { NODE_ENV: "test", MIGRATION_MODE: "true" });
+// Explicit, boolean-only browser test selectors; never inherit arbitrary
+// workspace environment or credentials to request a bounded regression run.
+for (const key of ["QUOTE_STARTED_MATRIX_ONLY", "QUOTE_INTAKE_MATRIX_ONLY"]) {
+  if (process.env[key] === "true") env[key] = "true";
+}
 const runId = randomBytes(16).toString("hex");
 const root = await mkdtemp(join(tmpdir(), "isolated-tests-"));
 const data = join(root, "postgres");

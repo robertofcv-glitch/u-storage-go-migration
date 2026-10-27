@@ -34,7 +34,7 @@ type Props = {
   quoteId: string;
   quote?: {
     id?: string;
-    commercialStage?: string | null; isPartial?: boolean | null;
+    commercialStage?: string | null; isPartial?: boolean | null; quoteOrigin?: string | null;
     commercialClosedReason?: string | null;
     workflowMode?: string | null; workflowStatus?: string | null; priceProposalAmount?: string | null;
     finalPrice?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null;
@@ -560,9 +560,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const commercialVerified = commercial.isSuccess && !commercial.isError;
   const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
     draft: {
-      title: t(lang, "Completar borrador", "Complete draft"),
-      summary: t(lang, "Falta completar la solicitud antes de entrar al flujo comercial.", "Complete the request before it enters the commercial flow."),
-      action: t(lang, "Completar datos", "Complete intake"),
+      title: t(lang, "Iniciada · completar con el cliente", "Started · complete with the customer"),
+      summary: t(lang, "La mudanza está iniciada, pero no enviada. Completa ruta, fechas, inventario y contacto con el cliente antes de formalizar la solicitud.", "The move has been started but not submitted. Complete route, dates, inventory and contact with the customer before submitting the request."),
+      action: t(lang, "Continuar con el cliente", "Continue with customer"),
     },
     needs_review: {
       title: t(lang, "Conciliar registro histórico", "Reconcile historical record"),
@@ -678,6 +678,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
                 if (commercialStage === "sent") {
                   document.getElementById("sent-quote-followup")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  return;
+                }
+                if (commercialStage === "draft" && ["public", "assisted"].includes(quote?.quoteOrigin || "")) {
+                  setLocation(`/admin/dashboard/quotes/assisted/${quoteId}`);
                   return;
                 }
                 onNavigate?.(commercialStage === "under_review" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");

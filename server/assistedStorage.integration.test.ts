@@ -101,6 +101,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       fromAddress: "Synthetic origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
       homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
       preferredMoveDates: ["2035-01-01"], storageContractStatus: null,
+      inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
     }));
     assert.equal((await request(`${endpoint}/finalize`, "POST")).status, 400, "unanswered move-in cannot finalize");
     await expectOk(await request(endpoint, "PATCH", { storageContractStatus: "existing" }));
@@ -142,6 +143,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       fromAddress: "Synthetic origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
       homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
       preferredMoveDates: ["2035-01-01"], storageContractStatus: "existing",
+      inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
     }));
     await expectOk(await request(secondEndpoint, "PATCH", { storageExistingAreaM2: 1, storageExistingHeightM: 1 }));
     await expectOk(await request(`${secondEndpoint}/finalize`, "POST"));
@@ -156,6 +158,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       fromAddress: branch.address, toAddress: "Synthetic destination", fromBranchId: branch.id, toBranchId: null,
       homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
       storageContractStatus: "existing", storageExistingAreaM2: 10, storageExistingHeightM: 3,
+      inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
     }));
     const out = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
     assert.equal(out.quote.storageExistingAreaM2, null);

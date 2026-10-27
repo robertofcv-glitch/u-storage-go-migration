@@ -8,7 +8,8 @@ export function hasCommercialConfirmation(quote?: { commercialStage?: string | n
   return !!quote && (quote.commercialStage === "confirmed" || !!quote.commercialConfirmedAt);
 }
 export const COMMERCIAL_LABELS: Record<CommercialState, { en: string; es: string }> = {
-  draft: { en: "Draft", es: "Borrador" },
+  // Iniciada is the visible first stage; the persisted draft state is unchanged.
+  draft: { en: "Started", es: "Iniciada" },
   needs_review: { en: "Historical record — review required", es: "Registro histórico — requiere revisión" },
   submitted_new: { en: "New", es: "Nueva" },
   under_review: { en: "In review", es: "En revisión" },

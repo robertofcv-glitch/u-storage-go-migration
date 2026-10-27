@@ -10,12 +10,14 @@ export type SalesQuoteRow = {
   quoteNumber?: string | null;
   contactName?: string | null;
   contactEmail?: string | null;
+  contactPhone?: string | null;
   fromAddress?: string | null;
   toAddress?: string | null;
   moveDate?: string | null;
   createdAt?: string | null;
   commercialStage?: string | null;
   commercialState?: string | null;
+  quoteOrigin?: string | null;
   commercialEvidenceUnavailable?: boolean;
   commercialClassificationFallback?: boolean;
   isPartial?: boolean | null;
@@ -27,19 +29,19 @@ export type SalesQuoteRow = {
   estimatedCurrency?: string | null;
   followUpOwner?: { id?: string; fullName?: string | null; email?: string | null } | null;
   followUpOwnerId?: string | null;
-  user?: { fullName?: string | null; email?: string | null } | null;
+  user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;
 };
 
 type Props<T extends SalesQuoteRow> = {
   quotes: T[];
   spanish: boolean;
   view: "list" | "board";
-  onOpen: (id: string) => void;
+  onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => ReactNode;
 };
 
 function stageLabel(stage: SalesStage, spanish: boolean) {
-  return COMMERCIAL_LABELS[stage as CommercialStage | "needs_review"][spanish ? "es" : "en"];
+  return COMMERCIAL_LABELS[stage as CommercialStage | "needs_review" | "draft"][spanish ? "es" : "en"];
 }
 
 function QuoteCard<T extends SalesQuoteRow>({
@@ -50,7 +52,7 @@ function QuoteCard<T extends SalesQuoteRow>({
 }: {
   quote: T;
   spanish: boolean;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => React.ReactNode;
 }) {
   const stage = salesStage(quote);
@@ -69,6 +71,13 @@ function QuoteCard<T extends SalesQuoteRow>({
     ? `${Number(amount).toLocaleString(spanish ? "es-MX" : "en-US")}${currency ? ` ${currency}` : ""}`
     : "—";
   const identifier = quote.quoteNumber || quote.id;
+  const origin = (quote.quoteOrigin || "").toLowerCase();
+  const isContinuableDraft = stage === "draft" && (origin === "public" || origin === "assisted");
+  const sourceLabel = origin === "public"
+    ? (spanish ? "Pública" : "Public")
+    : origin === "assisted"
+      ? (spanish ? "Asistida" : "Assisted")
+      : null;
 
   return (
     <article
@@ -90,9 +99,9 @@ function QuoteCard<T extends SalesQuoteRow>({
 
       <div className="mt-2 min-w-0">
         <p className="break-words text-[15px] font-semibold leading-snug text-[#24152e]" title={customer}>{customer}</p>
-        {quote.contactName && (quote.contactEmail || quote.user?.email) && (
-          <p className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{quote.contactEmail || quote.user?.email}</p>
-        )}
+        {(quote.contactEmail || quote.user?.email) && <p className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{quote.contactEmail || quote.user?.email}</p>}
+        {(quote.contactPhone || quote.user?.phone) && <p className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{quote.contactPhone || quote.user?.phone}</p>}
+        {sourceLabel && <Badge variant="outline" className="mt-1 border-[#4e2069]/20 text-[10px] font-medium text-[#6d6075]">{spanish ? `Origen · ${sourceLabel}` : `Source · ${sourceLabel}`}</Badge>}
       </div>
 
       <div className="mt-3 grid min-w-0 gap-1.5 rounded-lg bg-[#f8f5f9] px-2.5 py-2 text-xs">
@@ -135,9 +144,9 @@ function QuoteCard<T extends SalesQuoteRow>({
             variant="outline"
             size="sm"
             className="h-8 border-[#4e2069]/25 px-2.5 text-xs font-semibold text-[#4e2069] hover:bg-[#f4eff7] focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
-            onClick={() => onOpen(quote.id)}
+            onClick={() => onOpen(quote.id, quote)}
           >
-            {spanish ? "Abrir" : "Open"}<ChevronRight className="ml-1 h-3.5 w-3.5" />
+            {isContinuableDraft ? (spanish ? "Continuar" : "Continue") : (spanish ? "Abrir" : "Open")}<ChevronRight className="ml-1 h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
@@ -205,7 +214,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
         <p className="text-xs text-muted-foreground">
-          {spanish ? "Consulta las siete etapas · abre una tarjeta para ver el detalle" : "Seven stages · open a card to view its details"}
+          {spanish ? "Iniciada primero, seguida de las etapas comerciales · abre una tarjeta para continuar o ver el detalle" : "Started first, followed by commercial stages · open a card to continue or view details"}
         </p>
         <div className="flex items-center gap-1.5">
           <span className="mr-1 text-[11px] text-muted-foreground">{spanish ? "Recorrer etapas" : "Browse stages"}</span>

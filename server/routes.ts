@@ -2,6 +2,7 @@ import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay"
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
@@ -95,7 +96,7 @@ import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
-import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
+import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft, isContinuableSalesOrigin } from "./services/assistedDraftClosure";
 import { inspectAssistedDiscardCapability } from "./services/assistedDiscardReadiness";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
@@ -160,6 +161,8 @@ import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
+import { validQuoteSubmission, quoteContactEmailSchema } from "@shared/quoteSubmission";
+import { guestQuoteSubmissions } from "@shared/schema";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
 import { internalQuoteScope } from "./services/internalQuoteScope";
 import { quoteProspects, clientProspects } from "@shared/schema";
@@ -1244,9 +1247,10 @@ export async function registerRoutes(
       const quotes = await Promise.all(rawQuotes.map(sanitizeQuoteForClient));
 
       // Calculate stats
-      const pendingQuotes = quotes.filter(q => ['intake', 'triage', 'bidding_open'].includes(q.workflowStatus || ''));
-      const activeQuotes = quotes.filter(q => ['selection', 'confirmed', 'scheduled'].includes(q.workflowStatus || ''));
-      const completedQuotes = quotes.filter(q => q.workflowStatus === 'completed');
+      const submittedQuotes = quotes.filter(q => !isSalesDraft(q));
+      const pendingQuotes = submittedQuotes.filter(q => ['intake', 'triage', 'bidding_open'].includes(q.workflowStatus || ''));
+      const activeQuotes = submittedQuotes.filter(q => ['selection', 'confirmed', 'scheduled'].includes(q.workflowStatus || ''));
+      const completedQuotes = submittedQuotes.filter(q => q.workflowStatus === 'completed');
 
       res.json({
         user: user ? { id: user.id, fullName: user.fullName, email: user.email, phone: user.phone } : null,
@@ -3950,12 +3954,12 @@ export async function registerRoutes(
   // All staff with access to the Sales workspace can use assisted sales.
   // Never creates an account for walk-in/phone-only leads.
   const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), assistedPersistenceAccess] as any;
-  // Original-creator scope applies to direct links and mutations as well as the
-  // list. Follow-up reassignment and quote-management grants do not transfer it.
+  // Sales can collaborate on started public/assisted requests. Discard remains
+  // a separate creator/superadmin-only operation with its original guard.
   const assistedDraftGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
-        await assertAssistedDraftAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+        await assertAssistedDraftAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole, "access", true);
         next();
       } catch (error) {
         if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
@@ -3965,7 +3969,7 @@ export async function registerRoutes(
     }, assistedPersistenceAccess] as any;
   const visibleAssistedDrafts = async <T extends { quoteOrigin?: string | null; isPartial?: boolean | null; createdByAdminId?: string | null }>(items: T[], req: Request) => {
     const actor = await assistedDiscardActor(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
-    return items.filter(q => !q.isPartial || canAccessQuoteDraft({ createdByAdminId: q.createdByAdminId ?? null }, actor));
+    return items.filter(q => !q.isPartial || canAccessQuoteDraft({ createdByAdminId: q.createdByAdminId ?? null, quoteOrigin: q.quoteOrigin ?? null }, actor));
   };
   app.post("/api/admin/assisted-quotes/drafts/:id/storage-handoff", ...assistedDraftGuard, async (req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
@@ -4083,7 +4087,7 @@ export async function registerRoutes(
     const drafts = quotes.filter(q => canAccessAssistedDraft(q, actor))
       .map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
     res.set("Cache-Control", "no-store").json({
-      drafts, scope: actor.superadmin ? "all" : "own",
+      drafts, scope: "all",
       discard: { allowed: drafts.some(q => q.discard.allowed), available: readiness.available, reason: readiness.reason,
         checkedAt: readiness.checkedAt,
         // Authenticated superadmin only. No URLs, credentials, actor/customer
@@ -4148,7 +4152,7 @@ export async function registerRoutes(
   app.get(["/api/admin/assisted-quotes/drafts/:id", "/api/admin/quotes/assisted/drafts/:id"], ...assistedDraftGuard, async (req: Request, res: Response) => {
     try {
       const quote = await storage.getQuoteWithDetails(req.params.id);
-      if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+      if (!quote || !isContinuableSalesOrigin(quote.quoteOrigin)) throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Started quote not found");
       await assertDraftOpen(quote.id);
       if (!quote.isPartial) throw new AssistedDraftError("DRAFT_ALREADY_SUBMITTED", 409, "Quote is already finalized. Return to Quotes.");
       res.json({ quote });
@@ -4212,7 +4216,8 @@ export async function registerRoutes(
       }
       Object.assign(data, endpointSelection(body));
       Object.assign(data, {
-        actingEmployeeId: existing.actingEmployeeId || actorId,
+        // Original source/creator/acting employee are immutable. The current
+        // collaborator belongs in the activity event, not creator provenance.
         contactName: body.customerName ?? body.contactName,
         contactEmail: body.customerEmail !== undefined || body.contactEmail !== undefined
           ? normalizeEmail(body.customerEmail ?? body.contactEmail) : undefined,
@@ -4240,7 +4245,7 @@ export async function registerRoutes(
       });
       await assistedEvent(quote.id, "draft_saved", actorId, { fields: Object.keys(data) });
       return quote;
-      });
+      }, { allowPublic: true });
       res.json({ quote: savedQuote });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
@@ -4257,7 +4262,7 @@ export async function registerRoutes(
       description: "Assisted quote draft resumed",
     });
         return storage.getQuoteWithDetails(draft.id);
-      });
+      }, { allowPublic: true });
     res.json({ quote });
     } catch (error) {
       if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
@@ -4280,16 +4285,29 @@ export async function registerRoutes(
         throw new AssistedDraftError("INVALID_DRAFT", 400, "Complete route and availability before submitting");
       }
       const inventory = await storage.getInventoryByQuote(quote.id);
+      if (!validQuoteSubmission(quote, inventory, false)) {
+        throw new AssistedDraftError("INVALID_DRAFT", 400,
+          "Complete valid route, dates, inventory and storage decisions before submitting.");
+      }
       const inventoryLoad = await quoteInventoryLoad(quote, inventory, db, true);
-      const finalized = await storage.updateQuote(quote.id, { isPartial: false, workflowStatus: "intake",
+      const finalized = await storage.updateQuote(quote.id, { isPartial: false, commercialStage: "submitted_new", workflowStatus: "intake",
         finalReview: { ...quote.finalReview, inventoryLoad } });
+      // This is an actual, validated phone submission, not a recovered or
+      // fabricated historical receipt. Retain customer access without claiming
+      // their account for the employee or activating customer messaging.
+      const email = quoteContactEmailSchema.safeParse(finalized.contactEmail);
+      if (quote.quoteOrigin === "public" && !quote.userId && email.success) {
+        await db.insert(guestQuoteSubmissions).values({
+          quoteId: quote.id, contactEmail: email.data,
+        }).onConflictDoNothing();
+      }
       await storage.createQuoteActivityLog({
         quoteId: quote.id, actionType: "assisted_draft_finalized", actorType: "admin", actorId: getCallerUserId(req),
         description: "Assisted quote finalized",
       });
       await assistedEvent(quote.id, "quote_submitted", getCallerUserId(req));
       return finalized;
-      }, { allowSubmitted: true });
+      }, { allowSubmitted: true, allowPublic: true });
       res.json({ quote: finalized });
     } catch (error: any) {
       if (sendQuoteEligibilityError(res, error)) return;
