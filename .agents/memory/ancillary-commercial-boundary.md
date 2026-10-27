@@ -8,6 +8,18 @@ empaque, and Servicio de Acomodo. Unconfigured services must remain inactive
 and unavailable for new quote selection until their pricing details are set.
 Historical review-priced evidence remains readable.
 
+The commercial review selector must link directly to the platform's currently
+active additional-services catalog, rather than present the starting list as
+fixed quote options.
+
+**Why:** The owner explicitly said the additional services should be directly
+linked to active services available in the platform and flagged the review
+selector as apparently hardcoded.
+
+**How to apply:** Keep current selectable services distinct from retained
+inactive/historical selections. Starting identities are compatibility history,
+not authority to offer an unconfigured or deactivated service.
+
 **Why:** The owner requested this simplified starting list without approving
 actual prices; seeded examples are not commercial authorization. The owner later
 explicitly required incomplete services to stay inactive, superseding the
