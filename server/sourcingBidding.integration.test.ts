@@ -84,7 +84,9 @@ async function fixture(count = 2) {
     return { key: randomUUID(), expectedVersion: row.sourcingVersion, expectedReviewVersion: row.quoteReviewVersion,
       expectedCommercialVersion: row.commercialVersion };
   };
-  const open = async (ms = 1000, extra: any = {}) => openRound(q.id, { ...await versions(),
+  // Full validation runs browser builds concurrently; leave setup/lock-wait
+  // headroom while still exercising the real database deadline via expire().
+  const open = async (ms = 5000, extra: any = {}) => openRound(q.id, { ...await versions(),
     expectedJobHash: (await biddingPreview(q.id)).jobHash, partnerIds: partners.slice(0, count).map(p => p.id),
     deadline: new Date(Date.now() + ms), timezone: "America/Mexico_City", ...extra }, admin.id);
   const bidBody = (r: any, extra: any = {}) => ({

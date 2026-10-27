@@ -88,7 +88,7 @@ test("operational company permissions require completed onboarding", async () =>
   }
 });
 
-test("partner company PATCH persists onboarding readiness and unlocks operations", async () => {
+test("partner company PATCH validates profile completion without trusting operational readiness claims", async () => {
   const userId = randomUUID();
   const companyId = randomUUID();
   let server: any;
@@ -116,6 +116,8 @@ test("partner company PATCH persists onboarding readiness and unlocks operations
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
+        expectedCompanyId: companyId,
+        companyName: "Patch socio",
         operatingTimezone: "America/Mexico_City",
         serviceCapabilities: ["moving", "packing"],
         travelBufferMinutes: 90,
@@ -132,7 +134,7 @@ test("partner company PATCH persists onboarding readiness and unlocks operations
     assert.equal(profile.travelBufferMinutes, 90);
     assert.equal(profile.turnaroundBufferMinutes, 45);
     assert.equal(profile.onboardingComplete, true);
-    assert.deepEqual(profile.onboardingReadiness, { profile: true, fleet: true });
+    assert.equal(profile.onboardingReadiness, null, "Profile saves cannot self-approve fleet or operational readiness");
     const middleware = requireCompanyPermission("dispatch:manage");
     let nextCalled = false;
     await middleware(

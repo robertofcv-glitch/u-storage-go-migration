@@ -15,6 +15,18 @@ dispatch label despite the documented canonical commercial stage.
 and restricted launch requirements before changing assertions or product logic.
 Keep negative tests for forged writes, and test reload/resave as well as creation.
 
+Real-time deadline fixtures need setup and lock-wait headroom during parallel
+validation; do not loosen the application's deadline checks to fix fixture
+expiry.
+
+**Why:** Individually passing bidding cases expired during concurrent browser
+builds, while a page-load timeout occurred after the expected page rendered
+without browser errors.
+
+**How to apply:** Keep actual expiry assertions and database guards. Give test
+deadlines realistic margins and use DOM readiness plus rendered assertions
+rather than waiting for unrelated page resources.
+
 After task merges, distinguish frontend hot reload from a restarted backend
 before diagnosing old catalog responses as a database rollout problem.
 

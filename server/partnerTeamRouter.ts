@@ -14,6 +14,7 @@ import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
 import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 import { eligibleOrganizationAccount } from "./services/adminMoverCreation";
+import { companyProfileSetup } from "@shared/companyProfileSetup";
 
 class TeamError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -45,9 +46,9 @@ async function owner(tx: any, req: any) {
     eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.role, "owner"), eq(partnerCompanyMemberships.status, "active")));
   const [company] = await tx.select().from(companies).where(eq(companies.id, req.company.id));
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id));
-  if (!membership || !company?.isActive || profile?.partnerStatus !== "active")
+   if (!membership || !company?.isActive || !["partner", "both"].includes(company.classification) || profile?.partnerStatus !== "active")
     throw new TeamError("Active approved company owner required / Se requiere propietario de empresa habilitada", 403);
-  if (!profile.onboardingComplete)
+   if (!companyProfileSetup(profile).complete)
     throw new TeamError("Complete company setup before managing access / Completa la configuración de la empresa antes de administrar accesos", 403);
   if (req.body?.expectedCompanyId !== req.company.id) throw new TeamError("Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor");
 }
@@ -132,6 +133,9 @@ export function registerPartnerTeamRouter() {
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
     res.set("Cache-Control", "no-store");
     const personnelAvailable = await partnerPersonnelSchemaReady();
+    const setup = { ...companyProfileSetup(req.company),
+      isOwner: req.companyMembership.role === "owner",
+      approved: req.company.partnerStatus === "active" };
     const rows = await db.select({ membership: { ...partnerMembershipAccountColumns,
       personnelId: personnelAvailable ? partnerCompanyMemberships.personnelId : sql<string | null>`null` },
       user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })
@@ -139,8 +143,8 @@ export function registerPartnerTeamRouter() {
       .where(eq(partnerCompanyMemberships.companyId, req.company.id));
     if (!personnelAvailable) return res.json({
       members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })),
-      personnel: [], commitments: [], personnelAvailable: false,
-      setupReason: "El acceso administrativo está disponible. La vinculación operativa requiere la configuración protegida de personal. / Administrative access is available. Operational linking requires protected personnel setup.",
+      personnel: [], commitments: [], personnelAvailable: false, setup,
+      setupReason: { es: "La vinculación operativa requiere la configuración protegida de personal.", en: "Operational linking requires protected personnel setup." },
     });
     const personnel = await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role,
       identityKind: partnerCrews.identityKind, isActive: partnerCrews.isActive, memberUserId: partnerCrews.memberUserId, email: partnerCrews.email,
@@ -152,7 +156,7 @@ export function registerPartnerTeamRouter() {
       .from(crewAssignmentReservations).innerJoin(partnerCrews, eq(partnerCrews.id, crewAssignmentReservations.crewId))
       .where(and(eq(partnerCrews.moverProfileId, req.company.id), gt(crewAssignmentReservations.endsAt, new Date()),
         inArray(crewAssignmentReservations.status, ["tentative", "confirmed"]), isNull(crewAssignmentReservations.releasedAt)));
-    res.json({ members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })), personnel, commitments, personnelAvailable: true });
+    res.json({ members: rows.map(row => ({ ...row, membership: teamMembershipView(row.membership) })), personnel, commitments, personnelAvailable: true, setup });
   }));
   r.post("/partner/company/invitations", requireCompanyPermission("members:manage"), handle(async (req, res) => {
     const input = z.object({ email: z.string().trim().email().transform(s => s.toLowerCase()).optional(),
@@ -243,7 +247,7 @@ export function registerPartnerTeamRouter() {
       const [company] = await tx.select({ company: companies, profile: moverProfiles }).from(companies)
         .innerJoin(moverProfiles, eq(moverProfiles.id, companies.id)).where(eq(companies.id, row.companyId));
       if (!company?.company.isActive || !["partner", "both"].includes(company.company.classification) ||
-        company.profile.partnerStatus !== "active" || !company.profile.onboardingComplete)
+        company.profile.partnerStatus !== "active" || !companyProfileSetup(company.profile).complete)
         throw new TeamError("Partner company is not ready for team access / La empresa aún no está habilitada para acceso de equipo", 403);
       const [duplicate] = await tx.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
       if (duplicate) throw new TeamError("Account already belongs to this company / La cuenta ya pertenece a esta empresa");

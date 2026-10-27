@@ -129,7 +129,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
   page.setDefaultTimeout(12_000);
   page.on("pageerror", error => errors.push(error.message));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
-  const visit = (suffix = "") => page.goto(`${base}/admin/dashboard/usuarios${suffix}`);
+  const visit = (suffix = "") => page.goto(`${base}/admin/dashboard/usuarios${suffix}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
   const confirmRelationship = async () => {
     await page.getByRole("button", { name: "Preview change", exact: true }).click();
     await page.getByRole("button", { name: "Review and confirm", exact: true }).click();

@@ -58,6 +58,10 @@ args = "sourcing-bidding"
 task = "workflow.run"
 args = "organization-management"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "mover-setup"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -121,6 +125,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "node scripts/run-isolated-tests.mjs server/organizationManagement.integration.test.ts server/organizationVisibility.test.ts server/organizationManagement.browser.test.ts server/adminMoverCreation.integration.test.ts server/adminMoverCreation.browser.test.ts server/partnerTeam.integration.test.ts server/companyAuthorization.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "mover-setup"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs server/moverSetup.integration.test.ts server/moverSetup.browser.test.ts server/companyTeamCreation.integration.test.ts server/membershipOnboarding.integration.test.ts server/membershipOnboarding.browser.test.ts client/src/pages/mover/MoverTeam.browser.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

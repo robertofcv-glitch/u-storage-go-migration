@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useSearch } from "wouter";
+import { companyProfileSetup } from "@shared/companyProfileSetup";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { usePartnerDetails } from "@/hooks/usePartnerDetails";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +45,16 @@ export default function MoverProfile() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [, navigate] = useLocation();
+  const search = useSearch();
+  const fromTeam = new URLSearchParams(search).get("completeSetup") === "team";
+  const openedSetup = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const { active, can } = usePartnerCompany();
 
   const { data: details, isLoading } = usePartnerDetails();
@@ -87,20 +99,30 @@ export default function MoverProfile() {
            travelBufferMinutes: parseInt(data.travelBufferMinutes) || 0,
            turnaroundBufferMinutes: parseInt(data.turnaroundBufferMinutes) || 0,
            onboardingComplete: true,
+            expectedCompanyId: active?.company.id,
          }),
       });
-      if (!response.ok) throw new Error('Failed to update profile');
+      if (!response.ok) throw new Error((await response.json()).message || 'Failed to update profile');
       return response.json();
     },
-    onSuccess: () => {
-       queryClient.invalidateQueries({ queryKey: ['partner-company'] });
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['partner-company'] }),
+        queryClient.invalidateQueries({ queryKey: ['partner-companies'] }),
+        queryClient.invalidateQueries({ queryKey: ['partner-company-team'] }),
+      ]);
+      if (!mounted.current) return;
+      setSaveError("");
       setEditDialogOpen(false);
       toast({
         title: t('common.success'),
         description: t('dashboard.mover.profile.updateSuccess'),
       });
+      if (fromTeam) navigate(`/mover/dashboard/company?partnerCompany=${encodeURIComponent(active!.company.id)}`);
     },
     onError: () => {
+      if (!mounted.current) return;
+      setSaveError(i18n.language.startsWith("es") ? "No se guardó el perfil. Revisa el nombre (1–200 caracteres), la zona horaria y los valores numéricos e inténtalo de nuevo." : "The profile was not saved. Check the company name (1–200 characters), time zone and numeric values, then try again.");
       toast({
         title: t('common.error'),
         description: t('dashboard.mover.profile.updateError'),
@@ -110,6 +132,7 @@ export default function MoverProfile() {
   });
 
   const openEditDialog = () => {
+    setSaveError("");
     if (profileData) {
       setEditForm({
         companyName: profileData.companyName || "",
@@ -131,6 +154,12 @@ export default function MoverProfile() {
     }
     setEditDialogOpen(true);
   };
+  useEffect(() => {
+    if (fromTeam && profileData && can("company:manage") && !openedSetup.current) {
+      openedSetup.current = true;
+      openEditDialog();
+    }
+  }, [fromTeam, profileData, can]);
 
   const updateEditField = (field: string, value: string | string[]) => {
     setEditForm(prev => ({ ...prev, [field]: value }));
@@ -145,7 +174,7 @@ export default function MoverProfile() {
     }
   };
 
-  const isSpanish = i18n.language === 'es';
+  const isSpanish = i18n.language.startsWith('es');
 
   const sidebarLinks = [
     { href: "/mover/dashboard", label: t('dashboard.mover.nav.overview'), icon: LayoutDashboard },
@@ -209,10 +238,11 @@ export default function MoverProfile() {
                 <DialogTitle>{t('dashboard.mover.profile.editTitle')}</DialogTitle>
               </DialogHeader>
               <div className="space-y-6 py-4">
+                 <p className="text-sm">{isSpanish ? "Para completar el perfil solo se requiere el nombre de la empresa (1–200 caracteres). Los demás datos son opcionales. Esto no aprueba documentos ni habilita la operación." : "Only the company name (1–200 characters) is required to complete the profile. Other details are optional. This does not approve documents or enable operations."}</p>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>{t('onboarding.companyName')}</Label>
-                    <Input value={editForm.companyName} onChange={(e) => updateEditField('companyName', e.target.value)} />
+                    <Input aria-label={t('onboarding.companyName')} maxLength={200} required value={editForm.companyName} onChange={(e) => updateEditField('companyName', e.target.value)} />
                   </div>
                   <div className="space-y-2">
                     <Label>{t('onboarding.taxId')}</Label>
@@ -261,13 +291,15 @@ export default function MoverProfile() {
                   <Input value={editForm.serviceAreas} onChange={(e) => updateEditField('serviceAreas', e.target.value)} placeholder="CDMX, Guadalajara, Monterrey" />
                 </div>
                  <div className="grid gap-4 sm:grid-cols-3"><div className="space-y-2 sm:col-span-2"><Label>{isSpanish ? "Sitio web" : "Website"}</Label><Input type="url" value={editForm.website} onChange={(e) => updateEditField('website', e.target.value)} placeholder="https://..." /></div><div className="space-y-2"><Label>{isSpanish ? "Buffer de viaje (min)" : "Travel buffer (min)"}</Label><Input type="number" value={editForm.travelBufferMinutes} onChange={(e) => updateEditField('travelBufferMinutes', e.target.value)} /></div></div>
-                <Button onClick={() => updateMutation.mutate(editForm)} className="w-full bg-[var(--usg-orange)] text-[var(--usg-ink)] hover:bg-orange-600" disabled={updateMutation.isPending}>
+                {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+                <Button onClick={() => updateMutation.mutate(editForm)} className="w-full bg-[var(--usg-orange)] text-[var(--usg-ink)] hover:bg-orange-600" disabled={updateMutation.isPending || !companyProfileSetup(editForm).requirementsMet}>
                   {updateMutation.isPending ? t('common.loading') : t('common.save')}
                 </Button>
               </div>
             </DialogContent>
           </Dialog>
         </div>
+        {fromTeam && <Button variant="outline" onClick={() => navigate(`/mover/dashboard/company?partnerCompany=${encodeURIComponent(active!.company.id)}`)}>{isSpanish ? "Volver a Empresa y equipo" : "Return to Company & team"}</Button>}
 
         {profileData ? (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">

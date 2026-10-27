@@ -127,7 +127,7 @@ test("membership-derived Socio lifecycle and atomic retry-safe authenticated cre
     });
     await t.test("admin linking activates Socio without registration or grants; ineligible states do not", async () => {
       const linked = await identity("linked");
-      const input = { operation: "add", companyId: first.companyId, userId: linked.id, role: "viewer" };
+      const input = { operation: "add", companyId: first.companyId, userId: linked.id, role: "admin" };
       const preview = await request("/api/admin/organization/relationships/preview", "POST", { change: input }, "root");
       assert.equal(preview.status, 200);
       const impact = await preview.json();

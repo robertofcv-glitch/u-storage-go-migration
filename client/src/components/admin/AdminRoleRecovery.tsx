@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
@@ -30,11 +31,11 @@ export function AdminRoleRecovery({ roles }: { roles: { slug: string; name: stri
     <p>{es ? "Tu selección anterior ya no está disponible. No se ha activado otro rol automáticamente."
       : "Your previous selection is no longer available. No other role has been activated automatically."}</p>
     <label className="block" htmlFor="recover-platform-role">{es ? "Rol de plataforma" : "Platform role"}</label>
-    <select id="recover-platform-role" className="h-10 w-full rounded-md border bg-background px-3"
+    <PlatformSelect id="recover-platform-role" className="h-10 w-full rounded-md border bg-background px-3"
       value={selected} disabled={change.isPending} onChange={event => setSelected(event.target.value)}>
       <option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>
       {roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}
-    </select>
+    </PlatformSelect>
     {change.isError && <p>{es ? "No se pudo verificar el acceso. Actualiza la página e inténtalo de nuevo."
       : "Access could not be verified. Refresh the page and try again."}</p>}
     <Button disabled={!selected || change.isPending} onClick={() => change.mutate()}>

@@ -56,6 +56,7 @@ test("partner team role/access screen renders distinctly in English and Spanish 
       ] : [], emailExists: term === "already-member@example.test" } });
     });
     await page.route("**/api/partner/company/team", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      setup: { complete: true, requirementsMet: true, needsReconciliation: false, unmetRequirements: [], isOwner: true, approved: true },
       members: [
         { membership: { id: "m-1", role: "owner", status: "active", userId: "u-1" }, user: { id: "u-1", email: "owner@example.test", fullName: "Elena Márquez" } },
         { membership: { id: "m-2", role: "operative", status: "pending", userId: "u-2", invitedEmail: "luis@example.test", personnelId: "p-2", invitationExpiresAt: "2020-01-01T00:00:00.000Z" }, user: null },

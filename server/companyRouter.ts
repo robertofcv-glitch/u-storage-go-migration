@@ -21,6 +21,9 @@ import { companyMemberOptions } from "./services/companyMemberOptions";
 import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 import { createAdminMover, eligibleMoverOwner, MoverOwnerUnavailable, MoverCreationFailure } from "./services/adminMoverCreation";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
+import { companyProfileSetup } from "@shared/companyProfileSetup";
+import { hasRevokedPartnerProfile } from "./companyAuthorization";
+import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -741,6 +744,9 @@ export function registerCompanyRouter() {
   });
   r.get("/partner/company", requirePermission("company:read"), (req: any, res) => res.json({ company: safeCompany(req.company), membership: membershipView(req.companyMembership), permissions: req.companyPermissions }));
   r.patch("/partner/company", requirePermission("company:manage"), validateCompanyName("companyName"), async (req: any, res) => {
+    if ((req.get("X-Partner-Company") || req.body?.expectedCompanyId) !== req.company.id ||
+        req.body?.expectedCompanyId && req.body.expectedCompanyId !== req.company.id)
+      return res.status(409).json({ message: "Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor" });
     const allowed = ["companyName","businessEmail","contactPhone","contactWhatsApp","website","description","taxId","insuranceInfo","serviceAreas","moveTypes","vehicleTypes","fleetSize","crewSize","yearsInBusiness","operatingHours","operatingTimezone","serviceCapabilities","travelBufferMinutes","turnaroundBufferMinutes","onboardingComplete","onboardingReadiness"];
     const data: any = {}; for (const k of allowed) if (req.body[k] !== undefined) data[k] = req.body[k]; data.updatedAt = new Date();
     if (data.operatingTimezone !== undefined && (typeof data.operatingTimezone !== "string" || data.operatingTimezone.length < 1 || data.operatingTimezone.length > 100)) return res.status(400).json({ message: "Invalid operating timezone" });
@@ -750,8 +756,50 @@ export function registerCompanyRouter() {
     }
     if (data.onboardingComplete !== undefined && typeof data.onboardingComplete !== "boolean") return res.status(400).json({ message: "Invalid onboarding completion value" });
     if (data.onboardingReadiness !== undefined && (data.onboardingReadiness === null || typeof data.onboardingReadiness !== "object" || Array.isArray(data.onboardingReadiness))) return res.status(400).json({ message: "Invalid onboarding readiness" });
-    const [row] = await db.update(moverProfiles).set(data).where(eq(moverProfiles.id, req.company.id)).returning();
-    await log(req, "company.updated", req.company.id, { fields: Object.keys(data) }); res.json(row);
+    if (data.companyName !== undefined && !companyProfileSetup(data).requirementsMet)
+      return res.status(400).json({ message: "Company name required (1–200 nonblank characters) / Se requiere nombre de empresa (1–200 caracteres)" });
+    for (const field of ["fleetSize", "crewSize", "yearsInBusiness"]) {
+      if (data[field] !== undefined && data[field] !== null && (!Number.isInteger(data[field]) || data[field] < 0 || data[field] > 10000))
+        return res.status(400).json({ message: `Invalid ${field}` });
+    }
+    for (const field of ["serviceAreas", "moveTypes", "vehicleTypes"]) {
+      if (data[field] !== undefined && data[field] !== null && (!Array.isArray(data[field]) || data[field].some((value: unknown) => typeof value !== "string")))
+        return res.status(400).json({ message: `Invalid ${field}` });
+    }
+    for (const field of ["businessEmail", "contactPhone", "contactWhatsApp", "website", "description", "taxId", "insuranceInfo", "operatingHours"]) {
+      if (data[field] !== undefined && data[field] !== null && typeof data[field] !== "string")
+        return res.status(400).json({ message: `Invalid ${field}` });
+    }
+    // Completion is a validated profile save, never a flag-only repair.
+    const completionRequested = data.onboardingComplete === true;
+    delete data.onboardingComplete;
+    delete data.onboardingReadiness;
+    const result = await getAccountDatabase().transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${req.company.id}))`);
+      if (await hasRevokedPartnerProfile(actor(req), tx, true)) return { status: 403 };
+      const [membership] = await tx.select(partnerMembershipAccountColumns).from(partnerCompanyMemberships).where(and(
+        eq(partnerCompanyMemberships.id, req.companyMembership.id), eq(partnerCompanyMemberships.companyId, req.company.id),
+        eq(partnerCompanyMemberships.userId, actor(req)), eq(partnerCompanyMemberships.status, "active")));
+      const [company] = await tx.select().from(companies).where(eq(companies.id, req.company.id)).for("update");
+      const [before] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id)).for("update");
+      if (!membership || !companyPermission(membership.role, "company:manage") || !company?.isActive ||
+          !["partner", "both"].includes(company.classification) || !before || ["suspended", "inactive"].includes(before.partnerStatus || ""))
+        return { status: 403 };
+      const setup = companyProfileSetup({ ...before, ...data });
+      if (completionRequested && (!Object.hasOwn(data, "companyName") || !setup.requirementsMet))
+        return { status: 400, setup };
+      data.onboardingComplete = setup.requirementsMet && (before.onboardingComplete || completionRequested);
+      const [row] = await tx.update(moverProfiles).set(data).where(eq(moverProfiles.id, req.company.id)).returning();
+      await tx.insert(activityLogs).values({ userId: actor(req), action: "company.updated", entityType: "partner_company",
+        entityId: row.id, companyId: row.id, membershipId: membership.id,
+        details: { fields: Object.keys(data), profileSetup: { before: before.onboardingComplete, after: row.onboardingComplete,
+          reconciled: !before.onboardingComplete && companyProfileSetup(before).requirementsMet && row.onboardingComplete } } });
+      return { row };
+    });
+    if ("status" in result) return res.status(result.status!).json({ message: result.status === 400
+      ? "Save a valid company name to complete setup / Guarda un nombre de empresa válido para completar la configuración"
+      : "Active authorized company access required / Se requiere acceso autorizado activo", setup: result.setup });
+    res.json(result.row);
   });
   r.get("/partner/company/members", requirePermission("company:read"), async (req: any, res) => {
     const rows = await db.select({ membership: partnerCompanyMemberships, user: users }).from(partnerCompanyMemberships)
