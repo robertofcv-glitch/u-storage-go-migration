@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions } from "@shared/schema";
-import { ancillaryCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext, validateAncillarySubmission } from "./ancillaryServices";
+import { ancillaryCatalog, ancillaryReviewCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext, validateAncillarySubmission } from "./ancillaryServices";
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
 import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
@@ -194,6 +194,59 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     percent = await update(percent.id, { currency: "MXN" });
     q = await storage.updateQuote(q.id, { addOnIds: ["ancillary-insurance", fixed.id, percent.id, itemCatalog.id],
       addOnQuantities: { [itemCatalog.id]: { s: 3, l: 2 } } });
+  });
+  await t.test("review choices use stored active configuration and retain unavailable exact-ID evidence separately", async () => {
+    let service = await saveAncillaryConfiguration(null, {
+      identity: "review-live-choice", name: "Live service", nameEs: "Servicio vigente",
+      description: "Configured English", descriptionEs: "Descripción configurada", active: true,
+      customerVisible: false, sortOrder: 99, pricingMode: "fixed", currency: "MXN",
+      fixedAmount: "37.25", legacyFlag: null,
+    }, actor);
+    const draft = await storage.createQuote({ fromAddress: "Review origin", toAddress: "Review destination",
+      homeSize: "small", isPartial: true, addOnIds: [] }, { deferEligibility: true });
+    const project = (quote = draft) => db.transaction(tx => ancillaryReviewCatalog(tx, quote));
+    let projection = await project();
+    assert.ok(projection.addOns.some(s => s.id === service.id && s.nameEs === "Servicio vigente" && s.priceReady));
+    assert.ok(!projection.addOns.some(s => s.retired || !s.active));
+    assert.ok(!projection.addOns.some(s => s.id === "ancillary-arranging" && s.priceReady),
+      "Stored activation without pricing does not become a priced choice");
+    service = await update(service.id, { name: "Renamed service", nameEs: "Servicio renombrado", sortOrder: 0, fixedAmount: "48.50" });
+    projection = await project();
+    assert.ok(projection.addOns.findIndex(s => s.id === service.id) < projection.addOns.length - 1);
+    assert.equal(projection.addOns.find(s => s.id === service.id)?.fixedAmount, "48.50");
+    assert.equal(projection.addOns.find(s => s.id === service.id)?.descriptionEs, "Descripción configurada");
+    const patch: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [service.id] }, draft, true));
+    const selectedQuote = { ...draft, ...patch };
+    service = await update(service.id, { active: false, name: "Do not rewrite saved name", fixedAmount: "99.00" });
+    projection = await project(selectedQuote);
+    assert.ok(!projection.addOns.some(s => s.id === service.id));
+    assert.equal(projection.retainedSelections[0].name, "Renamed service");
+    assert.equal(projection.retainedSelections[0].fixedAmount, "48.50");
+    assert.equal(projection.retainedSelections[0].id, service.id);
+    await assert.rejects(db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [service.id] }, draft, true, [service.id])), /Inactive/);
+    const retained: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [service.id] }, selectedQuote, true, [service.id]));
+    assert.equal(retained.finalReview.ancillarySelections[0].fixedAmount, "48.50");
+    await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [service.id] }, { ...selectedQuote, ...retained }, true));
+    const unknown = { id: "unknown-exact-id", identity: "historical-identity", name: "Historical saved name",
+      nameEs: "Nombre histórico", pricingMode: "review", fixedAmount: null, currency: "MXN", itemQuantities: { old: 2 } };
+    const historical = { ...draft, needsBox: true, finalReview: { ancillarySelections: [unknown] } };
+    const history = await project(historical as any);
+    assert.equal(history.retainedSelections[0].id, unknown.id);
+    assert.equal(history.retainedSelections[0].nameEs, unknown.nameEs);
+    const kept: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [unknown.id] }, historical, true, [unknown.id]));
+    assert.deepEqual(kept.finalReview.ancillarySelections[0].itemQuantities, { old: 2 });
+    const removed: any = await db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [], needsBox: true }, historical, true));
+    assert.deepEqual(removed.finalReview.ancillarySelections, []);
+    assert.equal(removed.needsBox, false);
+    assert.equal((await project({ ...historical, ...removed } as any)).retainedSelections.length, 0);
+    // A configured active service can still lack price readiness; do not rewrite its activation.
+    service = await update(service.id, { active: true, pricingMode: "review", fixedAmount: null });
+    projection = await project();
+    assert.equal(projection.addOns.find(s => s.id === service.id)?.active, true);
+    assert.equal(projection.addOns.find(s => s.id === service.id)?.priceReady, false);
+    await assert.rejects(db.transaction(tx => resolveAncillarySelection(tx, { addOnIds: [service.id] }, draft, true)), /unavailable/);
+    // Currency and setup availability are separate from stored activation.
+    assert.ok(!(await project({ ...draft, estimatedCurrency: "USD" })).addOns.some(s => s.id === service.id));
   });
   await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
     [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", isPartial: false,

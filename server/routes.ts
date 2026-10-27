@@ -8,7 +8,7 @@ import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { enforcePartnerSurface } from "./partnerTeamRouter";
 import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
-import { ancillaryCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
+import { ancillaryCatalog, ancillaryReviewCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { ancillaryReadiness } from "./services/ancillaryReadiness";
 import { sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 import { spanishAncillaryContent, translateAncillaryContent } from "./services/ancillaryTranslation";
@@ -5225,10 +5225,11 @@ export async function registerRoutes(
 
   app.get("/api/admin/quotes/:quoteId/addon-catalog", ...reviewAdmin, async (req, res) => {
     try {
-      if (!await storage.getQuote(req.params.quoteId)) return res.status(404).json({ message: "Quote not found" });
+      const quote = await storage.getQuote(req.params.quoteId);
+      if (!quote) return res.status(404).json({ message: "Quote not found" });
       res.setHeader("Cache-Control", "no-store");
       const access = (req as any).platformAdminAccess;
-      res.json({ ...await ancillaryCatalog(), canManageCatalog:
+      res.json({ ...await db.transaction(tx => ancillaryReviewCatalog(tx, quote)), canManageCatalog:
         access?.effectivePermissions?.some((p: string) => p === "*" || p === "module:settings") === true });
     } catch (error: any) { res.status(503).json({ message: error.message }); }
   });

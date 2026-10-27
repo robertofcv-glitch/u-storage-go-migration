@@ -188,10 +188,17 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.equal(staffCatalog.canManageCatalog, true);
     assert.equal((await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`, "GET", undefined, "viewer"))).canManageCatalog, false);
     assert.ok(staffCatalog.addOns.some((s: any) => s.id === id));
+    assert.ok(staffCatalog.addOns.every((s: any) => s.active && !s.retired));
+    assert.ok(!staffCatalog.addOns.some((s: any) => s.id === "ancillary-arranging" && s.priceReady), "Unpriced defaults are not selectable review choices");
+    assert.deepEqual(staffCatalog.retainedSelections, []);
     const { version: latest, ...unused } = (await ok(await request("/api/admin/addons"))).addOns.find((s: any) => s.id === id);
     const { id: _id, ...latestConfig } = unused;
     await ok(await request(`/api/admin/addons/${id}`, "PATCH", { ...latestConfig, active: false, expectedVersion: latest }));
     q = review.quote;
+    const afterDeactivation = await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`));
+    assert.ok(!afterDeactivation.addOns.some((s: any) => s.id === id));
+    assert.equal(afterDeactivation.retainedSelections[0].id, id);
+    assert.equal(afterDeactivation.retainedSelections[0].name, staff.name);
     assert.equal((await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", { expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id] })).status, 409);
     await ok(await request(`/api/admin/quotes/${q.id}/review-workspace`, "PATCH", {
       expectedReviewVersion: q.quoteReviewVersion, addOnIds: [id], reconfirmUnavailableIds: [id],

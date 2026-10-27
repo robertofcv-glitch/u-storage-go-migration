@@ -76,7 +76,7 @@ async function context(tx: any, q: any, frozen?: any) {
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
   if (!q.finalReview?.contactOutcome?.trim()) missing.push("documented customer contact outcome");
-  if (ancillary.selected.some((s: any) => s.unavailable && !s.reconfirmed)) missing.push("scope: unavailable add-on requires explicit review decision");
+  if (!frozen && ancillary.selected.some((s: any) => s.unavailable)) missing.push("scope: unavailable add-on cannot be included in a new offer");
   const calculated = q.finalReview?.calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
   return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
 }

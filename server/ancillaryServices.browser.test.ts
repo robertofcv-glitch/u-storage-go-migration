@@ -122,7 +122,14 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           resourceReadiness: "not_reserved", state: "not_started", history: [],
         } });
         if (p === "/api/admin/quotes/fixture") return route.fulfill({ json: savedQuote });
-        if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: items, ready, canManageCatalog: lang === "en" } });
+         if (p.endsWith("/addon-catalog")) {
+           if (adminCatalogError) return route.fulfill({ status: 503, json: { message: "private_schema failure" } });
+           const choices = ready ? items.filter(item => item.active && !item.retired).sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
+             .map(item => ({ ...item, priceReady: hasAncillaryPrice(item) })) : [];
+           const retainedSelections = (savedQuote.finalReview?.ancillarySelections || []).filter((item: any) =>
+             !choices.some(choice => choice.id === item.id && choice.priceReady)).map((item: any) => ({ ...item, unavailable: true }));
+           return route.fulfill({ json: { addOns: choices, retainedSelections, ready, canManageCatalog: lang === "en" } });
+         }
         if (p.endsWith("/review-workspace")) {
           if (route.request().method() === "PATCH") {
             const body = route.request().postDataJSON();
@@ -437,6 +444,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
        assert.ok(await summary.getByText(lang === "en" ? /Price pending configuration/ : /Precio pendiente de configurar/).count());
       // Actual review component: one control per extra, aliases deduplicated,
       // a background catalog check must not resurrect a removed legacy flag.
+      ready = true;
       await visit("mode=workspace");
       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
       const dialog = page.getByRole("dialog");
@@ -496,6 +504,67 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
        await removeDialog.waitFor({ state: "hidden" });
        assert.deepEqual(writes.at(-1).addOnIds, []);
        assert.deepEqual(writes.at(-1).addOnQuantities, {});
+      // Current options and retained evidence have distinct states in the real editor.
+      const baselineItems = structuredClone(items);
+      const oldQuote = structuredClone(savedQuote);
+      const unknown = { ...catalogService, id: "unknown-saved-service", identity: "unknown-saved-identity",
+        name: "Frozen custom service", nameEs: "Servicio histórico propio", itemQuantities: { "soft-wrap": 7 } };
+      savedQuote = { ...savedQuote, updatedAt: "2026-06-01", finalReview: { ancillarySelections: [unknown] },
+        addOnIds: [unknown.id], needsBox: true };
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: /Open intake details|Abrir datos de intake/ }).click();
+      const retainedDialog = page.getByRole("dialog");
+      const retained = retainedDialog.getByTestId("review-extra-retained");
+      await retained.getByText(/Frozen custom service|Servicio histórico propio/).waitFor();
+      assert.match(await retained.innerText(), /unknown-saved-service/);
+      assert.match(await retained.innerText(), /× 7/);
+      assert.equal(await retained.getByRole("spinbutton").count(), 0, "Historical quantities are evidence, not new item choices");
+      assert.equal(await retainedDialog.getByRole("checkbox", { name: /Historical [123]|Histórico [123]/ }).count(), 0);
+      await retained.getByRole("checkbox").first().click();
+      await retained.waitFor({ state: "detached" });
+      await retainedDialog.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
+      assert.equal(await retainedDialog.getByTestId("review-extra-retained").count(), 0, "Refetch cannot resurrect an explicitly removed unknown selection");
+      const liveChoice = retainedDialog.getByRole("checkbox", { name: /Packing materials|Materiales de empaque/ });
+      await liveChoice.check();
+      await retainedDialog.getByRole("spinbutton", { name: /Soft wrap|Envoltura suave/ }).fill("6");
+      const liveIndex = items.findIndex(item => item.id === catalogService.id);
+      items[liveIndex] = { ...items[liveIndex], sortOrder: 0, name: "Updated live service", nameEs: "Servicio vigente actualizado",
+        items: items[liveIndex].items!.map(item => ({ ...item, unitPrice: "40.00" })) };
+      await retainedDialog.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
+      await retainedDialog.getByRole("checkbox", { name: /Updated live service|Servicio vigente actualizado/ }).waitFor();
+      assert.equal(await retainedDialog.getByRole("spinbutton", { name: /Soft wrap|Envoltura suave/ }).inputValue(), "6");
+      await retainedDialog.getByText(/240[.,]00/).first().waitFor();
+      items[liveIndex] = { ...items[liveIndex], active: false };
+      await retainedDialog.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
+      await retainedDialog.getByTestId("review-extra-retained").waitFor();
+      assert.equal(await retainedDialog.getByTestId("review-extra-retained").getByRole("spinbutton").count(), 0);
+      assert.equal(await retainedDialog.getByRole("button", { name: /^(Save changes|Guardar cambios)$/ }).isDisabled(), true);
+      // Empty, setup-incomplete and failed reads do not invent selectable defaults.
+      savedQuote = { ...oldQuote, updatedAt: "2026-07-01", addOnIds: [], finalReview: { ancillarySelections: [] } };
+      items.splice(0, items.length);
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: /Open intake details|Abrir datos de intake/ }).click();
+      await page.getByTestId("review-extras-empty").waitFor();
+      assert.equal(await page.getByTestId("review-extra-choice").count(), 0);
+      ready = false;
+      await page.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
+      await page.getByText(/Catalog setup is incomplete|La configuración del catálogo está incompleta/).waitFor();
+      assert.equal(await page.getByTestId("review-extras-empty").count(), 0);
+      assert.equal(await page.getByText(/four requests|cuatro solicitudes/).count(), 0);
+      adminCatalogError = true;
+      await page.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
+      await page.getByText(/Could not load the current catalog|No se pudo cargar el catálogo vigente/).waitFor();
+      assert.doesNotMatch(await page.getByRole("dialog").innerText(), /private_schema/);
+      assert.equal(await page.getByRole("dialog").getByRole("button", { name: /^(Save changes|Guardar cambios)$/ }).isDisabled(), true);
+      adminCatalogError = false; ready = true;
+      items.push(...baselineItems);
+      items[0] = { ...items[0], active: true, retired: false, pricingMode: "review", fixedAmount: null, percentageRate: null };
+      await page.getByRole("alert").filter({ hasText: /Could not load the current catalog|No se pudo cargar el catálogo vigente/ })
+        .getByRole("button", { name: /^(Retry|Reintentar)$/ }).click();
+      const pendingChoice = page.getByTestId("review-extra-choice").filter({ hasText: lang === "en" ? items[0].name : items[0].nameEs });
+      await pendingChoice.getByRole("checkbox").waitFor();
+      assert.equal(await pendingChoice.getByRole("checkbox").isDisabled(), true, "Active without configured pricing is explicitly not selectable");
+      await pendingChoice.getByText(/not ready for an offer|no listo para una oferta/).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
       assert.deepEqual(errors, []);
       await page.close();

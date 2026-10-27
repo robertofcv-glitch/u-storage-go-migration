@@ -22,17 +22,20 @@ export async function lockAncillaryCatalog(tx: any, write = false) {
     ? sql`select pg_advisory_xact_lock(hashtextextended('ancillary-catalog',0))`
     : sql`select pg_advisory_xact_lock_shared(hashtextextended('ancillary-catalog',0))`);
 }
-export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: AncillaryService[]; ready: boolean }> {
+export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: AncillaryService[]; currentServices: AncillaryService[]; ready: boolean }> {
   const ready = await ancillaryReady(tx);
   const present = ready || (await tx.execute(sql`select to_regclass('public.ancillary_service_config') is not null as present`)).rows[0]?.present;
   const [rows, originals] = await Promise.all([
     present ? tx.select().from(ancillaryServiceConfig) : Promise.resolve([]), tx.select().from(addOns),
   ]);
   const configured = new Map<string, AncillaryService>([...legacyAncillaryServices(), ...fallbackAncillaryServices()].map(s => [s.id, s]));
+  const currentServices: AncillaryService[] = [];
   for (const r of rows) {
     const configuration = ancillaryConfigInput.parse(r.configuration);
     if (configuration.identity !== r.identity) throw error("Catalog identity configuration is inconsistent", 503);
     const retired = r.id === "ancillary-packing" || r.id === "ancillary-unpacking";
+    currentServices.push({ ...configuration, id: r.id, identity: r.identity, version: r.version,
+      ...(retired ? { active: false, customerVisible: false, retired: true } : {}) });
     // Match the reviewed transition's untouched-default rename on reads too.
     // Publishing new code must not require a data migration just to show the
     // agreed working list. Custom labels, prices and stored history stay intact.
@@ -69,7 +72,20 @@ export async function ancillaryCatalog(tx: any = db): Promise<{ addOns: Ancillar
   // new quotes. This is a read projection: old records and snapshots are intact.
   const services = [...configured.values()].map(service => hasAncillaryPrice(service) ? service :
     { ...service, active: false, customerVisible: false });
-  return { ready, addOns: services.sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)) };
+  const order = (a: AncillaryService, b: AncillaryService) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id);
+  return { ready, addOns: services.sort(order), currentServices: currentServices.sort(order) };
+}
+/** Current choices come only from stored configuration, never compatibility identities. */
+export function ancillaryReviewChoices(catalog: Awaited<ReturnType<typeof ancillaryCatalog>>, currency: string) {
+  return catalog.ready ? catalog.currentServices.filter(s => s.active && !s.retired && s.currency === currency)
+    .map(s => ({ ...s, priceReady: hasAncillaryPrice(s) })) : [];
+}
+export async function ancillaryReviewCatalog(tx: any, quote: any) {
+  await lockAncillaryCatalog(tx);
+  const catalog = await ancillaryCatalog(tx);
+  const review = await ancillaryReviewContext(tx, quote, catalog);
+  const addOns = ancillaryReviewChoices(catalog, quote.estimatedCurrency || "MXN");
+  return { ready: catalog.ready, addOns, retainedSelections: review.selected.filter(s => s.unavailable) };
 }
 export async function reorderAncillaryConfigurations(input: unknown, actorId: string) {
   const { services } = z.object({ services: z.array(z.object({
@@ -150,24 +166,31 @@ export async function resolveAncillarySelection(tx: any, input: any, existing?: 
   const quantities = input.addOnQuantities !== undefined ? addOnQuantitiesInput.parse(input.addOnQuantities) : undefined;
   if (quantities && Object.keys(quantities).some(id => !ids.includes(id))) throw error("Unexpected item quantities", 400);
   const selected = ids.map(id => {
-    const s = catalog.addOns.find(a => a.id === id);
+    const s = catalog.currentServices.find(a => a.id === id);
     const prior = priorIds.includes(id);
-    if (!s) throw error("A selected add-on is unavailable. Remove it or ask sales to review it.");
-    if (s.pricingMode !== "review" && s.currency !== (input.estimatedCurrency || existing?.estimatedCurrency || "MXN"))
+    const saved = retainedSnapshots.find((a: any) => a.id === id);
+    const currencyMismatch = s && s.currency !== (input.estimatedCurrency || existing?.estimatedCurrency || "MXN");
+    if (currencyMismatch && (!review || !prior))
       throw error(`Add-on ${s.identity} has a different currency from this quote`, 400);
-    if (!s.active) {
-      if (!prior || !review || !reconfirm.includes(id)) throw error("Inactive add-on requires explicit removal or authorized reconfirmation");
-      const saved = retainedSnapshots.find((a: any) => a.id === id);
-      return { ...(saved || s), unavailable: true, reconfirmedVersion: s.version };
+    if (!s || !catalog.ready || !s.active || s.retired || !hasAncillaryPrice(s) || currencyMismatch) {
+      if (!prior || !review || (!reconfirm.includes(id) &&
+          (!saved || saved.reconfirmedVersion !== (s?.version ?? null))))
+        throw error("Inactive or unavailable add-on requires explicit removal or authorized reconfirmation");
+      const evidence = saved || catalog.addOns.find(a => a.id === id);
+      if (!evidence) throw error("Selected add-on evidence unavailable; remove it or request review");
+      if (quantities?.[id] && canonical(quantities[id]) !== canonical(saved?.itemQuantities || {}))
+        throw error("Retained unavailable quantities cannot be changed", 400);
+      return { ...evidence, unavailable: true, reconfirmedVersion: s?.version ?? null };
     }
     if (!review && !s.customerVisible) throw error("This add-on is available only during authorized sales review", 400);
-    const saved = retainedSnapshots.find((a: any) => a.id === id);
     const itemQuantities = quantities ? quantities[id] || {} : saved?.itemQuantities || {};
     addOnQuantitiesInput.parse({ [id]: itemQuantities });
     if (s.pricingMode !== "catalog" && Object.keys(itemQuantities).length)
       throw error("Only catalog services accept item quantities; review the selection", 400);
     if (Object.keys(itemQuantities).some(key => !s.items?.some(i => i.id === key && i.active)))
       throw error("A selected catalog item is unavailable. Remove it before continuing.", 400);
+    if (review && s.pricingMode === "catalog" && !Object.keys(itemQuantities).length)
+      throw error("Select at least one catalog item and quantity before saving.", 400);
     return { ...s, ...(s.pricingMode === "catalog" ? { itemQuantities } : {}) };
   });
   const flags = Object.fromEntries(LEGACY_ADD_ONS.map(s => [s.legacyFlag, selected.some(a => a.legacyFlag === s.legacyFlag)]));
@@ -183,15 +206,24 @@ export async function persistAncillaryLinks(tx: any, quote: any) {
   const persisted = selected.filter((a: any) => originals.some((r: any) => r.id === a.id));
   if (persisted.length) await tx.insert(quoteAddOns).values(persisted.map((a: any) => ({ quoteId: quote.id, addOnId: a.id })));
 }
-export async function ancillaryReviewContext(tx: any, quote: any) {
+export async function ancillaryReviewContext(tx: any, quote: any, loaded?: Awaited<ReturnType<typeof ancillaryCatalog>>) {
   await lockAncillaryCatalog(tx);
-  const catalog = await ancillaryCatalog(tx);
+  const catalog = loaded || await ancillaryCatalog(tx);
   const linked = await tx.select().from(quoteAddOns).where(eq(quoteAddOns.quoteId, quote.id));
   const ids = selectedAncillaryIds(quote, catalog.addOns, linked.map((l: any) => l.addOnId));
   const selected = ids.map(id => {
-    const current = catalog.addOns.find(a => a.id === id);
+    const current = catalog.currentServices.find(a => a.id === id);
     const saved = quote.finalReview?.ancillarySelections?.find((a: any) => a.id === id);
-    if (!current) throw error("Selected add-on configuration unavailable", 503);
+    const unavailable = !catalog.ready || !current || !current.active || current.retired || !hasAncillaryPrice(current) ||
+      current.currency !== (quote.estimatedCurrency || "MXN");
+    if (unavailable) {
+      const evidence = saved || catalog.addOns.find(a => a.id === id) || {
+        id, identity: id, name: id, nameEs: id, active: false, pricingMode: "review", fixedAmount: null,
+        currency: quote.estimatedCurrency || "MXN", version: 0,
+      };
+      return { ...evidence, unavailable: true,
+        reconfirmed: !!saved && saved.reconfirmedVersion === (current?.version ?? null) };
+    }
     return { ...current, ...(saved?.itemQuantities ? { itemQuantities: saved.itemQuantities } : {}), unavailable: !current.active,
       reconfirmed: !current.active && saved?.reconfirmedVersion === current.version };
   });
@@ -201,7 +233,7 @@ export async function ancillaryReviewContext(tx: any, quote: any) {
 
 export async function validateAncillarySubmission(tx: any, quote: any) {
   const review = await ancillaryReviewContext(tx, quote);
-  if (review.selected.some(s => !s.active || !s.customerVisible))
+  if (review.selected.some(s => s.unavailable || !s.active || !s.customerVisible))
     throw error("A selected add-on is no longer available for intake. Return to services and remove it or request sales review.");
   if (review.selected.some(s => s.pricingMode !== "review" && s.currency !== quote.estimatedCurrency))
     throw error("A fixed add-on has a different currency from this quote. Return to services and review the selection.");
@@ -209,7 +241,7 @@ export async function validateAncillarySubmission(tx: any, quote: any) {
     const quantities = service.itemQuantities || {};
     addOnQuantitiesInput.parse({ [service.id]: quantities });
     if (service.pricingMode === "catalog" && (!Object.keys(quantities).length ||
-      Object.keys(quantities).some(id => !service.items?.some(i => i.id === id && i.active))))
+      Object.keys(quantities).some(id => !service.items?.some((i: any) => i.id === id && i.active))))
       throw error("Select available catalog items and quantities before submitting.");
     if (service.pricingMode !== "catalog" && Object.keys(quantities).length)
       throw error("Service pricing changed; review the quantities before submitting.");

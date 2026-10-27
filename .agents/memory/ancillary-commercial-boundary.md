@@ -20,6 +20,17 @@ selector as apparently hardcoded.
 inactive/historical selections. Starting identities are compatibility history,
 not authority to offer an unconfigured or deactivated service.
 
+Reconfirmation of an unavailable saved selection preserves historical scope;
+it is not permission to include an unavailable service in a new priced offer.
+Keep stored activation separate from price readiness.
+
+**Why:** The owner requires both current catalog eligibility for new offers
+and retention of unavailable evidence, without approving activation or prices.
+
+**How to apply:** Preserve saved labels, IDs, prices and quantities when retaining
+unavailable scope. Check current eligibility again for new preparations; do not
+reuse reconfirmation as an activation bypass or reinterpret sent commitments.
+
 **Why:** The owner requested this simplified starting list without approving
 actual prices; seeded examples are not commercial authorization. The owner later
 explicitly required incomplete services to stay inactive, superseding the
