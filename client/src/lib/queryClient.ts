@@ -1,4 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { observeAccountLifecycle } from "./accountLifecycle";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -58,3 +59,4 @@ export const createQueryClient = () => new QueryClient({
 });
 
 export const queryClient = createQueryClient();
+observeAccountLifecycle(queryClient);

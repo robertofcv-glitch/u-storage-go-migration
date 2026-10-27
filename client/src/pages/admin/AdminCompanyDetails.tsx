@@ -153,7 +153,7 @@ export default function AdminCompanyDetails() {
     },
     onError: error => toast({ title: es ? "No se pudo completar la acción de acceso" : "Access action failed", description: membershipErrorMessage(error, es), variant: "destructive" }),
   });
-  const queryMemberOptions = (query: string) => req(`/api/admin/companies/${encodeURIComponent(id || "")}/member-options?q=${encodeURIComponent(query)}`);
+  const queryMemberOptions = (query: string, cursor = "", signal?: AbortSignal) => req(`/api/admin/companies/${encodeURIComponent(id || "")}/member-options?q=${encodeURIComponent(query)}&cursor=${encodeURIComponent(cursor)}`, { signal });
   if (detail.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="py-12 text-center text-muted-foreground">{es ? "Cargando empresa…" : "Loading company…"}</div></DashboardLayout>;
   if (detail.isError) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div role="alert" className="space-y-3">
     <DeletionReturn />

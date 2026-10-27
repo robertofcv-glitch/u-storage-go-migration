@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db } from "../db";
+import { getAccountDatabase } from "../db";
 import { activityLogs, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users } from "@shared/schema";
 import { organizationMembershipRoles } from "@shared/organization";
-import { eligibleOrganizationAccount } from "./adminMoverCreation";
+import { eligibleMoverOwner } from "./adminMoverCreation";
 
 export type RelationshipChange = {
   operation: "add" | "remove" | "move" | "transfer";
@@ -35,11 +35,11 @@ async function inspect(tx: any, input: RelationshipChange) {
     review("Owner reference conflicts with active owner memberships. Review the organization before editing");
   if (input.operation !== "add" && !member) review("Source membership no longer exists");
   const userId = input.operation === "add" || input.operation === "transfer" ? input.userId : member?.userId;
-  const [account] = userId ? await tx.select().from(users).where(and(eq(users.id, userId), eligibleOrganizationAccount())).for("update") : [];
+  const [account] = userId ? await tx.select().from(users).where(and(eq(users.id, userId), eligibleMoverOwner())).for("update") : [];
   if (input.operation !== "remove" && !account?.isActive) review("An active existing user is required; pending invitations cannot be moved or made owner");
    const user = account || { id: member?.userId || null, fullName: null, email: null, isActive: false };
   const profileIds = organizations.map((row: any) => row.moverProfileId).filter(Boolean);
-  const profiles = profileIds.length ? await tx.select().from(moverProfiles).where(inArray(moverProfiles.id, profileIds)).orderBy(moverProfiles.id).for("update") : [];
+  const profiles = profileIds.length ? await tx.select({ id: moverProfiles.id, userId: moverProfiles.userId }).from(moverProfiles).where(inArray(moverProfiles.id, profileIds)).orderBy(moverProfiles.id).for("update") : [];
   for (const organization of organizations) {
     if (organization.moverProfileId) {
       const profile = profiles.find((row: any) => row.id === organization.moverProfileId);
@@ -47,20 +47,29 @@ async function inspect(tx: any, input: RelationshipChange) {
         review("Canonical and mover owner mappings disagree. Review these records; no automatic merge is safe");
     }
   }
-  const mirrors = memberships.length ? await tx.select().from(partnerCompanyMemberships)
-    .where(inArray(partnerCompanyMemberships.id, memberships.map((row: any) => row.id))).orderBy(partnerCompanyMemberships.id).for("update") : [];
+  const mirrors = await tx.select({ id: partnerCompanyMemberships.id,
+    companyId: partnerCompanyMemberships.companyId, userId: partnerCompanyMemberships.userId,
+    invitedEmail: partnerCompanyMemberships.invitedEmail,
+    role: partnerCompanyMemberships.role, status: partnerCompanyMemberships.status }).from(partnerCompanyMemberships)
+    .where(inArray(partnerCompanyMemberships.companyId, ids)).orderBy(partnerCompanyMemberships.id).for("update");
   const mirror = mirrors.find((row: any) => row.id === member?.id);
   const role = input.role || (input.operation === "move" ? member.role : "viewer");
   const supported = organizationMembershipRoles(target.classification);
   if (["add", "move"].includes(input.operation) && !supported.includes(role)) review("The destination does not support this membership role");
   if (["add", "move"].includes(input.operation) && role === "owner")
     review("Use an explicit ownership transfer, not an ordinary membership edit");
+  if (["add", "move"].includes(input.operation) && role === "operative")
+    review("Use Members & access with a reviewed individual for Operative access; personnel history cannot be moved");
   if (input.operation === "move") {
     if (company.id === target.id) review("Choose a different destination");
     if (member.role === "owner") review("Transfer ownership before moving an owner membership");
+    if (member.role === "operative") review("Personnel access cannot be moved; review a new individual relationship separately");
   }
   if (input.operation === "remove" && member.role === "owner") review("Transfer ownership before removing an owner");
-  if (["add", "move"].includes(input.operation) && memberships.some((row: any) => row.companyId === target.id && row.userId === user.id))
+  if (input.operation === "move" && member.status !== "active")
+    review("Only accepted active memberships can be moved; pending invitations must be accepted separately");
+  if (["add", "move"].includes(input.operation) && [...memberships, ...mirrors].some((row: any) => row.companyId === target.id &&
+    (row.userId === user.id || (row.invitedEmail && row.invitedEmail.toLowerCase() === user.email?.toLowerCase()))))
     review("The user already has a destination membership. Review it instead of merging automatically");
   let nextOwner: any;
   if (input.operation === "transfer") {
@@ -79,7 +88,7 @@ async function inspect(tx: any, input: RelationshipChange) {
 }
 
 export async function previewRelationship(input: RelationshipChange) {
-  return db.transaction(async tx => {
+  return getAccountDatabase().transaction(async tx => {
     const state = await inspect(tx, input);
     return {
       fingerprint: state.fingerprint, operation: input.operation, readOnly: true,
@@ -102,7 +111,7 @@ export async function previewRelationship(input: RelationshipChange) {
 }
 
 export async function applyRelationship(input: RelationshipChange, fingerprint: string, actorId: string) {
-  return db.transaction(async tx => {
+  return getAccountDatabase().transaction(async tx => {
     const state = await inspect(tx, input);
     if (!fingerprint || state.fingerprint !== fingerprint) review("The relationship changed after preview. Refresh the impact review and confirm again");
     const { company, target, member, nextOwner, user, role } = state;
@@ -128,8 +137,11 @@ export async function applyRelationship(input: RelationshipChange, fingerprint: 
         }).returning();
         if (target.classification === "partner" || target.classification === "both") {
           if (!target.moverProfileId || target.id !== target.moverProfileId) review("Destination has no unambiguous operational mover identity");
-          await tx.insert(partnerCompanyMemberships).values({ ...result, companyId: target.moverProfileId })
-            .onConflictDoUpdate({ target: partnerCompanyMemberships.id, set: { companyId: target.moverProfileId, userId: user.id, role, status: "active", updatedBy: actorId } });
+          await tx.execute(sql`INSERT INTO partner_company_memberships
+            (id, company_id, user_id, role, status, accepted_at, invited_by, updated_by)
+            VALUES (${result.id}, ${target.moverProfileId}, ${user.id}, ${role}, 'active', ${result.acceptedAt}, ${actorId}, ${actorId})
+            ON CONFLICT (id) DO UPDATE SET company_id=EXCLUDED.company_id, user_id=EXCLUDED.user_id,
+              role=EXCLUDED.role, status=EXCLUDED.status, updated_by=EXCLUDED.updated_by`);
         }
       }
     }

@@ -78,7 +78,9 @@ test("organization management: explicit creation, two-way access, invitations, l
     await t.test("company-side allocation and person-side edits share canonical access, no extra account or platform role", async () => {
       const add = await request(`/admin/companies/${client.id}/memberships`, "POST", { userId: person, role: "member" });
       assert.equal(add.status, 201); personMembership = add.body.membership;
-      const change = { operation: "add", companyId: mover.id, userId: person, role: "operative" };
+      const change = { operation: "add", companyId: mover.id, userId: person, role: "admin" };
+      assert.equal((await request("/admin/organization/relationships/preview", "POST", { change: { ...change, role: "operative" } })).status, 409,
+        "Operational access must use the reviewed-personnel member-add path");
       const preview = await request("/admin/organization/relationships/preview", "POST", { change });
       assert.equal(preview.status, 200, JSON.stringify(preview.body));
       const applied = await request("/admin/organization/relationships/apply", "POST", { change, fingerprint: preview.body.fingerprint, confirmed: true });

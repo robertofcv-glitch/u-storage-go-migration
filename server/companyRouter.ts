@@ -167,7 +167,7 @@ export function registerCompanyRouter() {
   ];
   r.post("/admin/organization/relationships/:mode", ...generalizedBoth, async (req: any, res) => {
     const access = await getPlatformAdminAccess(getCallerUserId(req)!, req.session?.activePlatformRole);
-    if (isAdminImpersonating(req) || !access.effectivePermissions.includes("*"))
+    if (isAdminImpersonating(req) || access.activePlatformRole !== "super_admin" || !access.effectivePermissions.includes("*"))
       return res.status(403).json({ message: "A non-impersonating superadmin is required" });
     if (!["preview", "apply"].includes(req.params.mode)) return res.status(404).end();
     try {
@@ -655,7 +655,7 @@ export function registerCompanyRouter() {
     try {
       const company = await db.query.companies.findFirst({ where: eq(companies.id, req.params.companyId) });
       if (!company) return res.status(404).json({ message: "Company not found" });
-      res.json(await companyMemberOptions(company.id, req.query.q));
+      res.json(await companyMemberOptions(company.id, req.query.q, req.query.cursor));
     } catch {
       res.status(503).json({ code: "MEMBER_SEARCH_UNAVAILABLE", message: "No se pudo verificar la cuenta. Reintenta. / Account search could not be verified. Retry." });
     }

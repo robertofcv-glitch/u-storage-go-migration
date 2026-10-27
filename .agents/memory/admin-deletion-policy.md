@@ -48,3 +48,14 @@ renaming, cleanup or a relaxation of dependency restrictions.
 **How to apply:** Keep historical malformed records operable through the normal
 guarded workflow; reject newly authored blank names without bulk rewriting old
 data or blocking unrelated partial updates.
+
+Deleting an account retires its old provider subject, not its email address.
+A genuinely new provider identity may register with that email, but must not
+recover former ownership, memberships, staff roles or another person's personnel
+history. Interrupted deletion must remain unavailable until explicit recovery.
+
+**Why:** The requested lifecycle contract includes fresh registration without
+allowing delayed provider events or old sessions to recreate deleted authority.
+
+**How to apply:** Check retained deletion evidence before provisioning identity
+events. Keep email-based linking and live provider deletion outside this permission.

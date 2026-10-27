@@ -64,7 +64,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
       return send({ admins: [{ ...owner, platformRoles: ["operations"], activePlatformRole: "operations" }] });
     }
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: false, reason: "forbidden" });
-    if (p === "/api/admin/organization/mover-owners") return send({ users: [owner, person] });
+    if (p === "/api/admin/organization/mover-owners") return send({ users: [owner, person, colleague] });
     if (p === "/api/admin/organization/companies") return send({ organizations: companies });
     if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover"], status: "active", platformRoles: [], memberships: personMemberships() }, colleague] });
     if (p === "/api/admin/organization/reconciliation") return send({ parity: "ok", ownerConflicts: [{ companyId: "company-0", userId: "person", reason: "Review owner mapping" }] });

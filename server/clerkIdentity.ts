@@ -21,6 +21,14 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
   identity = { ...identity, email: identity.email.trim().toLowerCase() };
   return getAccountDatabase().transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk:${identity.subject}`}))`);
+    // A delayed provider event or still-valid old session is not a fresh signup.
+    // The deletion ledger survives removal of the local identity mapping.
+    const ledger = await tx.execute(sql`SELECT to_regclass('public.admin_deletion_operations') IS NOT NULL AS ready`);
+    if (ledger.rows[0]?.ready) {
+      const retired = await tx.execute(sql`SELECT 1 FROM admin_deletion_operations
+        WHERE kind='users' AND details->'subjects' ? ${identity.subject} LIMIT 1`);
+      if (retired.rows.length) throw new IdentityProvisioningError("ACCOUNT_UNAVAILABLE");
+    }
     // Serialize same-email claims as well as same-subject retries. This does
     // not authorize email-based linking to historical users.
     await lockProspectEmail(tx, identity.email);

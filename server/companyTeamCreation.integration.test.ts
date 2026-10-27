@@ -60,7 +60,8 @@ test("admin and partner add registered members or send durable invitations on th
     const choices = await request(`${adminPath}/member-options?q=Synthetic`);
     assert.equal(choices.status, 200);
     assert.ok(choices.body.users.some((u: any) => u.id === first));
-    assert.ok(!choices.body.users.some((u: any) => [owner, legacy].includes(u.id)));
+    assert.equal(choices.body.users.find((u: any) => u.id === owner)?.associationStatus, "member");
+    assert.ok(!choices.body.users.some((u: any) => u.id === legacy));
     assert.equal((await request(`${partnerPath}/member-options?q=Synthetic`, first)).status, 403);
     assert.equal((await request(`${partnerPath}/member-options?q=Synthetic`, owner)).status, 200);
     assert.equal((await request(`${adminPath}/memberships`, root, { userId: legacy, role: "admin" })).status, 409);
@@ -70,7 +71,7 @@ test("admin and partner add registered members or send durable invitations on th
     assert.equal(calls.length, 0, "Adding an existing account never sends an invitation");
     const exact = await request(`${adminPath}/member-options?q=${encodeURIComponent(`${first}@example.test`)}`);
     assert.equal(exact.body.emailExists, true);
-    assert.equal(exact.body.users.length, 0, "Already-member email cannot be mistaken for a new account");
+    assert.equal(exact.body.users[0].associationStatus, "member", "Already-member email is identified, not available for duplication");
     const partnerAdded = await request(`${partnerPath}/invitations`, owner, { userId: second, role: "admin" });
     assert.equal(partnerAdded.status, 201, JSON.stringify(partnerAdded.body));
     assert.equal(partnerAdded.body.membership.status, "active");

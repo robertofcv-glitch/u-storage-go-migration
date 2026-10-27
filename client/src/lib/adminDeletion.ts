@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { DeletionKind } from "@shared/adminDeletion";
+import { announceAccountLifecycle, retireAccountChoices } from "./accountLifecycle";
 
 /** Only canonical record details may be used as a cleanup return destination. */
 export function deletionReturnPath(value: string | null) {
@@ -7,6 +8,14 @@ export function deletionReturnPath(value: string | null) {
 }
 
 export async function refreshAfterDeletion(qc: QueryClient, kind: DeletionKind, id: string) {
+  announceAccountLifecycle();
+  await qc.cancelQueries({ queryKey: ["registered-account-options"] });
+  qc.setQueriesData<any>({ queryKey: ["registered-account-options"] }, (old: any) => old ? {
+    ...old, pages: old.pages?.map((page: any) => ({ ...page,
+      users: page.users.filter((user: { id: string }) => kind !== "users" || user.id !== id),
+    })),
+  } : old);
+  await retireAccountChoices(qc);
   if (kind === "users") {
     const queryKey = ["/api/admin/organization/mover-owners"];
     // Retire an in-flight pre-deletion response before pruning both dialogs'

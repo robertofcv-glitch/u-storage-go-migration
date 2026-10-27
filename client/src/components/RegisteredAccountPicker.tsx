@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, LoaderCircle, MailPlus, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { accountChoicesRetiredEvent } from "@/lib/accountLifecycle";
 
 export type RegisteredAccount = {
   id: string;
@@ -11,6 +12,7 @@ export type RegisteredAccount = {
   firstName?: string | null;
   lastName?: string | null;
   email?: string | null;
+  associationStatus?: string | null;
 };
 
 type Props = {
@@ -18,7 +20,7 @@ type Props = {
   selectedUser: RegisteredAccount | null;
   onValueChange: (value: string) => void;
   onUserChange: (user: RegisteredAccount | null) => void;
-  queryUsers: (query: string) => Promise<{ users: RegisteredAccount[]; emailExists?: boolean }>;
+  queryUsers: (query: string, cursor?: string, signal?: AbortSignal) => Promise<{ users: RegisteredAccount[]; emailExists?: boolean; nextCursor?: string | null }>;
   scopeKey: string;
   disabled?: boolean;
   inputId: string;
@@ -52,21 +54,37 @@ export function RegisteredAccountPicker({
   const [query, setQuery] = useState(value.trim());
   const onNewEmailReadyRef = useRef(onNewEmailReady);
   onNewEmailReadyRef.current = onNewEmailReady;
+  useEffect(() => {
+    const retire = () => {
+      onUserChange(null);
+      onNewEmailReadyRef.current(false);
+      setOpen(false);
+    };
+    window.addEventListener(accountChoicesRetiredEvent, retire);
+    return () => window.removeEventListener(accountChoicesRetiredEvent, retire);
+  }, [onUserChange]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(value.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [value]);
 
-  const search = useQuery({
+  const search = useInfiniteQuery({
     queryKey: ["registered-account-options", scopeKey, query],
-    queryFn: () => queryUsers(query),
-    enabled: query.length >= 2,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await queryUsers(query, pageParam, signal);
+      if (!Array.isArray(page?.users) || !page.users.every(user => typeof user?.id === "string") ||
+        page.nextCursor != null && typeof page.nextCursor !== "string") throw new Error("Account choices unavailable");
+      return page;
+    },
+    initialPageParam: "",
+    getNextPageParam: last => last.nextCursor || undefined,
     retry: false,
     staleTime: 0,
+    refetchOnWindowFocus: "always",
   });
-  const results = useMemo(() => search.data?.users || [], [search.data?.users]);
-  const exactEmailAlreadyExists = search.data?.emailExists === true
+  const results = useMemo(() => search.data?.pages.flatMap(page => page.users) || [], [search.data]);
+  const exactEmailAlreadyExists = search.data?.pages[0]?.emailExists === true
     && validEmail(value)
     && query.toLocaleLowerCase() === value.trim().toLocaleLowerCase();
   const exactMatch = exactEmailAlreadyExists
@@ -77,8 +95,14 @@ export function RegisteredAccountPicker({
   useEffect(() => {
     onNewEmailReadyRef.current(inviteAsNew);
   }, [inviteAsNew]);
+  useEffect(() => {
+    // Selection is authority-bearing: retire it during every lifecycle refresh.
+    if (selectedUser && (search.isError || (search.isSuccess && !search.isFetching &&
+      query === selectedUser.email && !results.some(user => user.id === selectedUser.id && !user.associationStatus)))) onUserChange(null);
+  }, [search.isFetching, search.isError, search.isSuccess, query, results, selectedUser, onUserChange]);
 
   const choose = (user: RegisteredAccount) => {
+    if (user.associationStatus || search.isFetching || search.isError) return;
     onUserChange(user);
     onValueChange(user.email || "");
     setOpen(false);
@@ -111,7 +135,7 @@ export function RegisteredAccountPicker({
     <div className="relative">
       <Input
         id={inputId}
-        type="email"
+        type="text"
         autoComplete="email"
         value={value}
         disabled={disabled}
@@ -143,7 +167,7 @@ export function RegisteredAccountPicker({
       <span className="sr-only">{es ? "Cuenta existente seleccionada" : "Existing account selected"}</span>
     </div>}
     {open && !disabled && <div id={listId} role="listbox" aria-label={es ? "Resultados de cuentas registradas" : "Registered account results"} className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-      {query.length < 2 ? <p className="px-3 py-4 text-center text-sm text-muted-foreground">{es ? "Escribe al menos 2 caracteres para buscar." : "Type at least 2 characters to search."}</p> : search.isFetching ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{es ? "Buscando cuentas…" : "Searching accounts…"}</p> : search.isError ? <div role="alert" className="space-y-2 px-3 py-4 text-center">
+      {search.isFetching && !search.isFetchingNextPage ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{es ? "Buscando cuentas…" : "Searching accounts…"}</p> : search.isError ? <div role="alert" className="space-y-2 px-3 py-4 text-center">
         <p className="text-sm text-destructive">{isSetupError(search.error)
           ? (es ? "La búsqueda de cuentas requiere que se complete la configuración del servidor. No se puede confirmar que este correo sea una cuenta nueva." : "Account search requires server setup to be completed. This email cannot be confirmed as a new account.")
           : (es ? "No se pudieron verificar las cuentas. No puedes invitar un correo nuevo hasta que la búsqueda se complete." : "Accounts could not be verified. A new email cannot be invited until search succeeds.")}</p>
@@ -157,14 +181,16 @@ export function RegisteredAccountPicker({
           id={`${listId}-option-${index}`}
           type="button"
           role="option"
+          disabled={!!user.associationStatus}
           aria-selected={selectedUser?.id === user.id}
           onMouseEnter={() => setActiveIndex(index)}
           onClick={() => choose(user)}
           className={`flex w-full min-w-0 items-start gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent focus:bg-accent focus:outline-none ${activeIndex === index ? "bg-accent" : ""}`}
         >
-          <span className="min-w-0 flex-1 break-words"><span className="block font-medium">{accountName(user)}</span><span className="block text-xs text-muted-foreground">{user.email}</span></span>
+          <span className="min-w-0 flex-1 break-words"><span className="block font-medium">{accountName(user)}</span><span className="block text-xs text-muted-foreground">{user.email}</span>{user.associationStatus && <span>{user.associationStatus === "invited" ? (es ? "Invitación pendiente" : "Pending invitation") : (es ? "Miembro existente" : "Existing member")}</span>}</span>
           {selectedUser?.id === user.id && <Check aria-hidden="true" className="mt-1 h-4 w-4 shrink-0" />}
         </button>)}
+        {search.hasNextPage && <Button type="button" variant="outline" disabled={search.isFetching} onClick={() => void search.fetchNextPage()}>{es ? "Cargar más cuentas" : "Load more accounts"}</Button>}
         {inviteAsNew && <button
           type="button"
           role="option"

@@ -62,3 +62,4 @@
 - [Multi-company profiles](multi-company-profile-intent.md) — Mover membership enables Socio; separate Mover company selection and client Personal/Empresa selection.
 - [Unresolved quote stage](unresolved-quote-stage-policy.md) — default unresolved historical workflow to Nueva; request failures and existing obligations remain separate.
 - [Dependency upgrade boundaries](dependency-upgrade-boundaries.md) — migrate real validation callers; do not weaken ownership or staffing rules to satisfy stale journey fixtures.
+- [Correlated SQL projections](drizzle-correlated-projections.md) — single-table ORM selections can strip outer qualifiers inside nested SQL; verify both identity and email associations.

@@ -41,7 +41,19 @@ function verifyToken(value: string, actor: DeletionActor, kind: DeletionKind, id
 /** A dedicated writer is never exposed to other routes or the general pool. */
 export class AdminDeletionService {
   private writer?: Pool;
-  constructor(private deleteIdentity: (subject: string) => Promise<unknown> = subject => clerkClient.users.deleteUser(subject)) {}
+  constructor(private deleteIdentity: (subject: string) => Promise<unknown> = subject => clerkClient.users.deleteUser(subject),
+    private providerTimeoutMs = 15_000) {}
+  private async deleteMappedIdentity(subject: string) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.deleteIdentity(subject),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new DeletionError("IDENTITY_DELETION_UNCERTAIN", 503)), this.providerTimeoutMs);
+        }),
+      ]);
+    } finally { if (timer) clearTimeout(timer); }
+  }
   private getWriter() {
     return this.writer ||= new Pool({ connectionString: process.env.DATABASE_URL, max: 3,
       connectionTimeoutMillis: 10_000, statement_timeout: 15_000, idleTimeoutMillis: 5_000 });
@@ -159,7 +171,7 @@ export class AdminDeletionService {
           if (details.providerDeleted.includes(subject)) continue;
           await this.requireActor(actor);
           // Never search Clerk by email: remove only the mapped verified subject.
-          try { await this.deleteIdentity(subject); }
+          try { await this.deleteMappedIdentity(subject); }
           catch (error: any) {
             if (error?.status !== 404) throw new DeletionError("PROVIDER_DELETE_REQUIRES_REVIEW", 503);
           }

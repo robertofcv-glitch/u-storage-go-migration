@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { announceAccountLifecycle, retireAccountChoices } from "./accountLifecycle";
 
 export const organizationQueryKeys = {
   companies: (params = "") => ["/api/admin/organization/companies", params] as const,
@@ -73,7 +74,9 @@ export async function organizationRequest<T>(url: string, options?: RequestInit)
 
 /** Invalidate every organization projection, including legacy-compatible detail keys. */
 export function invalidateOrganizationQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  announceAccountLifecycle();
   return Promise.all([
+    retireAccountChoices(queryClient),
     queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === "string" && query.queryKey[0].startsWith(organizationQueryKeys.all[0]) }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/companies"] }),

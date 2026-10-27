@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRightLeft, GitBranch, UserPlus, UserRoundX } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -66,7 +66,8 @@ const requestJson = async <T,>(url: string, body: unknown): Promise<T> => {
     body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload?.message || payload?.error || "Request failed");
+  if (!response.ok) throw new Error(payload?.code === "RELATIONSHIP_REVIEW_REQUIRED"
+    ? payload.message : "No se pudo verificar el cambio. Reintenta o solicita una revisión técnica. / Could not verify the change. Retry or request technical review.");
   return payload as T;
 };
 
@@ -98,7 +99,17 @@ export function OrganizationRelationships({
   const organization = useOrganizationQueries("", { companies: canUse, users: canUse });
   const companies = useMemo(() => normalizeCompanies(organization.companies.data)
     .filter((item) => item.id !== companyId && !["inactive", "suspended"].includes(item.status || "")), [organization.companies.data, companyId]);
-  const users = useMemo(() => normalizeUsers(organization.users.data).filter((item) => item.isActive !== false), [organization.users.data]);
+  const eligibleAccounts = useQuery<{ users: OrganizationUser[] }>({
+    queryKey: ["/api/admin/organization/mover-owners"],
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/admin/organization/mover-owners", { credentials: "include", signal });
+      const payload = await response.json();
+      if (!response.ok || !Array.isArray(payload?.users)) throw new Error("Account choices unavailable");
+      return payload;
+    },
+    enabled: canUse, staleTime: 0, refetchOnWindowFocus: "always",
+  });
+  const users = eligibleAccounts.isSuccess && !eligibleAccounts.isFetching ? eligibleAccounts.data.users : [];
 
   const [operation, setOperation] = useState<Operation>("add");
   const [chosenUserId, setChosenUserId] = useState("");
@@ -134,6 +145,8 @@ export function OrganizationRelationships({
       const destination = context === "company" ? companyId : targetCompanyId;
       const targetUser = context === "company" ? chosenUserId : userId;
       if (!destination || !targetUser || !role) return null;
+      if (!users.some(user => user.id === targetUser)) return null;
+      if (context === "user" && !companies.some(company => company.id === destination)) return null;
       return { operation, companyId: destination, userId: targetUser, role };
     }
     if (!selectedMembership?.companyId || !membershipId) return null;
@@ -145,6 +158,10 @@ export function OrganizationRelationships({
     previewVersion.current += 1;
     setPreview(null);
   };
+  useEffect(() => {
+    clearPreview();
+    if (chosenUserId && !users.some(user => user.id === chosenUserId)) setChosenUserId("");
+  }, [eligibleAccounts.dataUpdatedAt, eligibleAccounts.isFetching, organization.companies.dataUpdatedAt]);
   const previewMutation = useMutation({
     mutationFn: async ({ change }: { change: RelationshipChange; version: number }) => {
       const result = await requestJson<RelationshipPreview>("/api/admin/organization/relationships/preview", { change });
@@ -161,7 +178,7 @@ export function OrganizationRelationships({
     onError: (error: Error, variables) => {
       if (variables.version !== previewVersion.current) return;
       setPreview(null);
-      toast({ title: es ? "No se pudo preparar el cambio" : "Could not preview the change", description: es ? "No se aplicó ningún cambio. Revisa la selección e inténtalo de nuevo." : "No change was applied. Review your selection and try again.", variant: "destructive" });
+      toast({ title: es ? "No se pudo preparar el cambio" : "Could not preview the change", description: error.message, variant: "destructive" });
     },
   });
   const applyMutation = useMutation({
@@ -192,7 +209,7 @@ export function OrganizationRelationships({
     onError: (error: Error) => {
       setConfirmationOpen(false);
       clearPreview();
-      toast({ title: es ? "No se pudo aplicar el cambio" : "Could not apply the change", description: es ? "No se aplicó ningún cambio. La selección se conserva para que puedas volver a intentarlo." : "No change was applied. Your selection is still available to retry.", variant: "destructive" });
+      toast({ title: es ? "No se pudo aplicar el cambio" : "Could not apply the change", description: error.message, variant: "destructive" });
     },
   });
 
@@ -268,10 +285,10 @@ export function OrganizationRelationships({
           </label>}
         </div>
 
-        {(organization.companies.isLoading || organization.users.isLoading) && <p role="status" className="text-sm text-muted-foreground">{es ? "Cargando opciones…" : "Loading choices…"}</p>}
-        {(organization.companies.isError || organization.users.isError) && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+        {(organization.companies.isLoading || organization.users.isLoading || eligibleAccounts.isLoading) && <p role="status" className="text-sm text-muted-foreground">{es ? "Cargando opciones…" : "Loading choices…"}</p>}
+        {(organization.companies.isError || organization.users.isError || eligibleAccounts.isError) && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
           <span>{es ? "No se pudieron cargar usuarios o empresas." : "Could not load users or companies."}</span>
-          <Button size="sm" variant="outline" onClick={() => { void organization.companies.refetch(); void organization.users.refetch(); }}>{es ? "Reintentar" : "Retry"}</Button>
+          <Button size="sm" variant="outline" onClick={() => { void organization.companies.refetch(); void organization.users.refetch(); void eligibleAccounts.refetch(); }}>{es ? "Reintentar" : "Retry"}</Button>
         </div>}
         {context === "company" && !membershipRows.length && operation !== "add" && <p className="text-sm text-muted-foreground">{es ? "No hay relaciones existentes aptas para esta operación." : "There are no existing relationships available for this operation."}</p>}
         {context === "company" && <p className="text-xs text-muted-foreground">{companyName}</p>}

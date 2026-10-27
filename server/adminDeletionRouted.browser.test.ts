@@ -126,6 +126,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (p === "/api/admin/quotes") return send({ quotes: removed.has("q") ? [] : [quote] });
     if (p === "/api/admin/quotes/q") return removed.has("q") ? send({}, 404) : send({ quote });
     if (p === "/api/admin/organization/users" || p === "/api/admin/users") return send({ users: removed.has("u") ? [] : [user] });
+    if (p === "/api/admin/organization/mover-owners") return send({ users: removed.has("u") ? [] : [user, { id: "new", fullName: "Replacement Owner", email: "replacement@example.test" }] });
     if (p === "/api/admin/organization/companies" || p === "/api/admin/companies") return send({ companies: removed.has("c") ? [] : [company] });
     if (p === "/api/admin/users/u") return removed.has("u") ? send({}, 404) : send({ user });
     if (p === "/api/admin/companies/c") return removed.has("c") ? send({}, 404) : send({

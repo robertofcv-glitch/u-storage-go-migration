@@ -123,7 +123,7 @@ export function registerPartnerTeamRouter() {
     "/partner/company/members", "/partner/operational"], requirePartnerPersonnelSchema);
   r.get("/partner/company/member-options", requireCompanyPermission("members:manage"), handle(async (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(await companyMemberOptions(req.company.id, req.query.q));
+    res.json(await companyMemberOptions(req.company.id, req.query.q, req.query.cursor));
   }));
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
     const personnelAvailable = await partnerPersonnelSchemaReady();

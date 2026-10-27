@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { PARTNER_ACCESS_PRESETS, partnerCan } from "@shared/partnerAccess";
 import { RegisteredAccountPicker, type RegisteredAccount } from "@/components/RegisteredAccountPicker";
+import { announceAccountLifecycle, retireAccountChoices } from "@/lib/accountLifecycle";
 
 type Membership = {
   id: string;
@@ -141,7 +142,7 @@ export default function MoverTeam() {
     queryFn: ({ signal }) => dispatchRequest<TeamData>("/api/partner/company/team", { signal }),
     retry: false,
   });
-  const queryMemberOptions = (query: string) => dispatchRequest<{ users: RegisteredAccount[] }>(`/api/partner/company/member-options?q=${encodeURIComponent(query)}`);
+  const queryMemberOptions = (query: string, cursor = "", signal?: AbortSignal) => dispatchRequest<{ users: RegisteredAccount[]; nextCursor?: string | null }>(`/api/partner/company/member-options?q=${encodeURIComponent(query)}&cursor=${encodeURIComponent(cursor)}`, { signal });
   const filtered = useMemo(() => {
     const data = team.data;
     if (!data) return { administrativeMembers: [], operativeMembers: [], personnel: [] };
@@ -168,6 +169,8 @@ export default function MoverTeam() {
   const refreshTeam = async (mutationScope: string | undefined) => {
     if (mutationScope !== scopeRef.current) return;
     setError("");
+    announceAccountLifecycle();
+    await retireAccountChoices(qc);
     await qc.invalidateQueries({ queryKey: ["partner-company-team", companyId, membershipId, role, status] });
   };
   const invite = useMutation({

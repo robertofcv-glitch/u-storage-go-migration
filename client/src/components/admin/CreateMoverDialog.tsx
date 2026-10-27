@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useToast } from "@/hooks/use-toast";
 import { organizationRequest, type OrganizationUser, useCreateOrganization } from "@/lib/organization";
 import { cn } from "@/lib/utils";
+import { accountChoicesRetiredEvent } from "@/lib/accountLifecycle";
 
 type OwnerResponse = { users: OrganizationUser[] };
 
@@ -61,10 +62,19 @@ export function CreateMoverDialog({ open, onOpenChange, classification = "partne
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [ownerRejected, setOwnerRejected] = useState(false);
+  useEffect(() => {
+    const retire = () => { setOwnerUserId(""); setOwnerMenuOpen(false); };
+    window.addEventListener(accountChoicesRetiredEvent, retire);
+    return () => window.removeEventListener(accountChoicesRetiredEvent, retire);
+  }, []);
 
   const owners = useQuery<OwnerResponse>({
     queryKey: ["/api/admin/organization/mover-owners"],
-    queryFn: () => organizationRequest("/api/admin/organization/mover-owners"),
+    queryFn: async () => {
+      const result = await organizationRequest<OwnerResponse>("/api/admin/organization/mover-owners");
+      if (!Array.isArray(result?.users)) throw new Error("Owner choices unavailable");
+      return result;
+    },
     enabled: open,
     staleTime: 0,
     refetchOnMount: "always",

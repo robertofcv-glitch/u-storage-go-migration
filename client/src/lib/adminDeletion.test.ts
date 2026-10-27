@@ -32,3 +32,19 @@ test("deleting a company does not remove a legitimate eligible owner account", a
     assert.deepEqual(qc.getQueryData(queryKey), owners);
   } finally { qc.clear(); }
 });
+
+test("paginated member choices cannot resurrect deleted users from a delayed response", async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+  const queryKey = ["registered-account-options", "company", "name"];
+  const data = { pageParams: [""], pages: [{ users: [{ id: "deleted" }, { id: "kept" }], nextCursor: null }] };
+  qc.setQueryData(queryKey, data);
+  let release!: (data: typeof data) => void;
+  const pending = qc.fetchQuery({ queryKey, queryFn: () => new Promise<typeof data>(resolve => { release = resolve; }) }).catch(() => undefined);
+  try {
+    await refreshAfterDeletion(qc, "users", "deleted");
+    release(data);
+    await pending;
+    assert.deepEqual((qc.getQueryData(queryKey) as typeof data).pages[0].users, [{ id: "kept" }]);
+    assert.equal(qc.getQueryState(queryKey)?.isInvalidated, true);
+  } finally { qc.clear(); }
+});

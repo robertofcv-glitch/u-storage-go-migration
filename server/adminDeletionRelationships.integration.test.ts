@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sql } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
-import { db, pool } from "./db";
+import { db, pool, closeAccountDatabase } from "./db";
 import { AdminDeletionService } from "./adminDeletion/service";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { applyRelationship, previewRelationship } from "./services/organizationRelationships";
@@ -18,6 +18,9 @@ test("dependency warnings follow actual reviewed ownership transfer, memberships
     ('operator','operator@example.test','Synthetic Operator'),
     ('owner','owner@example.test','Former Owner'),('replacement','replacement@example.test','New Owner'),
     ('ordinary-member','member@example.test','Named Member')`);
+  await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
+    VALUES ('synthetic-owner','owner','owner@example.test'),
+      ('synthetic-replacement','replacement','replacement@example.test')`);
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('operator',true)`);
   await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin')`);
   await initializeAdminDeletion();
@@ -134,6 +137,7 @@ test("dependency warnings follow actual reviewed ownership transfer, memberships
     });
   } finally {
     await service.close();
+    await closeAccountDatabase();
     await pool.end();
   }
 });
