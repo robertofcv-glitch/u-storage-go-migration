@@ -13,7 +13,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
-  "catalog.branches_loaded" | "catalog.branches_failed" |
+  "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" |
@@ -102,7 +102,7 @@ export function logEvent(event: Event, metadata: {
       "local-identity", "preferences", "staff-signup", "client-company", "account-response",
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
-      "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access"].includes(metadata.stage)
+      "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
        || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event.startsWith("auth.") || event === "partner.team_schema"

@@ -23,6 +23,8 @@ import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { PersonnelError, safePerson, savePerson, changePersonnelWindow, effectivePersonnel } from "./services/personnel";
 import { personnelAllocations, crewAssignmentReservations } from "@shared/schema";
 import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
+import { logEvent, safeErrorMetadata } from "./privateLogging";
+import type { ErrorRequestHandler } from "express";
 
 const id = z.string().min(1);
 const windowFields = { startsAt: z.coerce.date(), endsAt: z.coerce.date() };
@@ -30,14 +32,21 @@ const windowSchema = z.object(windowFields).refine(x => x.startsAt < x.endsAt, "
 const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min(1).max(160), make: z.string().trim().max(100).optional().nullable(), model: z.string().trim().max(100).optional().nullable(), registration: z.string().trim().max(80).optional().nullable(), vehicleType: z.string().optional().nullable(), capacity: z.string().optional().nullable(), truckTypeId: id.optional().nullable(), isActive: z.boolean().optional() });
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
-function errors(res: any, e: any) {
+export function dispatchErrors(res: any, e: any) {
   if (e instanceof PersonnelError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
   if (e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
   if (e instanceof AvailabilityError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
   if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
     return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
-  console.error("Dispatch API operation failed"); return res.status(500).json({ message: "Dispatch operation failed" });
+  const code = safeErrorMetadata(e).code;
+  const schemaUnavailable = code === "42703" || code === "42P01";
+  const status = schemaUnavailable ? 503 : 500;
+  logEvent("dispatch.operation_failed", { error: e, status }, "error");
+  return res.status(status).json(schemaUnavailable
+    ? { code: "DISPATCH_SCHEMA_UNAVAILABLE", message: "Dispatch data is unavailable until its database prerequisites are verified. Please retry after verification." }
+    : { message: "Dispatch operation failed" });
 }
+const errors = dispatchErrors;
 async function partnerForUser(req: any) {
   const active = req.company ? { company: req.company } : await resolveActiveCompany(req);
   return active?.company;
@@ -320,5 +329,12 @@ export function registerDispatchRouter() {
   r.delete("/partner/dispatch/calendar/exceptions/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
     try { const p = await partnerForUser(req); res.json(await changeClosure(p.id, { id: req.params.id, remove: true })); } catch (e) { errors(res, e); }
   });
+  // Express 5 forwards rejected async reads here as well as caught mutations.
+  // Keep the original classification, never SQL text or customer values.
+  const dispatchErrorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+    if (res.headersSent) return next(error);
+    errors(res, error);
+  };
+  r.use(dispatchErrorHandler);
   return r;
 }

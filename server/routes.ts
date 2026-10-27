@@ -2029,6 +2029,16 @@ export async function registerRoutes(
           code: "BRANCH_DATA_INCOMPLETE",
         });
       }
+      // Catalog activation is not part of the approved account/quote writer
+      // scopes. Do not borrow those writers or release the migration safeguard.
+      const capability = await db.execute(sql`SELECT current_setting('transaction_read_only')='off' AS writable`);
+      if (capability.rows[0]?.writable !== true) {
+        logEvent("catalog.branch_update_blocked", { result: "blocked", status: 503 }, "warn");
+        return res.status(503).json({
+          code: "BRANCH_UPDATE_UNAVAILABLE",
+          message: "Branch changes are unavailable while catalog writes are protected. Nothing changed.",
+        });
+      }
       const updated = await storage.updateUstorageBranch(branch.id, { isActive });
       await storage.logActivity({
         userId: getUserId(req),
@@ -2042,8 +2052,8 @@ export async function registerRoutes(
       });
       res.json({ branch: updated });
     } catch (error: any) {
-      console.error("Error updating U-Storage branch:", error);
-      res.status(500).json({ message: error.message });
+      logEvent("catalog.branch_update_failed", { error, status: 503 }, "error");
+      res.status(503).json({ code: "BRANCH_UPDATE_UNAVAILABLE", message: "Branch changes could not be saved. Please retry." });
     }
   });
 
@@ -4285,7 +4295,8 @@ export async function registerRoutes(
     try {
       const report = await getQuoteFunnel({ owner: getCallerUserId(req)!, attribution: "confirmation" });
       res.json(report.salesResults);
-    } catch {
+    } catch (error) {
+      logEvent("quote.list_failed", { error, stage: "sales-results", status: 503 }, "error");
       res.status(503).json({ message: "Sales results unavailable; no data was changed" });
     }
   });

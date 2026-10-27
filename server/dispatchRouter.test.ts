@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectCalendarResourceRows, toCustomerOfferRevision } from "./dispatchRouter";
+import { dispatchErrors, projectCalendarResourceRows, toCustomerOfferRevision } from "./dispatchRouter";
+import { installPrivateConsole } from "./privateLogging";
+
+test("dispatch failures preserve nested SQL classifications without leaking database values", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    for (const code of ["42703", "42P01", "25006"]) {
+      const res = { statusCode: 200, body: {} as any,
+        status(value: number) { this.statusCode = value; return this; },
+        json(value: unknown) { this.body = value; return this; } };
+      dispatchErrors(res, new Error("private-customer@example.invalid", {
+        cause: { code, message: "private SQL", query: "private SQL", parameters: ["private"] },
+      }));
+      assert.equal(res.statusCode, code === "25006" ? 500 : 503);
+      assert.equal(res.body.code, code === "25006" ? undefined : "DISPATCH_SCHEMA_UNAVAILABLE");
+      const record = JSON.parse(lines.at(-1)!);
+      assert.equal(record.event, "dispatch.operation_failed");
+      assert.equal(record.code, code);
+      assert.equal(record.status, res.statusCode);
+      assert.equal(JSON.stringify([record, res.body]).includes("private"), false);
+    }
+  } finally { restore(); }
+});
 
 test("calendar resource projection keeps vehicle and crew rows explicitly nested", () => {
   const vehicleWindow = { id: "vehicle-window", startsAt: new Date("2039-01-01T08:00:00Z") };

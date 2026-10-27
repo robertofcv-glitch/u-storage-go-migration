@@ -113,6 +113,77 @@ test("sales attribution failures stay unavailable and expose only safe transacti
 
 // Execute the actual narrow route callback without importing DB, auth, workers,
 // or restored fixtures. Dependencies are explicitly synthetic/in-memory.
+test("sales results log the original classification and never substitute zero totals", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    let fail = true;
+    const handler = routeHandler("get", "/api/admin/quotes/my-sales-results", {
+      getCallerUserId: () => "synthetic-staff", logEvent,
+      getQuoteFunnel: async () => {
+        if (fail) throw new Error(privateValues[3], { cause: { code: "42703", query: sensitive } });
+        return { salesResults: { confirmed: 3 } };
+      },
+    });
+    const res = { statusCode: 200, body: null as any, set() { return this; },
+      status(value: number) { this.statusCode = value; return this; },
+      json(value: unknown) { this.body = value; return this; } };
+    await handler({}, res);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.confirmed, undefined);
+    assert.equal(JSON.parse(lines[0]).stage, "sales-results");
+    assert.equal(JSON.parse(lines[0]).code, "42703");
+    assertPrivate([...lines, JSON.stringify(res.body)]);
+    fail = false;
+    res.statusCode = 200;
+    await handler({}, res);
+    assert.deepEqual(res.body, { confirmed: 3 });
+  } finally { restore(); }
+});
+
+test("branch activation preserves protected writes, validates eligibility and avoids raw error responses", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    let writable = false, updated = 0, audited = 0, fail = false;
+    const branch = { id: "synthetic-branch", catalogStatus: "official", address: "Synthetic",
+      googlePlaceId: "synthetic-place", lat: "1", lng: "1", isActive: false };
+    const handler = routeHandler("patch", "/api/admin/ustorage/branches/:id", {
+      db: { execute: async () => ({ rows: [{ writable }] }) }, sql: () => ({}), logEvent,
+      getUserId: () => "synthetic-staff",
+      storage: {
+        getUstorageBranch: async () => branch,
+        updateUstorageBranch: async () => { if (fail) throw new Error(privateValues[3], { cause: { code: "25006" } }); updated++; return { ...branch, isActive: true }; },
+        logActivity: async () => { audited++; },
+      },
+    });
+    const req = { body: { isActive: true as any }, params: { id: branch.id }, get() {}, ip: "synthetic" };
+    const res = { statusCode: 200, body: null as any,
+      status(value: number) { this.statusCode = value; return this; },
+      json(value: unknown) { this.body = value; return this; } };
+    await handler(req, res);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.code, "BRANCH_UPDATE_UNAVAILABLE");
+    assert.equal(updated, 0); assert.equal(audited, 0);
+    writable = true; res.statusCode = 200;
+    await handler(req, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(updated, 1); assert.equal(audited, 1);
+    branch.catalogStatus = "unverified";
+    await handler(req, res);
+    assert.equal(res.statusCode, 409);
+    assert.equal(updated, 1);
+    req.body.isActive = "yes";
+    await handler(req, res);
+    assert.equal(res.statusCode, 400);
+    req.body.isActive = true; branch.catalogStatus = "official"; fail = true;
+    await handler(req, res);
+    assert.equal(res.statusCode, 503);
+    assert.equal(JSON.parse(lines.at(-1)!).code, "25006");
+    assertPrivate([...lines, JSON.stringify(res.body)]);
+  } finally { restore(); }
+});
+
 function routeHandler(method: string, path: string, dependencies: Record<string, unknown>) {
   const source = ts.createSourceFile("routes.ts", readFileSync("server/routes.ts", "utf8"), ts.ScriptTarget.Latest, true);
   let handler: string | undefined;
