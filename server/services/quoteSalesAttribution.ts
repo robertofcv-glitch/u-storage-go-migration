@@ -57,8 +57,9 @@ export function projectSalesAttribution(records: AttributionQuote[], events: Sub
 export async function getSalesAttribution(staffId: string): Promise<SalesAttribution> {
   // Initialization audit and its non-submission marker commit together.
   // Read them in one snapshot so a concurrent claim cannot expose just one.
+  // Configure BEGIN itself: request audit context runs set_config immediately
+  // after BEGIN, so a later SET TRANSACTION would already be too late.
   return db.transaction(async tx => {
-  await tx.execute(sql`set transaction isolation level repeatable read, read only`);
   // Batched submission-only history reads, no per-card audit/finance requests.
   // True drafts (including discarded drafts) are excluded; an explicit
   // submitted commercial stage takes precedence over a stale partial flag.
@@ -78,5 +79,5 @@ export async function getSalesAttribution(staffId: string): Promise<SalesAttribu
   tx.select().from(quoteStatusHistory).where(and(inArray(quoteStatusHistory.quoteId, ids), eq(quoteStatusHistory.toStatus, "submitted_new"))),
   ]);
   return projectSalesAttribution(submitted, [...events, ...history.map(h => ({ ...h, actionType: "quote_submitted" }))], staffId, audits);
-  });
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }

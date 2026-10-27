@@ -6,8 +6,25 @@ import { quotes, users, quoteActivityLog, quoteAuditEvents } from "@shared/schem
 import { getSalesAttribution } from "./quoteSalesAttribution";
 import { commercialQuoteReadProjection } from "./quoteLifecycle";
 import { partitionSalesQuotes, salesSummary, matchesSalesStage } from "@shared/quoteSalesWorkspace";
+import { quoteAuditContext } from "../quoteAuditContext";
 
 test("batched sales read preserves original employee credit without current roles and fails explicitly if history cannot be read", async () => {
+  let requestSnapshot: Record<string, unknown> | undefined;
+  // Observe the actual service transaction without changing its query results.
+  pool.on("connect", client => {
+    const query = client.query.bind(client) as any;
+    (client as any).query = async (config: any, ...args: any[]) => {
+      const text = typeof config === "string" ? config : config?.text;
+      if (quoteAuditContext.getStore()?.actorId === "former-staff" &&
+        /^\s*select\b/i.test(text || "") && /\bfrom "quotes"/.test(text || "")) {
+        const settings = await query(`select current_setting('transaction_isolation') as isolation,
+          current_setting('transaction_read_only') as read_only,
+          current_setting('app.quote_actor', true) as actor`);
+        requestSnapshot = settings.rows[0];
+      }
+      return query(config, ...args);
+    };
+  });
   try {
     await db.insert(users).values([{ id: "former-staff" }, { id: "current-owner" }, { id: "customer" }]);
     const base = { fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", serviceMode: "ordinary" };
@@ -30,6 +47,15 @@ test("batched sales read preserves original employee credit without current role
       changes: { commercial_stage: { after: "submitted_new" } },
     });
     const result = await getSalesAttribution("former-staff");
+    const requestResult = await quoteAuditContext.run({ actorId: "former-staff" },
+      () => getSalesAttribution("former-staff"));
+    assert.deepEqual(requestResult, result,
+      "request audit initialization must not prevent the read-only attribution snapshot");
+    assert.deepEqual(requestSnapshot, { isolation: "repeatable read", read_only: "on", actor: "former-staff" },
+      "attribution uses a real read-only repeatable snapshot with the request's audit identity");
+    const reusedConnection = await db.execute(sql`select current_setting('app.quote_actor', true) as actor`);
+    assert.notEqual(reusedConnection.rows[0].actor, "former-staff",
+      "request actor context must not leak into a later pooled request");
     assert.deepEqual(new Set(result.mine), new Set(["assisted-submitted", "staff-submitted", "audit-submission", "stale-partial"]));
     assert.deepEqual(result.unknown, ["legacy"]);
     const stored = await db.select().from(quotes);
@@ -44,7 +70,9 @@ test("batched sales read preserves original employee credit without current role
     const count = await db.execute(sql`select count(*)::int as n from quote_activity_log`);
     assert.equal(count.rows[0].n, 3, "read projection never backfills attribution history");
     await db.execute(sql`alter table quote_audit_events rename to synthetic_unavailable_audits`);
-    await assert.rejects(getSalesAttribution("former-staff"), "unavailable evidence must never turn into empty personal totals");
+    await assert.rejects(quoteAuditContext.run({ actorId: "former-staff" },
+      () => getSalesAttribution("former-staff")),
+    "unavailable evidence must never turn into empty personal totals");
     await db.execute(sql`alter table synthetic_unavailable_audits rename to quote_audit_events`);
   } finally { await pool.end(); }
 });

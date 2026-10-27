@@ -74,6 +74,43 @@ function assertPrivate(lines: string[]) {
   for (const value of privateValues) assert.ok(!lines.join("\n").includes(value), `Leaked synthetic value ${value}`);
 }
 
+test("sales attribution failures stay unavailable and expose only safe transaction classifications", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const failure = new Error(privateValues[3], {
+      cause: { code: "25001", message: JSON.stringify(sensitive), query: sensitive },
+    });
+    let unavailable = false;
+    const attribution = { mine: ["synthetic-quote"], unknown: [], scope: "all_available_history" };
+    const handler = routeHandler("get", "/api/admin/quotes/sales-attribution", {
+      getCallerUserId: () => "synthetic-staff",
+      getSalesAttribution: async () => { if (unavailable) throw failure; return attribution; },
+      logEvent,
+    });
+    const res = {
+      statusCode: 200, body: undefined as any, cache: "",
+      set(_header: string, value: string) { this.cache = value; return this; },
+      status(value: number) { this.statusCode = value; return this; },
+      json(body: unknown) { this.body = body; return this; },
+    };
+    await handler({}, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.cache, "no-store");
+    assert.deepEqual(res.body, attribution);
+    unavailable = true;
+    await handler({}, res);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.code, "SALES_ATTRIBUTION_UNAVAILABLE");
+    assert.equal(res.body.mine, undefined, "failed history reads are never empty sales totals");
+    const record = JSON.parse(lines[0]);
+    assert.equal(record.event, "quote.list_failed");
+    assert.equal(record.code, "25001");
+    assert.equal(record.message, undefined);
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
 // Execute the actual narrow route callback without importing DB, auth, workers,
 // or restored fixtures. Dependencies are explicitly synthetic/in-memory.
 function routeHandler(method: string, path: string, dependencies: Record<string, unknown>) {

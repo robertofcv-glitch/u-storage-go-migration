@@ -24,7 +24,7 @@ const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir"
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
 const codes = new Set([
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
-   "23505", "23503", "42501", "42P01", "42703", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001", "28P01", "28000",
+   "23505", "23503", "42501", "42P01", "42703", "25001", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001", "28P01", "28000",
   "rate_limit_exceeded", "invalid_api_key", "authentication_error",
   "permission_error", "overloaded_error", "invalid_request_error",
 ]);
