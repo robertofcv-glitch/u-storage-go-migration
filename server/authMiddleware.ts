@@ -5,6 +5,7 @@ import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@
 import { and, eq, inArray } from "drizzle-orm";
 import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission, isAssistedQuotesRole } from "@shared/platformAdmin";
 import { partnerProfileAccessRevoked } from "@shared/partnerAccess";
+import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -229,9 +230,13 @@ export async function getPlatformAdminAccess(userId: string, requestedRole?: str
   ]);
   const activeRoles = roles.filter((role) => role.isActive).map((role) => role.role);
   const candidateRoles = activeRoles.filter((role) => !["client", "mover", "admin"].includes(role));
-  const definitions = candidateRoles.length
+  const storedDefinitions = candidateRoles.length
     ? await db.select().from(platformRoleDefinitions).where(and(inArray(platformRoleDefinitions.slug, candidateRoles), eq(platformRoleDefinitions.isActive, true)))
     : [];
+  const definitions = [];
+  for (const definition of storedDefinitions) {
+    if (!await isRetiredPlatformRole(db, definition.id)) definitions.push(definition);
+  }
   definitions.sort((a, b) => a.slug.localeCompare(b.slug));
   const platformRoles = definitions.map((role) => role.slug);
   // A legacy flag remains an explicit compatibility grant, but not for an

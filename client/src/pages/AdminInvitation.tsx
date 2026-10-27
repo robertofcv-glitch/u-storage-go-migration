@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle2, CircleAlert, LockKeyhole, RefreshCw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
@@ -165,7 +166,7 @@ export default function AdminInvitation() {
               <div className="space-y-4">
                 <div className="rounded-xl border bg-muted/30 p-4">
                   {status?.fullName && <p className="font-semibold">{status.fullName}</p>}
-                  {status?.roleName && <p className="mt-1 text-sm text-muted-foreground">{es ? "Rol de plataforma" : "Platform role"} · <span className="font-medium text-foreground">{status.roleName}</span></p>}
+                  {status?.roleName && <p className="mt-1 text-sm text-muted-foreground">{es ? "Rol de plataforma" : "Platform role"} · <span className="font-medium text-foreground">{platformRoleLabel({ slug: status.roleName }, i18n.language)}</span></p>}
                 </div>
                 {!auth.clerkSignedIn ? <>
                   <p className="text-sm leading-6 text-muted-foreground">{es ? "Inicia sesión o crea una cuenta y vuelve aquí. El estado de invitación no revela el correo destinatario." : "Sign in or create an account and return here. Invitation status does not reveal the intended email address."}</p>

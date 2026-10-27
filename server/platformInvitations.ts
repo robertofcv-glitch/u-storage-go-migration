@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { platformInvitationPolicyFingerprint } from "./platformInvitationPolicy";
 import { Router, type Request } from "express";
 import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -36,8 +37,7 @@ async function policy(tx: any, slug: string) {
   const role = (await assignableRoles(tx)).find((r: any) => r.slug === slug);
   if (!role) return fail("ROLE_NOT_ASSIGNABLE", 400);
   const modules = await tx.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, role.id));
-  return { role, fingerprint: hash(JSON.stringify([role.id, role.slug, role.isActive,
-    role.updatedAt, modules.map((m: any) => [m.id, m.moduleKey]).sort((a: any, b: any) => a[1].localeCompare(b[1]))])) };
+  return { role, fingerprint: platformInvitationPolicyFingerprint(role, modules) };
 }
 async function audit(tx: any, actorId: string, id: string, action: string, details: object = {}) {
   await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: `admin.invitation.${action}`,

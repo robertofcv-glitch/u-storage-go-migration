@@ -15,6 +15,12 @@ Treat authorized account-role maintenance as part of the existing-platform authe
 
 **How to apply:** Keep account-management writes narrowly scoped behind the existing authorization checks, preserve atomic role/permission/audit changes, and leave migration mode and outbound activation unchanged.
 
+Operations identity consolidation is separate from approval to add service preparation or execution authority.
+
+**Why:** The inspected stored canonical policy and the current reviewed policy differed on service capabilities. Merging a duplicate is not permission to silently upgrade the canonical policy.
+
+**How to apply:** Compare both stored policies with the current reviewed policy, retain the canonical definition's customizations, and obtain explicit target-specific approval for access effects. Keep any service-policy expansion separately reviewed.
+
 The superadmin must have full access to this and future created sections.
 
 **Why:** The user explicitly requested full superadmin access, including future sections.

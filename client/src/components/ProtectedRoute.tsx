@@ -8,6 +8,7 @@ import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { roleDashboard } from "@/lib/authRedirect";
 import { partnerLanding, partnerPathAllowed, partnerProfileAccessRevoked } from "@shared/partnerAccess";
+import { AdminRoleRecovery } from "@/components/admin/AdminRoleRecovery";
 
 interface UserWithRoles {
   id: string;
@@ -75,6 +76,9 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
   }
 
   const modulePermissions = operatorAccess?.effectivePermissions || [];
+  if (isAdminPage && !operatorAccess?.activePlatformRole && operatorAccess?.availablePlatformRoles?.length) {
+    return <AdminRoleRecovery roles={operatorAccess.availablePlatformRoles} />;
+  }
   if (isAdminPage && !canAccessAdminPage(location, modulePermissions)) {
     // Do not redirect back to a dashboard the role may also be unable to see.
     return <div role="alert" className="p-8">Access denied. Your workspace role cannot access this module.</div>;

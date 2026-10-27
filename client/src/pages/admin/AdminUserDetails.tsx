@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import { useRoute, useLocation, useSearch, Link } from "wouter";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -798,7 +799,7 @@ export default function AdminUserDetails() {
                         </SelectTrigger>
                         <SelectContent>
                           {platformRoleCatalog.roles.filter((role) => role.isActive).map((role) => (
-                            <SelectItem key={role.id} value={role.slug}>{role.name}</SelectItem>
+                            <SelectItem key={role.id} value={role.slug}>{platformRoleLabel(role, i18n.language)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -845,7 +846,7 @@ export default function AdminUserDetails() {
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b bg-muted/20 p-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="font-semibold">{role.name}</h3>
+                            <h3 className="font-semibold">{platformRoleLabel(role, i18n.language)}</h3>
                             {role.isSystem && <Badge variant="secondary">{lang === 'es' ? 'Sistema' : 'System'}</Badge>}
                           </div>
                           {role.description && <p className="mt-1 text-sm text-muted-foreground">{role.description}</p>}

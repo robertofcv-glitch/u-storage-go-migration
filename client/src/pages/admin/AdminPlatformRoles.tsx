@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import {
   CheckCircle2,
   ChevronDown,
@@ -539,7 +540,7 @@ export default function AdminPlatformRoles() {
                       </span>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold">{role.name}</span>
+                          <span className="font-semibold">{platformRoleLabel(role, i18n.language)}</span>
                           {role.isSystem && (
                             <Badge variant="secondary">{es ? "Sistema" : "System"}</Badge>
                           )}
@@ -789,7 +790,7 @@ export default function AdminPlatformRoles() {
                   <CardTitle>{selected ? (es ? "Editar rol" : "Edit role") : (es ? "Crear rol" : "Create role")}</CardTitle>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {selected
-                      ? (es ? `Configura el acceso de ${selected.name}.` : `Configure access for ${selected.name}.`)
+                      ? (es ? `Configura el acceso de ${platformRoleLabel(selected, i18n.language)}.` : `Configure access for ${platformRoleLabel(selected, i18n.language)}.`)
                       : (es ? "Define un nombre y selecciona sus espacios." : "Choose a name and select its workspaces.")}
                   </p>
                 </div>
@@ -815,8 +816,8 @@ export default function AdminPlatformRoles() {
                     <Label htmlFor="role-name">{es ? "Nombre" : "Name"}</Label>
                     <Input
                       id="role-name"
-                      value={displayed.name}
-                      disabled={isSuperAdminRole}
+                      value={selected?.slug === "operations" ? platformRoleLabel(selected, i18n.language) : displayed.name}
+                      disabled={isSuperAdminRole || selected?.slug === "operations"}
                       placeholder={es ? "Ej. Coordinación operativa" : "e.g. Operations coordination"}
                       onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
                     />

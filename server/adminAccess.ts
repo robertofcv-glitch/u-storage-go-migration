@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
 import { activityLogs, adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
 import type { InsertAdminPermissions } from "@shared/schema";
+import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 /** Ordinary profile edits never replace platform assignments or remove client from staff. */
 export async function syncAccountProfiles(userId: string, requested: string[], actorId: string) {
@@ -52,8 +53,9 @@ export async function assignPlatformAdminRole(input: {
   // platform mode the general application pool intentionally remains read-only.
   return getAccountDatabase().transaction(async (tx) => {
     const [definition] = await tx.select().from(platformRoles)
-      .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true)));
+      .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true))).for("share");
     if (!definition) throw new Error("An active platform role definition is required");
+    if (await isRetiredPlatformRole(tx, definition.id)) throw new Error("Retired platform roles cannot be assigned");
     await tx.execute(sql`select id from ${users} where ${users.id} = ${input.targetUserId} for update`);
 
     const assignedDefinitions = await tx.select({ role: userRoles.role })

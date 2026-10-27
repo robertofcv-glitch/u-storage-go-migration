@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Clock3, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import type { StaffApplication, StaffReviewAccess } from "@shared/staffAccess";
 import { apiRequest } from "@/lib/queryClient";
 import { invalidateOrganizationQueries } from "@/lib/organization";
@@ -101,7 +102,7 @@ export function StaffAccessRequests() {
                 <label className="block text-sm font-medium" htmlFor={`staff-role-${application.id}`}>{es ? "Rol de plataforma requerido" : "Required platform role"}</label>
                 <select id={`staff-role-${application.id}`} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={selectedRole} onChange={event => setRoleById(prev => ({ ...prev, [application.id]: event.target.value }))}>
                   <option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>
-                  {reviewer.data.roles.map(role => <option key={role.slug} value={role.slug}>{role.name}</option>)}
+                  {reviewer.data.roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}
                 </select>
                 <Button className="w-full" disabled={!selectedRole || approve.isPending || deny.isPending} onClick={() => approve.mutate({ id: application.id, roleSlug: selectedRole })}><Check className="mr-2 h-4 w-4" />{es ? "Aprobar con este rol" : "Approve with this role"}</Button>
                 <label className="block text-sm font-medium" htmlFor={`staff-reason-${application.id}`}>{es ? "Motivo del rechazo" : "Reason for denial"}</label>

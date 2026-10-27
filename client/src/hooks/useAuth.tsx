@@ -12,7 +12,7 @@ export interface UserWithRoles {
   platformRoles?: string[];
   effectivePermissions?: string[];
   activePlatformRole?: string | null;
-  availablePlatformRoles?: string[];
+  availablePlatformRoles?: { slug: string; name: string }[];
 }
 
 export interface CurrentIdentity {
@@ -22,7 +22,7 @@ export interface CurrentIdentity {
     platformRoles?: string[];
     effectivePermissions?: string[];
     activePlatformRole?: string | null;
-    availablePlatformRoles?: string[];
+    availablePlatformRoles?: { slug: string; name: string }[];
   } | null;
 }
 

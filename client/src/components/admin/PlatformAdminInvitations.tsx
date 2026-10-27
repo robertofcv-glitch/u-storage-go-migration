@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Clock3, Mail, Plus, RefreshCw, ShieldCheck, UserRoundCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
 import { invalidateOrganizationQueries } from "@/lib/organization";
@@ -236,7 +237,7 @@ export function PlatformAdminInvitations() {
                 return <article key={item.id} className="rounded-xl border bg-card p-4">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{item.fullName}</h4><Badge variant="outline">{statusText(item.status)}</Badge><Badge variant="secondary">{item.roleName || item.roleSlug}</Badge></div>
+                      <div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{item.fullName}</h4><Badge variant="outline">{statusText(item.status)}</Badge><Badge variant="secondary">{platformRoleLabel({ slug: item.roleSlug, name: item.roleName }, i18n.language)}</Badge></div>
                       <p className="mt-1 break-all text-sm text-muted-foreground">{item.email}</p>
                       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
                         <span>{es ? "Envío" : "Delivery"}: <span className="font-medium text-foreground">{statusText(item.deliveryStatus)}</span></span>
@@ -263,7 +264,7 @@ export function PlatformAdminInvitations() {
             {!active.length ? <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{es ? "Aún no hay invitaciones aceptadas en esta lista." : "There are no accepted invitations in this list yet."}</div> :
               <div className="divide-y rounded-lg border">{active.map(item => <div key={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0"><p className="font-medium">{item.fullName}</p><p className="break-all text-sm text-muted-foreground">{item.email}</p></div>
-                <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{item.roleName || item.roleSlug}</Badge><Badge>{statusText(item.status)}</Badge>{item.acceptedAt && <span className="text-xs text-muted-foreground">{es ? "Aceptada" : "Accepted"} · {dateLabel(item.acceptedAt, es ? "es-MX" : "en-US")}</span>}</div>
+                <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{platformRoleLabel({ slug: item.roleSlug, name: item.roleName }, i18n.language)}</Badge><Badge>{statusText(item.status)}</Badge>{item.acceptedAt && <span className="text-xs text-muted-foreground">{es ? "Aceptada" : "Accepted"} · {dateLabel(item.acceptedAt, es ? "es-MX" : "en-US")}</span>}</div>
               </div>)}</div>}
           </div>
           {roles.length === 0 && <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-950"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{es ? "No hay roles activos con una política válida para asignar. Revisa las definiciones y módulos en la administración de roles; después actualiza este panel. No se crean roles automáticamente." : "No active roles with a valid policy are available to assign. Review role definitions and modules in role administration, then refresh this panel. Roles are not created automatically."}</div>}
@@ -277,7 +278,7 @@ export function PlatformAdminInvitations() {
         <div className="space-y-4">
           <div><Label htmlFor="platform-invite-name">{es ? "Nombre completo" : "Full name"}</Label><Input id="platform-invite-name" autoComplete="name" maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)} /></div>
           <div><Label htmlFor="platform-invite-email">{es ? "Correo electrónico" : "Email address"}</Label><Input id="platform-invite-email" type="email" autoComplete="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></div>
-          <div><Label htmlFor="platform-invite-role">{es ? "Rol de plataforma" : "Platform role"}</Label><select id="platform-invite-role" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" value={roleSlug} onChange={event => setRoleSlug(event.target.value)}><option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>{roles.map(role => <option key={role.slug} value={role.slug}>{role.name}</option>)}</select></div>
+          <div><Label htmlFor="platform-invite-role">{es ? "Rol de plataforma" : "Platform role"}</Label><select id="platform-invite-role" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" value={roleSlug} onChange={event => setRoleSlug(event.target.value)}><option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>{roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}</select></div>
           <p className="flex items-start gap-2 rounded-md bg-muted/60 p-3 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 h-4 w-4 shrink-0" />{es ? "Guardar solo crea o actualiza el registro. El envío requiere una acción explícita." : "Saving only creates or updates the record. Sending requires a separate, explicit action."}</p>
           {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
         </div>

@@ -23,7 +23,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
         export function currentIdentityQueryKey(id){return ["/api/impersonate/current",id];}
       `;
     } }] });
-  app.get(["/__invitation-manager", "/admin-invitation"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+  app.get(["/__invitation-manager", "/admin-invitation", "/__role-recovery"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/platformInvitationsBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -53,13 +53,15 @@ test("real invitation components save before sending, show lifecycle recovery, a
         });
       }
       if (body) rows.push({ ...body, id: "synthetic-invitation", status: "draft", deliveryStatus: "not_sent", version: 1 });
-      json = body ? { invitation: rows[0] } : { invitations: rows, roles: loadState === "empty" ? [] : [{ slug: "quotes", name: "Quotes only" }] };
+      json = body ? { invitation: rows[0] } : { invitations: rows, roles: loadState === "empty" ? [] : [
+        { slug: "quotes", name: "Quotes only" }, { slug: "operations", name: "Operations" }] };
     } else if (pathname.includes("/platform-invitations/")) {
       rows[0] = { ...rows[0], version: rows[0].version + 1,
         status: pathname.endsWith("/revoke") ? "revoked" : "pending",
         deliveryStatus: pathname.endsWith("/resend") ? "uncertain" : "provider_accepted" };
       json = { invitation: rows[0] };
-    } else if (pathname.endsWith("/status")) json = { status: recipientStatus, canAccept: recipientStatus === "pending", roleName: "Quotes only" };
+    } else if (pathname === "/api/admin/active-platform-role") json = { activePlatformRole: "operations", effectivePermissions: ["module:quotes"] };
+    else if (pathname.endsWith("/status")) json = { status: recipientStatus, canAccept: recipientStatus === "pending", roleName: "Quotes only" };
     else if (pathname.endsWith("/accept")) { recipientStatus = "accepted"; json = { invitation: { status: "accepted" } }; }
     return route.fulfill({ json });
   });
@@ -67,6 +69,25 @@ test("real invitation components save before sending, show lifecycle recovery, a
   page.on("pageerror", error => errors.push(error.message));
   const base = `http://127.0.0.1:${address.port}`;
   try {
+    for (const language of ["en", "es"]) {
+      const label = language === "es" ? "Operaciones" : "Operations";
+      await page.goto(base + "/__invitation-manager?lang=" + language);
+      await page.getByRole("button", { name: language === "es" ? "Nueva invitación" : "New invitation", exact: true }).click();
+      const options = page.locator("#platform-invite-role option[value=operations]");
+      assert.equal(await options.count(), 1);
+      assert.equal(await options.textContent(), label);
+      const previous = calls.filter(call => call.path === "/api/admin/active-platform-role").length;
+      await page.goto(base + "/__role-recovery?lang=" + language);
+      await page.getByRole("heading", { name: language === "es" ? "Selecciona un rol autorizado" : "Select an assigned role" }).waitFor();
+      assert.equal(calls.filter(call => call.path === "/api/admin/active-platform-role").length, previous, "never automatically selects an assigned role");
+      assert.equal(await page.locator("#recover-platform-role option[value=operations]").textContent(), label);
+      const continueButton = page.getByRole("button", { name: language === "es" ? "Continuar" : "Continue", exact: true });
+      assert.equal(await continueButton.isDisabled(), true);
+      await page.locator("#recover-platform-role").selectOption("operations");
+      await continueButton.click();
+      await page.getByTestId("destination").waitFor();
+      assert.deepEqual(calls.filter(call => call.path === "/api/admin/active-platform-role").at(-1)?.body, { role: "operations" });
+    }
     for (const language of ["en", "es"]) {
       loadState = "setup";
       await page.goto(base + "/__invitation-manager?lang=" + language);

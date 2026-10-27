@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import { Menu, ChevronLeft, LogOut, User, Settings, ChevronDown, ChevronRight, Globe, Shield, Truck, UserCircle, ArrowLeft, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { platformRoleLabel } from "@shared/platformAdmin";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -535,10 +536,12 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {userType === "admin" && availablePlatformRoles.length > 1 && (
+                {userType === "admin" && (availablePlatformRoles.length > 1 || (!activePlatformRole && availablePlatformRoles.length > 0)) && (
                   <>
                     <DropdownMenuLabel className="text-xs text-muted-foreground">
-                      {i18n.language === "es" ? "Rol activo" : "Active role"}
+                      {activePlatformRole
+                        ? i18n.language.startsWith("es") ? "Rol activo" : "Active role"
+                        : i18n.language.startsWith("es") ? "Selecciona un rol autorizado para continuar" : "Select an assigned role to continue"}
                     </DropdownMenuLabel>
                     {availablePlatformRoles.map((role) => (
                       <DropdownMenuItem
@@ -548,7 +551,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
                         className="cursor-pointer"
                       >
                         <Shield className="mr-2 h-4 w-4" />
-                        {role.name}
+                        {platformRoleLabel(role, i18n.language)}
                         {role.slug === activePlatformRole && <span className="ml-auto text-action">✓</span>}
                       </DropdownMenuItem>
                     ))}

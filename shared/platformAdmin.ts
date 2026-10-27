@@ -11,6 +11,13 @@ export type PlatformAdminRole = typeof PLATFORM_ADMIN_ROLES[keyof typeof PLATFOR
 
 export const PLATFORM_ADMIN_ROLE_VALUES = Object.values(PLATFORM_ADMIN_ROLES);
 
+/** Localize only the exact canonical identity, never names or custom slugs. */
+export function platformRoleLabel(role: { slug: string; name?: string }, language: string): string {
+  return role.slug === PLATFORM_ADMIN_ROLES.OPERATIONS
+    ? language.startsWith("es") ? "Operaciones" : "Operations"
+    : role.name || role.slug;
+}
+
 export const ADMIN_MODULE_PERMISSIONS = {
   DASHBOARD: "module:dashboard",
   ANALYTICS: "module:analytics",

@@ -5,6 +5,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { PlatformAdminInvitations } from "../../client/src/components/admin/PlatformAdminInvitations";
 import AdminInvitation from "../../client/src/pages/AdminInvitation";
+import { AdminRoleRecovery } from "../../client/src/components/admin/AdminRoleRecovery";
 import { Route, Switch, useLocation } from "wouter";
 import "../../client/src/index.css";
 const i18n = createInstance();
@@ -16,6 +17,7 @@ function Fixture() {
   return <Switch>
     <Route path="/__invitation-manager"><div className="p-4"><PlatformAdminInvitations /></div></Route>
     <Route path="/admin-invitation"><AdminInvitation /></Route>
+    <Route path="/__role-recovery"><AdminRoleRecovery roles={[{ slug: "operations", name: "Operations" }]} /></Route>
     <Route><div data-testid="destination">{location}</div></Route>
   </Switch>;
 }

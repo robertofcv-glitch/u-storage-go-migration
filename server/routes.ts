@@ -142,6 +142,7 @@ import {
 } from "./aiContracts";
 import { updateExistingAdminPermissions, syncAccountProfiles } from "./adminAccess";
 import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, activityLogs, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
+import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 // Use the imported middleware - getUserId alias for backward compatibility
 import { requireCompletedStaffSignup } from "./staffSignup";
@@ -9965,7 +9966,11 @@ Return the response as JSON with this exact format:
   });
 
   app.get("/api/admin/platform-roles", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (_req: Request, res: Response) => {
-    const definitions = await db.select().from(platformRoles).orderBy(platformRoles.name);
+    const allDefinitions = await db.select().from(platformRoles).orderBy(platformRoles.name);
+    const definitions = [];
+    for (const definition of allDefinitions) {
+      if (!await isRetiredPlatformRole(db, definition.id)) definitions.push(definition);
+    }
     const modules = await db.select().from(platformRoleModules);
     const assignments = await db.select({ role: userRoles.role, count: sql<number>`count(*)` }).from(userRoles)
       .where(eq(userRoles.isActive, true)).groupBy(userRoles.role);
@@ -10014,6 +10019,8 @@ Return the response as JSON with this exact format:
       const [existing] = await tx.select().from(platformRoles)
         .where(eq(platformRoles.id, req.params.roleId)).for("update");
       if (!existing) return { status: 404, body: { message: "Role not found" } };
+      if (await isRetiredPlatformRole(tx, existing.id))
+        return { status: 409, body: { message: "Retired role: review consolidation audit evidence instead" } };
       const storedModules = (await tx.select().from(platformRoleModules)
         .where(eq(platformRoleModules.roleId, existing.id))).map(row => row.moduleKey);
       const validation = req.body?.modules !== undefined
@@ -10049,19 +10056,21 @@ Return the response as JSON with this exact format:
   });
 
   app.delete("/api/admin/platform-roles/:roleId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    const [role] = await db.select().from(platformRoles).where(eq(platformRoles.id, req.params.roleId));
-    if (!role) return res.status(404).json({ message: "Role not found" });
-    if (role.isSystem) return res.status(400).json({ message: "System roles cannot be deleted" });
-    const assigned = await db.select({ id: userRoles.id }).from(userRoles).where(and(eq(userRoles.role, role.slug), eq(userRoles.isActive, true)));
-    if (assigned.length) return res.status(409).json({ message: "Reassign users before deleting this role", assignedUsers: assigned.length });
-    await db.delete(platformRoles).where(eq(platformRoles.id, role.id));
-    await storage.logActivity(platformRoleAuditRecord({
-      operation: "deleted",
-      actorId: getCallerUserId(req),
-      roleId: role.id,
-      slug: role.slug,
-    }));
-    res.json({ success: true });
+    const result = await getAccountDatabase().transaction(async tx => {
+      const [role] = await tx.select().from(platformRoles).where(eq(platformRoles.id, req.params.roleId)).for("update");
+      if (!role) return { status: 404, body: { message: "Role not found" } };
+      if (await isRetiredPlatformRole(tx, role.id))
+        return { status: 409, body: { message: "Retired roles retain historical evidence and cannot be deleted" } };
+      if (role.isSystem) return { status: 400, body: { message: "System roles cannot be deleted" } };
+      const assigned = await tx.select({ id: userRoles.id }).from(userRoles).where(and(eq(userRoles.role, role.slug), eq(userRoles.isActive, true)));
+      if (assigned.length) return { status: 409, body: { message: "Reassign users before deleting this role", assignedUsers: assigned.length } };
+      await tx.delete(platformRoles).where(eq(platformRoles.id, role.id));
+      await tx.insert(activityLogs).values(platformRoleAuditRecord({
+        operation: "deleted", actorId: getCallerUserId(req), roleId: role.id, slug: role.slug,
+      }));
+      return { status: 200, body: { success: true } };
+    });
+    res.status(result.status).json(result.body);
   });
 
   // Get all admin users with permissions

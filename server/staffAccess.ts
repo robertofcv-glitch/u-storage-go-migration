@@ -9,6 +9,7 @@ import { validatePlatformRoleModules, PLATFORM_CAPABILITIES } from "@shared/plat
 import { hasStaffSignInCredential, type StaffSignInEvidence } from "./staffSignup";
 import { getCallerUserId, getPlatformAdminAccess, isAdminImpersonating, requireAuth } from "./authMiddleware";
 import { logEvent } from "./privateLogging";
+import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 export class StaffAccessError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
@@ -42,7 +43,11 @@ export async function assignableRoles(database: any = db) {
   const definitions = await database.select().from(platformRoles)
     .where(and(eq(platformRoles.isActive, true), notInArray(platformRoles.slug, ["super_admin", "legacy_admin", "admin", "client", "mover"])));
   const modules = await database.select().from(platformRoleModules);
-  return definitions.filter((role: any) => {
+  const current = [];
+  for (const role of definitions) {
+    if (!await isRetiredPlatformRole(database, role.id)) current.push(role);
+  }
+  return current.filter((role: any) => {
     const selected = modules.filter((item: any) => item.roleId === role.id).map((item: any) => item.moduleKey);
     const permitted = role.slug === "ventas" ? selected.filter((key: string) => key !== PLATFORM_CAPABILITIES.ASSISTED_QUOTES) : selected;
     return selected.length > 0 && validatePlatformRoleModules(permitted).valid;
