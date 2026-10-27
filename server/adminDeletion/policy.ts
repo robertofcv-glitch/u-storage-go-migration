@@ -41,6 +41,11 @@ export function referenceAction(kind: DeletionKind, schema: string, child: strin
   if (kind === "companies" && companyChildren.has(child)) return "delete";
   if (kind === "companies" && nullable && ["conversations", "whatsapp_conversations"].includes(child)) return "unlink";
   if (kind === "users") {
+    // Approval is for this ownership edge only, not the table's other references.
+    if (child === "client_prospects") {
+      return column === "user_id" && parentSchema === "public" && parentTable === "users" && parentColumn === "id"
+        ? "delete" : "block";
+    }
     // Preserve consumed capability evidence. Null issuer fails closed for pending grants.
     if (child === "platform_invitations" && nullable &&
         ["issuer_id", "accepted_user_id"].includes(column)) return "unlink";

@@ -55,6 +55,76 @@ relaxed. Enlarged-text dialog titles wrap without horizontal overflow.
 The running anonymous app preview loads, but does not expose signed-in cleanup;
 the deletion screen was verified only through authorized synthetic fixtures.
 
+## User-owned prospect cleanup
+
+Explicitly confirmed **user** deletion now approves only the public single-column
+`client_prospects.user_id → users.id` reference. This is not a generic table
+allowlist or permission to follow additional references on the profile.
+Unclaimed, claimed and review profiles follow the same guarded user deletion;
+none of those states grants authentication or access. The bilingual dependency
+entry identifies the account and profile state, places it under records to be
+deleted, and warns that future claiming of that profile will no longer be
+possible. Only the selected account's profile is included.
+
+This uses the existing traversal, snapshot, locks, audit transaction and mapped
+identity recovery. Changes to the profile or dependencies require fresh
+confirmation, including changes during the provider checkpoint. Unknown nested
+references and protected history still block without partial local cleanup.
+Direct and indirect linked quotes retain folios/navigation and must be reviewed
+and deleted separately. A quote deletion still retains the account and durable
+profile; a company deletion still retains member accounts and their profiles.
+There is no schema migration, force-delete control or real provider call for
+this policy change. Production deletion, production readiness and real hosted
+session verification remain separately approval-gated.
+
+### Prospect cleanup verification (2026-10-27)
+
+All seven focused files passed (98 tests including subtests), as did
+`npm run check` and `git diff --check`:
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/adminDeletionProspects.integration.test.ts \
+  server/adminDeletion.integration.test.ts \
+  server/adminDeletionRelationships.integration.test.ts \
+  server/adminDeletion.browser.test.ts \
+  server/adminDeletionRouted.browser.test.ts \
+  server/assistedDraftClosure.integration.test.ts \
+  server/services/quoteFinance.db.test.ts
+```
+
+The prospect suite covers all three valid states; surviving unrelated profiles;
+wrong-role and impersonated execution; direct and indirect quote folios;
+quote-only and company-only retention; profile mutation and inserted nested
+dependencies after preview; protected operational history; additional,
+composite and differently targeted references; transaction/audit rollback after
+child deletion; and mapped identity uncertainty, post-provider profile mutation
+and explicit recovery with no repeat of recorded provider success.
+
+The routed suite now also uses the real deletion router, service and disposable
+database for a prospect-only account in English desktop and Spanish phone
+journeys. It checks the deletion group, readable profile identity, claiming-loss
+warning, exact confirmation, successful account/profile removal and completed
+audit. Other routed regression journeys still use synthetic API responses.
+All provider work in these tests is injected synthetic behavior, not live Clerk.
+
+`Start application` restarted successfully with deletion schema readiness and
+port 5000. The anonymous homepage preview loaded; it does not verify signed-in
+cleanup. No production records/schema, provider identities, outbound settings or
+publication were changed. Existing published-session and production audit
+readiness work remains separate.
+
+The completion validation's first concurrent run passed typecheck,
+ancillary-services, direct-allocation, organization-management and code review,
+but three sourcing/bidding integration cases exceeded their one-second fixture
+round deadlines. The exact configured command
+`node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts`
+then passed unchanged in isolation (both files). No sourcing fixture or
+application deadline was changed. `npm run build` also passed, with existing
+large-chunk and CommonJS `import.meta` warnings. A further completion validation
+determines the final configured-check status; the isolated rerun is not claimed
+as a passing concurrent run.
+
 ## Historical unnamed companies
 
 - A null, empty or whitespace-only company name is displayed as

@@ -7,10 +7,28 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
+import { sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { AdminDeletionService } from "./adminDeletion/service";
+import { initializeAdminDeletion } from "./adminDeletion/schema";
+import { registerAdminDeletionRouter } from "./adminDeletion/router";
 
 test("canonical cleanup routes: explicit dependency deletion, fresh counts, recovery, denied sessions, and back navigation", { timeout: 240_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "deletion-routed-"));
   const app = express(), server = createServer(app);
+  process.env.SESSION_SECRET = "synthetic_routed_prospect_cleanup_secret";
+  await db.execute(sql`INSERT INTO users(id,email) VALUES('sa','synthetic-operator@example.test')`);
+  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('sa','admin')`);
+  await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('sa',true)`);
+  await initializeAdminDeletion();
+  const deletionService = new AdminDeletionService(async () => { throw new Error("No real provider calls in routed fixture"); });
+  // Test-only authenticated server: this middleware is never part of the app.
+  app.use(express.json());
+  app.use("/api", (req, _res, next) => {
+    (req as any).clerkLocalUserId = "sa";
+    (req as any).session = {};
+    next();
+  }, registerAdminDeletionRouter(deletionService));
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({ cacheDir: path.join(dir, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
@@ -26,6 +44,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   let removed = new Set<string>(), denied = false, impersonated = false, previewFailure = false;
   let conflict = false, unavailable = false, recovery = false, ambiguous = false, slowPreview = false;
   let ownership = false, transferred = false, expandedEvidence = false;
+  let prospectMode = false, prospectId = "";
   const writes: string[] = [], reads: string[] = [], errors: string[] = [];
   const user = { id: "u", fullName: "Synthetic User", email: "user@example.test", userType: "client", isActive: true, roles: [], memberships: [], createdAt: "2026-01-01" };
   const company = { id: "c", name: "Synthetic Company", classification: "client", isActive: true, memberships: [], createdAt: "2026-01-01" };
@@ -43,6 +62,15 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "cleanup-session" });
     if (!p.startsWith("/api/")) return route.continue();
     reads.push(p);
+    // Use the real router/service/database for this journey, not a canned preview.
+    if (prospectMode && (p === "/api/admin/deletion-capabilities" || p.startsWith("/api/admin/deletions/")))
+      return route.continue();
+    if (prospectMode && p === `/api/admin/users/${prospectId}`)
+      return send({ user: { ...user, id: prospectId, email: `${prospectId}@example.test` } });
+    if (prospectMode && ["/api/admin/organization/users", "/api/admin/users"].includes(p)) {
+      const exists = (await db.execute(sql`SELECT id FROM users WHERE id=${prospectId}`)).rows.length > 0;
+      return send({ users: exists ? [{ ...user, id: prospectId, email: `${prospectId}@example.test` }] : [] });
+    }
     if (p === "/api/impersonate/current") return send({ user: { id: "sa", fullName: "Synthetic Operator", roles: [],
       platformRoles: [denied ? "operations" : "super_admin"], activePlatformRole: denied ? "operations" : "super_admin", effectivePermissions: ["*"] }, isImpersonated: impersonated });
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: !denied && !unavailable, reason: unavailable ? "deletion_schema_not_ready" : denied ? "superadmin_required" : "ready" });
@@ -135,6 +163,37 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await dialog().locator("textarea").fill("Synthetic authorized cleanup");
   }
   try {
+    for (const lang of ["en", "es"]) {
+      prospectMode = true;
+      prospectId = `prospect-${lang}`;
+      await db.execute(sql`INSERT INTO users(id,email,full_name) VALUES(${prospectId},${`${prospectId}@example.test`},'Synthetic User')`);
+      await db.execute(sql`INSERT INTO client_prospects(user_id,state,source,email)
+        VALUES(${prospectId},'unclaimed','quote_intake_v1',${`${prospectId}@example.test`})`);
+      await page.setViewportSize({ width: lang === "en" ? 1280 : 390, height: 844 });
+      await go(`/admin/dashboard/users/${prospectId}`, lang);
+      await action().click();
+      await dialog().getByRole("heading", { name: lang === "en" ? "Will be deleted or unlinked" : "Se eliminará o desvinculará" }).waitFor();
+      await dialog().getByText(lang === "en" ? "Client prospect profile · 1" : "Perfil de prospecto del cliente · 1", { exact: true }).waitFor();
+      await dialog().getByText(lang === "en" ? /Future claiming of this profile will no longer be possible/ : /Ya no será posible vincular este perfil/).waitFor();
+      assert.equal(await dialog().getByText(/Unrecognized relationship|Relación no reconocida/).count(), 0);
+      await dialog().getByRole("link", { name: new RegExp(`${prospectId}@example.test`) }).waitFor();
+      assert.equal(await confirm().isDisabled(), true);
+      await dialog().locator("input").fill(`DELETE ${prospectId}@example.test`);
+      await dialog().locator("textarea").fill("Synthetic prospect-only account cleanup");
+      if (lang === "es") {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.screenshot({ path: "generated-artifacts/prospect-deletion-routed-es.jpg" });
+      }
+      const response = page.waitForResponse(r => r.url().includes(`/api/admin/deletions/users/${prospectId}`) && r.request().method() === "DELETE");
+      await confirm().click();
+      assert.equal((await response).status(), 200);
+      await page.waitForURL(url => url.pathname === "/admin/dashboard/usuarios");
+      await page.getByText(lang === "en" ? "No results for these filters" : "No hay resultados para estos filtros", { exact: true }).waitFor();
+      assert.equal((await db.execute(sql`SELECT id FROM users WHERE id=${prospectId}`)).rows.length, 0);
+      assert.equal((await db.execute(sql`SELECT user_id FROM client_prospects WHERE user_id=${prospectId}`)).rows.length, 0);
+      assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE target_id=${prospectId}`)).rows[0].state, "completed");
+    }
+    prospectMode = false;
     // Both actual quote entry points, both languages, desktop and phone.
     for (const lang of ["en", "es"]) {
       await page.setViewportSize({ width: lang === "en" ? 1280 : 390, height: 844 });
@@ -316,6 +375,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   } finally {
     await browser.close(); await vite.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    await deletionService.close();
+    await pool.end();
     await rm(dir, { recursive: true, force: true });
   }
 });

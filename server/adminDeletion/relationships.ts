@@ -38,6 +38,7 @@ const labels: Record<string, [string, string]> = {
   quote_activity_log: ["Actividad de cotización", "Quote activity"], quote_intake_attachments: ["Adjuntos", "Attachments"],
   quote_client_intakes: ["Registro de captura de cotización", "Quote intake record"],
   quote_prospects: ["Vínculo de cotización con prospecto", "Quote prospect link"],
+  client_prospects: ["Perfil de prospecto del cliente", "Client prospect profile"],
   guest_quote_submissions: ["Capturas de invitados", "Guest submissions"], pre_quote_notifications: ["Notificaciones", "Notifications"],
   quote_calculations: ["Cálculos", "Calculations"], quote_documents: ["Documentos de cotización", "Quote documents"],
   crm_outbox: ["Entregas CRM", "CRM deliveries"],
@@ -132,6 +133,11 @@ export async function describeRelationship(client: PoolClient, schema: string, t
     records: [],
   };
   if (!known) return dependency;
+  if (disposition === "delete" && table === "client_prospects") {
+    dependency.reason = bilingual(
+      "Se elimina el perfil duradero de prospecto de esta cuenta junto con el usuario. Ya no será posible vincular este perfil a una cuenta en el futuro. El estado del prospecto no concede autenticación ni acceso.",
+      "This account's durable prospect profile is deleted with the user. Future claiming of this profile will no longer be possible. Prospect state does not grant authentication or access.");
+  }
   if (disposition === "delete" && ["quote_client_intakes", "quote_prospects"].includes(table)) {
     dependency.reason = bilingual(
       "Solo se eliminan los registros de captura o vínculos de esta cotización. Se conservan la cuenta del cliente, su perfil duradero de prospecto, la empresa y los vínculos de otras cotizaciones para una posible vinculación posterior de la cuenta.",
@@ -142,7 +148,8 @@ export async function describeRelationship(client: PoolClient, schema: string, t
   const personColumns = ["user_id", "member_user_id", "actor_id", "completed_by", "invited_by", "updated_by",
     "issuer_id", "accepted_user_id", "reviewer_id", "uploaded_by", "rater_user_id", "target_user_id"];
   const fields = ["id", "name", "full_name", "company_name", "file_name", "label", "action", "email", "invited_email",
-    "role", "status", "quote_id", "company_id", "mover_profile_id", "vehicle_id", "crew_id", "document_id", ...personColumns]
+    "role", "status", "quote_id", "company_id", "mover_profile_id", "vehicle_id", "crew_id", "document_id",
+    ...(table === "client_prospects" ? ["state"] : []), ...personColumns]
     .filter(field => columns.has(`${table}.${field}`));
   if (!fields.length) return dependency;
   const quoteExpression = quoteReference(table, columns);
@@ -196,7 +203,11 @@ export async function describeRelationship(client: PoolClient, schema: string, t
     const displayFields = (personLabel: string, es = false) => [recordName,
       row.invited_email ? `${es ? "Correo de invitación" : "Invitation email"}: ${row.invited_email}` :
         row.email ? `${es ? "Correo de contacto (no es identidad de cuenta)" : "Contact email (not account identity)"}: ${row.email}` : "",
-      personLabel, business, resource, quote, row.role, row.status, row.action].filter(Boolean).join(" · ") || String(row.id || personId || profileId || companyId);
+       personLabel, business, resource, quote, row.role, row.status, row.action,
+       table === "client_prospects" ? `${es ? "Estado del prospecto" : "Prospect state"}: ${
+         ({ unclaimed: es ? "sin vincular" : "unclaimed", claimed: es ? "vinculado" : "claimed",
+           review: es ? "en revisión" : "review" } as Record<string, string>)[row.state] || (es ? "requiere revisión" : "requires review")}` : "",
+     ].filter(Boolean).join(" · ") || String(row.id || personId || profileId || companyId);
     dependency.records.push({ id: String(row.id || personId || profileId || companyId),
       labelEs: displayFields(personEs, true),
       label: displayFields(person), href });

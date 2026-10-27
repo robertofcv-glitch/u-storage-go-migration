@@ -26,3 +26,15 @@ correct working list without applying a database transition.
 restart the existing application workflow once when server code is stale, and
 verify the response afterward. Do not migrate or reset data merely to compensate
 for an old server process.
+
+Very short real-time bidding fixtures can expire while unrelated validation
+suites run concurrently. First rerun the exact failing suite on its own before
+changing application deadline rules.
+
+**Why:** Concurrent completion validation produced closed-round errors where
+tests expected valid bids or version conflicts; the unchanged exact command
+passed when run alone. The application correctly enforced its deadline.
+
+**How to apply:** Distinguish fixture scheduling sensitivity from product
+regressions. Preserve authoritative deadlines and report both the initial
+failure and isolated result; do not silently relax production guards.

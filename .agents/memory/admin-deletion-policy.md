@@ -7,6 +7,17 @@ Quote-owned intake/link cleanup is not permission to delete a durable client
 prospect profile, client account, company, or another quote's associations.
 Cancellation and draft discard must remain separate from permanent cleanup.
 
+Explicitly confirmed deletion of an otherwise eligible user may remove that
+user's own durable prospect profile, regardless of valid prospect state.
+
+**Why:** The owner separately approved this exact user-owned relationship; quote
+cleanup still retains the profile for later claiming.
+
+**How to apply:** Limit approval to the single-column public prospect user
+reference to public users' primary key. Warn that future claiming is lost.
+Keep nested dependencies, other profiles and linked quotes subject to review;
+company deletion does not acquire permission to delete accounts or prospects.
+
 **Why:** The owner approved only removal of the selected quote's ordinary intake
 records; shared profiles may be retained for later account claiming.
 
