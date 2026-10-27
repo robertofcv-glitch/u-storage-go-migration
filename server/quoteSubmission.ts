@@ -16,6 +16,7 @@ import { enqueuePreQuoteReceipts, preQuoteEmailAvailability, wakePreQuoteNotific
 import { validateAncillarySubmission } from "./services/ancillaryServices";
 import { assertProspectWriteReady, sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 import { chargeGuestSubmission, chargeDraftCreation, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
+import { storageReceipt } from "./services/submittedStorage";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -93,7 +94,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const [submission] = await tx.select().from(guestQuoteSubmissions).where(eq(guestQuoteSubmissions.quoteId, quote.id));
       // A retry receives a receipt, never the private quote or inventory.
       if (!quote.isPartial) return submission || quote.userId === userId
-        ? { reference: quote.quoteNumber || quote.id } : null;
+        ? storageReceipt(quote) : null;
       await validateAncillarySubmission(tx, quote);
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
       if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
@@ -105,12 +106,13 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const ownerId = quote.userId || (canClaim ? userId : null);
       const { quoteInventoryLoad } = await import("./services/inventoryLoad");
       const inventoryLoad = await quoteInventoryLoad(quote, inventory, tx, true);
+      const submittedAt = new Date();
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
         finalReview: { ...quote.finalReview, inventoryLoad },
         // Unverified intake must not trigger partner solicitation.
         workflowStatus: ownerId ? "solicited" : "intake",
-        userId: ownerId, companyId: quote.companyId || (ownerId ? companyId : null), updatedAt: new Date(),
+        userId: ownerId, companyId: quote.companyId || (ownerId ? companyId : null), updatedAt: submittedAt,
       }).where(eq(quotes.id, quote.id));
       if (!quote.userId && contactEmail.success) {
         await tx.insert(guestQuoteSubmissions).values({
@@ -120,7 +122,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       }
       await enqueuePreQuoteReceipts(tx, quote,
         req.get("accept-language")?.startsWith("en") ? "en" : "es", emailAvailability);
-      return { reference: quote.quoteNumber || quote.id };
+      return storageReceipt({ ...quote, updatedAt: submittedAt });
     });
     if (!receipt) { res.status(403).json({ message: copyFor(req).denied }); return; }
     res.once("finish", wakePreQuoteNotificationWorker);

@@ -313,10 +313,9 @@ export function QuoteWizard({
     storageExistingAreaM2: assistedExistingActive || moveOutSizeActive ? positiveStorageMeasurement(existingArea) : null,
     storageExistingHeightM: assistedExistingActive || moveOutSizeActive ? positiveStorageMeasurement(existingHeight) : null,
   } : {};
-  const [selectedStorageOption, setSelectedStorageOption] = useState<any>(null);
-  const [storageHandoffLoading, setStorageHandoffLoading] = useState(false);
+  const [selectedStorageOption, setSelectedStorageOption] = useState<any>(() =>
+    initialDraftData?.storageContractStatus === "needs_unit" ? initialDraftData.storageSelectedUnitSnapshot || null : null);
   const assistedSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const [storageHandoffError, setStorageHandoffError] = useState<string | null>(null);
   const [storageAvailability, setStorageAvailability] = useState<{
     status: 'available' | 'unavailable' | 'wrong_branch' | 'no_availability' | string;
     checkedAt?: string | null;
@@ -472,8 +471,7 @@ export function QuoteWizard({
            rec && rec.moveType === 'into_storage' ? availability : null,
          );
           const nextContext = rec ? `${rec.branch.id}|${rec.moveType}` : null;
-          const preserveAssistedDecision = (assistedMode || rec?.moveType === "out_of_storage")
-            && nextContext !== null && storageContext.current === nextContext;
+          const preserveAssistedDecision = nextContext !== null && storageContext.current === nextContext;
           if (storageContext.current !== nextContext) setMoveOutSizeOptedIn(false);
           storageContext.current = nextContext;
           if (!preserveAssistedDecision) {
@@ -486,10 +484,10 @@ export function QuoteWizard({
            : rec?.moveType === 'into_storage'
               ? assistedMode ? (preserveAssistedDecision ? storageContractStatus : null) : 'needs_unit'
              : null;
-          const refreshedSelectedOption = assistedMode && preserveAssistedDecision && defaultContractStatus === "needs_unit"
+          const refreshedSelectedOption = preserveAssistedDecision && defaultContractStatus === "needs_unit"
             ? availability?.options?.find((option: any) => option.code === selectedStorageOption?.code) || null
             : null;
-          if (assistedMode) setSelectedStorageOption(refreshedSelectedOption);
+          setSelectedStorageOption(refreshedSelectedOption);
          setStorageContractStatus(defaultContractStatus);
           if (rec?.moveType === 'into_storage') form.setValue('storage', defaultContractStatus === 'existing' ? 'none' : 'need');
          if (rec?.moveType === 'out_of_storage') form.setValue('storage', 'ustorage');
@@ -2038,7 +2036,7 @@ export function QuoteWizard({
                         }} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <label htmlFor="storage-contract-needs-unit" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
                               <RadioGroupItem id="storage-contract-needs-unit" value="needs_unit" className="sr-only" />
-                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'No, el cliente necesita una bodega' : 'No, the customer needs a storage unit') : (isSpanish ? 'Quiero reservar una bodega U-Storage' : 'I want to reserve a U-Storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{isSpanish ? 'Consulta opciones disponibles.' : 'See currently available options.'}</p></div>
+                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'No, el cliente necesita una bodega' : 'No, the customer needs a storage unit') : (isSpanish ? 'Necesito una bodega U-Storage' : 'I need a U-Storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{isSpanish ? 'Consulta opciones disponibles.' : 'See currently available options.'}</p></div>
                           </label>
                           <label htmlFor="storage-contract-existing" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
                               <RadioGroupItem id="storage-contract-existing" value="existing" className="sr-only" />
@@ -2087,8 +2085,7 @@ export function QuoteWizard({
                             <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => { setStorageRecFetchedFor(null); setStorageAvailability(null); setStorageAvailabilityRetry((value) => value + 1); }}>
                               <RefreshCw className="mr-2 h-3.5 w-3.5" />{isSpanish ? 'Intentar de nuevo' : 'Try again'}
                             </Button>
-                            <p className="mt-3 text-xs">{isSpanish ? 'Tu cotización puede continuar; reserva directamente en U-Storage.' : 'Your quote can continue; reserve directly with U-Storage.'}</p>
-                            {storageRec.reservationUrl && <a href={storageRec.reservationUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center font-semibold text-[#4E2069] underline"><ExternalLink className="mr-2 h-4 w-4" />{isSpanish ? `Ver la página de ${storageRec.branch.name}` : `Open ${storageRec.branch.name} page`}</a>}
+                            <p className="mt-3 text-xs">{isSpanish ? 'Tu cotización puede continuar sin seleccionar una unidad.' : 'Your quote can continue without selecting a unit.'}</p>
                           </div>
                         ) : (
                           <div className="space-y-3">
@@ -2109,7 +2106,6 @@ export function QuoteWizard({
                               const isLarger = option.fit === 'larger';
                               return <button type="button" key={option.code || index} aria-pressed={selected} aria-label={`${isSpanish ? 'Seleccionar bodega de' : 'Select'} ${storageAreaFormatter.format(option.usableSizeM2)} m²`} onClick={async () => {
                                 setSelectedStorageOption(option);
-                                 setStorageHandoffError(null);
                                 setStorageDecision('accepted');
                                 if (partialQuoteId) await savePartialQuote({ storageRentalIntent: 'reserve', storageAccepted: true, storageSelectedUnitCode: option.code, storageSelectedUnitSnapshot: option, storageReservationStatus: 'not_started', storageSizeM2: option.usableSizeM2 });
                               }} className={`group relative min-h-[326px] overflow-hidden rounded-[3px] border-2 bg-white text-left shadow-[0_2px_0_rgba(36,21,46,0.04)] transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_24px_rgba(78,32,105,0.14)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FF6C00]/35 ${selected ? 'border-[#4E2069] shadow-[0_0_0_3px_#FF6C00,0_12px_24px_rgba(78,32,105,0.16)]' : option.recommended ? 'border-[#91bec8]' : 'border-[#b7d2d7]'}`} data-testid={`storage-option-${option.code || index}`}>
@@ -2137,7 +2133,7 @@ export function QuoteWizard({
                                     {isLarger && <p className="mt-3 rounded-sm bg-[#edf4fb] px-2 py-1.5 text-left text-[11px] font-semibold leading-snug text-[#28537a]">{isSpanish ? 'Tendrás espacio adicional; el precio puede ser mayor.' : 'You will have extra space; the price may be higher.'}</p>}
                                   </div>
                                   <div className={`mt-4 flex h-10 items-center justify-center text-sm font-extrabold transition-colors ${selected ? 'bg-[#4E2069] text-white' : 'bg-[#f47721] text-white group-hover:bg-[#df6414]'}`}>
-                                    {selected ? (isSpanish ? 'Seleccionada' : 'Selected') : (isSpanish ? 'Reservar' : 'Reserve')}
+                                    {selected ? (isSpanish ? 'Seleccionada' : 'Selected') : (isSpanish ? 'Seleccionar' : 'Select')}
                                   </div>
                                 </div>
                               </button>;
@@ -2145,53 +2141,9 @@ export function QuoteWizard({
                             </div>
                           </div>
                         )}
-                        {selectedStorageOption && <Button type="button" disabled={storageHandoffLoading} onClick={async () => {
-                          const reservationWindow = window.open('about:blank', '_blank');
-                          if (!reservationWindow) {
-                            setStorageHandoffError(isSpanish
-                              ? 'Permite las ventanas emergentes para abrir U-Storage sin perder tu cotización.'
-                              : 'Allow pop-ups to open U-Storage without losing your quote.');
-                            return;
-                          }
-                          reservationWindow.opener = null;
-                          reservationWindow.document.title = isSpanish ? 'Abriendo U-Storage…' : 'Opening U-Storage…';
-                          reservationWindow.document.body.textContent = isSpanish
-                            ? 'Validando la disponibilidad de tu bodega…'
-                            : 'Validating your storage unit availability…';
-                          setStorageHandoffLoading(true);
-                          setStorageHandoffError(null);
-                          try {
-                            const response = await fetch('/api/ustorage/reservation-handoff', {
-                              method: 'POST',
-                              credentials: 'include',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({
-                                branchId: storageRec.branch.id,
-                                code: selectedStorageOption.code,
-                                volumeM3: truckRecommendation?.totalVolumeM3,
-                              }),
-                            });
-                            const handoff = await response.json().catch(() => null);
-                            if (!response.ok || !handoff?.reservationUrl) {
-                              throw new Error(handoff?.status || 'unavailable');
-                            }
-                            const saved = await savePartialQuote({
-                              storageReservationStatus: 'handed_off',
-                              storageSelectedUnitSnapshot: handoff.option,
-                              storageAvailabilityCheckedAt: handoff.option?.checkedAt || storageAvailability?.checkedAt || null,
-                            });
-                            if (!saved) throw new Error('persistence');
-                            reservationWindow.location.replace(handoff.reservationUrl);
-                          } catch {
-                            if (!reservationWindow.closed) reservationWindow.close();
-                            setStorageHandoffError(isSpanish
-                              ? 'La unidad cambió o no pudimos validarla. Actualiza la disponibilidad e intenta de nuevo.'
-                              : 'The unit changed or could not be validated. Refresh availability and try again.');
-                          } finally {
-                            setStorageHandoffLoading(false);
-                          }
-                        }} className="bg-[#4E2069] text-white hover:bg-[#351d3d]" data-testid="button-storage-reserve"><ExternalLink className="mr-2 h-4 w-4" />{storageHandoffLoading ? (isSpanish ? 'Validando…' : 'Validating…') : (isSpanish ? 'Continuar a reservar en U-Storage' : 'Continue to reserve at U-Storage')}</Button>}
-                        {storageHandoffError && <p role="alert" className="text-sm font-medium text-red-700">{storageHandoffError}</p>}
+                        <p className="text-sm text-slate-700">{isSpanish
+                          ? "La selección es una preferencia para tu solicitud de mudanza, no una reserva ni garantía de disponibilidad. Después de enviar podrás intentar reservar por separado en U-Storage."
+                          : "Selection is a preference for your moving request, not a reservation or guaranteed availability. After submitting, you can try to reserve separately at U-Storage."}</p>
                       </div>
                     )}
 
@@ -2364,17 +2316,6 @@ export function QuoteWizard({
                             <span className="text-sm font-semibold text-success" data-testid="text-storage-accepted">
                               {isSpanish ? 'Bodega agregada a tu cotización' : 'Storage added to your quote'}
                             </span>
-                            {storageRec.reservationUrl && (
-                              <a
-                                href={storageRec.reservationUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sm font-semibold text-[#4E2069] underline"
-                                data-testid="link-storage-reserve"
-                              >
-                                {isSpanish ? 'Reservar bodega en U-Storage →' : 'Reserve your unit at U-Storage →'}
-                              </a>
-                            )}
                           </div>
                         )}
                       </div>

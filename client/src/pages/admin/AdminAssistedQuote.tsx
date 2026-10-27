@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,7 @@ import { useAssistedCustomerStart, type AssistedCustomer as Customer } from "@/h
 import { assistedQuoteRequest as jsonRequest } from "@/lib/assistedQuoteRequest";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
+import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
 
 type Draft = { id: string; customer?: Customer | null; customerName?: string; customerEmail?: string; customerPhone?: string; contactName?: string; contactEmail?: string; contactPhone?: string; status?: string; assistedSessionId?: string };
 
@@ -23,6 +24,11 @@ const clearQuoteSession = () => {
 };
 
 export default function AdminAssistedQuote() {
+  const params = useParams<{ draftId?: string }>();
+  return <AssistedQuoteFlow key={params.draftId || "new"} />;
+}
+
+function AssistedQuoteFlow() {
   const { t, i18n } = useTranslation();
   const [, setLocation] = useLocation();
   const params = useParams<{ draftId?: string }>();
@@ -32,6 +38,12 @@ export default function AdminAssistedQuote() {
   const isResume = Boolean(params.draftId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const finishing = useRef(false);
+  const [completed, setCompleted] = useState<{ id: string; reference: string } | null>(() => {
+    const saved = window.history.state?.assistedStorageReceipt;
+    return saved?.path === window.location.pathname && typeof saved.id === "string" &&
+      typeof saved.reference === "string" ? saved : null;
+  });
   const [started, setStarted] = useState(isResume);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
@@ -41,16 +53,32 @@ export default function AdminAssistedQuote() {
     setDraft(value); setStarted(true);
   }, clearQuoteSession, quoteId => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quoteId)}`), !isResume);
   const { name, phone, email, setName, setPhone, setEmail, setSelected } = customer;
+  const complete = (receipt: { id: string; reference: string }) => {
+    setCompleted(receipt);
+    try {
+      window.history.replaceState({ ...window.history.state,
+        assistedStorageReceipt: { ...receipt, path: window.location.pathname },
+        assistedPendingCompletion: null }, "", window.location.href);
+    } catch { /* The successful server response is authoritative even if browser storage is full. */ }
+    clearQuoteSession();
+  };
 
   useEffect(() => {
     let active = true;
-    if (!params.draftId) {
+    if (completed) return;
+    const pending = window.history.state?.assistedPendingCompletion;
+    const recoverId = params.draftId || (pending?.path === window.location.pathname && typeof pending.id === "string" ? pending.id : null);
+    if (!recoverId) {
       clearQuoteSession();
       return;
     }
      setStarted(true); setDraft(null); setUnavailable(false); setError("");
-     jsonRequest(`/api/admin/assisted-quotes/drafts/${params.draftId}/resume`, { method: "POST" }).then((data) => {
+     jsonRequest(`/api/admin/assisted-quotes/drafts/${recoverId}/completion`, { method: "POST" }).then(async status => {
+       if (status.submitted) { if (active) complete(status); return null; }
+       return jsonRequest(`/api/admin/assisted-quotes/drafts/${recoverId}/resume`, { method: "POST" });
+     }).then((data) => {
       if (!active) return;
+      if (!data) return;
       const value = data.quote || data.draft || data;
       setDraft(value);
       setName(value.customerName || value.contactName || value.customer?.fullName || value.customer?.name || "");
@@ -68,25 +96,31 @@ export default function AdminAssistedQuote() {
   }, [params.draftId, isSpanish]);
 
   const finish = async (data: QuoteFormData) => {
-    if (!draft?.id) return;
+    if (!draft?.id || finishing.current || completed) return;
+    finishing.current = true;
     setBusy(true);
     try {
+        const status = await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/completion`, { method: "POST" });
+        if (status.submitted) { complete(status); return; }
        await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}`, { method: "PATCH", body: JSON.stringify(data) });
-       await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/finalize`, { method: "POST" });
-       await Promise.all([
+        window.history.replaceState({ ...window.history.state,
+          assistedPendingCompletion: { id: draft.id, path: window.location.pathname } }, "", window.location.href);
+        const result = await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/finalize`, { method: "POST" });
+        const saved = result.quote;
+        const receipt = { id: saved.id, reference: saved.quoteNumber || saved.id };
+        complete(receipt);
+        void Promise.all([
          queries.invalidateQueries({ queryKey: ["/api/admin/quotes"], exact: true }),
          queries.invalidateQueries({ queryKey: ["/api/admin/quotes/sales-attribution"], exact: true }),
          queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
          queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/metrics"] }),
-       ]);
-      clearQuoteSession();
+        ]).catch(() => setError(isSpanish ? "La cotización está guardada. Actualiza Cotizaciones para ver la lista vigente." : "The quote is saved. Refresh Quotes to update the list."));
       toast({
         title: isSpanish ? "Cotización creada" : "Quote created",
         description: isSpanish
           ? "La cotización se guardó correctamente y ya aparece en Cotizaciones."
           : "The quote was saved successfully and now appears in Quotes.",
       });
-      setLocation("/admin/dashboard/quotes");
     } catch (caught: any) {
       if(caught.coverage) {setCoverageFailure({...caught.coverage,ok:false});setCoverageOpen(true);}
       if (caught.code === "ASSISTED_DRAFT_DISCARDED") {
@@ -94,16 +128,27 @@ export default function AdminAssistedQuote() {
         setError(isSpanish ? "Este borrador fue descartado. Su historial se conserva y no puede continuarse." : "This draft was discarded. Its history is retained and it cannot be resumed.");
         return;
       }
-      const message = isSpanish ? "No pudimos finalizar la cotización." : "We couldn't finalize the quote.";
+      const message = isSpanish ? "No pudimos confirmar el envío. Reintenta con este mismo borrador; si ya se guardó, recuperaremos su confirmación sin crear otra solicitud." : "We couldn't confirm submission. Retry this same draft; if it was saved, we'll recover its receipt without creating another request.";
       setError(message);
       toast({
         variant: "destructive",
-        title: isSpanish ? "No se creó la cotización" : "Quote not created",
+        title: isSpanish ? "Envío sin confirmar" : "Submission not verified",
         description: message,
       });
     }
-    finally { setBusy(false); }
+    finally { finishing.current = false; setBusy(false); }
   };
+
+  if (completed) return <div className="workspace-page space-y-5">
+    <h1 className="text-2xl font-semibold">{isSpanish ? "Solicitud de mudanza guardada" : "Moving request saved"}</h1>
+    <p>{isSpanish ? "Referencia" : "Reference"}: <strong>{completed.reference}</strong></p>
+    <SubmittedStorage reference={completed.reference} assistedQuoteId={completed.id} isSpanish={isSpanish} />
+    {error && <p role="status">{error}</p>}
+    <Button onClick={() => {
+      window.history.replaceState({ ...window.history.state, assistedStorageReceipt: null, assistedPendingCompletion: null }, "", window.location.href);
+      setLocation("/admin/dashboard/quotes");
+    }}>{isSpanish ? "Volver a Cotizaciones" : "Return to Quotes"}</Button>
+  </div>;
 
   if (unavailable || (isResume && !draft)) return <div className="workspace-page space-y-4">
     <Button variant="outline" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
@@ -126,7 +171,7 @@ export default function AdminAssistedQuote() {
        {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}
          {coverageFailure && <button className="ml-3 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>}
        </div>}
-       <QuoteWizard skipAccountStep assistedMode assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={() => setLocation("/admin/dashboard/quotes")} />
+       <QuoteWizard skipAccountStep assistedMode isSubmitting={busy} assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={() => setLocation("/admin/dashboard/quotes")} />
       {busy && <div className="fixed bottom-5 right-5 rounded-full bg-[#24152e] px-4 py-2 text-sm text-white"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{isSpanish ? "Guardando…" : "Saving…"}</div>}
     </div>
   );

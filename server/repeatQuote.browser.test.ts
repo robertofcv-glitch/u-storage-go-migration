@@ -42,6 +42,9 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
         const request = route.request(), url = new URL(request.url()), p = url.pathname;
         if (url.origin !== origin) return route.abort();
         if (!p.startsWith("/api/")) return route.continue();
+        if (p === "/api/ustorage/reservation-handoff") return route.fulfill({ json: {
+          eligible: true, branchName: "Original selected branch", code: "original-unit", unit: { usableSizeM2: 5 },
+        } });
         if (p === "/api/scheduling/cities") return route.fulfill({ json: [
           { id: "synthetic-city", name: "Synthetic City", timezone: "America/Mexico_City" },
         ] });
@@ -78,6 +81,7 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
         sessionStorage.setItem("ruku_partial_quote_qs_original_synthetic_identity", "original-draft");
         sessionStorage.setItem("ruku_quote_draft_qs_original_synthetic_identity", JSON.stringify({ inventoryItems: [{ name: "Original sofa" }] }));
         sessionStorage.setItem("quote_reference_history", JSON.stringify(["RK-ORIGINAL"]));
+        sessionStorage.setItem("quote_storage_receipt_RK-ORIGINAL", "synthetic-submitted-receipt");
         history.replaceState({ ...history.state, quoteReceipt: { surface: name, reference: "RK-ORIGINAL" } }, "");
       }, { surface });
       const url = `${origin}/__repeat?surface=${surface}&lang=${language}${surface === "partner" ? "&partner=u-storage" : ""}`;
@@ -88,12 +92,14 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
       assert.deepEqual(errors, []);
       const restart = page.getByTestId("button-another-quote");
       await restart.waitFor();
+      await page.getByTestId("button-storage-reserve").waitFor();
       assert.equal(await restart.innerText(), language === "es" ? "Solicitar otra cotización" : "Create another quote");
       const box = await restart.boundingBox(); assert.ok(box && box.height >= 44 && box.width <= (language === "es" ? 390 : 1280));
       if (language === "es") assert.ok(box.y + box.height <= 844 - 128,
         "Mobile restart remains above the fold with room for the application header and bottom navigation");
       assert.equal(await page.locator('a[href="/quote-access?reference=RK-ORIGINAL"]').count(), 1);
       await restart.dblclick();
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("quote_storage_receipt_RK-ORIGINAL")), null);
       await page.getByTestId("button-next").waitFor();
       if (surface === "reservation") {
         const city = page.getByRole("combobox", { name: "Ciudad de la sucursal (calendario de renta)", exact: true });

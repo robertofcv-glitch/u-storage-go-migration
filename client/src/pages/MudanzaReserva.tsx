@@ -14,6 +14,7 @@ import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
 import { restartQuote } from "@/lib/quoteRestart";
 import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
+import { rememberStorageReceipt } from "@/lib/submittedStorage";
 import { calendarDate, dayInZone } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 
@@ -200,6 +201,7 @@ export default function MudanzaReserva() {
           throw new Error(error.message || "No pudimos finalizar la cotización.");
         }
         const receipt = await link.json();
+        rememberStorageReceipt(receipt);
         rememberQuoteReceipt("reservation", receipt.reference);
         setReference(receipt.reference);
       } else throw new Error("No encontramos tu cotización. Intenta de nuevo.");

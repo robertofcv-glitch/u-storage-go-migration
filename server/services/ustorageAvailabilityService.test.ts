@@ -124,6 +124,9 @@ test("orders units from best fit to extra room to too small", async () => {
 test("reservation URLs are official and contain only the unit code", () => {
   assert.equal(buildReservationUrl(branch, "u-42"), "https://u-storage.com.mx/sucursal/a?code=u-42");
   assert.equal(buildReservationUrl({ ...branch, url: "https://evil.test/a" }, "u-42"), "");
+  for (const url of ["http://u-storage.com.mx/a", "https://u-storage.com.mx.evil.test/a",
+    "https://u-storage.com.mx:444/a", "https://u-storage.com.mx@evil.test/a"])
+    assert.equal(buildReservationUrl({ ...branch, url }, "u-42"), "");
 });
 
 test("reservation handoff revalidates the selected unit with its recommendation volume", async () => {

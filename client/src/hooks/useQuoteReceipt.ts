@@ -7,6 +7,7 @@ export function useQuoteReceipt(surface: string) {
   const [receipt, setReceipt] = useState(() => readQuoteReceipt(surface));
   useEffect(() => {
     const restore = () => setReceipt(readQuoteReceipt(surface));
+    restore();
     window.addEventListener("pageshow", restore);
     window.addEventListener("popstate", restore);
     return () => {

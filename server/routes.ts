@@ -92,7 +92,7 @@ import { quoteOperationsCsv } from "./services/quoteOperationsExport";
 import { platformRoleAuditRecord } from "./platformRoleAudit";
 import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
-import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff } from "./services/ustorageAvailabilityService";
+import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
 import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft } from "./services/assistedDraftClosure";
@@ -152,6 +152,7 @@ import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCol
 import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
+import { storageReceiptQuoteId, submittedStorageSelection } from "./services/submittedStorage";
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
@@ -2177,31 +2178,49 @@ export async function registerRoutes(
   // deep link. No customer contact data is accepted or included in the URL.
   app.post("/api/ustorage/reservation-handoff", async (req: Request, res: Response) => {
     try {
-      const branchId = typeof req.body?.branchId === "string" ? req.body.branchId : "";
-      const code = typeof req.body?.code === "string" ? req.body.code.trim().slice(0, 100) : "";
-      const volumeM3 = req.body?.volumeM3 === undefined ? undefined : Number(req.body.volumeM3);
+      res.set("Cache-Control", "no-store");
+      const id = storageReceiptQuoteId(req.body?.receipt);
+      const quote = id ? await storage.getQuote(id) : undefined;
+      // Assisted access always uses the staff-guarded endpoint below.
+      if (!quote || quote.quoteOrigin === "assisted" || quote.isPartial !== false)
+        return res.status(403).json({ message: "A successful submission receipt is required." });
+      return await submittedStorageResponse(quote, req.body?.open === true, res);
+    } catch (error) {
+      if(sendCoverageError(res,error)) return;
+      res.status(503).json({ status: "unavailable", message: "Storage reservation is temporarily unavailable." });
+    }
+  });
+
+  async function submittedStorageResponse(quote: typeof quotes.$inferSelect, open: boolean, res: Response) {
+      const selection = submittedStorageSelection(quote);
+      if (!selection) return res.json({ eligible: false });
+      const { branchId, code } = selection;
       const branch = branchId ? await storage.getUstorageBranch(branchId) : undefined;
       if(branch) await assertBranchCovered(branch.id);
       if (
-        !branch || !branch.isActive || branch.catalogStatus !== "official" || !branch.googlePlaceId || !code ||
-        (volumeM3 !== undefined && (!Number.isFinite(volumeM3) || volumeM3 < 0 || volumeM3 > 10000))
+        !branch || !branch.isActive || branch.catalogStatus !== "official" || !branch.googlePlaceId
       ) {
-        return res.status(400).json({ message: "A valid official branch and unit are required." });
+        return res.status(409).json({ status: "wrong_branch" });
       }
-      const handoff = await validateReservationHandoff({ branch, code, volumeM3 });
+      if (!buildReservationUrl(branch, code)) return res.json({ eligible: false });
+      const snapshot = sanitizeUnitSnapshot(quote.storageSelectedUnitSnapshot);
+      const summary = { eligible: true, branchName: branch.name, code,
+        unit: { usableSizeM2: typeof snapshot?.usableSizeM2 === "number" ? snapshot.usableSizeM2 : null } };
+      if (!open) return res.json(summary);
+      const handoff = await validateReservationHandoff({ branch, code });
       if (!handoff.ok) {
         return res.status(handoff.status === "unavailable" || handoff.status === "rate_limited" || handoff.status === "format_error" ? 503 : 409).json({
           status: handoff.status,
           message: "That unit is no longer available at the selected branch.",
         });
       }
-      res.json({ reservationUrl: handoff.reservationUrl, option: handoff.option });
-    } catch (error) {
-      if(sendCoverageError(res,error)) return;
-      console.error("U-Storage reservation handoff failed:", error instanceof Error ? error.message : error);
-      res.status(503).json({ status: "unavailable", message: "Storage reservation is temporarily unavailable." });
-    }
-  });
+      const savedUnit = summary.unit;
+      if (savedUnit?.usableSizeM2 != null && savedUnit.usableSizeM2 !== handoff.option.usableSizeM2)
+        return res.status(409).json({ status: "unit_changed" });
+      // No quote mutation: leaving for a provider is not a confirmed reservation
+      // and must not change frozen commercial evidence.
+      return res.json({ ...summary, reservationUrl: handoff.reservationUrl });
+  }
 
   // Redeem an opaque U-Storage code; raw codes never leave this request.
   app.post("/api/ustorage/reservations/redeem", async (req: Request, res: Response) => {
@@ -3927,6 +3946,29 @@ export async function registerRoutes(
     const actor = await assistedDiscardActor(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
     return items.filter(q => !q.isPartial || canAccessQuoteDraft({ createdByAdminId: q.createdByAdminId ?? null }, actor));
   };
+  app.post("/api/admin/assisted-quotes/drafts/:id/storage-handoff", ...assistedDraftGuard, async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const quote = await storage.getQuote(req.params.id);
+      if (!quote || quote.isPartial !== false) return res.status(403).json({ message: "Submit the moving request first." });
+      return await submittedStorageResponse(quote, req.body?.open === true, res);
+    } catch (error) {
+      if (sendCoverageError(res, error)) return;
+      res.status(503).json({ status: "unavailable" });
+    }
+  });
+  app.post("/api/admin/assisted-quotes/drafts/:id/completion", ...assistedDraftGuard, async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const quote = await storage.getQuote(req.params.id);
+      if (!quote) return res.sendStatus(404);
+      await assertDraftOpen(quote.id);
+      res.json({ submitted: quote.isPartial === false, id: quote.id, reference: quote.quoteNumber || quote.id });
+    } catch (error) {
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code });
+      res.sendStatus(503);
+    }
+  });
   const assistedEvent = (quoteId: string, actionType: string, actorId?: string, metadata: Record<string, unknown> = {}) =>
     storage.createQuoteActivityLog({ quoteId, actionType, actorType: "admin", actorId, description: actionType, metadata });
   app.get(["/api/admin/assisted-quotes/starts/:startKey", "/api/admin/quotes/assisted/starts/:startKey"], ...assistedGuard, async (req: Request, res: Response) => {

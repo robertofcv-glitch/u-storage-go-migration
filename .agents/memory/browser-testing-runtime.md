@@ -160,6 +160,16 @@ application initialization deliberately used a fixed Spanish default.
 through the real language control, including after full reloads, and assert a
 translated UI label.
 
+Avoid transpiler-generated helper references in serialized browser initialization.
+
+**Why:** Nested functions serialized from a TypeScript test can retain generated
+name helpers that do not exist in the browser, causing a misleading runtime
+overlay before the intended interaction.
+
+**How to apply:** Use a self-contained JavaScript string for complex
+`addInitScript` fixtures, or verify that every referenced helper is defined
+inside the browser context.
+
 When traversing the quote wizard in browser fixtures, wait for the ancillary
 catalog controls to render before trying to leave the services step.
 

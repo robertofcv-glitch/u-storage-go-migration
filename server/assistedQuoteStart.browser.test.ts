@@ -59,6 +59,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
       else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
       else if (p === "/api/features") data = { migrationBlocked: true, features: {} };
       else if (p === "/api/admin/quotes") data = { quotes: [] };
+      else if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ status: 503, json: { message: "Synthetic results unavailable" } });
       else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
       else if (p.startsWith("/api/admin/assisted-quotes/starts/")) {
         if (state.recoveryMode === "error") return route.fulfill({ status: 503, json: { message: "Failed query SELECT private@example.test" } });
@@ -237,6 +238,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         state.mode = "lost"; await f.name.fill("Original lost response"); await f.phone.fill("5599999999"); await f.start.click();
         await page.getByRole("alert").filter({ hasText: "We couldn't confirm the save" }).waitFor();
         await page.goto(`${origin}/admin/dashboard/quotes`);
+        await page.getByTestId("tab-assisted-sales").click();
         await page.getByRole("button", { name: "New assisted sale" }).click();
         await page.getByRole("button", { name: "Acknowledge saved draft and start another" }).click();
         assert.equal(await f.name.inputValue(), "");

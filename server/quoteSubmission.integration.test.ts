@@ -183,7 +183,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
         const response = await request(`/api/quotes/${guest.id}/submit`, guest.input);
         assert.equal(response.status, 200, await response.clone().text());
         const receipt = await response.json();
-        assert.deepEqual(Object.keys(receipt), ["reference"]);
+        assert.deepEqual(Object.keys(receipt), ["reference", "storageReceipt"]);
         return receipt.reference as string;
       }));
       reference = receipts[0];

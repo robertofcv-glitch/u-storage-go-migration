@@ -12,6 +12,11 @@ import { format } from "date-fns";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { PublicFeatureNotice } from "@/components/availability/PublicFeatureNotice";
+import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
+import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { rememberStorageReceipt } from "@/lib/submittedStorage";
+import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
+import { restartQuote } from "@/lib/quoteRestart";
 
 // Clear quote session data from sessionStorage to prevent quote reuse
 const cleanupQuoteSession = () => {
@@ -77,6 +82,8 @@ export default function ClientDashboard() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showQuoteWizard, setShowQuoteWizard] = useState(false);
+  const receiptScope = `client-dashboard-${authUser?.id || "personal"}`;
+  const [receipt, setReceipt] = useQuoteReceipt(receiptScope);
 
   const { data: dashboardData, isLoading } = useQuery<DashboardData>({
     queryKey: ['client-dashboard'],
@@ -109,7 +116,10 @@ export default function ClientDashboard() {
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      rememberStorageReceipt(result);
+      rememberQuoteReceipt(receiptScope, result.reference);
+      setReceipt(result.reference);
       cleanupQuoteSession();
       toast({
         title: t('common.success'),
@@ -153,12 +163,18 @@ export default function ClientDashboard() {
   const recentQuotes = quotes.slice(0, 3);
 
   // Show embedded quote wizard - uses full available width
+  if (receipt) return <DashboardLayout links={sidebarLinks} userType="client">
+    <h1>{i18n.language.startsWith("es") ? "Solicitud guardada" : "Request saved"} · {receipt}</h1>
+    <SubmittedStorage reference={receipt} isSpanish={i18n.language.startsWith("es")} />
+    <Button onClick={() => { restartQuote(receiptScope); setReceipt(""); }}>{i18n.language.startsWith("es") ? "Volver al panel" : "Return to dashboard"}</Button>
+  </DashboardLayout>;
   if (showQuoteWizard) {
     return (
       <DashboardLayout links={sidebarLinks} userType="client">
         <div className="w-full">
           <QuoteWizard
             skipAccountStep={true}
+            isSubmitting={submitQuoteMutation.isPending}
             onSubmit={handleQuoteSubmit}
             onCancel={() => {
               cleanupQuoteSession();

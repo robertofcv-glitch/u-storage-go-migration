@@ -32,6 +32,7 @@ import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
 import { restartQuote } from "@/lib/quoteRestart";
 import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
+import { rememberStorageReceipt } from "@/lib/submittedStorage";
 
 const PARTNER_ID = "u-storage";
 const PRIMARY = "#FF6C00";
@@ -167,6 +168,7 @@ export default function UStorageEmbed() {
         );
       }
       const receipt = await res.json();
+      rememberStorageReceipt(receipt);
       rememberQuoteReceipt("embed", receipt.reference);
       setReference(receipt.reference);
       onSuccess();

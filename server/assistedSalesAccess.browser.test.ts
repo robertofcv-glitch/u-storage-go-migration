@@ -65,6 +65,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
       data = { quote: { id: "saved", customerName: "Synthetic saved draft" } };
     } else if (p === "/api/admin/assisted-quotes/drafts") data = { drafts: [] };
     else if (p === "/api/admin/quotes") data = { quotes: [] };
+    else if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ status: 503, json: { message: "Synthetic results unavailable" } });
      else if (p === "/api/admin/quotes/sales-attribution") data = { mine: [], unknown: [], scope: "all_available_history" };
     else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
     else if (p === "/api/admin/assisted-quotes/metrics") data = {};

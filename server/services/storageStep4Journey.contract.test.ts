@@ -15,7 +15,7 @@ test("move-in records existing-contract and needs-unit decisions separately", ()
   assert.match(source, /value="existing"/);
   assert.match(source, /value="needs_unit"/);
   assert.ok(source.indexOf('value="needs_unit"') < source.indexOf('value="existing"'));
-  assert.match(source, /Quiero reservar una bodega U-Storage/);
+  assert.match(source, /Necesito una bodega U-Storage/);
   assert.match(source, /Ya tengo una bodega/);
   assert.match(source, /storageContractStatus: status/);
   assert.match(source, /storageRentalIntent/);
@@ -28,14 +28,13 @@ test("public move-in retains its default while assisted move-in requires a choic
   assert.match(source, /storageContractStatus === 'needs_unit'/);
 });
 
-test("needs-storage renders selectable recommended live options and a safe handoff", () => {
+test("needs-storage renders selectable recommended live options without pre-submit handoff", () => {
   assert.match(source, /data-testid="storage-availability-options"/);
   assert.match(source, /option\.recommended/);
   assert.match(source, /storageSelectedUnitCode: option\.code/);
-  assert.match(source, /fetch\('\/api\/ustorage\/reservation-handoff'/);
-  assert.match(source, /if \(!response\.ok \|\| !handoff\?\.reservationUrl\)/);
-  assert.match(source, /storageReservationStatus: 'handed_off'/);
-  assert.match(source, /reservationWindow\.location\.replace\(handoff\.reservationUrl\)/);
+  assert.doesNotMatch(source, /\/api\/ustorage\/reservation-handoff|window\.open|href=\{storageRec\.reservationUrl\}/);
+  assert.match(source, /'Seleccionar' : 'Select'/);
+  assert.match(source, /no una reserva ni garantía de disponibilidad/);
   assert.doesNotMatch(source, /reservationUrl.*(?:contactName|contactEmail|contactPhone)/);
 });
 
@@ -58,11 +57,12 @@ test("a stale browser quote ID is cleared and recreated instead of blocking the 
   assert.match(source, /postPartialQuote\(null\)/);
 });
 
-test("the U-Storage reservation handoff opens in a new tab without losing quote progress", () => {
-  assert.match(source, /window\.open\('about:blank', '_blank'\)/);
-  assert.match(source, /reservationWindow\.opener = null/);
-  assert.match(source, /reservationWindow\.location\.replace\(handoff\.reservationUrl\)/);
-  assert.doesNotMatch(source, /window\.location\.assign\(handoff\.reservationUrl\)/);
+test("the U-Storage reservation handoff exists only in the submitted component", async () => {
+  const receipt = await readFile(new URL("../../client/src/components/quote/SubmittedStorage.tsx", import.meta.url), "utf8");
+  assert.match(receipt, /window\.open\("about:blank", "_blank"\)/);
+  assert.match(receipt, /tab\.opener = null/);
+  assert.match(receipt, /tab\.location\.replace/);
+  assert.doesNotMatch(source, /button-storage-reserve|link-storage-reserve|handed_off/);
 });
 
 test("entering services clears stale storage results before rendering the new experience", () => {

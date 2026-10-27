@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { QuotePreviousReferences } from "./QuotePreviousReferences";
+import { SubmittedStorage } from "./SubmittedStorage";
 
 type QuoteSubmissionConfirmationProps = {
   reference: string;
@@ -145,6 +146,7 @@ export function QuoteSubmissionConfirmation({
           </aside>
         </section>
 
+        <SubmittedStorage key={reference} reference={reference} isSpanish={isSpanish} />
         <div className="mt-5"><QuotePreviousReferences isSpanish={isSpanish} exclude={reference} /></div>
         <section
           aria-labelledby="contact-recovery-title"

@@ -17,6 +17,7 @@ import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
 import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
 import { restartQuote } from "@/lib/quoteRestart";
 import { QuotePreviousReferences } from "@/components/quote/QuotePreviousReferences";
+import { rememberStorageReceipt } from "@/lib/submittedStorage";
 
 export default function Quote() {
   const { t, i18n } = useTranslation();
@@ -88,6 +89,7 @@ export default function Quote() {
           throw new Error(error.message || (isSpanish ? 'Error al vincular la cotización' : 'Failed to link quote'));
         }
         const result = await linkResponse.json();
+        rememberStorageReceipt(result);
         sessionStorage.setItem("quote_submission_receipt", result.reference);
         rememberQuoteReceipt("public", result.reference);
         setReceipt(result.reference);

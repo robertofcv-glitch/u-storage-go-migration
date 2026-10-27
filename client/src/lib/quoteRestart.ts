@@ -2,6 +2,9 @@ import { clearManagedQuoteDraft } from "./managedSignup";
 import { rememberQuoteReceipt } from "./quoteReceiptHistory";
 
 export function restartQuote(surface: string, reservation = false): string {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith("quote_storage_receipt_")) sessionStorage.removeItem(key);
+  }
   const key = reservation ? "ruku_reservation_quote_session_id" : "ruku_quote_session_id";
   const previous = sessionStorage.getItem(key);
   if (previous) {

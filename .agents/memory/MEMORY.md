@@ -65,3 +65,4 @@
 - [Correlated SQL projections](drizzle-correlated-projections.md) — single-table ORM selections can strip outer qualifiers inside nested SQL; verify both identity and email associations.
 - [Platform-native dropdowns](dropdown-product-intent.md) — “native” means the platform UX/UI, not browser or operating-system pickers; keep action menus and entity search distinct.
 - [Transaction audit context](transaction-audit-context.md) — snapshot options must be in BEGIN; audit identity SELECTs make callback-time isolation changes too late.
+- [Submit before storage reservation](storage-submit-first.md) — save moving requests before optional rental exits; receipt authority is narrow and handoff must not mutate frozen evidence.

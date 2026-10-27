@@ -6,6 +6,12 @@ import { QuoteWizard, QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useMemo } from "react";
+import { useQuoteReceipt } from "@/hooks/useQuoteReceipt";
+import { rememberQuoteReceipt } from "@/lib/quoteReceiptHistory";
+import { rememberStorageReceipt } from "@/lib/submittedStorage";
+import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
+import { restartQuote } from "@/lib/quoteRestart";
+import { Button } from "@/components/ui/button";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { useClientFetch, useClientWorkspace } from "@/components/client/ClientWorkspace";
 
@@ -23,7 +29,9 @@ export default function ClientNewQuote() {
   const workspace = useClientWorkspace();
   const identity = useCurrentIdentity();
   const quoteSessionId = useMemo(() => crypto.randomUUID(), [workspace?.id, identity.data?.user?.id]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const receiptScope = `client-new-${workspace?.id || identity.data?.user?.id || "personal"}`;
+  const [receipt, setReceipt] = useQuoteReceipt(receiptScope);
   const [_, setLocation] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -55,7 +63,10 @@ export default function ClientNewQuote() {
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      rememberStorageReceipt(result);
+      rememberQuoteReceipt(receiptScope, result.reference);
+      setReceipt(result.reference);
       cleanupQuoteSession();
       toast({
         title: t('common.success'),
@@ -63,7 +74,6 @@ export default function ClientNewQuote() {
       });
       queryClient.invalidateQueries({ queryKey: ['client-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['client-quotes'] });
-      setLocation('/dashboard/quotes');
     },
     onError: (error: Error) => {
       toast({
@@ -81,9 +91,14 @@ export default function ClientNewQuote() {
   return (
     <DashboardLayout links={sidebarLinks} userType="client">
       <div className="w-full max-w-full overflow-x-hidden px-4 py-4">
-        {workspace?.role === "viewer" ? <p role="status">{t("common.readOnly", { defaultValue: "Solo lectura / Read only" })}</p> : <QuoteWizard
+        {receipt ? <div>
+          <h1>{i18n.language.startsWith("es") ? "Solicitud guardada" : "Request saved"} · {receipt}</h1>
+          <SubmittedStorage reference={receipt} isSpanish={i18n.language.startsWith("es")} />
+          <Button onClick={() => { restartQuote(receiptScope); setReceipt(""); setLocation("/dashboard/quotes"); }}>{i18n.language.startsWith("es") ? "Volver a Cotizaciones" : "Return to Quotes"}</Button>
+        </div> : workspace?.role === "viewer" ? <p role="status">{t("common.readOnly", { defaultValue: "Solo lectura / Read only" })}</p> : <QuoteWizard
           quoteSessionId={quoteSessionId}
           skipAccountStep={true}
+          isSubmitting={submitQuoteMutation.isPending}
           onSubmit={handleQuoteSubmit}
           onCancel={() => {
             cleanupQuoteSession();

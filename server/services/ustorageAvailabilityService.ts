@@ -159,6 +159,8 @@ export function buildReservationUrl(branch: Pick<UstorageBranch, "url" | "google
   if (!raw || !branch.googlePlaceId || !/^(https:\/\/)(www\.)?u-storage\.com\.mx\//i.test(raw)) return "";
   try {
     const url = new URL(raw);
+    if (url.protocol !== "https:" || !/^(www\.)?u-storage\.com\.mx$/i.test(url.hostname) ||
+        url.username || url.password || url.port) return "";
     url.search = "";
     url.hash = "";
     url.searchParams.set("code", code);
