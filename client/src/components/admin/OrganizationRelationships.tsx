@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -239,24 +240,24 @@ export function OrganizationRelationships({
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Operación" : "Operation"}</span>
-            <select aria-label={es ? "Operación" : "Operation"} className={selectClass + " w-full"} value={operation} onChange={(event) => setOperationDraft(event.target.value as Operation)}>
+            <PlatformSelect aria-label={es ? "Operación" : "Operation"} className={selectClass + " w-full"} value={operation} onChange={(event) => setOperationDraft(event.target.value as Operation)}>
               <option value="add">{es ? "Añadir persona existente" : "Add existing person"}</option>
               <option value="remove">{es ? "Quitar relación" : "Remove relationship"}</option>
-            </select>
+            </PlatformSelect>
           </label>
 
           {operation === "add" && context === "company" && <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Usuario existente" : "Existing user"}</span>
-            <select aria-label={es ? "Usuario existente" : "Existing user"} className={selectClass + " w-full"} value={chosenUserId} onChange={(event) => { setChosenUserId(event.target.value); clearPreview(); }}>
+            <PlatformSelect aria-label={es ? "Usuario existente" : "Existing user"} className={selectClass + " w-full"} value={chosenUserId} onChange={(event) => { setChosenUserId(event.target.value); clearPreview(); }}>
               <option value="">{es ? "Seleccionar usuario" : "Select a user"}</option>
               {users.filter((item) => !membershipRows.some((entry) => entry.userId === item.id) && (item.id === chosenUserId || personName(item).toLowerCase().includes(accountSearch.toLowerCase()))).map((item) => <option key={item.id} value={item.id}>{personName(item)}</option>)}
-            </select>
+            </PlatformSelect>
             {chosenUserId && <AccountIdentity account={users.find(item => item.id === chosenUserId)} />}
           </label>}
 
           {operation === "add" && context === "user" && <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Empresa de destino" : "Destination company"}</span>
-            <select aria-label={es ? "Empresa de destino" : "Destination company"} className={selectClass + " w-full"} value={targetCompanyId} onChange={(event) => {
+            <PlatformSelect aria-label={es ? "Empresa de destino" : "Destination company"} className={selectClass + " w-full"} value={targetCompanyId} onChange={(event) => {
               const nextId = event.target.value;
               setTargetCompanyId(nextId);
               const nextClassification = companies.find((item) => item.id === nextId)?.classification || "client";
@@ -265,23 +266,23 @@ export function OrganizationRelationships({
             }}>
               <option value="">{es ? "Seleccionar empresa" : "Select a company"}</option>
               {companies.filter((item) => !membershipRows.some((entry) => entry.companyId === item.id)).map((item) => <option key={item.id} value={item.id}>{companyTitle(item)}</option>)}
-            </select>
+            </PlatformSelect>
           </label>}
 
           {operation === "remove" && <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Relación existente" : "Existing relationship"}</span>
-            <select aria-label={es ? "Relación existente" : "Existing relationship"} className={selectClass + " w-full"} value={membershipId} onChange={(event) => { setMembershipId(event.target.value); clearPreview(); }}>
+            <PlatformSelect aria-label={es ? "Relación existente" : "Existing relationship"} className={selectClass + " w-full"} value={membershipId} onChange={(event) => { setMembershipId(event.target.value); clearPreview(); }}>
               <option value="">{es ? "Seleccionar relación" : "Select a relationship"}</option>
               {membershipRows.filter((entry) => entry.membership.role !== "owner" && (entry.membership.id === membershipId || entry.label.toLowerCase().includes(accountSearch.toLowerCase()))).map((entry) => <option key={entry.membership.id} value={entry.membership.id}>{entry.label} · {entry.membership.role || "member"}</option>)}
-            </select>
+            </PlatformSelect>
             {selectedMembership && <p className="[overflow-wrap:anywhere]">{selectedMembership.label}</p>}
           </label>}
 
           {operation === "add" && <label className="space-y-1 text-sm font-medium">
             <span>{es ? "Rol de empresa" : "Company role"}</span>
-            <select aria-label={es ? "Rol de empresa" : "Company role"} className={selectClass + " w-full"} value={role} onChange={(event) => { setRole(event.target.value); clearPreview(); }}>
+            <PlatformSelect aria-label={es ? "Rol de empresa" : "Company role"} className={selectClass + " w-full"} value={role} onChange={(event) => { setRole(event.target.value); clearPreview(); }}>
               {availableRoles.map((item: string) => <option key={item} value={item}>{organizationRoleLabel(item, es)}</option>)}
-            </select>
+            </PlatformSelect>
           </label>}
         </div>
 

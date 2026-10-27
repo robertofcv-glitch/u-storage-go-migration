@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -78,7 +79,7 @@ test("real staff application and reviewer components: submit, wait, assign role,
     const approve = page.getByRole("button", { name: "Aprobar con este rol", exact: true });
     await approve.waitFor();
     assert.equal(await approve.isDisabled(), true);
-    await page.getByLabel("Rol de plataforma requerido").selectOption("staff_test_quotes");
+    await selectPlatformOption(page.getByLabel("Rol de plataforma requerido"), "staff_test_quotes");
     await approve.click();
     await page.waitForFunction(() => !document.querySelector("select"));
     assert.deepEqual(approvals, [{ roleSlug: "staff_test_quotes" }]);
@@ -113,7 +114,7 @@ test("real staff application and reviewer components: submit, wait, assign role,
     canReview = false;
     await page.goto(`${url}?review=1`);
     await page.waitForLoadState("networkidle");
-    assert.equal(await page.locator("select").count(), 0);
+    assert.equal(await page.locator("[data-platform-select]").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close();

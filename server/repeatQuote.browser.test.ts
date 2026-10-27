@@ -1,3 +1,4 @@
+import { selectPlatformOption, capturePlatformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -41,6 +42,9 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
         const request = route.request(), url = new URL(request.url()), p = url.pathname;
         if (url.origin !== origin) return route.abort();
         if (!p.startsWith("/api/")) return route.continue();
+        if (p === "/api/scheduling/cities") return route.fulfill({ json: [
+          { id: "synthetic-city", name: "Synthetic City", timezone: "America/Mexico_City" },
+        ] });
         if (p === "/api/ustorage/service-policy") return route.fulfill({ json: {
           generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
         } });
@@ -91,6 +95,13 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
       assert.equal(await page.locator('a[href="/quote-access?reference=RK-ORIGINAL"]').count(), 1);
       await restart.dblclick();
       await page.getByTestId("button-next").waitFor();
+      if (surface === "reservation") {
+        const city = page.getByRole("combobox", { name: "Ciudad de la sucursal (calendario de renta)", exact: true });
+        await capturePlatformOptions(city, `public-reservation-${language}`);
+        await selectPlatformOption(city, "synthetic-city");
+        assert.equal(await city.getAttribute("data-value"), "synthetic-city");
+        await selectPlatformOption(city, "");
+      }
       const sessionKey = surface === "reservation" ? "ruku_reservation_quote_session_id" : "ruku_quote_session_id";
       const nextId = await page.evaluate(key => sessionStorage.getItem(key), sessionKey);
       assert.ok(nextId && nextId !== "qs_original_synthetic_identity");

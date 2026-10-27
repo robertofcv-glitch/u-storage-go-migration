@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -267,7 +268,7 @@ export default function AdminUstorage() {
                   data-testid="input-branch-search"
                 />
               </div>
-              <select
+              <PlatformSelect
                 value={brandFilter}
                 onChange={(event) => setBrandFilter(event.target.value)}
                 className="h-10 rounded-md border bg-background px-3 text-sm"
@@ -275,7 +276,7 @@ export default function AdminUstorage() {
               >
                 <option value="all">{isSpanish ? 'Todas las marcas' : 'All brands'}</option>
                 {brands.map(brand => <option key={brand} value={brand}>{brand}</option>)}
-              </select>
+              </PlatformSelect>
             </div>
           </CardContent>
         </Card>

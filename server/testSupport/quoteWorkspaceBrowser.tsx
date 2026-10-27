@@ -1,5 +1,6 @@
 // Test-only entry: served by the isolated browser harness, never by app routes.
 import React from "react";
+import { PlatformSelect } from "../../client/src/components/ui/platform-select";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ClerkProvider } from "@clerk/react";
@@ -19,9 +20,9 @@ function StatusOptionsFixture() {
   const workflows = useWorkflowStatuses();
   const partners = usePartnerStatuses();
   return <div>
-    <label>Partner status<select>{partners.getStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-    <label>Catalog status<select>{workflows.getStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-    <label>Commercial status<select>{workflows.getCommercialStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+    <label>Partner status<PlatformSelect>{partners.getStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</PlatformSelect></label>
+    <label>Catalog status<PlatformSelect>{workflows.getStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</PlatformSelect></label>
+    <label>Commercial status<PlatformSelect>{workflows.getCommercialStatusOptions().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</PlatformSelect></label>
   </div>;
 }
 

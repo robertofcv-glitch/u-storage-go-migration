@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -95,10 +96,10 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <Textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <label>{lang === "es" ? "Responsable" : "Owner"} <select className="rounded border p-2" value={selected} onChange={e => setSelected(e.target.value)}>
+        <label>{lang === "es" ? "Responsable" : "Owner"} <PlatformSelect className="rounded border p-2" value={selected} onChange={e => setSelected(e.target.value)}>
           <option value="">{lang === "es" ? "Sin asignar" : "Unassigned"}</option>
           {owners.data?.teamMembers.map(u => <option key={u.id} value={u.id}>{u.fullName || u.id}</option>)}
-        </select></label>
+        </PlatformSelect></label>
         <Button variant="outline" disabled={!owners.data || !reason.trim() || command.isPending}
           onClick={() => command.mutate({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
       </div>
@@ -107,7 +108,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           <summary className="cursor-pointer font-semibold">{lang === "es" ? "Registrar contacto / seguimiento" : "Record contact / follow-up"}</summary>
           <p className="my-2 text-xs text-muted-foreground">{lang === "es" ? "Disponible en todas las etapas. Usa el motivo de arriba para el resultado del contacto. Para el cierre de ofertas vencidas registra los intentos de la versión vigente en Ofertas y pagos." : "Available at every stage. Use the action reason above for the contact outcome. For expired-offer closure, record current-revision attempts in Offers / payments."}</p>
           <div className="flex flex-wrap items-end gap-2">
-            <label className="text-sm">{lang === "es" ? "Canal" : "Channel"} <select className="rounded border bg-background p-2" value={followupChannel} onChange={e => setFollowupChannel(e.target.value)}><option value="phone">{lang === "es" ? "Teléfono" : "Phone"}</option><option value="email">{lang === "es" ? "Correo" : "Email"}</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></select></label>
+            <label className="text-sm">{lang === "es" ? "Canal" : "Channel"} <PlatformSelect className="rounded border bg-background p-2" value={followupChannel} onChange={e => setFollowupChannel(e.target.value)}><option value="phone">{lang === "es" ? "Teléfono" : "Phone"}</option><option value="email">{lang === "es" ? "Correo" : "Email"}</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></PlatformSelect></label>
             <label className="min-w-0 flex-1 text-sm">{lang === "es" ? "Evidencia de contacto" : "Contact evidence"}<Textarea value={followupEvidence} onChange={e => setFollowupEvidence(e.target.value)} maxLength={2000} /></label>
             <Button variant="outline" disabled={!reason.trim() || !followupEvidence.trim() || command.isPending} onClick={() => command.mutate({ command: "followup", channel: followupChannel, evidenceReference: followupEvidence.trim() })}>{lang === "es" ? "Guardar contacto" : "Save contact"}</Button>
           </div>

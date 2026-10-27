@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -98,12 +99,12 @@ test("partner check/report and admin configure/review workflows retain chronolog
     await browserPage.goto(`http://127.0.0.1:${address.port}/__partner-jobs`);
     await browserPage.getByRole("heading", { name: "Partner readiness" }).waitFor();
     await browserPage.getByRole("button", { name: "Record" }).click();
-    await browserPage.getByLabel("Record state").selectOption("completed");
+    await selectPlatformOption(browserPage.getByLabel("Record state"), "completed");
     await browserPage.getByLabel("Note", { exact: true }).fill("Vehicle checked and crew ready.");
     await browserPage.getByRole("button", { name: "Save record" }).click();
     await browserPage.getByRole("status").filter({ hasText: "Record saved." }).waitFor();
-    await browserPage.getByLabel("Report type").selectOption("correction");
-    await browserPage.getByLabel("Report being corrected").selectOption(originalId);
+    await selectPlatformOption(browserPage.getByLabel("Report type"), "correction");
+    await selectPlatformOption(browserPage.getByLabel("Report being corrected"), originalId);
     await browserPage.getByLabel("Event date and time").fill("2026-08-01T13:30");
     await browserPage.getByLabel("Description").fill("Correction: loading began later than first recorded.");
     await browserPage.getByRole("button", { name: "Submit report" }).click();

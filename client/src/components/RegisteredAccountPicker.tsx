@@ -4,6 +4,7 @@ import { Check, ChevronDown, LoaderCircle, MailPlus, RefreshCw } from "lucide-re
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { accountChoicesRetiredEvent } from "@/lib/accountLifecycle";
 
 export type RegisteredAccount = {
@@ -61,6 +62,8 @@ export function RegisteredAccountPicker({
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [query, setQuery] = useState(value.trim());
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { setOpen(false); setActiveIndex(0); }, [scopeKey, disabled]);
   const onNewEmailReadyRef = useRef(onNewEmailReady);
   onNewEmailReadyRef.current = onNewEmailReady;
   useEffect(() => {
@@ -134,19 +137,24 @@ export function RegisteredAccountPicker({
     if (user.associationStatus || search.isFetching || search.isError) return;
     onUserChange(user);
     onValueChange(user.email || "");
+    inputRef.current?.focus({ preventScroll: true });
     setOpen(false);
   };
   const clearSelection = () => {
     if (selectedUser) onUserChange(null);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setOpen(true);
-      setActiveIndex(current => Math.min(current + 1, results.length + (inviteAsNew ? 1 : 0) - 1));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActiveIndex(current => Math.max(0, current - 1));
+      const enabled = results.flatMap((user, index) => user.associationStatus ? [] : [index]);
+      if (inviteAsNew) enabled.push(results.length);
+      const position = enabled.indexOf(activeIndex);
+      const next = event.key === "ArrowDown"
+        ? enabled[Math.min(open ? position + 1 : 0, enabled.length - 1)]
+        : enabled[Math.max(0, position - 1)];
+      setActiveIndex(next ?? 0);
+      if (next !== undefined) document.getElementById(`${listId}-option-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && open) {
       if (activeIndex < results.length && results[activeIndex]) {
         event.preventDefault();
@@ -156,13 +164,18 @@ export function RegisteredAccountPicker({
         setOpen(false);
       }
     } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    } else if (event.key === "Tab") {
       setOpen(false);
     }
   };
 
-  return <div className="relative min-w-0">
-    <div className="relative">
+  return <Popover open={open && !disabled} onOpenChange={setOpen}><div className="relative min-w-0">
+    <PopoverAnchor asChild><div className="relative">
       <Input
+        ref={inputRef}
         id={inputId}
         type="text"
         autoComplete="email"
@@ -181,12 +194,12 @@ export function RegisteredAccountPicker({
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
-        aria-activedescendant={open && results[activeIndex] ? `${listId}-option-${activeIndex}` : undefined}
+        aria-activedescendant={open && (results[activeIndex] || inviteAsNew && activeIndex === results.length) ? `${listId}-option-${activeIndex}` : undefined}
         aria-label={es ? "Buscar cuenta registrada o escribir correo nuevo" : "Search registered account or type a new email"}
         aria-describedby={`${inputId}-hint`}
       />
       <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-    </div>
+    </div></PopoverAnchor>
     <p id={`${inputId}-hint`} className="mt-1 text-xs text-muted-foreground">
       {es ? "Busca una cuenta registrada por nombre o correo. Para una cuenta nueva, escribe el correo completo." : "Search registered accounts by name or email. For a new account, enter the complete email."}
     </p>
@@ -195,7 +208,11 @@ export function RegisteredAccountPicker({
       <span className="min-w-0 flex-1 break-words"><span className="font-medium">{accountName(selectedUser)}</span>{selectedUser.email && <span className="ml-2 text-muted-foreground">{selectedUser.email}</span>}</span>
       <span className="sr-only">{es ? "Cuenta existente seleccionada" : "Existing account selected"}</span>
     </div>}
-    {open && !disabled && <div id={listId} role="listbox" aria-label={es ? "Resultados de cuentas registradas" : "Registered account results"} className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+    <PopoverContent id={listId} role="listbox" align="start" aria-label={es ? "Resultados de cuentas registradas" : "Registered account results"}
+      onOpenAutoFocus={event => event.preventDefault()}
+      onCloseAutoFocus={event => event.preventDefault()}
+      onInteractOutside={event => { if (event.target === inputRef.current) event.preventDefault(); }}
+      className="max-h-64 w-[var(--radix-popover-trigger-width)] overflow-x-hidden p-1">
       {search.isFetching && !search.isFetchingNextPage ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{es ? "Buscando cuentas…" : "Searching accounts…"}</p> : search.isError ? <div role="alert" className="space-y-2 px-3 py-4 text-center">
         <p className="text-sm text-destructive">{isSetupError(search.error)
           ? (es ? "La búsqueda de cuentas requiere que se complete la configuración del servidor. No se puede confirmar que este correo sea una cuenta nueva." : "Account search requires server setup to be completed. This email cannot be confirmed as a new account.")
@@ -210,6 +227,7 @@ export function RegisteredAccountPicker({
           type="button"
           role="option"
           disabled={!!user.associationStatus}
+          aria-disabled={!!user.associationStatus}
           aria-selected={selectedUser?.id === user.id}
           onMouseEnter={() => setActiveIndex(index)}
           onClick={() => choose(user)}
@@ -223,16 +241,17 @@ export function RegisteredAccountPicker({
           ? "La invitación permitirá que este correo se registre o acepte la invitación."
           : "Inviting this email lets them register or accept the invitation."}</p>}
         {inviteAsNew && <button
+          id={`${listId}-option-${results.length}`}
           type="button"
           role="option"
           aria-selected={activeIndex === results.length}
           onMouseEnter={() => setActiveIndex(results.length)}
-          onClick={() => setOpen(false)}
+          onClick={() => { inputRef.current?.focus({ preventScroll: true }); setOpen(false); }}
           className={`flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm font-medium text-primary hover:bg-accent focus:bg-accent focus:outline-none ${activeIndex === results.length ? "bg-accent" : ""}`}
          ><MailPlus aria-hidden="true" className="h-4 w-4 shrink-0" />{registrationRequired
             ? (es ? `Invitar a ${value.trim()} a registrarse o aceptar` : `Invite ${value.trim()} to register or accept`)
             : (es ? `Invitar ${value.trim()} como cuenta nueva` : `Invite ${value.trim()} as a new account`)}</button>}
       </>}
-    </div>}
-  </div>;
+    </PopoverContent>
+  </div></Popover>;
 }

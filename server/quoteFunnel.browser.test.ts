@@ -1,3 +1,4 @@
+import { selectPlatformOption, capturePlatformOptions } from "./testSupport/platformSelect";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -13,6 +14,7 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
   const directory = await mkdtemp(path.join(tmpdir(), "funnel-browser-"));
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({ cacheDir: path.join(directory, "vite"),
+    optimizeDeps: { entries: [path.resolve("server/testSupport/quoteFunnelBrowser.tsx")] },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   app.get("/__quote-funnel", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteFunnelBrowser.tsx")}"></script></body></html>`)));
@@ -52,10 +54,11 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
       for (const stage of ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"])
         await page.getByText(`FIXTURE-${stage}`, { exact: true }).waitFor();
       assert.equal(await page.locator('tbody a[href^="/admin/dashboard/quotes/"]').count(), 7);
+      await capturePlatformOptions(page.getByRole("combobox", { name: lang === "es" ? "Atribución del empleado" : "Employee attribution", exact: true }), `analytics-${lang}`);
       await Promise.all([page.waitForRequest(r => r.url().includes("attribution=send")),
-        page.locator("select").nth(1).selectOption("send")]);
-      await page.locator("select").nth(0).selectOption("creator");
-      await page.locator("select").nth(2).selectOption("google");
+        selectPlatformOption(page.getByRole("combobox", { name: lang === "es" ? "Atribución del empleado" : "Employee attribution", exact: true }), "send")]);
+      await selectPlatformOption(page.getByRole("combobox", { name: lang === "es" ? "Responsable" : "Owner", exact: true }), "creator");
+      await selectPlatformOption(page.getByRole("combobox", { name: lang === "es" ? "Origen del lead" : "Lead source", exact: true }), "google");
       await page.locator('input[type="date"]').nth(0).fill("2026-10-01");
       await Promise.all([page.waitForResponse(r => r.url().includes("to=2026-10-15")),
         page.locator('input[type="date"]').nth(1).fill("2026-10-15")]);
@@ -77,6 +80,10 @@ test("real funnel panel shows percent units, filters, every stage detail, refund
     await page.getByRole("button", { name: "Reintentar informe" }).click();
     await page.getByText("25.0%", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Funnel browser errors:", errors);
+    console.error("Funnel rendered body:", await page.locator("body").innerText());
+    throw error;
   } finally {
     await browser.close(); await vite.close();
     await new Promise<void>(resolve => server.close(() => resolve()));

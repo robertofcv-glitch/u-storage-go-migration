@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Clock3, Mail, Plus, RefreshCw, ShieldCheck, UserRoundCheck } from "lucide-react";
@@ -278,7 +279,7 @@ export function PlatformAdminInvitations() {
         <div className="space-y-4">
           <div><Label htmlFor="platform-invite-name">{es ? "Nombre completo" : "Full name"}</Label><Input id="platform-invite-name" autoComplete="name" maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)} /></div>
           <div><Label htmlFor="platform-invite-email">{es ? "Correo electrónico" : "Email address"}</Label><Input id="platform-invite-email" type="email" autoComplete="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></div>
-          <div><Label htmlFor="platform-invite-role">{es ? "Rol de plataforma" : "Platform role"}</Label><select id="platform-invite-role" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" value={roleSlug} onChange={event => setRoleSlug(event.target.value)}><option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>{roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}</select></div>
+          <div><Label htmlFor="platform-invite-role">{es ? "Rol de plataforma" : "Platform role"}</Label><PlatformSelect id="platform-invite-role" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" value={roleSlug} onChange={event => setRoleSlug(event.target.value)}><option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>{roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}</PlatformSelect></div>
           <p className="flex items-start gap-2 rounded-md bg-muted/60 p-3 text-xs leading-5 text-muted-foreground"><Clock3 className="mt-0.5 h-4 w-4 shrink-0" />{es ? "Guardar solo crea o actualiza el registro. El envío requiere una acción explícita." : "Saving only creates or updates the record. Sending requires a separate, explicit action."}</p>
           {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
         </div>

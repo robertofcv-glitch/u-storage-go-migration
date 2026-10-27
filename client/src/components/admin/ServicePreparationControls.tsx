@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { PREPARATION_ITEMS, serviceCommandPermission, type PreparationEvidence } from "@shared/servicePreparation";
@@ -67,11 +68,11 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
           return <fieldset key={item} disabled={!editable || mutation.isPending} className="space-y-2 rounded border p-2">
             <legend className="text-sm font-medium">{labels[item][es ? 0 : 1]}</legend>
             {!saved && <p className="text-xs text-muted-foreground">{text("Sin evidencia guardada", "No saved evidence")}</p>}
-            <label className="block text-sm">{text("Estado", "Status")}<select aria-label={`${item} status`} className="ml-2 rounded border p-1" value={value.status} onChange={e => update({ status: e.target.value as PreparationEvidence["status"] })}>
+            <label className="block text-sm">{text("Estado", "Status")}<PlatformSelect aria-label={`${item} status`} className="ml-2 rounded border p-1" value={value.status} onChange={e => update({ status: e.target.value as PreparationEvidence["status"] })}>
               <option value="confirmed">{text("Confirmado", "Confirmed")}</option><option value="blocked">{text("Bloqueado", "Blocked")}</option>
               {["equipment", "maneuvers", "access_permissions", "special_requirements"].includes(item) && <option value="not_applicable">{text("No aplica con justificación", "Not applicable with justification")}</option>}
               {item === "special_requirements" && <option value="handed_off">{text("Entrega explícita a responsable", "Explicit handoff to responsible team")}</option>}
-            </select></label>
+            </PlatformSelect></label>
             <label className="block text-sm">{text("Referencia de evidencia", "Evidence reference")}<Input aria-label={`${item} evidence`} value={value.reference} onChange={e => update({ reference: e.target.value })} /></label>
             {value.status !== "confirmed" && <label className="block text-sm">{text("Justificación y responsable", "Justification and responsible team")}<Input aria-label={`${item} justification`} value={value.justification || ""} onChange={e => update({ justification: e.target.value })} /></label>}
             {editable && <Button size="sm" variant="outline" disabled={!value.reference.trim() || (value.status !== "confirmed" && !value.justification?.trim())}

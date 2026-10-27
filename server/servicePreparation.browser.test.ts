@@ -16,7 +16,8 @@ test("real preparation controls support ES/EN dual approvals, explicit evidence,
   const vite = await createVite({ configFile: false, root: path.resolve("client"), cacheDir: path.join(directory, "cache"),
     plugins: [react(), tailwindcss()], css: { postcss: { plugins: [] } },
     optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime",
-      "@tanstack/react-query", "@radix-ui/react-slot", "class-variance-authority", "clsx", "tailwind-merge"] },
+      "@tanstack/react-query", "@radix-ui/react-slot", "class-variance-authority", "clsx", "tailwind-merge",
+      "@radix-ui/react-select", "@radix-ui/react-popover", "@radix-ui/react-dialog", "cmdk", "react-i18next"] },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   const app = express();

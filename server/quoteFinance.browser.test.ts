@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -18,7 +19,8 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     css: { postcss: { plugins: [] } },
     optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-runtime",
       "react/jsx-dev-runtime", "@tanstack/react-query", "lucide-react", "@radix-ui/react-slot",
-      "@radix-ui/react-label", "@radix-ui/react-dialog", "class-variance-authority", "clsx", "tailwind-merge"] },
+      "@radix-ui/react-label", "@radix-ui/react-dialog", "class-variance-authority", "clsx", "tailwind-merge",
+      "@radix-ui/react-select", "@radix-ui/react-popover", "cmdk", "react-i18next"] },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   const app = express();
@@ -184,7 +186,7 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
         receipts: [], refunds: [], exceptions: [], charges: [] };
       await page.goto(`${origin}/__finance-fixture?lang=${lang}`);
       await page.locator("summary").click();
-      await page.getByLabel(es ? "Quién inicia la cancelación (no quién la registra)" : "Cancellation initiator (not the staff requester)", { exact: true }).selectOption(initiator);
+      await selectPlatformOption(page.getByLabel(es ? "Quién inicia la cancelación (no quién la registra)" : "Cancellation initiator (not the staff requester)", { exact: true }), initiator);
       await page.getByLabel(es ? "Detalle de cancelación" : "Cancellation details", { exact: true }).fill("Synthetic service cancellation");
       await page.getByLabel(es ? "Evidencia de solicitud" : "Request evidence", { exact: true }).fill("synthetic-initiator-evidence");
       await page.getByRole("button", { name: es ? "Solicitar cancelación" : "Request cancellation", exact: true }).click();

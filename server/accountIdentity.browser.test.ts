@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -29,7 +30,7 @@ test("relationship choices and final confirmations retain authorized account ide
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "operator", activePlatformRole: privileged ? "super_admin" : "operations",
       platformRoles: [privileged ? "super_admin" : "operations"], effectivePermissions: privileged ? ["*"] : ["module:quotes"] } } });
-    if (pathname.endsWith("/organization/users")) return route.fulfill({ json: { users: [
+    if (pathname.endsWith("/organization/users") || pathname.endsWith("/organization/mover-owners")) return route.fulfill({ json: { users: [
       { id: "one", fullName: "Same Name", email: "one@example.test" },
       { id: "two", fullName: "Same Name", email: "two@example.test" },
       { id: "noemail", fullName: "Missing Email", email: null },
@@ -59,16 +60,17 @@ test("relationship choices and final confirmations retain authorized account ide
       await page.setViewportSize({ width: lang === "es" ? 320 : 1280, height: 900 });
       await page.goto(`http://127.0.0.1:${address.port}/__identity?lang=${lang}`);
       await page.getByRole("button", { name: /Preview change|Previsualizar cambio/ }).waitFor();
-      const selects = page.locator("select");
-      await selects.nth(1).selectOption("noemail");
+      const existingUser = page.getByRole("combobox", { name: /^(Existing user|Usuario existente)$/ });
+      const operationPicker = page.getByRole("combobox", { name: /^(Operation|Operación)$/ });
+      await selectPlatformOption(existingUser, "noemail");
       await page.getByText(lang === "es" ? "Correo de cuenta no disponible" : "Account email unavailable", { exact: true }).last().waitFor();
-      await selects.nth(1).selectOption("noname");
+      await selectPlatformOption(existingUser, "noname");
       await page.getByText("noname@example.test", { exact: true }).last().waitFor();
       await page.getByText(lang === "es" ? "Sin nombre" : "No name", { exact: true }).last().waitFor();
       await page.getByRole("textbox", { name: /Search account|Buscar cuenta/ }).fill("two@example.test");
-      await selects.nth(1).selectOption("two");
+      await selectPlatformOption(existingUser, "two");
       await page.getByText("two@example.test", { exact: true }).waitFor();
-      assert.equal(await selects.nth(1).locator("option").count(), 2);
+      assert.equal((await platformOptions(existingUser)).length, 2);
       const previewAndConfirm = async (email: string) => {
         await page.getByRole("button", { name: /Preview change|Previsualizar cambio/ }).click();
         await page.getByRole("button", { name: /Review and confirm|Revisar y confirmar/ }).click();
@@ -80,18 +82,17 @@ test("relationship choices and final confirmations retain authorized account ide
       };
       await previewAndConfirm("two@example.test");
       assert.equal(applied.at(-1).change.userId, "two");
-      for (const operation of ["remove", "move", "transfer"]) {
-        await selects.first().selectOption(operation);
-        await selects.nth(1).selectOption(operation === "transfer" ? "owner-membership" : "member-membership");
-        await page.locator("p").filter({ hasText: operation === "transfer" ? /owner@example.test.*Business name/ : /member@example.test.*Business name/ }).waitFor();
-        if (operation === "move") await selects.nth(2).selectOption("destination");
-        if (operation === "transfer") {
-          await selects.nth(2).selectOption("member");
-          await page.getByText("member@example.test", { exact: true }).waitFor();
-        }
-        await previewAndConfirm("member@example.test");
-        assert.equal(applied.at(-1).change.membershipId, operation === "transfer" ? "owner-membership" : "member-membership");
-      }
+      // Current relationship authority is add/remove only. Styling must not
+      // reintroduce the retired move/ownership-transfer controls from this old
+      // fixture, or expose protected owner memberships.
+      assert.deepEqual((await platformOptions(operationPicker)).map(option => option.value), ["add", "remove"]);
+      await selectPlatformOption(operationPicker, "remove");
+      const relationship = page.getByRole("combobox", { name: /^(Existing relationship|Relación existente)$/ });
+      assert.ok(!(await platformOptions(relationship)).some(option => option.value === "owner-membership"));
+      await selectPlatformOption(relationship, "member-membership");
+      await page.locator("p").filter({ hasText: /member@example.test.*Business name/ }).waitFor();
+      await previewAndConfirm("member@example.test");
+      assert.equal(applied.at(-1).change.membershipId, "member-membership");
     }
     privileged = false;
     await page.reload();

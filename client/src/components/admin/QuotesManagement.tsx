@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
@@ -293,12 +294,12 @@ export function QuotesManagement() {
           </Button>
         </CardHeader>
         <CardContent>
-          <label className="mb-3 block text-sm">{lang === "es" ? "Responsable" : "Owner"} <select className="max-w-full rounded-md border bg-background p-2" value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)}>
+          <label className="mb-3 block text-sm">{lang === "es" ? "Responsable" : "Owner"} <PlatformSelect className="max-w-full rounded-md border bg-background p-2" value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)}>
             <option value="all">{lang === "es" ? "Todos" : "All"}</option>
             <option value="mine">{lang === "es" ? "Mías" : "Mine"}</option>
             <option value="unassigned">{lang === "es" ? "Sin asignar" : "Unassigned"}</option>
             {owners.data?.teamMembers.map(owner => <option key={owner.id} value={owner.id}>{owner.fullName || owner.id}</option>)}
-          </select></label>
+          </PlatformSelect></label>
           <Tabs value={statusFilter} onValueChange={setStatusFilter} className="w-full">
             <TabsList className="flex flex-wrap h-auto gap-1 mb-4">
               {getStatusOptions(true).map((status) => (

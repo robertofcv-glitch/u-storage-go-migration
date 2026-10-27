@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -67,10 +68,10 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     {ready?.operationId && <p className="text-xs">{es ? "Operación para Finanzas" : "Finance operation"}: {ready.operationId}</p>}
     <p className="text-sm"><b>{es ? "Destinatario congelado" : "Frozen recipient"}:</b> {offer.snapshot?.quote?.contactEmail}</p>
     <label className="block text-sm">{es ? "Canal de entrega" : "Delivery channel"}
-      <select className="ml-2 rounded border p-2" value={channel} onChange={e => { setChannel(e.target.value); setHandoff(null); }}>
+      <PlatformSelect className="ml-2 rounded border p-2" value={channel} onChange={e => { setChannel(e.target.value); setHandoff(null); }}>
         <option value="email">{es ? "Correo verificable (principal)" : "Verifiable email (primary)"}</option>
         <option value="whatsapp">{es ? "WhatsApp manual (no acredita envío)" : "Manual WhatsApp (not send evidence)"}</option>
-      </select>
+      </PlatformSelect>
     </label>
     {channel === "email" ? <>
       {!delivery?.email.ready && <p className="text-xs text-amber-900">{es ? "Correo no habilitado" : "Email not enabled"} · {delivery?.email.reason || "readiness_unknown"}</p>}

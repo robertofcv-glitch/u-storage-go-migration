@@ -1,3 +1,4 @@
+import { platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
@@ -612,13 +613,14 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     await page.getByText("No hay artículos en el inventario", { exact: true }).waitFor();
     for (const lang of ["en", "es"]) {
       await page.goto(`${base}/__quote-status-hooks?lang=${lang}`);
-      await page.getByLabel("Partner status").locator("option[value=active]").waitFor({ state: "attached" });
-      assert.deepEqual(await page.getByLabel("Partner status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)),
+      await page.getByRole("combobox", { name: "Partner status", exact: true }).waitFor();
+      const partnerOptions = await platformOptions(page.getByRole("combobox", { name: "Partner status", exact: true }));
+      assert.deepEqual(partnerOptions.map(option => option.value),
         ["pending", "documents_review", "approved", "active", "suspended", "inactive"]);
-      assert.equal(await page.getByLabel("Partner status").locator("option[value=active]").textContent(), lang === "en" ? "Active" : "Activo");
-      assert.equal(await page.getByLabel("Partner status").locator("option[value=suspended]").textContent(), lang === "en" ? "Suspended" : "Suspendido");
-      assert.deepEqual(await page.getByLabel("Commercial status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), [...COMMERCIAL_STAGES]);
-      assert.deepEqual(await page.getByLabel("Catalog status").locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ["intake"]);
+      assert.equal(partnerOptions.find(option => option.value === "active")?.label, lang === "en" ? "Active" : "Activo");
+      assert.equal(partnerOptions.find(option => option.value === "suspended")?.label, lang === "en" ? "Suspended" : "Suspendido");
+      assert.deepEqual((await platformOptions(page.getByRole("combobox", { name: "Commercial status", exact: true }))).map(option => option.value), [...COMMERCIAL_STAGES]);
+      assert.deepEqual((await platformOptions(page.getByRole("combobox", { name: "Catalog status", exact: true }))).map(option => option.value), ["intake"]);
     }
     assert.deepEqual(errors, []);
   } catch (error) {

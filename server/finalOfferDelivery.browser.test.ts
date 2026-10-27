@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -73,13 +74,13 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       offer.emailReady = false;
       await go(); assert.equal(await send.isDisabled(), true);
       offer.emailReady = true; await go();
-      await page.getByRole("combobox").selectOption("whatsapp");
+      await selectPlatformOption(page.getByRole("combobox"), "whatsapp");
       assert.equal(await page.getByRole("button", { name: lang === "es" ? "Envío integrado no habilitado" : "Integrated send not enabled" }).isDisabled(), true);
       await page.getByRole("button", { name: lang === "es" ? "Preparar mensaje manual" : "Prepare manual message" }).click();
       const handoff = page.getByRole("link", { name: lang === "es" ? "Abrir WhatsApp (no enviado)" : "Open WhatsApp (not sent)" });
       await handoff.waitFor(); assert.ok((await handoff.getAttribute("href"))?.startsWith("https://wa.me/525512345678"));
       assert.equal(shares, 1); assert.equal(sends, 0); assert.equal(offer.deliveryState, "prepared");
-      await page.getByRole("combobox").selectOption("email"); await send.click();
+      await selectPlatformOption(page.getByRole("combobox"), "email"); await send.click();
       await page.getByRole("alert").filter({ hasText: "Ambiguous outcome" }).waitFor();
       assert.equal(await send.isDisabled(), true); assert.equal(sends, 1);
       await go(); assert.equal(await send.isDisabled(), true);

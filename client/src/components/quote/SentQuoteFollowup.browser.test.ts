@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "../../../../server/testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -21,6 +22,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } },
     appType: "custom",
+    optimizeDeps: { entries: [path.resolve("client/src/components/quote/SentQuoteFollowup.browser.fixture.tsx")] },
   });
   app.get("/", async (_req, res) => res.type("html").send(await vite.transformIndexHtml("/", `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("client/src/components/quote/SentQuoteFollowup.browser.fixture.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
@@ -97,7 +99,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     await page.getByText("In progress or interrupted").waitFor();
     assert.equal((await page.locator('[data-testid="sent-quote-followup"]').textContent())?.includes("in_progress_or_interrupted"), false, "internal delivery tokens are never rendered raw");
     assert.equal(await page.getByRole("button", { name: "Send email" }).isDisabled(), true, "Email remains disabled without approved mailbox readiness");
-    await page.locator("select").first().selectOption("manual_whatsapp");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Channel", exact: true }).first(), "manual_whatsapp");
     await page.getByRole("button", { name: "Prepare contact link" }).click();
     await page.getByRole("button", { name: "Open contact link" }).waitFor();
     assert.ok(sentActions.find(body => body.action === "reminder")?.key, "manual queue action includes a retained idempotency key");
@@ -122,7 +124,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(await page.getByRole("button", { name: "Open contact link" }).count(), 0, "manual URL is suppressed after funds evidence appears");
 
     const contactForm = page.getByTestId("sent-followup-contact");
-    await contactForm.locator("select").nth(1).selectOption("contacted");
+    await selectPlatformOption(contactForm.getByRole("combobox", { name: "Outcome", exact: true }), "contacted");
     await contactForm.locator("input").fill("call-log-8");
     await page.getByRole("button", { name: "Record contact" }).click();
     assert.equal(financeActions.some(body => body.action === "followup" && body.offerRevisionId === "offer-revision-fixture"), true, "contact history action posts to finance with the exact offer revision");

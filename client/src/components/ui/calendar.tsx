@@ -10,6 +10,7 @@ import { DayButton, DayPicker, getDefaultClassNames } from "react-day-picker"
 
 import { cn } from "@/lib/utils"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { PlatformSelect } from "@/components/ui/platform-select"
 
 function Calendar({
   className,
@@ -48,7 +49,7 @@ function Calendar({
         ),
         month: cn("flex w-full flex-col gap-4", defaultClassNames.month),
         nav: cn(
-          "absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1",
+          "pointer-events-none absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1 [&>button]:pointer-events-auto",
           defaultClassNames.nav
         ),
         button_previous: cn(
@@ -125,6 +126,11 @@ function Calendar({
         ...classNames,
       }}
       components={{
+        Dropdown: ({ options, components: _components, classNames: _classNames, className: _className, ...selectProps }) => (
+          <PlatformSelect {...selectProps} className="h-8 min-h-8 w-auto px-2 py-1 text-sm" searchable={false}>
+            {options?.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+          </PlatformSelect>
+        ),
         Root: ({ className, rootRef, ...props }) => {
           return (
             <div

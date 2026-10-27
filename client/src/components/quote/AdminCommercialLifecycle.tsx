@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useEffect, useRef, useState } from "react";
@@ -831,12 +832,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              <div><Label>{t(lang, "Almacenaje", "Storage")}</Label><Input value={intake.storageOption} onChange={e => setIntake(v => ({ ...v, storageOption: e.target.value }))} /></div>
              <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3 sm:grid-cols-2">
                <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega existente · medidas confirmadas", "Existing storage · confirmed measurements")}</p>
-               <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><select className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
+               <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
                  <option value="">{t(lang, "Sin confirmar", "Not confirmed")}</option><option value="existing">{t(lang, "Ya tiene contrato", "Existing contract")}</option><option value="needs_unit">{t(lang, "Necesita una unidad", "Needs a unit")}</option>
-               </select></div>
-               {intake.storageContractStatus === "needs_unit" && <div className="sm:col-span-2"><Label>{t(lang, "Intención de renta", "Rental intent")}</Label><select className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageRentalIntent} onChange={e => setIntake(v => ({ ...v, storageRentalIntent: e.target.value }))}>
+               </PlatformSelect></div>
+               {intake.storageContractStatus === "needs_unit" && <div className="sm:col-span-2"><Label>{t(lang, "Intención de renta", "Rental intent")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageRentalIntent} onChange={e => setIntake(v => ({ ...v, storageRentalIntent: e.target.value }))}>
                  <option value="">{t(lang, "Aún no acordada", "Not agreed")}</option><option value="no_reservation">{t(lang, "Sin reserva", "No reservation")}</option><option value="reserve">{t(lang, "Interés en reservar, sujeto a disponibilidad", "Interested in reserving, subject to availability")}</option>
-               </select><p className="mt-1 text-[11px] text-[#6d6075]">{t(lang, "Registrar interés no reserva una unidad ni confirma disponibilidad.", "Recording intent does not reserve a unit or confirm availability.")}</p></div>}
+               </PlatformSelect><p className="mt-1 text-[11px] text-[#6d6075]">{t(lang, "Registrar interés no reserva una unidad ni confirma disponibilidad.", "Recording intent does not reserve a unit or confirm availability.")}</p></div>}
                <div className="sm:col-span-2"><ExistingStorageAssessment isSpanish={lang === "es"} area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} volume={quote?.requiredVehicleVolumeM3 == null ? null : Number(quote.requiredVehicleVolumeM3)}
                  options={branchSizes.data?.availability?.options || []} loading={branchSizes.isFetching}
                  onChange={(area, height) => setIntake(v => ({ ...v, storageExistingAreaM2: area, storageExistingHeightM: height }))}

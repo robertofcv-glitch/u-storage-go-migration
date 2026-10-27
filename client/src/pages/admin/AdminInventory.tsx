@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -966,7 +967,7 @@ function PresetInventoriesManager() {
               </div>
               <div>
                 <Label className="text-xs">{isSpanish ? "Habitación" : "Room"}</Label>
-                <select
+                <PlatformSelect
                   value={newItem.roomKey}
                   onChange={(e) => setNewItem(p => ({ ...p, roomKey: e.target.value }))}
                   className="h-8 w-full text-sm border rounded-md px-2"
@@ -975,11 +976,11 @@ function PresetInventoriesManager() {
                   {rooms.filter(r => r.isActive).map(r => (
                     <option key={r.key} value={r.key}>{r.labelEs}</option>
                   ))}
-                </select>
+                </PlatformSelect>
               </div>
               <div>
                 <Label className="text-xs">{isSpanish ? "Categoría" : "Category"}</Label>
-                <select
+                <PlatformSelect
                   value={newItem.categoryKey}
                   onChange={(e) => setNewItem(p => ({ ...p, categoryKey: e.target.value }))}
                   className="h-8 w-full text-sm border rounded-md px-2"
@@ -988,7 +989,7 @@ function PresetInventoriesManager() {
                   {categories.filter(c => c.isActive).map(c => (
                     <option key={c.key} value={c.key}>{c.labelEs}</option>
                   ))}
-                </select>
+                </PlatformSelect>
               </div>
               <div>
                 <Label className="text-xs">{isSpanish ? "Cantidad" : "Qty"}</Label>
@@ -1231,7 +1232,7 @@ function KeywordsManager() {
           <div className="flex gap-2 items-end">
             <div className="flex-1">
               <Label>{isSpanish ? "Categoría" : "Category"}</Label>
-              <select 
+              <PlatformSelect
                 className="w-full h-10 px-3 rounded-md border border-input bg-background"
                 value={newCategoryKeyword.categoryKey}
                 onChange={(e) => setNewCategoryKeyword(prev => ({ ...prev, categoryKey: e.target.value }))}
@@ -1240,7 +1241,7 @@ function KeywordsManager() {
                 {categories.map(cat => (
                   <option key={cat.key} value={cat.key}>{isSpanish ? cat.labelEs : cat.labelEn}</option>
                 ))}
-              </select>
+              </PlatformSelect>
             </div>
             <div className="flex-1">
               <Label>{isSpanish ? "Palabra clave" : "Keyword"}</Label>
@@ -1252,14 +1253,14 @@ function KeywordsManager() {
             </div>
             <div className="w-24">
               <Label>{isSpanish ? "Idioma" : "Language"}</Label>
-              <select 
+              <PlatformSelect
                 className="w-full h-10 px-3 rounded-md border border-input bg-background"
                 value={newCategoryKeyword.language}
                 onChange={(e) => setNewCategoryKeyword(prev => ({ ...prev, language: e.target.value }))}
               >
                 <option value="es">ES</option>
                 <option value="en">EN</option>
-              </select>
+              </PlatformSelect>
             </div>
             <Button 
               onClick={() => addCategoryKeywordMutation.mutate(newCategoryKeyword)}
@@ -1327,7 +1328,7 @@ function KeywordsManager() {
           <div className="flex gap-2 items-end">
             <div className="flex-1">
               <Label>{isSpanish ? "Habitación" : "Room"}</Label>
-              <select 
+              <PlatformSelect
                 className="w-full h-10 px-3 rounded-md border border-input bg-background"
                 value={newRoomKeyword.roomKey}
                 onChange={(e) => setNewRoomKeyword(prev => ({ ...prev, roomKey: e.target.value }))}
@@ -1336,7 +1337,7 @@ function KeywordsManager() {
                 {rooms.map(room => (
                   <option key={room.key} value={room.key}>{isSpanish ? room.labelEs : room.labelEn}</option>
                 ))}
-              </select>
+              </PlatformSelect>
             </div>
             <div className="flex-1">
               <Label>{isSpanish ? "Palabra clave" : "Keyword"}</Label>
@@ -1348,14 +1349,14 @@ function KeywordsManager() {
             </div>
             <div className="w-24">
               <Label>{isSpanish ? "Idioma" : "Language"}</Label>
-              <select 
+              <PlatformSelect
                 className="w-full h-10 px-3 rounded-md border border-input bg-background"
                 value={newRoomKeyword.language}
                 onChange={(e) => setNewRoomKeyword(prev => ({ ...prev, language: e.target.value }))}
               >
                 <option value="es">ES</option>
                 <option value="en">EN</option>
-              </select>
+              </PlatformSelect>
             </div>
             <Button 
               onClick={() => addRoomKeywordMutation.mutate(newRoomKeyword)}

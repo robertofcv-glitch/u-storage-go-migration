@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,10 +46,10 @@ export function PersonnelWeeklyHours({ personId, name, companyId, initial, es, o
     <p className="text-sm font-semibold">{es ? `Horario semanal · ${name}` : `Weekly hours · ${name}`}</p>
     {!draft.length && <p className="text-xs text-muted-foreground">{es ? "Sin horario semanal: solo aplican ventanas explícitas." : "No weekly schedule: only explicit windows apply."}</p>}
     {draft.map((row, i) => <div key={i} className="grid grid-cols-[60px_1fr_1fr_32px] items-center gap-2">
-      <select className="min-w-0 rounded border bg-background p-1 text-xs" aria-label={`${es ? "Día" : "Day"} ${i + 1}`} value={row.day} disabled={pending}
+      <PlatformSelect className="min-w-0 rounded border bg-background p-1 text-xs" aria-label={`${es ? "Día" : "Day"} ${i + 1}`} value={row.day} disabled={pending}
         onChange={e => change(i, { day: Number(e.target.value) })}>
         {days.map((day, index) => <option key={day} value={index}>{day}</option>)}
-      </select>
+      </PlatformSelect>
       <Input className="min-w-0 px-1" type="time" aria-label={`${es ? "Inicio semanal" : "Weekly start"} ${i + 1}`} value={row.start} disabled={pending} onChange={e => change(i, { start: e.target.value })} />
       <Input className="min-w-0 px-1" type="time" aria-label={`${es ? "Fin semanal" : "Weekly end"} ${i + 1}`} value={row.end} disabled={pending} onChange={e => change(i, { end: e.target.value })} />
       <Button size="icon" variant="ghost" disabled={pending} aria-label={`${es ? "Quitar bloque" : "Remove block"} ${i + 1}`} onClick={() => setDraft(current => current.filter((_, index) => index !== i))}>×</Button>

@@ -1,3 +1,4 @@
+import { selectPlatformOption, capturePlatformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -84,7 +85,8 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
       assert.ok(await page.getByText("Legacy Team", { exact: true }).count());
       assert.ok(await page.getByText(es ? "Identidad heredada · revisar" : "Legacy identity · review", { exact: true }).isVisible());
       await page.getByLabel(es ? "Nombre completo" : "Full name").fill("Created Person");
-      await page.getByLabel(es ? "Rol operativo" : "Operational role").selectOption("helper");
+      await capturePlatformOptions(page.getByLabel(es ? "Rol operativo" : "Operational role"), `mover-personnel-${lang}`);
+      await selectPlatformOption(page.getByLabel(es ? "Rol operativo" : "Operational role"), "helper");
       await Promise.all([
         page.waitForResponse(r => r.url().endsWith("/api/partner/dispatch/crews") && r.request().method() === "POST"),
         page.getByRole("button", { name: es ? "Guardar perfil" : "Save profile", exact: true }).click(),
@@ -101,7 +103,7 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
         page.getByRole("button", { name: es ? "Guardar horario semanal" : "Save weekly hours", exact: true }).click(),
       ]);
       assert.equal(writes.filter(w => w.path.endsWith("/personnel/person/schedule")).at(-1)?.body.weeklyHours.length, 2);
-      await page.getByLabel(es ? "Persona" : "Person", { exact: true }).selectOption("person");
+      await selectPlatformOption(page.getByLabel(es ? "Persona" : "Person", { exact: true }), "person");
       await page.getByLabel(es ? "Todo el día · rango inclusivo" : "Whole day · inclusive date range", { exact: true }).check();
       await page.getByLabel(es ? "Marcar como disponible (desactiva para bloqueo/ausencia)" : "Mark available (turn off for leave / unavailable)", { exact: true }).uncheck();
       await Promise.all([
@@ -114,8 +116,8 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
       assert.equal(Date.parse(exception!.body.endsAt) - Date.parse(exception!.body.startsAt), 86400000);
       await page.getByRole("button", { name: es ? "Asignación a unidades" : "Unit allocations", exact: true }).click();
       assert.match(page.url(), /tab=allocations/);
-      await page.getByLabel(es ? "Persona" : "Person", { exact: true }).selectOption("person");
-      await page.getByLabel(es ? "Unidad" : "Vehicle", { exact: true }).selectOption("truck");
+      await selectPlatformOption(page.getByLabel(es ? "Persona" : "Person", { exact: true }), "person");
+      await selectPlatformOption(page.getByLabel(es ? "Unidad" : "Vehicle", { exact: true }), "truck");
       await page.getByLabel(es ? "Motivo" : "Reason", { exact: true }).fill("Rendered allocation");
       await page.getByRole("button", { name: es ? "Previsualizar alcance" : "Preview impact", exact: true }).click();
       await page.getByRole("button", { name: es ? "Confirmar" : "Confirm", exact: true }).waitFor();

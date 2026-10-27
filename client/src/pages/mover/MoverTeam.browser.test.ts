@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "../../../../server/testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -149,7 +150,7 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     assert.equal(await page.getByLabel("Email address", { exact: true }).count(), 1, "owners invite by email without exposing a platform directory");
     await page.getByRole("heading", { name: "Pending invitations", exact: true }).waitFor();
     await page.getByText("Expired", { exact: true }).waitFor();
-    assert.deepEqual(await page.getByLabel("Access level").locator("option").allTextContents(), ["Administrator", "Operative"], "owner is not a selectable invite preset");
+    assert.deepEqual((await platformOptions(page.getByLabel("Access level"))).map(option => option.label), ["Administrator", "Operative"], "owner is not a selectable invite preset");
     await page.getByLabel("Operational record (required for Operative)").waitFor();
     assert.equal(await page.getByRole("button", { name: "Invite this person" }).count(), 1, "retired or already-mapped people cannot be invited again");
     assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true, "operative invitation requires a personnel record");
@@ -164,7 +165,7 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     assert.equal(invitationPayload?.sendInvitation, true);
     await page.getByText("Email sending was blocked.", { exact: true }).waitFor();
     await page.getByText("The invitation remains available; you can copy and share its link.", { exact: true }).waitFor();
-    await page.getByLabel("Access level").selectOption("admin");
+    await selectPlatformOption(page.getByLabel("Access level"), "admin");
     const emailInput = page.getByLabel("Email address", { exact: true });
     await emailInput.fill("retained@example.test");
     await page.getByRole("button", { name: "Send invitation", exact: true }).click();

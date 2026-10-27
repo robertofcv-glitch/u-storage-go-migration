@@ -475,7 +475,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
             await page.waitForURL(url => url.pathname === base + "/usuarios" && url.search.includes(query));
             await page.getByRole("tab", { name: /^(Usuarios|Users)$/ }).waitFor();
             assert.equal(await page.getByRole("tab", { name: /^(Usuarios|Users)$/ }).getAttribute("aria-selected"), "true");
-            assert.equal(await page.locator('select[aria-label="Profile"], select[aria-label="Perfil"]').count(), 1);
+            assert.equal(await page.getByRole("combobox", { name: /^(Profile|Perfil)$/ }).count(), 1);
           }
           await page.goto(origin + base);
           await page.locator("aside").getByRole("button", { name: /^ADMIN$/ }).click();

@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -126,7 +127,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
     await page.getByRole("button", { name: "New invitation", exact: true }).click();
     await page.getByLabel("Full name", { exact: true }).fill("Synthetic employee");
     await page.getByLabel("Email address", { exact: true }).fill("employee@u-storage.com.mx");
-    await page.getByLabel("Platform role", { exact: true }).selectOption("quotes");
+    await selectPlatformOption(page.getByLabel("Platform role", { exact: true }), "quotes");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Not invited", { exact: true }).waitFor();
     assert.equal(calls.filter(c => c.path.endsWith("/send")).length, 0);

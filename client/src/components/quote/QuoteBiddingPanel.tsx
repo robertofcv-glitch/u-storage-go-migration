@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useEffect, useState } from "react";
 import { sourcingLabel } from "@shared/sourcing";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -113,10 +114,10 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
         </div>)}
         {r.current && editable && <div className="space-y-2 border-t pt-3">
           <label className="block text-sm">{t("Motivo del cambio a directa", "Reason for switching to direct")}
-            <select className="ml-2 rounded border p-2" value={reasonType} onChange={e => setReasonType(e.target.value)}>
+            <PlatformSelect className="ml-2 rounded border p-2" value={reasonType} onChange={e => setReasonType(e.target.value)}>
               <option value="other">{t("Otro motivo / propuestas no adecuadas", "Other reason / unsuitable bids")}</option>
               <option value="no_bids">{t("No llegaron propuestas", "No bids received")}</option>
-            </select></label>
+            </PlatformSelect></label>
           <Textarea aria-label={t("Explicación del cambio", "Switch explanation")} value={reason} onChange={e => setReason(e.target.value)} />
           <Button variant="outline" disabled={!reason.trim() || !!pending} onClick={() => submit("fallback", { ...fields(), roundId: r.id, reasonType, reason })}>
             {t("Retirar invitaciones y cambiar a directa", "Withdraw invitations and switch to direct")}</Button>

@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -163,13 +164,13 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
 
     // Pattern inputs, preview, schedule conflict and retry without losing input.
     console.info("Checking recurring pattern");
-    await page.getByRole("combobox", { name: "Usual availability" }).selectOption("available");
-    await page.getByRole("combobox", { name: "Daily blocks" }).selectOption("3");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Usual availability" }), "available");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Daily blocks" }), "3");
     await page.getByRole("button", { name: "Preview changes" }).click();
     await page.getByText("Change scope", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Save pattern" }).click();
     await page.getByRole("alert").filter({ hasText: "Schedule revision changed" }).waitFor();
-    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).inputValue(), "3");
+    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "3");
     await page.getByRole("button", { name: "Preview changes" }).click();
     await page.getByRole("button", { name: "Save pattern" }).click();
     await page.getByText("3 blocks").waitFor();
@@ -242,7 +243,17 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
     const mobileAgenda = page.locator(".md\\:hidden").filter({ hasText: "Tentative" });
     await page.getByRole("button", { name: /Edit block 1/ }).waitFor();
     assert.ok(await mobileAgenda.first().isVisible(), "mobile day agenda labels the reserved block");
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 402), "mobile layout does not scroll horizontally");
+    const mobileGeometry = await page.evaluate(() => ({
+      width: innerWidth, scroll: document.documentElement.scrollWidth,
+      overflowing: [...document.querySelectorAll("body *")].flatMap(element => {
+        const rect = element.getBoundingClientRect();
+        return rect.width && (rect.right > innerWidth + 1 || rect.left < -1) ? [{
+          tag: element.tagName, className: element.getAttribute("class")?.slice(0, 200),
+          text: element.textContent?.slice(0, 100), left: rect.left, right: rect.right,
+        }] : [];
+      }).slice(0, 15),
+    }));
+    assert.ok(mobileGeometry.scroll <= 402, `mobile layout does not scroll horizontally: ${JSON.stringify(mobileGeometry)}`);
     // Desktop 1280px at 200% browser zoom has 640 CSS layout pixels.
     // Keep the existing application's global 320px minimum viewport contract.
     await page.setViewportSize({ width: 640, height: 900 });

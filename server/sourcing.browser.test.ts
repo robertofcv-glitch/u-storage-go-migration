@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -124,12 +125,12 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       const panel = page.getByTestId("quote-sourcing-synthetic");
       await panel.waitFor();
       await page.getByLabel(lang === "es" ? "Cargando asignación" : "Loading sourcing", { exact: true }).waitFor();
-      assert.equal(await panel.locator("select").count(), 0, "loading cannot expose a mutation default");
+      assert.equal(await panel.locator("[data-platform-select]").count(), 0, "loading cannot expose a mutation default");
       holdSummary = false; releaseSummary();
       // Labels are tested in both translations, including keyboard-usable form fields.
-      await panel.locator("select").focus();
-      assert.equal(await panel.locator("select").evaluate(el => el === document.activeElement), true);
-      await panel.locator("select").selectOption("partner-a");
+      await panel.locator("[data-platform-select]").focus();
+      assert.equal(await panel.locator("[data-platform-select]").evaluate(el => el === document.activeElement), true);
+      await selectPlatformOption(panel.locator("[data-platform-select]"), "partner-a");
       const labels = lang === "es" ? {
         reason: "Motivo de selección", terms: "Términos acordados", compensation: "Compensación explícita al socio",
         start: "Inicio propuesto", end: "Fin propuesto", valid: "Vigencia explícita hasta", evidence: "Evidencia documentada de vigencia",
@@ -194,10 +195,10 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       failed = true;
       await page.goto(root);
       await page.getByRole("alert").filter({ hasText: "Could not verify sourcing" }).waitFor();
-      assert.equal(await panel.locator("select").count(), 0, "a failed read is not an empty editable source");
+      assert.equal(await panel.locator("[data-platform-select]").count(), 0, "a failed read is not an empty editable source");
       failed = false;
       await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
-      await panel.locator("select").waitFor();
+      await panel.locator("[data-platform-select]").waitFor();
       assert.deepEqual(errors, []);
       await page.close();
     }

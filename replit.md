@@ -1,5 +1,12 @@
 # Ruku Move - Moving Services Marketplace
 
+## Dropdown controls
+
+- Use platform-styled Select/Command/Popover or DropdownMenu for application-owned dropdowns, never visible HTML `<select>` pickers.
+- For existing HTML option declarations use `PlatformSelect`; it preserves empty values, form validation and bubbling dirty-form events, and adds search for long lists. Keep action-menu semantics distinct from field selection.
+- `npm run check` audits this rule. The only application-source native select exception is the noninteractive private form bridge. Calendar month/year dropdowns must keep the shared styled override.
+- Inventory, contracts, provider-owned exclusions and regression instructions: `docs/platform-dropdowns.md`.
+
 ## Fresh launch: source-preserving development
 
 - Current policy/runbook: `docs/fresh-launch-data-policy.md`, `docs/fresh-launch-runbook.md` and `docs/publish-readiness.md`. Launch with reusable setup and new accounts only; no historical users, customers, partners or commercial operations. No production writes/publication/outbound/domain cutover are approved.

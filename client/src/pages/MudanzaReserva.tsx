@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
@@ -272,7 +273,7 @@ export default function MudanzaReserva() {
               <div className="mt-4 grid gap-4 sm:grid-cols-3">
                 <label className="text-sm font-medium">Código de unidad<input value={manualUnitCode} onChange={e => setManualUnitCode(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
                 <label className="text-sm font-medium">Tamaño (m²)<input value={manualUnitSize} onChange={e => setManualUnitSize(e.target.value)} inputMode="decimal" className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
-                <label className="text-sm font-medium">Ciudad de la sucursal (calendario de renta)<select value={rentalCityId} onChange={e => setRentalCityId(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal"><option value="">Selecciona la ciudad configurada</option>{calendarCities.map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || "Requiere configuración"}</option>)}</select></label>
+                <label className="text-sm font-medium">Ciudad de la sucursal (calendario de renta)<PlatformSelect value={rentalCityId} onChange={e => setRentalCityId(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal"><option value="">Selecciona la ciudad configurada</option>{calendarCities.map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone || "Requiere configuración"}</option>)}</PlatformSelect></label>
                 <label className="text-sm font-medium">Inicio de renta (fecha local; no es cita de mudanza)<input type="date" disabled={!isValidTimezone(rentalTimezone)} min={isValidTimezone(rentalTimezone) ? dayInZone(new Date(), rentalTimezone) : undefined} value={manualRentalStart} onChange={e => setManualRentalStart(e.target.value)} className="mt-1 w-full rounded-md border p-2 font-normal" /></label>
                 {!isValidTimezone(rentalTimezone) && <p role="status" className="text-xs text-amber-900">Selecciona una ciudad con zona configurada. Si falta, solicita revisar Configuración → Ciudades; no usamos la zona de tu dispositivo.</p>}
                 {calendarError && <p role="alert" className="text-xs text-destructive">No pudimos cargar la configuración de ciudades. Recarga para reintentar; no se modificó ninguna fecha.</p>}

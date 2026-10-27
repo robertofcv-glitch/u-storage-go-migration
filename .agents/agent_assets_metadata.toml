@@ -154,3 +154,17 @@ mtime_ms = 1792622305224
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/727c162f-1062-4155-a030-7c4a18e4a60b/f0b6f9ba-7b2a-4a86-ba4f-fa48d02660c1"
 storage_version_token = "1792622501311959"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "ho15UF1c3aFXER5YlcRnp"
+uri = "file://generated-artifacts/dropdowns/organization-existing-user-es.png"
+type = "image"
+title = "Usuario existente — platform-styled dropdown"
+description = "Spanish mobile verification using synthetic organization accounts. The options now open in the application's styled panel rather than a browser picker."
+logical_id = "b592898e-99ae-44b9-b839-f8dc396bb303"
+content_hash = "sha256:4df6bbbed350b464c8dd286e12bdf1ad1d0534ff6023de18929970b53a9ed7c2"
+size = 67004
+mtime_ms = 1793063586770
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/b592898e-99ae-44b9-b839-f8dc396bb303/ca53e5c1-3c8a-402c-9ea3-946b97f84bdd"
+storage_version_token = "1793063996612844"
+content_type = "image/png"

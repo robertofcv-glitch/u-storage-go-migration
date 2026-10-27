@@ -1,3 +1,4 @@
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Clock3, RefreshCw, ShieldCheck, X } from "lucide-react";
@@ -100,10 +101,10 @@ export function StaffAccessRequests() {
               </div>
               <div className="space-y-3">
                 <label className="block text-sm font-medium" htmlFor={`staff-role-${application.id}`}>{es ? "Rol de plataforma requerido" : "Required platform role"}</label>
-                <select id={`staff-role-${application.id}`} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={selectedRole} onChange={event => setRoleById(prev => ({ ...prev, [application.id]: event.target.value }))}>
+                <PlatformSelect id={`staff-role-${application.id}`} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={selectedRole} onChange={event => setRoleById(prev => ({ ...prev, [application.id]: event.target.value }))}>
                   <option value="">{es ? "Selecciona un rol" : "Choose a role"}</option>
                   {reviewer.data.roles.map(role => <option key={role.slug} value={role.slug}>{platformRoleLabel(role, i18n.language)}</option>)}
-                </select>
+                </PlatformSelect>
                 <Button className="w-full" disabled={!selectedRole || approve.isPending || deny.isPending} onClick={() => approve.mutate({ id: application.id, roleSlug: selectedRole })}><Check className="mr-2 h-4 w-4" />{es ? "Aprobar con este rol" : "Approve with this role"}</Button>
                 <label className="block text-sm font-medium" htmlFor={`staff-reason-${application.id}`}>{es ? "Motivo del rechazo" : "Reason for denial"}</label>
                 <Textarea id={`staff-reason-${application.id}`} rows={2} maxLength={1000} value={reason} onChange={event => setReasonById(prev => ({ ...prev, [application.id]: event.target.value }))} placeholder={es ? "Explica brevemente (requerido)" : "Briefly explain (required)"} />

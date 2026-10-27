@@ -1,3 +1,4 @@
+import { selectPlatformOption, platformOptions } from "./testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
@@ -111,8 +112,8 @@ test("routed account lifecycle uses real discovery, relationship and guarded del
     await pending.waitFor();
     assert.equal(await pending.isDisabled(), true);
     const choices = page.getByRole("combobox", { name: "Existing user", exact: true });
-    await choices.selectOption("person-23");
-    await page.getByRole("combobox", { name: "Company role", exact: true }).selectOption("admin");
+    await selectPlatformOption(choices, "person-23");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Company role", exact: true }), "admin");
     const previewResponse = page.waitForResponse(r => r.url().endsWith("/relationships/preview"));
     await page.getByRole("button", { name: "Preview change", exact: true }).click();
     assert.equal((await previewResponse).status(), 200);
