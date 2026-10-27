@@ -63,7 +63,15 @@ test("admin and partner add registered members or send durable invitations on th
     assert.equal(choices.body.users.find((u: any) => u.id === owner)?.associationStatus, "member");
     assert.ok(!choices.body.users.some((u: any) => u.id === legacy));
     assert.equal((await request(`${partnerPath}/member-options?q=Synthetic`, first)).status, 403);
-    assert.equal((await request(`${partnerPath}/member-options?q=Synthetic`, owner)).status, 200);
+    let privateDirectoryReply: unknown;
+    for (const term of ["", "Synthetic", `${second}@example.test`, "not-registered@example.test"]) {
+      const directory = await request(`${partnerPath}/member-options?q=${encodeURIComponent(term)}`, owner);
+      assert.equal(directory.status, 410, "Third parties cannot browse or probe the platform account directory");
+      if (privateDirectoryReply) assert.deepEqual(directory.body, privateDirectoryReply, "Exact-email probes cannot expose registration metadata");
+      privateDirectoryReply = directory.body;
+      assert.equal(directory.body.users, undefined);
+      assert.equal(directory.body.emailExists, undefined);
+    }
     assert.equal((await request(`${adminPath}/memberships`, root, { userId: legacy, role: "admin" })).status, 409);
     const added = await request(`${adminPath}/memberships`, root, { userId: first, role: "admin" });
     assert.equal(added.status, 201, JSON.stringify(added.body));
@@ -72,9 +80,17 @@ test("admin and partner add registered members or send durable invitations on th
     const exact = await request(`${adminPath}/member-options?q=${encodeURIComponent(`${first}@example.test`)}`);
     assert.equal(exact.body.emailExists, true);
     assert.equal(exact.body.users[0].associationStatus, "member", "Already-member email is identified, not available for duplication");
-    const partnerAdded = await request(`${partnerPath}/invitations`, owner, { userId: second, role: "admin" });
+    assert.equal((await request(`${partnerPath}/invitations`, owner, { userId: second, role: "admin" })).status, 400,
+      "A guessed unrelated account ID cannot bypass invitation acceptance");
+    const partnerAdded = await request(`${partnerPath}/invitations`, owner, { email: `${second}@example.test`, role: "admin" });
     assert.equal(partnerAdded.status, 201, JSON.stringify(partnerAdded.body));
-    assert.equal(partnerAdded.body.membership.status, "active");
+    assert.equal(partnerAdded.body.membership.status, "invited");
+    assert.equal(partnerAdded.body.membership.userId, null);
+    assert.equal(partnerAdded.body.user, undefined, "Registered external recipients disclose no account data");
+    const pendingTeam = await request(`${partnerPath}/team`, owner);
+    assert.ok(pendingTeam.body.members.some((row: any) => row.membership.id === partnerAdded.body.membership.id &&
+      row.membership.status === "invited" && row.membership.invitedEmail === `${second}@example.test`));
+    assert.ok(!JSON.stringify(pendingTeam.body).includes(partnerAdded.body.inviteToken), "Pending list does not expose invitation secrets");
     const invitation = await request(`${adminPath}/memberships`, root, { email: "new-team@example.test", role: "admin", sendInvitation: true });
     assert.equal(invitation.status, 201, JSON.stringify(invitation.body));
     assert.equal(invitation.body.membership.status, "invited");
@@ -116,10 +132,18 @@ test("admin and partner add registered members or send durable invitations on th
       assert.equal(choice.body.emailStatus, "unavailable");
       assert.equal(choice.body.canInviteEmail, false);
       assert.equal((await request(`${adminPath}/memberships`, root, { email: `${id}@example.test`, role: "admin" })).status, 409);
-      assert.equal((await request(`${partnerPath}/invitations`, owner, { email: `${id}@example.test`, role: "admin" })).status, 409);
+      // External senders cannot probe account lifecycle. A pending invitation
+      // does not grant access; acceptance still checks the recipient's lifecycle.
+      await db.insert(authIdentities).values({ subject: `synthetic-${id}`, userId: id, initialVerifiedEmail: `${id}@example.test` });
+      const privateInvitation = await request(`${partnerPath}/invitations`, owner, { email: `${id}@example.test`, role: "admin" });
+      assert.equal(privateInvitation.status, 201);
+      assert.equal(privateInvitation.body.membership.userId, null);
+      assert.equal(privateInvitation.body.user, undefined);
+      assert.equal((await request(`/partner/company/invitations/${privateInvitation.body.inviteToken}/accept`, id, {})).status, 403,
+        "Privacy-safe invitations cannot activate disabled or deletion-pending accounts");
     }
     const partnerProfileChoice = await request(`${partnerPath}/member-options?q=${encodeURIComponent(`${partnerHistory}@example.test`)}`, owner);
-    assert.equal(partnerProfileChoice.body.canInviteEmail, true);
+    assert.equal(partnerProfileChoice.status, 410);
     const partnerProfileInvitation = await request(`${partnerPath}/invitations`, owner, { email: `${partnerHistory}@example.test`, role: "admin" });
     assert.equal(partnerProfileInvitation.status, 201);
     assert.equal(partnerProfileInvitation.body.membership.status, "invited");
@@ -132,11 +156,18 @@ test("admin and partner add registered members or send durable invitations on th
     const beforeInvitation = await request(`${partnerPath}/team`, owner);
     assert.equal(beforeInvitation.status, 200, JSON.stringify(beforeInvitation.body));
     assert.equal(beforeInvitation.body.personnelAvailable, false);
+    assert.ok(beforeInvitation.body.members.some((row: any) => row.membership.id === partnerAdded.body.membership.id &&
+      row.membership.status === "invited"), "Pending invitations remain visible without optional personnel columns");
     const missingLinkInvitation = await request(`${partnerPath}/invitations`, owner, {
       email: "missing-link-team@example.test", role: "admin", sendInvitation: true,
     });
     assert.equal(missingLinkInvitation.status, 201, JSON.stringify(missingLinkInvitation.body));
     assert.equal(missingLinkInvitation.body.membership.status, "invited");
+    const cancelled = await fetch(`http://127.0.0.1:${(server.address() as any).port}/api${partnerPath}/members/${missingLinkInvitation.body.membership.id}`, {
+      method: "DELETE", headers: { "Content-Type": "application/json", "x-test-user": owner },
+      body: JSON.stringify({ expectedCompanyId: companyId }),
+    });
+    assert.equal(cancelled.status, 200, "Pending administrative invitations can be cancelled without personnel schema");
     assert.equal(missingLinkInvitation.body.delivery.status, "blocked");
     const afterInvitation = await request(`${partnerPath}/team`, owner);
     assert.equal(afterInvitation.status, 200, JSON.stringify(afterInvitation.body));
@@ -152,7 +183,8 @@ test("admin and partner add registered members or send durable invitations on th
     const team = await request(`${partnerPath}/team`, owner);
     assert.equal(team.status, 200, JSON.stringify(team.body));
     assert.equal(team.body.personnelAvailable, false);
-    assert.ok(team.body.members.some((row: any) => row.membership.userId === second));
+    assert.ok(team.body.members.some((row: any) => row.membership.invitedEmail === `${second}@example.test`
+      && row.membership.status === "invited"));
     const coreInvite = await request(`${partnerPath}/invitations`, owner, { email: "core-team@example.test", role: "admin" });
     assert.equal(coreInvite.status, 201, JSON.stringify(coreInvite.body));
     assert.equal((await request(`${partnerPath}/invitations`, owner, { email: "operative@example.test", role: "operative", personnelId: randomUUID() })).status, 503);

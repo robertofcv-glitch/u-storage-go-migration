@@ -12,7 +12,7 @@ export class MembershipCreationError extends Error {
 
 /** Shared by administrative email invitations and explicit account allocations. */
 export async function createAdminMembership(tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  companyId: string, input: { role: string; userId?: string | null; email?: string | null; personnelId?: string | null; inviteExisting?: boolean; registeredOnly?: boolean }, actorId: string) {
+  companyId: string, input: { role: string; userId?: string | null; email?: string | null; personnelId?: string | null; inviteExisting?: boolean; registeredOnly?: boolean; emailOnlyInvitation?: boolean }, actorId: string) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${companyId}))`);
   const [company] = await tx.select().from(companies).where(eq(companies.id, companyId)).for("update");
   if (!company) throw new MembershipCreationError(404, "Company not found");
@@ -22,7 +22,11 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
   const email = input.email?.trim().toLowerCase() || null;
   if (!input.userId && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254))
     throw new MembershipCreationError(400, "A valid account or invitation email is required");
-  const accounts = await tx.select().from(users).where(input.userId
+  if (input.emailOnlyInvitation && (input.userId || !input.inviteExisting))
+    throw new MembershipCreationError(400, "Email invitations require acceptance");
+  // External company owners may invite an email, not inspect whether it has an
+  // unrelated platform account. Identity/lifecycle checks happen at acceptance.
+  const accounts = input.emailOnlyInvitation ? [] : await tx.select().from(users).where(input.userId
     ? eq(users.id, input.userId) : sql`lower(${users.email}) = ${email}`).for("update");
   if (accounts.length > 1) throw new MembershipCreationError(409, "Account identity requires review; select an existing account explicitly");
   const existingProfile = accounts[0];
@@ -37,6 +41,8 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
   const [duplicate] = await tx.select({ id: companyMemberships.id }).from(companyMemberships).where(and(
     eq(companyMemberships.companyId, companyId),
     or(existingProfile ? eq(companyMemberships.userId, existingProfile.id) : undefined,
+      input.emailOnlyInvitation && email ? sql`EXISTS (SELECT 1 FROM users u
+        WHERE u.id="company_memberships"."user_id" AND lower(u.email)=${email})` : undefined,
       email ? sql`lower(${companyMemberships.invitedEmail}) = ${email}` : undefined),
   ));
   if (duplicate) throw new MembershipCreationError(409, "Membership or invitation already exists");

@@ -13,8 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { PARTNER_ACCESS_PRESETS, partnerCan } from "@shared/partnerAccess";
-import { RegisteredAccountPicker, type RegisteredAccount } from "@/components/RegisteredAccountPicker";
-import { announceAccountLifecycle, retireAccountChoices } from "@/lib/accountLifecycle";
 
 type Membership = {
   id: string;
@@ -40,6 +38,7 @@ type TeamMember = { membership: Membership; user: { id: string; email: string | 
 type Commitment = { crewId: string; assignmentId: string; startsAt: string; endsAt: string };
 type TeamData = {
   members: TeamMember[];
+  pendingInvitations?: TeamMember[];
   personnel: Person[];
   commitments: Commitment[];
   personnelAvailable?: boolean;
@@ -70,6 +69,7 @@ const labelFunction = (role: string, es: boolean) => ({
   other: es ? "Otro" : "Other",
 }[role] || role);
 const pendingInviteStatus = (status: string) => status === "pending" || status === "invited";
+const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 const isExpired = (membership: Membership) => !!membership.invitationExpiresAt
   && Number.isFinite(Date.parse(membership.invitationExpiresAt))
   && Date.parse(membership.invitationExpiresAt) <= Date.now();
@@ -86,18 +86,18 @@ const accessLabel = (membership: Membership, es: boolean) => {
 const invitationErrorMessage = (error: unknown, es: boolean) => {
   const raw = error instanceof Error ? error.message : "";
   let code = "";
-  let message = raw;
   try {
     const parsed = JSON.parse(raw.includes(":") ? raw.slice(raw.indexOf(":") + 1).trim() : raw);
     code = typeof parsed?.code === "string" ? parsed.code : "";
-    message = typeof parsed?.message === "string" ? parsed.message : raw;
   } catch {
     // Keep the request layer's sanitized error text.
   }
   if (/schema|migration|table|column|relation|setup|personnel/i.test(code)) {
     return es ? "La configuración de la base de datos requiere una actualización antes de administrar miembros. Solicita al equipo técnico que complete la configuración." : "Member management needs a database setup update. Ask the technical team to complete the required setup.";
   }
-  return message || (es ? "No se pudo crear la invitación. Revisa los datos e inténtalo de nuevo." : "The invitation could not be created. Review the details and try again.");
+  return es
+    ? "No se pudo crear la invitación. Revisa los datos e inténtalo de nuevo."
+    : "The invitation could not be created. Review the details and try again.";
 };
 
 export default function MoverTeam() {
@@ -108,12 +108,10 @@ export default function MoverTeam() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [email, setEmail] = useState("");
-  const [selectedUser, setSelectedUser] = useState<RegisteredAccount | null>(null);
-  const [newEmailReady, setNewEmailReady] = useState(false);
   const [inviteRole, setInviteRole] = useState<"admin" | "operative">("operative");
   const [invitePersonnel, setInvitePersonnel] = useState("");
   const [inviteLink, setInviteLink] = useState("");
-  const [inviteDelivery, setInviteDelivery] = useState<{ status: string; message?: string; active: boolean } | null>(null);
+  const [inviteDelivery, setInviteDelivery] = useState<{ status: string } | null>(null);
   const [error, setError] = useState("");
   const inviteFormRef = useRef<HTMLDivElement>(null);
   const companyId = active?.company.id || "";
@@ -127,14 +125,14 @@ export default function MoverTeam() {
     return () => { if (scopeRef.current === scope) scopeRef.current = ""; };
   }, [scope]);
   const isOwner = role === "owner" && partnerCan(role, "members:manage") && can("members:manage");
+  const emailIsValid = isValidEmail(email);
   useEffect(() => {
     setEmail("");
-    setSelectedUser(null);
-    setNewEmailReady(false);
+    setSearch("");
     setInviteLink("");
     setInviteDelivery(null);
     setInvitePersonnel("");
-  }, [companyId]);
+  }, [scope]);
 
   const team = useQuery({
     queryKey: ["partner-company-team", companyId, membershipId, role, status],
@@ -142,10 +140,9 @@ export default function MoverTeam() {
     queryFn: ({ signal }) => dispatchRequest<TeamData>("/api/partner/company/team", { signal }),
     retry: false,
   });
-  const queryMemberOptions = (query: string, cursor = "", signal?: AbortSignal) => dispatchRequest<{ users: RegisteredAccount[]; nextCursor?: string | null }>(`/api/partner/company/member-options?q=${encodeURIComponent(query)}&cursor=${encodeURIComponent(cursor)}`, { signal });
   const filtered = useMemo(() => {
     const data = team.data;
-    if (!data) return { administrativeMembers: [], operativeMembers: [], personnel: [] };
+    if (!data) return { administrativeMembers: [] as TeamMember[], operativeMembers: [] as TeamMember[], personnel: [] as Person[], pendingInvitations: [] as TeamMember[] };
     const term = search.trim().toLocaleLowerCase();
     const byTerm = (member: TeamMember) => {
       const { membership, user } = member;
@@ -155,33 +152,36 @@ export default function MoverTeam() {
         .filter(Boolean).join(" ").toLocaleLowerCase();
       return !term || searchable.includes(term);
     };
-    const administrativeMembers = data.members.filter(({ membership }) => membership.role !== "operative").filter(byTerm);
-    const operativeMembers = data.members.filter(({ membership }) => membership.role === "operative").filter(byTerm);
-    const linkedUsers = new Set(data.members.map(row => row.user?.id || row.membership.userId));
-    const linkedPersonnel = new Set(data.members.map(row => row.membership.personnelId).filter(Boolean));
+    const pendingInvitations = [...data.members, ...(data.pendingInvitations || [])]
+      .filter(({ membership }) => pendingInviteStatus(membership.status))
+      .filter((member, index, all) => all.findIndex(candidate => candidate.membership.id === member.membership.id) === index)
+      .filter(byTerm);
+    const nonPendingMembers = data.members.filter(({ membership }) => !pendingInviteStatus(membership.status));
+    const administrativeMembers = nonPendingMembers.filter(({ membership }) => membership.role !== "operative").filter(byTerm);
+    const operativeMembers = nonPendingMembers.filter(({ membership }) => membership.role === "operative").filter(byTerm);
+    const linkedUsers = new Set(nonPendingMembers.map(row => row.user?.id || row.membership.userId));
+    const linkedPersonnel = new Set(nonPendingMembers.map(row => row.membership.personnelId).filter(Boolean));
     const personnel = data.personnel
       .filter(person => !linkedPersonnel.has(person.id) && (!person.memberUserId || !linkedUsers.has(person.memberUserId)))
       .filter(person => !term || [person.name, person.role, person.email, person.isActive ? "active" : "inactive"]
         .filter(Boolean).join(" ").toLocaleLowerCase().includes(term));
-    return { administrativeMembers, operativeMembers, personnel };
+    return { administrativeMembers, operativeMembers, personnel, pendingInvitations };
   }, [team.data, search]);
 
   const refreshTeam = async (mutationScope: string | undefined) => {
     if (mutationScope !== scopeRef.current) return;
     setError("");
-    announceAccountLifecycle();
-    await retireAccountChoices(qc);
     await qc.invalidateQueries({ queryKey: ["partner-company-team", companyId, membershipId, role, status] });
   };
   const invite = useMutation({
-    mutationFn: (payload: { userId?: string; email?: string; role: "admin" | "operative"; personnelId?: string }) => dispatchRequest<{
+    mutationFn: (payload: { email: string; role: "admin" | "operative"; personnelId?: string }) => dispatchRequest<{
       membership?: Membership;
       inviteToken?: string;
       invitationPath?: string;
       delivery?: { status?: string; message?: string };
     }>("/api/partner/company/invitations", {
       method: "POST",
-      body: JSON.stringify({ ...payload, ...(!payload.userId ? { sendInvitation: true } : {}), expectedCompanyId: companyId }),
+      body: JSON.stringify({ email: payload.email, role: payload.role, ...(payload.personnelId ? { personnelId: payload.personnelId } : {}), sendInvitation: true, expectedCompanyId: companyId }),
     }),
     onMutate: () => ({ scope }),
     onSuccess: async (result, _variables, context) => {
@@ -189,9 +189,7 @@ export default function MoverTeam() {
       const token = result.inviteToken;
       const path = result.invitationPath || (token ? `/mover/invitations/${encodeURIComponent(token)}` : "");
       setInviteLink(path ? new URL(path, window.location.origin).toString() : "");
-      setInviteDelivery({ status: result.delivery?.status || "not_requested", message: result.delivery?.message, active: result.membership?.status === "active" });
-      setSelectedUser(null);
-      setNewEmailReady(false);
+       setInviteDelivery({ status: result.delivery?.status || "unknown" });
       setEmail("");
       setInvitePersonnel("");
       await refreshTeam(context?.scope);
@@ -380,24 +378,23 @@ export default function MoverTeam() {
       <div className="flex items-start gap-3 rounded-xl border border-[#e4ddea] bg-[#f8f4f9] p-4"><UserRound className="mt-0.5 h-5 w-5 shrink-0 text-[#754e7b]" /><p className="text-sm leading-relaxed">{es ? "Conductor y auxiliar de carga describen el trabajo operativo; no crean otro tipo de cuenta ni nivel de acceso." : "Driver and moving assistant describe the work function; they do not create another account type or access level."}</p></div>
     </section>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-xl font-semibold text-[#382443]">{es ? "Directorio del equipo" : "Team directory"}</h2><p className="text-sm text-muted-foreground">{es ? "Busca en accesos y personal operativo sin duplicar personas." : "Search access and operational personnel without duplicating people."}</p></div><div className="relative w-full sm:max-w-sm"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label={es ? "Buscar en el equipo" : "Search team"} className="pl-9" value={search} onChange={event => setSearch(event.target.value)} placeholder={es ? "Nombre, correo, función o acceso" : "Name, email, function or access"} /></div></div>
-     {isOwner && <Card ref={inviteFormRef} className="border-[#eddbcc]"><CardHeader><CardTitle className="flex items-center gap-2 text-lg"><MailPlus className="h-5 w-5 text-[#d66d2d]" />{es ? "Invitar con acceso de empresa" : "Invite with company access"}</CardTitle><p className="text-sm text-muted-foreground">{es ? "Solo el propietario puede otorgar acceso. Selecciona una cuenta registrada o busca el correo exacto antes de invitar una cuenta nueva." : "Only the owner can grant access. Select a registered account or verify the exact email before inviting a new account."}</p></CardHeader><CardContent><form className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_180px_1fr_auto]" onSubmit={event => {
+      {isOwner && <Card ref={inviteFormRef} className="border-[#eddbcc]"><CardHeader><CardTitle className="flex items-center gap-2 text-lg"><MailPlus className="h-5 w-5 text-[#d66d2d]" />{es ? "Invitar con acceso de empresa" : "Invite with company access"}</CardTitle><p className="text-sm text-muted-foreground">{es ? "Solo el propietario puede otorgar acceso. Introduce el correo de la persona; no se consulta si tiene una cuenta registrada." : "Only the owner can grant access. Enter the person’s email; we do not check whether it has a registered account."}</p></CardHeader><CardContent><form className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_180px_1fr_auto]" onSubmit={event => {
        event.preventDefault();
-       if (selectedUser) invite.mutate({ userId: selectedUser.id, role: inviteRole, ...(invitePersonnel ? { personnelId: invitePersonnel } : {}) });
-       else if (newEmailReady) invite.mutate({ email: email.trim(), role: inviteRole, ...(invitePersonnel ? { personnelId: invitePersonnel } : {}) });
+        if (!emailIsValid) return;
+        invite.mutate({ email: email.trim(), role: inviteRole, ...(invitePersonnel ? { personnelId: invitePersonnel } : {}) });
      }}>
-       <div className="min-w-0"><Label htmlFor="member-email">{es ? "Cuenta registrada o correo nuevo" : "Registered account or new email"}</Label><RegisteredAccountPicker inputId="member-email" value={email} selectedUser={selectedUser} onValueChange={value => { setEmail(value); setNewEmailReady(false); }} onUserChange={setSelectedUser} queryUsers={queryMemberOptions} scopeKey={scope} disabled={invite.isPending} onNewEmailReady={setNewEmailReady} /></div>
+        <div className="min-w-0"><Label htmlFor="member-email">{es ? "Correo electrónico" : "Email address"}</Label><Input id="member-email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} disabled={invite.isPending} aria-describedby="member-email-help" aria-invalid={email.length > 0 && !emailIsValid} placeholder={es ? "nombre@ejemplo.com" : "name@example.com"} /><p id="member-email-help" className="mt-1 text-xs text-muted-foreground">{es ? "La invitación se dirige a este correo." : "The invitation will be addressed to this email."}</p></div>
       <div><Label htmlFor="member-role">{es ? "Nivel de acceso" : "Access level"}</Label><select id="member-role" className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={inviteRole} onChange={event => setInviteRole(event.target.value as "admin" | "operative")}><option value="admin">{es ? "Administrador" : "Administrator"}</option><option value="operative">{es ? "Operativo" : "Operative"}</option></select></div>
        <div><Label htmlFor="member-personnel">{inviteRole === "operative" ? (es ? "Registro operativo (obligatorio para Operativo)" : "Operational record (required for Operative)") : (es ? "Registro operativo (opcional)" : "Operational record (optional)")}</Label><select id="member-personnel" className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" required={inviteRole === "operative" && personnelAvailable} disabled={inviteRole === "operative" && !personnelAvailable} value={invitePersonnel} onChange={event => setInvitePersonnel(event.target.value)}><option value="">{inviteRole === "operative" && !personnelAvailable ? (es ? "Configuración de personal no disponible" : "Personnel setup unavailable") : inviteRole === "operative" ? (es ? "Selecciona una persona" : "Select a person") : (es ? "Sin vincular" : "Not linked")}</option>{invitePersonOptions.map(person => <option key={person.id} value={person.id}>{person.name} · {labelFunction(person.role, es)}</option>)}</select>{inviteRole === "operative" && !personnelAvailable && <p className="mt-1 text-xs text-amber-800">{personnelSetupMessage} {es ? "Los accesos de administrador siguen disponibles." : "Administrator access remains available."}</p>}</div>
-       <Button type="submit" className="self-end" disabled={(!selectedUser && !newEmailReady) || (inviteRole === "operative" && (!personnelAvailable || !invitePersonnel)) || invite.isPending}>{invite.isPending ? (es ? "Enviando…" : "Submitting…") : <><MailPlus className="mr-2 h-4 w-4" />{selectedUser ? (es ? "Añadir acceso" : "Add access") : (es ? "Enviar invitación" : "Send invitation")}</>}</Button>
+        <Button type="submit" className="self-end" disabled={!emailIsValid || (inviteRole === "operative" && (!personnelAvailable || !invitePersonnel)) || invite.isPending}>{invite.isPending ? (es ? "Enviando…" : "Submitting…") : <><MailPlus className="mr-2 h-4 w-4" />{es ? "Enviar invitación" : "Send invitation"}</>}</Button>
        </form>{inviteDelivery && <div className="mt-4 space-y-2 rounded-lg border border-[#e8e0e9] bg-[#faf8fa] p-3" role="status">
-         <p className="text-sm font-medium">{inviteDelivery.active ? (es ? "Acceso añadido. La cuenta ya es miembro activo." : "Access added. The account is now an active member.")
-           : inviteDelivery.status === "accepted" ? (es ? "El proveedor de correo aceptó el mensaje. Esto no confirma que haya llegado a la bandeja de entrada." : "The email provider accepted the message. This does not confirm delivery to the inbox.")
+          <p className="text-sm font-medium">{inviteDelivery.status === "accepted" ? (es ? "El proveedor de correo aceptó el mensaje. Esto no confirma que haya llegado a la bandeja de entrada." : "The email provider accepted the message. This does not confirm delivery to the inbox.")
              : inviteDelivery.status === "blocked" ? (es ? "El envío de correo fue bloqueado." : "Email sending was blocked.")
                : inviteDelivery.status === "failed" ? (es ? "No se pudo enviar el correo." : "The email could not be sent.")
                  : inviteDelivery.status === "uncertain" ? (es ? "No se pudo confirmar el resultado del envío." : "The email sending outcome could not be confirmed.")
-                   : (es ? "La invitación quedó creada; no se solicitó el envío de correo." : "The invitation was created; email sending was not requested.")}</p>
-         {inviteDelivery.message && <p className="text-sm text-muted-foreground">{inviteDelivery.message}</p>}
-         {!inviteDelivery.active && inviteLink && <div className="min-w-0 space-y-2">
+                    : inviteDelivery.status === "not_requested" ? (es ? "La invitación quedó creada, pero no se intentó enviar el correo." : "The invitation was created, but email delivery was not attempted.")
+                      : (es ? "La invitación quedó creada; no hay un estado de entrega disponible." : "The invitation was created; no delivery status is available.")}</p>
+          {inviteLink && <div className="min-w-0 space-y-2">
            {(inviteDelivery.status === "blocked" || inviteDelivery.status === "failed" || inviteDelivery.status === "uncertain") && <p className="text-sm">{es ? "La invitación sigue disponible; puedes copiar y compartir el enlace." : "The invitation remains available; you can copy and share its link."}</p>}
            <div className="flex min-w-0 flex-wrap gap-2"><Input className="min-w-0" readOnly value={inviteLink} aria-label={es ? "Enlace de invitación" : "Invitation link"} /><Button type="button" variant="outline" onClick={() => void copyLink()}><Check className="mr-2 h-4 w-4" />{es ? "Copiar enlace" : "Copy link"}</Button></div>
          </div>}
@@ -406,9 +403,38 @@ export default function MoverTeam() {
     {team.data?.personnelAvailable === false && <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
       <p className="font-semibold">{es ? "Configuración de personal operativo requerida" : "Operational personnel setup required"}</p>
       <p className="mt-1">{personnelSetupMessage}</p>
-      <p className="mt-1">{es ? "El directorio de personal no está disponible; esto no significa que no existan personas. Puedes seguir buscando cuentas y añadir o invitar administradores. El acceso operativo quedará deshabilitado hasta completar la configuración." : "The personnel directory is unavailable; this does not mean there are no people. You can still search accounts and add or invite administrators. Operative access is disabled until setup is complete."}</p>
+      <p className="mt-1">{es ? "El directorio de personal no está disponible; esto no significa que no existan personas. Puedes seguir buscando miembros del equipo e invitar administradores. El acceso operativo quedará deshabilitado hasta completar la configuración." : "The personnel directory is unavailable; this does not mean there are no people. You can still search team members and invite administrators. Operative access is disabled until setup is complete."}</p>
     </div>}
     {team.isLoading ? <div role="status" aria-label={es ? "Cargando equipo" : "Loading team"} className="space-y-3">{[0, 1, 2].map(item => <div key={item} className="h-24 animate-pulse rounded-xl bg-[#f2edf3]" />)}</div> : team.isError ? <Card><CardContent className="py-10 text-center"><p role="alert" className="text-sm text-destructive">{es ? "No se pudo cargar el equipo." : "Could not load the team."}</p><Button className="mt-3" variant="outline" onClick={() => void team.refetch()}>{es ? "Reintentar" : "Retry"}</Button></CardContent></Card> : <>
+       <section aria-labelledby="pending-invitations-title">
+         <div className="mb-3 flex items-center justify-between">
+           <div><h3 id="pending-invitations-title" className="flex items-center gap-2 font-semibold text-[#382443]"><MailPlus className="h-5 w-5" />{es ? "Invitaciones pendientes" : "Pending invitations"}</h3><p className="mt-1 text-xs text-muted-foreground">{es ? "Invitaciones administrativas y operativas, incluidas las vencidas." : "Administrative and operative invitations, including expired invitations."}</p></div>
+           <Badge variant="outline">{filtered.pendingInvitations.length}</Badge>
+         </div>
+         <div className="space-y-2">
+           {filtered.pendingInvitations.map(member => {
+             const membership = member.membership;
+             const expired = isExpired(membership);
+             const expiry = membership.invitationExpiresAt && Number.isFinite(Date.parse(membership.invitationExpiresAt))
+               ? new Intl.DateTimeFormat(es ? "es-MX" : "en-US", { dateStyle: "medium" }).format(new Date(membership.invitationExpiresAt))
+               : null;
+             return <Card key={membership.id} className="border-[#e8e0e9]">
+               <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                 <div className="min-w-0">
+                   <p className="break-all font-medium text-[#382443]">{membership.invitedEmail || (es ? "Correo no disponible" : "Email unavailable")}</p>
+                   <div className="mt-2 flex flex-wrap items-center gap-2">
+                     <Badge variant="outline">{labelRole(membership.role, es)}</Badge>
+                     <Badge className={expired ? "border-rose-200 bg-rose-50 text-rose-800" : "border-amber-200 bg-amber-50 text-amber-900"}>{expired ? (es ? "Vencida" : "Expired") : (es ? "Pendiente" : "Pending")}</Badge>
+                     <span className="text-xs text-muted-foreground">{expiry ? (es ? `Vence: ${expiry}` : `Expires: ${expiry}`) : (es ? "Sin fecha de vencimiento" : "No expiry date")}</span>
+                   </div>
+                 </div>
+                 {isOwner && membership.role !== "owner" && <Button size="sm" variant="outline" disabled={revoke.isPending} onClick={() => cancelOrRevoke(member)}>{es ? "Cancelar invitación" : "Cancel invitation"}</Button>}
+               </CardContent>
+             </Card>;
+           })}
+           {!filtered.pendingInvitations.length && <div className="rounded-xl border border-dashed border-[#d9cedb] bg-[#faf8fa] py-8 text-center text-sm text-muted-foreground">{search ? (es ? "No hay invitaciones que coincidan con la búsqueda." : "No invitations match this search.") : (es ? "No hay invitaciones pendientes." : "There are no pending invitations.")}</div>}
+         </div>
+       </section>
       <section aria-labelledby="admin-team-title"><div className="mb-3 flex items-center justify-between"><h3 id="admin-team-title" className="flex items-center gap-2 font-semibold text-[#382443]"><UserRoundCog className="h-5 w-5" />{es ? "Equipo administrativo" : "Administrative team"}</h3><Badge variant="outline">{filtered.administrativeMembers.length}</Badge></div><div className="space-y-3">{filtered.administrativeMembers.map(member => renderMember(member, "administrative"))}{!filtered.administrativeMembers.length && <div className="rounded-xl border border-dashed border-[#d9cedb] bg-[#faf8fa] py-8 text-center text-sm text-muted-foreground">{search ? (es ? "No hay accesos que coincidan." : "No matching access records.") : (es ? "Todavía no hay accesos administrativos." : "No company access records yet.")}</div>}</div></section>
       <section aria-labelledby="ops-team-title"><div className="mb-3 flex items-center justify-between"><div><h3 id="ops-team-title" className="flex items-center gap-2 font-semibold text-[#382443]"><Users className="h-5 w-5" />{es ? "Equipo operativo" : "Operational team"}</h3><p className="mt-1 text-xs text-muted-foreground">{es ? "Conductores y auxiliares de carga son funciones, no niveles de acceso." : "Drivers and moving assistants are functions, not access levels."}</p></div><Badge variant="outline">{filtered.operativeMembers.length + filtered.personnel.length}</Badge></div>
         <Card className="border-[#e8e0e9]"><CardContent className="divide-y p-0">

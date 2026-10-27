@@ -11,7 +11,6 @@ import { lockCompany } from "./services/vehicleAvailability";
 import type { PersonnelJobCapability } from "@shared/partnerAccess";
 import { requirePartnerPersonnelSchema, partnerPersonnelSchemaReady } from "./partnerTeamReadiness";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
-import { companyMemberOptions } from "./services/companyMemberOptions";
 import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
 import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 import { eligibleOrganizationAccount } from "./services/adminMoverCreation";
@@ -46,8 +45,10 @@ async function owner(tx: any, req: any) {
     eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.role, "owner"), eq(partnerCompanyMemberships.status, "active")));
   const [company] = await tx.select().from(companies).where(eq(companies.id, req.company.id));
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id));
-  if (!membership || !company?.isActive || !profile?.onboardingComplete || profile.partnerStatus !== "active")
+  if (!membership || !company?.isActive || profile?.partnerStatus !== "active")
     throw new TeamError("Active approved company owner required / Se requiere propietario de empresa habilitada", 403);
+  if (!profile.onboardingComplete)
+    throw new TeamError("Complete company setup before managing access / Completa la configuración de la empresa antes de administrar accesos", 403);
   if (req.body?.expectedCompanyId !== req.company.id) throw new TeamError("Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor");
 }
 async function audit(tx: any, req: any, companyId: string, action: string, details: object) {
@@ -121,12 +122,15 @@ export function registerPartnerTeamRouter() {
   // invitations use the core account schema. Each route gates personnel linking
   // separately, so a pending personnel rollout cannot disable company access.
   r.use(["/partner/company/personnel",
-    "/partner/company/members", "/partner/operational"], requirePartnerPersonnelSchema);
+    "/partner/operational"], requirePartnerPersonnelSchema);
   r.get("/partner/company/member-options", requireCompanyPermission("members:manage"), handle(async (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(await companyMemberOptions(req.company.id, req.query.q, req.query.cursor));
+    // Retire the former global account directory, including exact-email
+    // existence metadata. Email-only invitations do not need account lookup.
+    res.status(410).json({ message: "Invite by email; the platform account directory is private / Invita por correo; el directorio de cuentas de la plataforma es privado" });
   }));
   r.get("/partner/company/team", requireCompanyPermission("company:read"), handle(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const personnelAvailable = await partnerPersonnelSchemaReady();
     const rows = await db.select({ membership: { ...partnerMembershipAccountColumns,
       personnelId: personnelAvailable ? partnerCompanyMemberships.personnelId : sql<string | null>`null` },
@@ -155,16 +159,17 @@ export function registerPartnerTeamRouter() {
       userId: z.string().min(1).optional(), sendInvitation: z.boolean().optional(),
       role: z.enum(["admin", "operative"]), personnelId: z.string().min(1).optional()
     }).refine(value => !!value.email !== !!value.userId).parse(req.body);
+    if (input.userId) throw new TeamError("Invite by email; the recipient must accept / Invita por correo; la persona debe aceptar", 400);
     if (input.role === "operative" && !input.personnelId) throw new TeamError("Operational access requires an individual record / El acceso operativo requiere un registro individual", 400);
     const personnelReady = await partnerPersonnelSchemaReady();
     if (input.role === "operative" && !personnelReady)
       throw new TeamError("Operational linking requires protected personnel setup / La vinculación operativa requiere la configuración protegida de personal", 503);
-    if (input.userId || !personnelReady) {
+    if (!personnelReady) {
       const result = await getAccountDatabase().transaction(async tx => {
         await owner(tx, req);
         try {
           const added = await createAdminMembership(tx, req.company.id, {
-            ...input, registeredOnly: true, inviteExisting: !input.userId,
+            ...input, registeredOnly: true, inviteExisting: true, emailOnlyInvitation: true,
           }, getActiveUserId(req)!);
           await audit(tx, req, req.company.id, added.inviteToken ? "company.member.invited" : "company.member.added",
             { membershipId: added.membership.id, role: input.role, personnelId: input.personnelId });
@@ -186,13 +191,11 @@ export function registerPartnerTeamRouter() {
     const row = await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
       const members = await tx.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.companyId, req.company.id));
-      const matchingUsers = await tx.select().from(users).where(sql`lower(${users.email}) = ${input.email!}`).limit(2).for("update");
-      if (matchingUsers.length > 1) throw new TeamError("Account identity requires review; select an existing account explicitly");
-      const existingUser = matchingUsers[0];
-      if (existingUser) {
-        const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, existingUser.id), eligibleOrganizationAccount()));
-        if (!eligible) throw new TeamError("Account unavailable");
-      }
+      // Only inspect users already associated with THIS company. An unrelated
+      // account's existence, name, eligibility or ID must never affect the reply.
+      const [existingUser] = await tx.select({ id: users.id }).from(users)
+        .innerJoin(partnerCompanyMemberships, eq(partnerCompanyMemberships.userId, users.id))
+        .where(and(eq(partnerCompanyMemberships.companyId, req.company.id), sql`lower(${users.email})=${input.email!}`)).limit(1);
       if (members.some(m => m.invitedEmail?.toLowerCase() === input.email! && m.status !== "revoked" ||
         existingUser && m.userId === existingUser.id))
         throw new TeamError("Person is already a member or invited; reinstate explicitly / La persona ya es miembro o está invitada; reactiva explícitamente");
@@ -233,7 +236,7 @@ export function registerPartnerTeamRouter() {
       const [row] = await tx.select(columns).from(partnerCompanyMemberships).where(and(
         eq(partnerCompanyMemberships.id, invitation.id), eq(partnerCompanyMemberships.invitationTokenHash, hash), eq(partnerCompanyMemberships.status, "invited"))).for("update");
       if (!row || !row.invitationExpiresAt || row.invitationExpiresAt <= new Date()) throw new TeamError("Invitation expired or cancelled / Invitación vencida o cancelada", 410);
-      const [user] = await tx.select().from(users).where(eq(users.id, getActiveUserId(req)!));
+      const [user] = await tx.select().from(users).where(and(eq(users.id, getActiveUserId(req)!), eligibleOrganizationAccount())).for("update");
       const [identity] = await tx.select().from(authIdentities).where(eq(authIdentities.userId, getActiveUserId(req)!));
       if (!identity || !user?.isActive || !user.email || user.email.toLowerCase() !== row.invitedEmail?.toLowerCase())
         throw new TeamError("Invitation does not match verified account / La invitación no coincide con la cuenta verificada", 403);
@@ -277,22 +280,26 @@ export function registerPartnerTeamRouter() {
     const input = remove ? { status: "revoked" as const } : z.object({
       role: z.enum(["admin", "operative"]).optional(), status: z.enum(["active", "suspended", "revoked"]).optional(),
     }).parse(req.body);
+    const personnelReady = await partnerPersonnelSchemaReady();
+    const membershipColumns = { ...partnerMembershipAccountColumns,
+      personnelId: personnelReady ? partnerCompanyMemberships.personnelId : sql<string | null>`null` };
     const membership = await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
-      const [target] = await tx.select().from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.id, req.params.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id))).for("update");
+      const [target] = await tx.select(membershipColumns).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.id, req.params.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id))).for("update");
       if (!target) throw new TeamError("Member not found / Miembro no encontrado", 404);
       if (target.role === "owner") throw new TeamError("Use the protected ownership workflow / Usa el proceso protegido de propiedad");
       const role = "role" in input && input.role || target.role;
       const status = input.status || target.status;
       if (!target.userId && status === "active") throw new TeamError("Invitation acceptance is required / Es necesario aceptar la invitación");
       if (role === "operative" && status === "active") {
+        if (!personnelReady) throw new TeamError("Operational linking requires protected personnel setup / La vinculación operativa requiere la configuración protegida de personal", 503);
         const [person] = await tx.select().from(partnerCrews).where(and(eq(partnerCrews.moverProfileId, req.company.id),
           eq(partnerCrews.memberUserId, target.userId!), eq(partnerCrews.accountBindingId, target.userId!),
           eq(partnerCrews.identityKind, "individual"), eq(partnerCrews.isActive, true)));
         if (!person) throw new TeamError("Link an active individual before enabling operational access / Vincula una persona activa antes de habilitar acceso operativo");
       }
       const [updated] = await tx.update(partnerCompanyMemberships).set({ role, status, updatedBy: getActiveUserId(req)!, updatedAt: new Date(),
-        ...(status !== "active" ? { invitationTokenHash: null, invitationExpiresAt: null } : {}) }).where(eq(partnerCompanyMemberships.id, target.id)).returning();
+        ...(status !== "active" ? { invitationTokenHash: null, invitationExpiresAt: null } : {}) }).where(eq(partnerCompanyMemberships.id, target.id)).returning(membershipColumns);
       await mirror(tx, updated);
       await audit(tx, req, req.company.id, "company.member.access_changed", { membershipId: target.id, before: { role: target.role, status: target.status }, after: { role, status } });
       return updated;

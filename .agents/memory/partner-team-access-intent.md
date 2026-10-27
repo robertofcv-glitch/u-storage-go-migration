@@ -28,16 +28,22 @@ bookings/documents and misattribute future progress reporting.
 suspending access. Resolve staffing deliberately; never infer identity from
 ambiguous legacy crew names or bulk-match historical records.
 
-Both admin and partner company-team forms should search registered existing
-accounts and distinguish them from a new email invitation in the same field.
-New invitations should request email sending on explicit submission and report
-the actual send outcome, not merely create an undisclosed pending relationship.
+Platform administrators may search registered accounts. Third-party Mover views
+must not reveal registered users, emails or account-existence information outside
+their own/shared company. External invitees are invited by email and must accept;
+knowing an unrelated account ID is not permission to add it directly. Show pending
+invitations explicitly, separately from accepted team members.
 
-**Why:** The user reported failures adding team members in both views and asked
-to select existing users or infer a new invitation from the typed email.
+**Why:** The user explicitly identified the third-party account dropdown as a
+security issue: third parties should not have access to registered users' emails
+outside their own/shared company. This supersedes the earlier request to search
+registered accounts in both views.
 
 **How to apply:** Keep company-owner permissions, reviewed operative identities
 and non-transferable history intact. Missing optional personnel setup must not
 disable core administrative membership, but it must still block unsafe
 operational linking. Retain a copyable link if email is paused or uncertain;
 never globally release outbound or claim inbox delivery from provider acceptance.
+Enforce privacy on the server as well as the interface, including exact-email
+probes and direct account-ID submissions. New invitations request email sending
+only on explicit submission and report the real outcome.
