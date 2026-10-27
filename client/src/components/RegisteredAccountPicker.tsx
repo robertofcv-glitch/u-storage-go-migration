@@ -15,12 +15,21 @@ export type RegisteredAccount = {
   associationStatus?: string | null;
 };
 
+type EmailStatus = "new" | "registration_required" | "registered" | "member" | "invited" | "unavailable" | null;
+type AccountOptionsPage = {
+  users: RegisteredAccount[];
+  emailExists?: boolean;
+  canInviteEmail?: boolean;
+  emailStatus?: EmailStatus;
+  nextCursor?: string | null;
+};
+
 type Props = {
   value: string;
   selectedUser: RegisteredAccount | null;
   onValueChange: (value: string) => void;
   onUserChange: (user: RegisteredAccount | null) => void;
-  queryUsers: (query: string, cursor?: string, signal?: AbortSignal) => Promise<{ users: RegisteredAccount[]; emailExists?: boolean; nextCursor?: string | null }>;
+  queryUsers: (query: string, cursor?: string, signal?: AbortSignal) => Promise<AccountOptionsPage>;
   scopeKey: string;
   disabled?: boolean;
   inputId: string;
@@ -84,14 +93,34 @@ export function RegisteredAccountPicker({
     refetchOnWindowFocus: "always",
   });
   const results = useMemo(() => search.data?.pages.flatMap(page => page.users) || [], [search.data]);
-  const exactEmailAlreadyExists = search.data?.pages[0]?.emailExists === true
-    && validEmail(value)
-    && query.toLocaleLowerCase() === value.trim().toLocaleLowerCase();
-  const exactMatch = exactEmailAlreadyExists
-    || results.some(user => user.email?.trim().toLocaleLowerCase() === value.trim().toLocaleLowerCase());
   const exactSearchReady = query.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
     && search.isSuccess && !search.isFetching;
-  const inviteAsNew = exactSearchReady && validEmail(value) && !exactMatch && !selectedUser;
+  const exactEmail = value.trim().toLocaleLowerCase();
+  const exactRegisteredUser = results.find(user => user.email?.trim().toLocaleLowerCase() === exactEmail);
+  const exactEmailPage = search.data?.pages[0];
+  const exactEmailLookup = validEmail(value) && query.toLocaleLowerCase() === exactEmail;
+  const exactEmailAlreadyExists = exactEmailLookup && exactEmailPage?.emailExists === true;
+  const emailStatus = exactEmailLookup ? exactEmailPage?.emailStatus : undefined;
+  const registrationRequired = exactSearchReady && emailStatus === "registration_required";
+  const emailStatusBlocksInvite = emailStatus === "registered" || emailStatus === "member" ||
+    emailStatus === "invited" || emailStatus === "unavailable";
+  const invitePermission = exactEmailPage?.canInviteEmail === true ||
+    (exactEmailPage?.canInviteEmail === undefined && !exactEmailAlreadyExists);
+  const inviteAsNew = exactSearchReady && validEmail(value) && !selectedUser &&
+    !exactRegisteredUser && !emailStatusBlocksInvite && invitePermission;
+  const exactStatusMessage = exactSearchReady && !exactRegisteredUser
+    ? emailStatus === "member"
+      ? (es ? "Este correo ya pertenece a un miembro de la empresa." : "This email already belongs to a company member.")
+      : emailStatus === "invited"
+        ? (es ? "Ya se envió una invitación a este correo." : "An invitation has already been sent to this email.")
+        : emailStatus === "unavailable"
+          ? (es ? "Este correo no está disponible para invitar." : "This email is not available to invite.")
+          : registrationRequired
+            ? null
+            : exactEmailAlreadyExists && !exactEmailPage?.canInviteEmail
+              ? (es ? "Esta cuenta registrada ya pertenece a la empresa o no está disponible para añadir." : "This registered account already belongs to the company or is unavailable to add.")
+              : null
+    : null;
   useEffect(() => {
     onNewEmailReadyRef.current(inviteAsNew);
   }, [inviteAsNew]);
@@ -173,9 +202,8 @@ export function RegisteredAccountPicker({
           : (es ? "No se pudieron verificar las cuentas. No puedes invitar un correo nuevo hasta que la búsqueda se complete." : "Accounts could not be verified. A new email cannot be invited until search succeeds.")}</p>
         <Button type="button" size="sm" variant="outline" onClick={() => void search.refetch()}><RefreshCw aria-hidden="true" className="mr-2 h-3.5 w-3.5" />{es ? "Reintentar búsqueda" : "Retry search"}</Button>
       </div> : <>
-        {!results.length && <p className="px-3 py-3 text-center text-sm text-muted-foreground">{exactEmailAlreadyExists
-          ? (es ? "Esta cuenta registrada ya pertenece a la empresa o no está disponible para añadir." : "This registered account already belongs to the company or is unavailable to add.")
-          : (es ? "No hay cuentas registradas que coincidan." : "No registered accounts match.")}</p>}
+        {exactStatusMessage && <p className="px-3 py-3 text-center text-sm text-muted-foreground">{exactStatusMessage}</p>}
+        {!results.length && !exactStatusMessage && <p className="px-3 py-3 text-center text-sm text-muted-foreground">{es ? "No hay cuentas registradas que coincidan." : "No registered accounts match."}</p>}
         {results.map((user, index) => <button
           key={user.id}
           id={`${listId}-option-${index}`}
@@ -191,6 +219,9 @@ export function RegisteredAccountPicker({
           {selectedUser?.id === user.id && <Check aria-hidden="true" className="mt-1 h-4 w-4 shrink-0" />}
         </button>)}
         {search.hasNextPage && <Button type="button" variant="outline" disabled={search.isFetching} onClick={() => void search.fetchNextPage()}>{es ? "Cargar más cuentas" : "Load more accounts"}</Button>}
+        {registrationRequired && <p className="px-3 py-2 text-sm text-muted-foreground">{es
+          ? "La invitación permitirá que este correo se registre o acepte la invitación."
+          : "Inviting this email lets them register or accept the invitation."}</p>}
         {inviteAsNew && <button
           type="button"
           role="option"
@@ -198,7 +229,9 @@ export function RegisteredAccountPicker({
           onMouseEnter={() => setActiveIndex(results.length)}
           onClick={() => setOpen(false)}
           className={`flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm font-medium text-primary hover:bg-accent focus:bg-accent focus:outline-none ${activeIndex === results.length ? "bg-accent" : ""}`}
-        ><MailPlus aria-hidden="true" className="h-4 w-4 shrink-0" />{es ? `Invitar ${value.trim()} como cuenta nueva` : `Invite ${value.trim()} as a new account`}</button>}
+         ><MailPlus aria-hidden="true" className="h-4 w-4 shrink-0" />{registrationRequired
+            ? (es ? `Invitar a ${value.trim()} a registrarse o aceptar` : `Invite ${value.trim()} to register or accept`)
+            : (es ? `Invitar ${value.trim()} como cuenta nueva` : `Invite ${value.trim()} as a new account`)}</button>}
       </>}
     </div>}
   </div>;

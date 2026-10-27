@@ -14,6 +14,7 @@ import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { companyMemberOptions } from "./services/companyMemberOptions";
 import { createAdminMembership, MembershipCreationError } from "./services/adminMembershipCreation";
 import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
+import { eligibleOrganizationAccount } from "./services/adminMoverCreation";
 
 class TeamError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -185,7 +186,13 @@ export function registerPartnerTeamRouter() {
     const row = await getAccountDatabase().transaction(async tx => {
       await owner(tx, req);
       const members = await tx.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.companyId, req.company.id));
-      const [existingUser] = await tx.select().from(users).where(sql`lower(${users.email}) = ${input.email!}`);
+      const matchingUsers = await tx.select().from(users).where(sql`lower(${users.email}) = ${input.email!}`).limit(2).for("update");
+      if (matchingUsers.length > 1) throw new TeamError("Account identity requires review; select an existing account explicitly");
+      const existingUser = matchingUsers[0];
+      if (existingUser) {
+        const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, existingUser.id), eligibleOrganizationAccount()));
+        if (!eligible) throw new TeamError("Account unavailable");
+      }
       if (members.some(m => m.invitedEmail?.toLowerCase() === input.email! && m.status !== "revoked" ||
         existingUser && m.userId === existingUser.id))
         throw new TeamError("Person is already a member or invited; reinstate explicitly / La persona ya es miembro o está invitada; reactiva explícitamente");

@@ -49,7 +49,11 @@ test("organization workspace renders navigation, creation, two-way membership ch
   await context.route("**/*", async route => {
     const url = new URL(route.request().url()), p = url.pathname, method = route.request().method();
     const send = (json: unknown, status = 200) => route.fulfill({ status, json });
-    if (p.endsWith("/member-options")) return send({ users: [], emailExists: false });
+    if (p.endsWith("/member-options")) return send({ users: [],
+      emailExists: url.searchParams.get("q") === "pending@example.test",
+      canInviteEmail: true,
+      emailStatus: url.searchParams.get("q") === "pending@example.test" ? "registration_required" : "new",
+    });
     if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "synthetic-organization-session" });
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/impersonate/current") return send({ user: { id: "admin", fullName: "Synthetic Operator",
@@ -172,6 +176,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await confirmRelationship();
     mutationFailure = true;
     await page.getByRole("combobox", { name: "Search registered account or type a new email" }).fill("pending@example.test");
+    await page.getByRole("option", { name: "Invite pending@example.test to register or accept", exact: true }).waitFor();
     await page.getByLabel("Invitation role", { exact: true }).selectOption("operative");
     assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true);
     await page.getByLabel("Reviewed individual", { exact: true }).selectOption("reviewed-driver");

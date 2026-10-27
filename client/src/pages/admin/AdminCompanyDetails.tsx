@@ -55,6 +55,16 @@ function membershipErrorMessage(error: unknown, es: boolean) {
   return message || (es ? "No se pudo completar la acción de acceso. Revisa los datos e inténtalo de nuevo." : "The access action could not be completed. Review the details and try again.");
 }
 
+function personnelErrorMessage(error: unknown, es: boolean) {
+  let code = "";
+  try { code = JSON.parse(error instanceof Error ? error.message : "").code || ""; } catch {}
+  if (code === "PARTNER_TEAM_SCHEMA_UNAVAILABLE")
+    return es
+      ? "El acceso Operativo aún no está habilitado: falta la configuración protegida de personal. No se puede vincular a esta persona hasta completar esa configuración."
+      : "Operative access is not enabled yet: protected personnel setup is missing. This person cannot be linked until that setup is complete.";
+  return es ? "No se pudo cargar el personal revisado." : "Could not load reviewed personnel.";
+}
+
 export default function AdminCompanyDetails() {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
@@ -87,7 +97,7 @@ export default function AdminCompanyDetails() {
   const needsPersonnel = classification !== "client" && inviteRole === "operative";
   const personnel = useQuery<{ personnel: Array<{ id: string; name: string; role: string }> }>({
     queryKey: [`/api/admin/companies/${id}/invitation-personnel`],
-    queryFn: () => req(`/api/admin/companies/${id}/invitation-personnel`),
+    queryFn: () => memberRequest(`/api/admin/companies/${id}/invitation-personnel`),
     enabled: !!id && !!company && needsPersonnel,
     retry: false,
   });
@@ -194,7 +204,7 @@ export default function AdminCompanyDetails() {
         </div>
        {needsPersonnel && <div className="space-y-2 rounded-md border p-3">
          <p className="text-sm">{es ? "Operativo requiere una persona individual activa y revisada de este Mover. Se vinculará a la cuenta al aceptar; no se transfiere historial entre personas." : "Operative access requires an active reviewed individual from this Mover. The account is linked on acceptance; history cannot transfer between people."}</p>
-         {personnel.isLoading ? <p role="status">{es ? "Cargando personal…" : "Loading personnel…"}</p> : personnel.isError ? <div role="alert"><p>{es ? "No se pudo cargar el personal revisado." : "Could not load reviewed personnel."}</p><Button variant="outline" onClick={() => personnel.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> : <label className="block space-y-1 text-sm"><span>{es ? "Persona operativa revisada" : "Reviewed individual"}</span><select aria-label={es ? "Persona operativa revisada" : "Reviewed individual"} className="h-10 w-full min-w-0 rounded-md border bg-background px-3" value={personnelId} onChange={event => setPersonnelId(event.target.value)}><option value="">{es ? "Selecciona una persona" : "Select an individual"}</option>{personnel.data?.personnel.map(person => <option key={person.id} value={person.id}>{person.name} · {person.role}</option>)}</select>{!personnel.data?.personnel.length && <p className="text-muted-foreground">{es ? "No hay personas individuales revisadas disponibles. Registra o revisa el personal del Mover antes de invitar." : "No reviewed individuals are available. Register or review Mover personnel before inviting."}</p>}</label>}
+         {personnel.isLoading ? <p role="status">{es ? "Cargando personal…" : "Loading personnel…"}</p> : personnel.isError ? <div role="alert"><p>{personnelErrorMessage(personnel.error, es)}</p><Button variant="outline" onClick={() => personnel.refetch()}>{es ? "Reintentar" : "Retry"}</Button></div> : <label className="block space-y-1 text-sm"><span>{es ? "Persona operativa revisada" : "Reviewed individual"}</span><select aria-label={es ? "Persona operativa revisada" : "Reviewed individual"} className="h-10 w-full min-w-0 rounded-md border bg-background px-3" value={personnelId} onChange={event => setPersonnelId(event.target.value)}><option value="">{es ? "Selecciona una persona" : "Select an individual"}</option>{personnel.data?.personnel.map(person => <option key={person.id} value={person.id}>{person.name} · {person.role}</option>)}</select>{!personnel.data?.personnel.length && <p className="text-muted-foreground">{es ? "No hay personas individuales revisadas disponibles. Registra o revisa el personal del Mover antes de invitar." : "No reviewed individuals are available. Register or review Mover personnel before inviting."}</p>}</label>}
        </div>}
        {inviteDelivery && <div className="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3" role="status">
          {inviteRecipient && inviteRecipient.companyId === id && <AccountIdentity pending invitedEmail={inviteRecipient.email} />}

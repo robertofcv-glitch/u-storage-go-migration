@@ -91,9 +91,39 @@ test("admin and partner add registered members or send durable invitations on th
     assert.equal(blocked.status, 201, JSON.stringify(blocked.body));
     assert.equal(blocked.body.delivery.status, "blocked");
     assert.ok(blocked.body.invitationPath, "Blocked mail retains usable invitation link and pending membership");
+    const oldProfileChoice = await request(`${adminPath}/member-options?q=${encodeURIComponent(`${legacy}@example.test`)}`);
+    assert.equal(oldProfileChoice.body.emailExists, true);
+    assert.equal(oldProfileChoice.body.emailStatus, "registration_required");
+    assert.equal(oldProfileChoice.body.canInviteEmail, true, "An active historical profile needs an invitation, not a dead end");
+    assert.deepEqual(oldProfileChoice.body.users, [], "Unregistered history is not selectable as an active account");
     const oldEmail = await request(`${adminPath}/memberships`, root, { email: `${legacy}@example.test`, role: "admin" });
     assert.equal(oldEmail.status, 201);
     assert.equal(oldEmail.body.membership.userId, null, "Unregistered historical records cannot silently gain access");
+    assert.equal(oldEmail.body.membership.status, "invited");
+    const pendingProfileChoice = await request(`${adminPath}/member-options?q=${encodeURIComponent(`${legacy}@example.test`)}`);
+    assert.equal(pendingProfileChoice.body.emailStatus, "invited");
+    assert.equal(pendingProfileChoice.body.canInviteEmail, false, "Retained profiles with invitations cannot be invited twice");
+    const inactiveHistory = randomUUID(), cleanupHistory = randomUUID(), partnerHistory = randomUUID();
+    await db.insert(users).values([
+      { id: inactiveHistory, email: `${inactiveHistory}@example.test`, isActive: false },
+      { id: cleanupHistory, email: `${cleanupHistory}@example.test`, isActive: true },
+      { id: partnerHistory, email: `${partnerHistory}@example.test`, isActive: true },
+    ]);
+    await db.execute(sql`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)
+      VALUES (${randomUUID()},'users',${cleanupHistory},${root},'review','Synthetic cleanup','{}'::jsonb)`);
+    for (const id of [inactiveHistory, cleanupHistory]) {
+      const choice = await request(`${adminPath}/member-options?q=${encodeURIComponent(`${id}@example.test`)}`);
+      assert.equal(choice.body.emailStatus, "unavailable");
+      assert.equal(choice.body.canInviteEmail, false);
+      assert.equal((await request(`${adminPath}/memberships`, root, { email: `${id}@example.test`, role: "admin" })).status, 409);
+      assert.equal((await request(`${partnerPath}/invitations`, owner, { email: `${id}@example.test`, role: "admin" })).status, 409);
+    }
+    const partnerProfileChoice = await request(`${partnerPath}/member-options?q=${encodeURIComponent(`${partnerHistory}@example.test`)}`, owner);
+    assert.equal(partnerProfileChoice.body.canInviteEmail, true);
+    const partnerProfileInvitation = await request(`${partnerPath}/invitations`, owner, { email: `${partnerHistory}@example.test`, role: "admin" });
+    assert.equal(partnerProfileInvitation.status, 201);
+    assert.equal(partnerProfileInvitation.body.membership.status, "invited");
+    assert.equal(partnerProfileInvitation.body.membership.userId, null);
     // Match the live missing optional schema; core administrative access remains functional.
     await db.execute(sql`ALTER TABLE partner_company_memberships RENAME COLUMN personnel_id TO fixture_personnel_id`);
     // Reproduce the alert exactly: only personnel_id is missing, with two team

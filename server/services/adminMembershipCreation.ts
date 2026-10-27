@@ -22,19 +22,21 @@ export async function createAdminMembership(tx: Parameters<Parameters<typeof db.
   const email = input.email?.trim().toLowerCase() || null;
   if (!input.userId && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254))
     throw new MembershipCreationError(400, "A valid account or invitation email is required");
-  const accounts = await tx.select().from(users).where(and(input.userId
-    ? eq(users.id, input.userId) : sql`lower(${users.email}) = ${email}`,
-    input.registeredOnly ? sql`EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id=${users.id})` : undefined)).for("update");
+  const accounts = await tx.select().from(users).where(input.userId
+    ? eq(users.id, input.userId) : sql`lower(${users.email}) = ${email}`).for("update");
   if (accounts.length > 1) throw new MembershipCreationError(409, "Account identity requires review; select an existing account explicitly");
-  const user = accounts[0];
-  if (input.userId && !user) throw new MembershipCreationError(409, "Account unavailable");
-  if (user) {
-    const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, user.id), eligibleOrganizationAccount()));
+  const existingProfile = accounts[0];
+  if (existingProfile) {
+    const [eligible] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, existingProfile.id), eligibleOrganizationAccount()));
     if (!eligible) throw new MembershipCreationError(409, "Account unavailable");
   }
+  const registered = existingProfile && input.registeredOnly
+    ? await tx.select({ id: authIdentities.userId }).from(authIdentities).where(eq(authIdentities.userId, existingProfile.id)) : [];
+  const user = existingProfile && (!input.registeredOnly || registered.length) ? existingProfile : undefined;
+  if (input.userId && !user) throw new MembershipCreationError(409, "Account unavailable");
   const [duplicate] = await tx.select({ id: companyMemberships.id }).from(companyMemberships).where(and(
     eq(companyMemberships.companyId, companyId),
-    or(user ? eq(companyMemberships.userId, user.id) : undefined,
+    or(existingProfile ? eq(companyMemberships.userId, existingProfile.id) : undefined,
       email ? sql`lower(${companyMemberships.invitedEmail}) = ${email}` : undefined),
   ));
   if (duplicate) throw new MembershipCreationError(409, "Membership or invitation already exists");

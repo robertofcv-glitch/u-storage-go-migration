@@ -45,6 +45,9 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     await page.route("**/api/partner/company/member-options?*", route => {
       const term = new URL(route.request().url()).searchParams.get("q") || "";
       if (term === "fail@example.test") return route.fulfill({ status: 503, json: { message: "Search unavailable" } });
+      if (term === "retained@example.test") return route.fulfill({ json: {
+        users: [], emailExists: true, canInviteEmail: true, emailStatus: "registration_required",
+      } });
       return route.fulfill({ json: { users: /jane/i.test(term) ? [
         { id: "registered-jane", fullName: "Jane Registered", email: "jane@example.test" },
       ] : [], emailExists: term === "already-member@example.test" } });
@@ -165,6 +168,13 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     assert.equal(invitationPayload?.userId, "registered-jane");
     assert.equal(invitationPayload?.email, undefined);
     assert.equal(invitationPayload?.sendInvitation, undefined);
+    await accountPicker.fill("retained@example.test");
+    await page.getByRole("option", { name: "Invite retained@example.test to register or accept", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await page.getByLabel("Invitation link").waitFor();
+    assert.equal(invitationPayload?.email, "retained@example.test", "Retained profiles use the email invitation flow");
+    assert.equal(invitationPayload?.userId, undefined, "An old profile must not be silently granted active access");
+    assert.equal(invitationPayload?.sendInvitation, true);
     await accountPicker.fill("already-member@example.test");
     await page.getByText(/This registered account already belongs|registered account.*unavailable/i).waitFor();
     assert.equal(await page.getByRole("button", { name: "Send invitation", exact: true }).isDisabled(), true);
