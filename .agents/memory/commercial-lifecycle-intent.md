@@ -49,3 +49,16 @@ override without unrelated permission grants.
 **How to apply:** Use immutable original assisted creator evidence, never mutable
 follow-up assignment. Deny ordinary staff when creator evidence is missing;
 quote-management permission alone is not discard authority.
+
+Discard activation must be verified in the environment the user is actually
+using, independently of a successful code merge or task-workspace test.
+
+**Why:** Repeated disabled-button reports came from missing target-local schema
+and operation activation even after an isolated task reported success. A local
+preview repair does not establish managed development or published readiness.
+
+**How to apply:** Verify the current preview's selected target after restart,
+prepare the separately approved managed development schema for Publish, and
+recheck production safeguards and writer readiness after publication. Preserve
+the separate operation approval and general read-only/outbound restrictions;
+never describe a prepared release as a verified live discard.

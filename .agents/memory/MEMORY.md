@@ -28,7 +28,7 @@
 - [Client company workspaces](client-company-workspaces.md) — Company & team starts with explicit company creation, then offers personal/company space switching.
 - [Client workspace authority](client-workspace-authority.md) — explicit request scope, optional groups and company membership never confer another customer's commercial authority.
 - [Demo access policy](demo-access-policy.md) — keep both demo URLs working independently, but hide their links from public navigation.
-- [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales access includes assisted sales; owned-draft discard uses original creator; sales stages gate sending/payment; TOKU is separate.
+- [Commercial lifecycle intent](commercial-lifecycle-intent.md) — Sales includes assisted sales; discard needs creator authority and target-specific activation evidence; TOKU is separate.
 - [Commercial outcome intent](commercial-outcome-intent.md) — Confirmada is a booking, Cerrada is successful performance; cancellation sales formulas remain separately approval-gated.
 - [Toku scope boundaries](toku-scope-boundaries.md) — links and checkout, all enabled Mexico methods, preserve Stripe, webhook-only paid authority, CFDI foundations only.
 - [Quote commercial approval](quote-commercial-approval.md) — payment-backed sales confirmation is separate from dispatch; financial rules and legacy mapping need explicit owner approval.
