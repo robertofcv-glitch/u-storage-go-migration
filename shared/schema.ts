@@ -152,6 +152,7 @@ export const ADMIN_REQUEST_STATUS = {
   PENDING: 'pending',
   APPROVED: 'approved',
   DENIED: 'denied',
+  SUPERSEDED: 'superseded',
 } as const;
 
 // Admin access requests - for users requesting admin access
@@ -183,7 +184,7 @@ export const adminAccessRequests = pgTable("admin_access_requests", {
   phone: text("phone"),
   company: text("company"),
   justification: text("justification"), // Why they need admin access
-  status: text("status").default('pending').notNull(), // pending, approved, denied
+  status: text("status").default('pending').notNull(), // pending, approved, denied, superseded
   reviewedBy: varchar("reviewed_by").references(() => users.id),
   reviewedAt: timestamp("reviewed_at"),
   reviewNotes: text("review_notes"), // Notes from reviewer (especially for denial)

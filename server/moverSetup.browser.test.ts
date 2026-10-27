@@ -53,6 +53,7 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
   const vite = await createVite({
     configFile: false, root: process.cwd(), cacheDir: path.join(directory, "cache"),
     css: { postcss: { plugins: [] } },
+    optimizeDeps: { entries: [path.resolve("client/src/pages/mover/MoverSetup.browser.fixture.tsx")] },
     plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
     resolve: { alias: [
       { find: "@/contexts/PartnerCompanyContext", replacement: context },
@@ -76,7 +77,7 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     page.on("pageerror", error => errors.push(error.message));
     for (const [language, width, id] of [["en", 1280, company], ["es", 390, other]] as const) {
       await page.setViewportSize({ width, height: 850 });
-      await page.goto(`${base}/mover/dashboard/company?language=${language}&partnerCompany=${id}`);
+      await page.goto(`${base}/mover/dashboard/company?language=${language}&partnerCompany=${id}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
       const es = language === "es";
       await page.getByRole("heading", { name: es ? "Empresa y equipo" : "Company & team", exact: true }).waitFor();
       await page.getByText(es ? /El perfil cumple los requisitos/ : /Complete these company profile details/).waitFor();

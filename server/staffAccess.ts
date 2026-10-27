@@ -68,6 +68,7 @@ export async function submitStaffApplication(userId: string, fields: {
   const current = await applicant(userId, evidence);
   if (!isStaffEmail(current.email)) throw new StaffAccessError("STAFF_EMAIL_NOT_ALLOWED", 403);
   return getAccountDatabase().transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${current.email}))`);
     const [locked] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
     const [identity] = await tx.select().from(authIdentities).where(eq(authIdentities.userId, userId)).for("share");
     if (!locked?.isActive || !sameEmail(locked.email, current.email) || identity?.subject !== current.identity.subject)
@@ -112,6 +113,7 @@ export async function reviewStaffApplication(actor: Actor, requestId: string,
   }
   return getAccountDatabase().transaction(async tx => {
     await lockReviewer(tx, actor);
+    if (proof) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${proof.email}))`);
     const [request] = await tx.select().from(adminAccessRequests).where(eq(adminAccessRequests.id, requestId)).for("update");
     if (!request || request.status !== "pending") throw new StaffAccessError("REQUEST_NOT_PENDING");
     let targetId = request.userId;

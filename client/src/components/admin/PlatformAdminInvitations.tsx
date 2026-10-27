@@ -8,6 +8,7 @@ import { useCurrentIdentity } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
 import { invalidateOrganizationQueries } from "@/lib/organization";
 import { useToast } from "@/hooks/use-toast";
+import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,6 +27,7 @@ interface PlatformInvitation {
   expiresAt?: string | null;
   acceptedAt?: string | null;
   acceptedUserId?: string | null;
+  supersededByDirectGrant?: boolean;
   version: number;
 }
 
@@ -180,7 +182,7 @@ export function PlatformAdminInvitations() {
   const statusText = (status: string) => ({
     draft: es ? "No invitado" : "Not invited",
     pending: es ? "Pendiente" : "Pending",
-    accepted: es ? "Aceptada" : "Accepted",
+    accepted: es ? "Aceptada por destinatario" : "Accepted by recipient",
     revoked: es ? "Revocada" : "Revoked",
     not_sent: es ? "No enviada" : "Not sent",
     blocked: es ? "Bloqueada" : "Blocked",
@@ -202,6 +204,9 @@ export function PlatformAdminInvitations() {
           </CardDescription>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/admin/dashboard/usuarios?tab=administration" className="inline-flex h-9 items-center justify-center rounded-md border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <UserRoundCheck className="mr-2 h-4 w-4" />{es ? "Asignar a cuenta existente" : "Assign existing account"}
+          </Link>
           <Button variant="outline" size="sm" onClick={() => void invitations.refetch()} disabled={invitations.isFetching || !!identity.data?.isImpersonated || !identity.isSuccess}>
             <RefreshCw className={`mr-2 h-4 w-4 ${invitations.isFetching ? "animate-spin" : ""}`} />{es ? "Actualizar" : "Refresh"}
           </Button>
@@ -265,7 +270,8 @@ export function PlatformAdminInvitations() {
             {!active.length ? <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{es ? "Aún no hay invitaciones aceptadas en esta lista." : "There are no accepted invitations in this list yet."}</div> :
               <div className="divide-y rounded-lg border">{active.map(item => <div key={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0"><p className="font-medium">{item.fullName}</p><p className="break-all text-sm text-muted-foreground">{item.email}</p></div>
-                <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{platformRoleLabel({ slug: item.roleSlug, name: item.roleName }, i18n.language)}</Badge><Badge>{statusText(item.status)}</Badge>{item.acceptedAt && <span className="text-xs text-muted-foreground">{es ? "Aceptada" : "Accepted"} · {dateLabel(item.acceptedAt, es ? "es-MX" : "en-US")}</span>}</div>
+                <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{platformRoleLabel({ slug: item.roleSlug, name: item.roleName }, i18n.language)}</Badge><Badge>{statusText(item.status)}</Badge><span className="text-xs text-muted-foreground">{es ? "Envío" : "Delivery"}: <span className="font-medium text-foreground">{statusText(item.deliveryStatus)}</span></span>{item.acceptedAt && <span className="text-xs text-muted-foreground">{es ? "Aceptada" : "Accepted"} · {dateLabel(item.acceptedAt, es ? "es-MX" : "en-US")}</span>}</div>
+                {item.status === "revoked" && item.supersededByDirectGrant && <p className="text-xs text-muted-foreground">{es ? "Esta invitación fue reemplazada administrativamente por una asignación directa; no fue aceptada por el destinatario." : "This invitation was administratively superseded by a direct access assignment; it was not accepted by the recipient."}</p>}
               </div>)}</div>}
           </div>
           {roles.length === 0 && <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-950"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{es ? "No hay roles activos con una política válida para asignar. Revisa las definiciones y módulos en la administración de roles; después actualiza este panel. No se crean roles automáticamente." : "No active roles with a valid policy are available to assign. Review role definitions and modules in role administration, then refresh this panel. Roles are not created automatically."}</div>}
@@ -284,6 +290,9 @@ export function PlatformAdminInvitations() {
           {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
         </div>
         <DialogFooter>
+          {!editing && email.trim() && <Link href={`/admin/dashboard/usuarios?tab=administration&grantSearch=${encodeURIComponent(email.trim())}`} className="inline-flex h-10 items-center justify-center rounded-md px-3 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {es ? "Buscar cuenta existente" : "Find existing account"}
+          </Link>}
           <Button variant="outline" onClick={() => { setDialogOpen(false); resetForm(); }}>{es ? "Cancelar" : "Cancel"}</Button>
           <Button onClick={() => saveMutation.mutate({ fullName: fullName.trim(), email: email.trim(), roleSlug, ...(editing ? { id: editing.id, version: editing.version } : {}) })} disabled={!canManage || !roles.some(role => role.slug === roleSlug) || !fullName.trim() || !email.trim() || !roleSlug || saveMutation.isPending}>
             {saveMutation.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar" : "Save")}

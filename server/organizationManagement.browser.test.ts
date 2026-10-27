@@ -41,6 +41,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
   const added: any[] = [];
   const pending: any[] = [];
   let superadmin = true, mutationFailure = false;
+  const directGrants = new Set<string>();
   const protectedReads: string[] = [], writes: any[] = [], errors: string[] = [];
   const memberships = () => [{ membership: { id: "owner-member", companyId: "company-0", userId: owner.id, role: "owner", status: "active" }, user: owner },
     { membership: member, user: person }, ...added.filter(row => row.companyId === "company-0").map(row => ({ membership: row, user: colleague })),
@@ -61,6 +62,19 @@ test("organization workspace renders navigation, creation, two-way membership ch
       activePlatformRole: superadmin ? "super_admin" : "directory", platformRoles: [superadmin ? "super_admin" : "directory"],
       effectivePermissions: superadmin ? ["*"] : ["module:users"], roles: [{ role: "admin", isActive: true }] }, isImpersonated: false });
     if (p === "/api/staff-access/reviewer") return send({ canReview: superadmin, roles: [{ slug: "operations", name: "Operations" }] });
+    if (p === "/api/admin/internal-access/accounts") return send({ accounts: [colleague] });
+    if (p.startsWith("/api/admin/internal-access/accounts/")) {
+      const account = p.endsWith("/person") ? person : colleague;
+      return send({ account, state: directGrants.has(account.id) ? "staff" : "nonstaff",
+        eligible: !directGrants.has(account.id), reason: null,
+        roles: [{ slug: "operations", name: "Operations" }], assignedRoles: directGrants.has(account.id) ? ["operations"] : [] });
+    }
+    if (p === "/api/admin/internal-access/grants" && method === "POST") {
+      const body = route.request().postDataJSON(); writes.push(body);
+      if (mutationFailure) return send({ code: "INTERNAL_ACCESS_UNAVAILABLE" }, 503);
+      directGrants.add(body.targetUserId);
+      return send({ granted: true, roleSlug: body.roleSlug });
+    }
     if (["/api/admin/access-requests", "/api/admin/admins", "/api/admin/platform-invitations", "/api/admin/platform-roles"].includes(p)) {
       protectedReads.push(p);
       if (p.endsWith("access-requests")) return send({ requests: [{ id: "application", fullName: "Pending applicant", email: "staff@example.test", status: "pending", createdAt: "2026-10-01T12:00:00Z" }] });
@@ -71,7 +85,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: false, reason: "forbidden" });
     if (p === "/api/admin/organization/mover-owners") return send({ users: [owner, person, colleague] });
     if (p === "/api/admin/organization/companies") return send({ organizations: companies });
-    if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover"], status: "active", platformRoles: [], memberships: personMemberships() }, colleague] });
+    if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover", ...(directGrants.has(person.id) ? ["admin"] : [])], status: "active", platformRoles: directGrants.has(person.id) ? ["operations"] : [], memberships: personMemberships() }, { ...colleague, profiles: ["client", ...(directGrants.has(colleague.id) ? ["admin"] : [])], platformRoles: directGrants.has(colleague.id) ? ["operations"] : [] }] });
     if (p === "/api/admin/organization/reconciliation") return send({ parity: "ok", ownerConflicts: [{ companyId: "company-0", userId: "person", reason: "Review owner mapping" }] });
     if (p === "/api/admin/companies" && method === "POST") {
       const body = route.request().postDataJSON(); writes.push(body);
@@ -120,7 +134,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
       }
       return send({ user: person });
     }
-    if (p === "/api/admin/users/person/roles") return send({ roles: [{ role: "client", isActive: true }, { role: "mover", isActive: true }], platformRoles: [], effectivePermissions: [] });
+    if (p === "/api/admin/users/person/roles") return send({ roles: [{ role: "client", isActive: true }, { role: "mover", isActive: true }, ...(directGrants.has(person.id) ? [{ role: "admin", isActive: true }] : [])], platformRoles: directGrants.has(person.id) ? [{ slug: "operations", name: "Operations", isActive: true, modules: ["module:quotes"] }] : [], effectivePermissions: [] });
     if (p === "/api/admin/users/person/memberships") return send({ memberships: personMemberships() });
     if (p.endsWith("/quotes")) return send({ quotes: [] });
     if (p.endsWith("/addresses")) return send({ addresses: [] });
@@ -237,6 +251,16 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByTestId("button-user-lifecycle").click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Confirm reactivation", exact: true }).click();
     assert.ok(!(await page.locator("body").innerText()).includes("SQL private payload"));
+    await page.getByRole("tab", { name: "Internal access", exact: true }).click();
+    assert.equal(await page.getByText("This account has a legacy administrative record", { exact: false }).count(), 0);
+    await selectPlatformOption(page.getByLabel("Platform role", { exact: true }), "operations");
+    await page.getByRole("button", { name: "Review assignment", exact: true }).click();
+    const personGrant = page.getByRole("dialog");
+    assert.ok((await personGrant.innerText()).includes(person.email));
+    assert.ok((await personGrant.innerText()).includes(person.fullName));
+    await personGrant.getByRole("button", { name: "Assign role now", exact: true }).click();
+    await page.getByText("This account already has internal access:", { exact: false }).waitFor();
+    assert.ok(directGrants.has(person.id));
     await visit("?tab=companies");
     for (const type of ["client", "partner"]) {
       await page.getByRole("button", { name: type === "client" ? "Create client" : "Create Mover", exact: true }).click();
@@ -250,6 +274,15 @@ test("organization workspace renders navigation, creation, two-way membership ch
     }
     await page.getByRole("tab", { name: /Administration/ }).click();
     await page.getByText("Staff access applications", { exact: false }).waitFor();
+    await page.getByLabel("Search existing account", { exact: true }).fill("colleague");
+    await page.getByRole("option", { name: /Colleague Existing Account/ }).click();
+    await selectPlatformOption(page.getByLabel("Platform role", { exact: true }), "operations");
+    await page.getByRole("button", { name: "Review assignment", exact: true }).click();
+    const administrationGrant = page.getByRole("dialog");
+    assert.ok((await administrationGrant.innerText()).includes(colleague.email));
+    await administrationGrant.getByRole("button", { name: "Assign role now", exact: true }).click();
+    await page.getByText("This account already has internal access:", { exact: false }).waitFor();
+    assert.ok(directGrants.has(colleague.id));
     await page.getByRole("tab", { name: "Companies", exact: true }).click();
     const diagnostics = page.locator("details");
     assert.equal(await diagnostics.getAttribute("open"), null);

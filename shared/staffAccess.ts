@@ -9,7 +9,7 @@ export function isStaffEmail(email: string): boolean {
 export type StaffApplication = {
   id: string; email: string; fullName: string; phone?: string | null;
   company?: string | null; justification?: string | null;
-  status: "pending" | "approved" | "denied"; createdAt: string;
+  status: "pending" | "approved" | "denied" | "superseded"; createdAt: string;
   reviewNotes?: string | null;
 };
 export type StaffApplicationStatus = {

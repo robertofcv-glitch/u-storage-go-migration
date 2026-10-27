@@ -23,7 +23,45 @@ permissions; an empty permission list means no module access.
 - During impersonation, administration checks use the original operator's
   identity and selected workspace, not the target customer's permissions.
 
-## Read-only reconciliation
+## Explicit grants to existing accounts
+
+An effective, non-impersonating superadministrator can use Usuarios → person →
+Acceso interno or Administración → Asignación directa de acceso. Search is
+bounded to 12 linked registered accounts, with at least two characters; lookup
+does not authorize anything. The selected account must be active and linked to
+exactly one verified Clerk primary corporate email, matching its local account
+and retained verified identity evidence. Unclaimed prospects and ambiguous links
+require identity review, not a grant.
+
+`GET /api/admin/internal-access/accounts/:id` is the authoritative eligibility
+projection. `POST /api/admin/internal-access/grants` requires the exact reviewed
+account ID, email and restricted role slug. It revalidates actor, target linkage
+and the active, nonretired role policy transactionally. It cannot assign Super
+Admin, replace an existing staff policy, or repair legacy staff implicitly.
+Legacy Admin without a platform role is labeled separately and uses the
+established reviewed role-management action. When that action must create
+missing compatibility flags, it initializes them as restricted, not broad defaults.
+
+Direct assignment requires no application, invitation, email or acceptance.
+The grant adds/reactivates Cliente, Admin and exactly the selected platform role;
+company and Mover relationships are unchanged. Compatibility flags initialize
+false. Existing-admin edits remain separate. The normal authenticated identity
+resolver exposes the permitted workspace on its next read, without registration.
+
+Pending matching invitations are revoked and tokens cleared with attributable
+`admin.invitation.superseded_by_direct_grant` evidence; original delivery and
+recipient-acceptance fields remain untouched. Pending matching applications
+become `superseded`, not approved or recipient-accepted. A conflicting linked
+applicant requires review. Queued or uncertain delivery blocks assignment until
+its outcome is reviewed. Shared email locks serialize submission, approval,
+invitation acceptance and direct grant; invitation-row locks and versions
+coordinate sends. Audit failure rolls back the complete grant.
+
+The dedicated account writer is used without changing global read-only,
+migration, outbound or launch protections. No real account was granted access,
+no email was sent, and no publication or production change is authorized here.
+
+## Read-only reconciliation procedure
 
 Run `npx tsx scripts/preview-platform-role-reconciliation.ts` in the intended
 environment. It uses a read-only transaction and outputs a deterministic

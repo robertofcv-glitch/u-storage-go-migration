@@ -105,6 +105,10 @@ test("public Socio intent, required name, retries, selection, removal and honest
       await page.getByTestId("button-become-partner").click();
       await page.getByRole("button", { name: /^(Create account|Crear cuenta)$/ }).click();
       assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), "/mover/onboarding");
+      // Account names are collected by the application before the provider signup.
+      await page.locator("#signup-first-name").fill("Synthetic");
+      await page.locator("#signup-last-name").fill("Member");
+      await page.getByRole("button", { name: /^(Continue|Continuar)$/ }).click();
       await page.getByRole("button", { name: language === "es" ? "Synthetic Email" : "Synthetic Google" }).click();
       await page.getByTestId("input-company-name").waitFor();
       assert.equal(new URL(page.url()).pathname, "/mover/onboarding");

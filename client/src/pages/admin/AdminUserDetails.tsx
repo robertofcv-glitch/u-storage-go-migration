@@ -35,6 +35,7 @@ import { OrganizationRelationships } from "@/components/admin/OrganizationRelati
 import { AccountIdentity } from "@/components/AccountIdentity";
 import { organizationMembershipRoles, organizationRoleLabel } from "@shared/organization";
 import { MembershipStatusControl } from "@/components/admin/MembershipStatusControl";
+import { DirectInternalAccess } from "@/components/admin/DirectInternalAccess";
 
 interface UserDetails {
   id: string;
@@ -790,21 +791,10 @@ export default function AdminUserDetails() {
         />}
 
         {activeProfile === 'admin' && canManagePlatformRoles && (
-          <div className="space-y-6">
-            <Card ref={adminAccessRef} tabIndex={-1} data-testid="card-admin-access">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Shield className="h-5 w-5" />
-                  {lang === 'es' ? 'Acceso administrativo' : 'Administrative access'}
-                </CardTitle>
-                <CardDescription>
-                  {lang === 'es'
-                    ? 'El rol determina los espacios y secciones visibles en el panel administrativo.'
-                    : 'The role determines which workspaces and sections are visible in the admin dashboard.'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                {rolesError || catalogError ? <div role="alert" className="space-y-2 text-sm"><p>{lang === "es" ? "No se pudo cargar el acceso interno." : "Could not load internal access."}</p><Button variant="outline" onClick={() => { void refetchRoles(); void refetchCatalog(); }}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : rolesLoading || catalogLoading ? <p role="status">{lang === "es" ? "Cargando acceso…" : "Loading access…"}</p> : !hasAdminProfile ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Esta cuenta no tiene acceso interno. Usa Administración para guardar una invitación o aprobar una solicitud verificada; una membresía de empresa nunca otorga acceso a la plataforma." : "This account has no internal access. Use Administration to save an invitation or approve a verified application; company membership never grants platform access."}</p> : canManagePlatformRoles && platformRoleCatalog?.roles?.length ? (
+          <div className="space-y-6" ref={adminAccessRef} tabIndex={-1}>
+            <DirectInternalAccess personId={user.id} legacyPanel={
+              <div className="space-y-5" data-testid="card-admin-access">
+                {rolesError || catalogError ? <div role="alert" className="space-y-2 text-sm"><p>{lang === "es" ? "No se pudo cargar el acceso interno." : "Could not load internal access."}</p><Button variant="outline" onClick={() => { void refetchRoles(); void refetchCatalog(); }}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div> : rolesLoading || catalogLoading ? <p role="status">{lang === "es" ? "Cargando acceso…" : "Loading access…"}</p> : canManagePlatformRoles && platformRoleCatalog?.roles?.length ? (
                   <div className="flex flex-col gap-3 rounded-xl border bg-muted/20 p-4 sm:flex-row sm:items-end">
                     <div className="flex-1 space-y-2">
                       <Label htmlFor="admin-platform-role">{lang === 'es' ? 'Rol administrativo' : 'Admin role'}</Label>
@@ -847,13 +837,14 @@ export default function AdminUserDetails() {
                   </p>
                 )}
 
-                {assignedPlatformRoles.length === 0 ? (
+                {hasAdminProfile && assignedPlatformRoles.length === 0 && (
                   <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
                     {lang === 'es'
-                      ? 'Este usuario tiene el perfil Admin, pero todavía no tiene un rol de espacios asignado.'
-                      : 'This user has an Admin profile but does not yet have a workspace role assigned.'}
+                      ? 'Esta cuenta tiene un perfil administrativo, pero no tiene un rol de plataforma asignado.'
+                      : 'This account has an administrative profile, but no platform role is assigned.'}
                   </div>
-                ) : assignedPlatformRoles.map((role) => {
+                )}
+                {assignedPlatformRoles.map((role) => {
                   const roleModules = role.modules.includes('*') ? concreteAdminModules : role.modules;
                   const workspaces = getAdminPermissionWorkspaces(adminSidebarLinks, roleModules, i18n.language, workspaceLayoutData?.layout);
                   return (
@@ -896,8 +887,8 @@ export default function AdminUserDetails() {
                     </div>
                   );
                 })}
-              </CardContent>
-            </Card>
+              </div>
+            } />
           </div>
         )}
 

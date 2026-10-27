@@ -5,6 +5,17 @@ description: Testing callback and local Chromium availability can differ in this
 
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 
+Use explicit response gates when asserting a pending browser request, not a
+fixed short transport delay.
+
+**Why:** Parallel completion validation can pause browser commands long enough
+for a fixed delay to expire. A correct refreshed option then looks like a stale
+cached option, producing intermittent failures that do not reproduce in isolation.
+
+**How to apply:** Hold the synthetic response until the loading/no-stale-content
+assertions complete, then release it and assert the fresh result. Do not weaken
+eligibility checks or remove the pending-state assertion.
+
 For isolated Vite component fixtures, module interception must account for
 both import aliases and their expanded absolute paths.
 

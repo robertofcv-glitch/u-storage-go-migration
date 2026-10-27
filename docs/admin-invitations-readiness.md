@@ -338,6 +338,27 @@ For historical repair, obtain separate owner authorization:
 
 ## Separately authorized real-provider acceptance checklist
 
+### Existing verified accounts: direct assignment is separate
+
+For an already registered, active, verified corporate account, use the explicit
+existing-account action in Administración or its person record. The confirmation
+shows the name, email and selected restricted role and grants immediately without
+email or recipient acceptance. A staff application is not a prerequisite.
+Invitations remain available for recipients who still need to register or verify
+their identity; searching or following the existing-account link never grants.
+
+Saved drafts show No invitado / Envío: No enviada. Provider acceptance means
+only that the provider accepted the send request, not inbox delivery. Failed,
+queued and uncertain outcomes remain distinct. A direct grant supersedes pending
+invitations administratively: history shows revocation by direct assignment,
+not acceptance by the recipient, and retains the actual delivery evidence.
+Queued/uncertain delivery requires technical review before a direct grant.
+
+Isolated direct-grant checks use synthetic Clerk evidence and local PostgreSQL.
+They cover authorization, identity restrictions, exact permissions and preserved
+client/Mover relationships, concurrency, stale approvals and full rollback.
+These results do not verify real Clerk sessions or real mailbox delivery.
+
 Use only owner-designated controlled accounts/recipients and the approved
 published origin. Record environment and evidence without secrets.
 

@@ -99,6 +99,11 @@ test("real staff application and reviewer components: submit, wait, assign role,
     await page.getByText("Confirmar con tu gerente.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Enviar una nueva solicitud", exact: true }).click();
     await page.getByLabel("Nombre completo").waitFor();
+    application.status = "superseded";
+    await page.goto(url);
+    await page.getByText("Solicitud sustituida por asignación administrativa directa", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Nombre completo").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Enviar una nueva solicitud", exact: true }).count(), 0);
     eligible = false;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(url);

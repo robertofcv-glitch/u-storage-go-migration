@@ -123,6 +123,7 @@ import { initializePreQuoteNotifications } from "./services/preQuoteNotification
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
+import { registerInternalAccessRouter } from "./internalAccess";
 import { preQuoteAutomationStatus, processPreQuoteNotifications, startPreQuoteNotificationWorker } from "./services/preQuoteNotifications";
 import { workerAuthorized, trackWorker } from "./services/workerExecution";
 import { quoteAuditContext } from "./quoteAuditContext";
@@ -345,6 +346,7 @@ export async function registerRoutes(
   app.use("/api", registerOperationsPartnersRouter());
   app.use("/api", registerAdminDeletionRouter());
   app.use("/api", registerStaffAccessRouter());
+  app.use("/api", registerInternalAccessRouter());
   app.use("/api", registerPlatformInvitationRouter());
   app.use("/api", registerSupportInboxRouter());
   // New support mail has exactly one approved primary sender. Legacy sender

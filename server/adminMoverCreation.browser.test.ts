@@ -38,6 +38,8 @@ test("Create Mover dialog: searchable owner, keyboard, responsive wrapping, safe
     { id: "owner-b", fullName: `Long ${"Identity".repeat(20)}`, email: `${"longemail".repeat(18)}@example.test` },
   ];
   let ownerFailure = false, ownerDelay = false, ownerReads = 0, created: any[] = [], companyReads = 0;
+  let ownerRefreshGate: Promise<void> | undefined;
+  let releaseOwnerRefresh: (() => void) | undefined;
   let createFailure = "", createDelay = false, staleOwner = false, writes: any[] = [];
   let deletionEnabled = false;
   await context.route("**/*", async route => {
@@ -59,7 +61,8 @@ test("Create Mover dialog: searchable owner, keyboard, responsive wrapping, safe
     }
     if (p === "/api/admin/organization/mover-owners") {
       ownerReads++;
-      if (ownerDelay) await new Promise(resolve => setTimeout(resolve, 650));
+      if (ownerRefreshGate) await ownerRefreshGate;
+      else if (ownerDelay) await new Promise(resolve => setTimeout(resolve, 650));
       return ownerFailure ? send({ message: "private SQL payload" }, 503) : send({ users: staleOwner ? owners.slice(0, 1) : owners });
     }
     if (p === "/api/admin/organization/companies") { companyReads++; return send({ organizations: created }); }
@@ -195,10 +198,15 @@ test("Create Mover dialog: searchable owner, keyboard, responsive wrapping, safe
       await page.getByRole("option", { name: /Long Identity/ }).click();
       await modal().getByRole("button", { name: "Cancel", exact: true }).click();
       ownerDelay = true; staleOwner = true;
+      // Hold the refresh until the stale-cache assertion has run. A fixed
+      // delay can elapse between browser commands on a loaded validation host.
+      ownerRefreshGate = new Promise<void>(resolve => { releaseOwnerRefresh = resolve; });
       await page.getByRole("button", { name: label, exact: true }).click();
       await picker().click();
       await page.getByText("Loading accounts...", { exact: true }).waitFor();
       assert.equal(await page.getByRole("option").count(), 0, "No stale cached options during reopen");
+      releaseOwnerRefresh!();
+      ownerRefreshGate = undefined;
       await page.getByRole("option", { name: /Ana Existing/ }).waitFor();
       assert.equal(await page.getByRole("option", { name: /Long Identity/ }).count(), 0);
       await page.keyboard.press("Escape");

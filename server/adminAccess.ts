@@ -100,6 +100,10 @@ export async function assignPlatformAdminRole(input: {
 
     await tx.insert(adminPermissions).values({
       userId: input.targetUserId,
+      // Missing legacy policy is not evidence of broad compatibility grants.
+      // Existing reviewed flags are preserved by the conflict update below.
+      canManageUsers: false, canManageMovers: false, canManageQuotes: false,
+      canManageSettings: false, canAccessDatabase: false, canManageAdmins: false,
       isSuperAdmin: input.newRole === "super_admin",
       updatedBy: input.actorId,
     }).onConflictDoUpdate({

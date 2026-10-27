@@ -173,6 +173,7 @@ export async function acceptPlatformInvitation(who: StaffActor, context?: Invita
   return getAccountDatabase().transaction(async tx => {
     if (!initial.issuerId) return fail("ISSUER_REVIEW_REQUIRED");
     await lockReviewer(tx, { id: initial.issuerId, activeRole: "super_admin" });
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${proof.email}))`);
     const [row] = await tx.select().from(platformInvitations).where(eq(platformInvitations.id, initial.id)).for("update");
     if (!row || row.tokenHash !== context?.tokenHash || row.version !== initial.version) return fail("INVITATION_CHANGED");
     pending(row);
@@ -240,8 +241,11 @@ export function registerPlatformInvitationRouter() {
       const delivery = invitationOnlyEnabled()
         ? await invitationOnlyReadiness()
         : { ready: false, reason: "INVITATION_EMAIL_NOT_CONFIGURED" };
+      const superseded = await database.select({ id: activityLogs.entityId }).from(activityLogs)
+        .where(eq(activityLogs.action, "admin.invitation.superseded_by_direct_grant"));
       res.json({ invitations: (await database.select().from(platformInvitations).orderBy(desc(platformInvitations.createdAt)))
-        .map(row => ({ ...dto(row), roleName: roles.find((r: any) => r.slug === row.roleSlug)?.name || row.roleSlug })), roles, delivery });
+        .map(row => ({ ...dto(row), supersededByDirectGrant: superseded.some(item => item.id === row.id),
+          roleName: roles.find((r: any) => r.slug === row.roleSlug)?.name || row.roleSlug })), roles, delivery });
     }
     catch (error) { errorResponse(res, error, stage); }
   });

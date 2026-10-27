@@ -17,6 +17,20 @@ and wait for superadmin approval and role assignment. Preserve existing
 account access; this request did not authorize revoking existing staff.
 Keep outbound/migration protections unchanged.
 
+Existing registered, active, verified corporate accounts can instead receive
+an explicitly confirmed restricted role directly from an effective
+superadministrator, without applying or accepting an invitation. This is not
+automatic access from email, registration or company membership.
+
+**Why:** The owner requested a complete existing-account assignment workflow in
+both the person's internal-access panel and Administración, without requiring
+the registered recipient to apply or accept mail.
+
+**How to apply:** Keep first-time direct assignment separate from existing-admin
+role changes and invitation acceptance. Preserve Cliente and Mover/company
+relationships. Superseding an outstanding approval is an administrative action,
+not evidence of recipient acceptance or email delivery.
+
 Ordinary clients start immediately without manual approval, and every active
 platform administrator must also retain client access. A pending or denied staff
 application is not a reason to block otherwise permitted client use.
