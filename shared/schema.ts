@@ -2557,6 +2557,7 @@ export interface ResolvedPricing {
 
 // Quote with full details for admin view
 export interface QuoteWithDetails extends Quote {
+  inventoryLoad?: import("./inventoryLoad").InventoryLoad;
   /** Historical rows are retained; missing optional bidding evidence is unknown. */
   biddingMetadataUnavailable?: boolean;
   /** Read-only commercial projection; not a persisted column. */

@@ -102,6 +102,10 @@ interface QuoteDetails {
   estimatedCost: string | null;
   estimatedCostHigh: string | null;
   estimatedCurrency: string | null;
+  inventoryLoad?: import("@shared/inventoryLoad").InventoryLoad;
+  requiredVehicleVolumeM3?: number | string | null;
+  requiredVehicleWeightKg?: number | null;
+  requiredCrewCount?: number | null;
   suggestedPrice: string | null;
   finalPrice: string | null;
   workflowMode?: string | null;
@@ -823,7 +827,7 @@ export default function AdminQuoteDetails() {
 
   const currentStatus = quoteStageForRecord(quote);
   const isWon = currentStatus === QUOTE_STAGE.CLOSED_WON;
-  const commercialStateVerified = commercialStateQuery.isSuccess && !commercialStateQuery.isFetching && !commercialStateQuery.isError;
+  const commercialStateVerified = commercialStateQuery.isSuccess && !commercialStateQuery.isError;
   const commercialStage = commercialStateVerified ? commercialStateQuery.data.stage : quoteWorkspaceStage(quote);
   const commercialStageLabel = commercialStateVerified
     ? (lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en)

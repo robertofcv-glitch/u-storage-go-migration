@@ -53,6 +53,8 @@ type Props = {
      finalReview?: { endpointIdentities?: { fromPlaceId?: string | null; toPlaceId?: string | null; fromBranchId?: string | null; toBranchId?: string | null }; ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; active?: boolean; legacyFlag?: string | null; reconfirmed?: boolean }> } | null;
     user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;
      requiredVehicleVolumeM3?: number | string | null; requiredVehicleWeightKg?: number | null;
+      requiredCrewCount?: number | null;
+      inventoryLoad?: import("@shared/inventoryLoad").InventoryLoad;
      storageExistingAreaM2?: number | string | null; storageExistingHeightM?: number | string | null;
      storageContractStatus?: string | null; storageRentalIntent?: string | null; serviceMode?: string | null;
       storageBranchId?: string | null; storageBranchBrand?: string | null; storageBranchName?: string | null; storageMoveType?: string | null;
@@ -553,6 +555,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     previousWorkspacePermission.current = workspace.data?.editable;
   }, [workspace.data?.editable]);
   const commercialStage = !commercial.isError && commercial.data?.stage || "needs_review";
+  // Keep the last successfully verified stage during a background refresh.
+  // Gating mount on isFetching makes Nueva's shared observer refetch/unmount in a loop.
+  const commercialVerified = commercial.isSuccess && !commercial.isError;
   const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
     draft: {
       title: t(lang, "Completar borrador", "Complete draft"),
@@ -604,7 +609,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     title: t(lang, "Etapa comercial no verificada", "Commercial stage unverified"),
     summary: t(lang, "Falló la consulta de evidencia. Reintenta la verificación; esto no clasifica la solicitud como histórica ni como Nueva.", "The evidence request failed. Retry verification; this does not classify the request as historical or New."),
     action: t(lang, "Ver detalles guardados", "View saved details"),
-  } : commercial.isLoading ? {
+  } : !commercialVerified ? {
     title: t(lang, "Verificando etapa comercial", "Verifying commercial stage"),
     summary: t(lang, "Espera la lectura de evidencia antes de iniciar acciones.", "Wait for evidence verification before starting actions."),
     action: t(lang, "Ver detalles guardados", "View saved details"),
@@ -635,7 +640,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{formatAppointment(paymentDeadline, { timezone: [...(quote?.offers || quote?.offerHistory || [])].sort((a: any, b: any) => b.version - a.version).find((o: any) => !o.supersededAt)?.snapshot?.serviceTimezone || (service.data as any)?.snapshot?.timezone }, lang)}</p></div>
             </div>}
-            {commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
+            {commercialVerified && commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
             {commercialStage === "under_review" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Llamada de revisión", "Customer review call")}</p>
@@ -670,16 +675,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
             {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}
             <div className="flex flex-wrap gap-2">
-              {["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
+              {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
                 if (commercialStage === "sent") {
                   document.getElementById("sent-quote-followup")?.scrollIntoView({ behavior: "smooth", block: "start" });
                   return;
                 }
-                onNavigate?.(commercialStage === "under_review" || commercialStage === "submitted_new" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");
+                onNavigate?.(commercialStage === "under_review" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");
               }}>
                 {commercialStage === "sent" || commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
                 {workspaceStageMessage.action}
-              </Button>}
+              </Button>)}
               {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Ver ofertas y pagos", "View offers and payments")}</Button>}
               {commercialStage === "confirmed" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir evidencia financiera", "Open finance evidence")}</Button>}
             </div>

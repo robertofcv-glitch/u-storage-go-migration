@@ -141,6 +141,13 @@ Title **Solicitud recibida / Request received**. Display in this order:
 3. **Inventario y alcance / Inventory and scope**: every item, quantity, room,
    category and notes; requested core/add-on services, quantities and customer notes.
    Use exact service IDs; preserve historical selection labels and snapshots.
+    Show estimated inventory m³/kg, per-item category-average evidence and coverage
+    separately from recorded operational vehicle/crew requirements. Exact configured
+    category keys may support an explicitly labeled estimate; names, prices, default
+    densities and unknown categories cannot supply measurements. Partial totals are
+    not complete load requirements. Preserve capture/recalculation snapshots only
+    while they match the saved inventory; otherwise identify current configuration
+    estimates and missing measurements. Storage m² is not inventory m³.
 4. **Archivos y estimación / Files and estimate**: authorized attachment preview/
    download, capture-time estimate/range/currency labeled preliminary, known
    access requirements, missing fields and unanswered questions.
@@ -158,6 +165,10 @@ as follow-up owner**. Existing assigned owner is visible; claim confirmation
 explicitly discloses replacement, never silently takes over. A changed owner
 since load produces a conflict instead. Read-only Details/Activity navigation
 and authorized structured closure remain secondary, not alternative stage shortcuts.
+Do not add a second “Revisar intake” button that merely sends the operator to
+Details; the complete read-only intake belongs here. A background stage refresh
+retains the last successful stage consistently in the summary, tab and workspace.
+A failed verification is an explicit error and never a new Nueva classification.
 
 ### 4.2 En revisión / In review — customer-call workspace
 

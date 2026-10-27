@@ -109,6 +109,7 @@ import { db } from "./db";
 import { captureQuoteProspect, registerProspectReturn } from "./services/clientProspects";
 import { assertProspectWriteReady } from "./services/quoteProspectReadiness";
 import { quoteReadStage } from "./quoteReadDiagnostics";
+import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { quoteBidReadProjection, quoteInvitationReadProjection } from "./quoteBiddingReadProjection";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import {
@@ -1892,6 +1893,7 @@ export class DatabaseStorage implements IStorage {
     }
     
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
+    const inventoryLoad = await quoteReadStage("quote-inventory", () => quoteInventoryLoad(result.quote, inventoryList));
     return {
       ...await quoteReadStage("quote-storage-metadata", () => readExistingStorageMetadata(result.quote)),
       ...await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(result.quote)),
@@ -1899,6 +1901,7 @@ export class DatabaseStorage implements IStorage {
       creator,
       followUpOwner,
       inventoryItems: inventoryList,
+      inventoryLoad,
       quoteServices: servicePeople,
       quoteAddOns: addOnsList.map(a => ({ addOn: a })),
       invitations: invitationsList,

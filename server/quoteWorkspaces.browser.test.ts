@@ -32,6 +32,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
    const context = await browser.newContext({ reducedMotion: "reduce" });
+   context.setDefaultTimeout(15_000);
+   context.setDefaultNavigationTimeout(30_000);
    let stage: CommercialState = "submitted_new";
   let commercialDelayMs = 0;
   let commercialOverride: CommercialState | null = null;
@@ -217,11 +219,17 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     }), "summary and lifecycle precede tabs, which precede selected workspace content");
   };
   try {
-     for (const width of [1440, 390, 320]) {
+     // A bounded matrix exercises this repair without claiming the much broader
+     // editor/payment/accessibility journey below has passed.
+     const intakeMatrixOnly = process.env.QUOTE_INTAKE_MATRIX_ONLY === "true";
+     for (const width of intakeMatrixOnly ? [1440, 390] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
-         for (stage of [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
-          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+         for (stage of intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+          if (intakeMatrixOnly) console.info("Intake matrix case", width, lang, stage);
+          if (intakeMatrixOnly) origin = { commercialStage: "submitted_new", workflowStatus: "submitted", commercialState: "submitted_new" };
+          await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`, { waitUntil: "domcontentloaded" });
+          if (intakeMatrixOnly) console.info("Intake matrix page loaded");
            const tabs = page.locator('nav[role="tablist"]');
            await tabs.getByRole("tab").nth(3).waitFor();
           assert.equal(await tabs.getByRole("tab").count(), 4);
@@ -315,6 +323,11 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            }), "existing quote-header actions stay readable within the viewport");
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
         }
+     if (intakeMatrixOnly) {
+       console.info("Nueva/under-review matrix only: full editor/payment journey intentionally not run");
+       if (width === 390 && lang === "es") return;
+       continue;
+     }
      // Exercise the actual call editor, not just static tab navigation.
      stage = "under_review";
      origin = {};

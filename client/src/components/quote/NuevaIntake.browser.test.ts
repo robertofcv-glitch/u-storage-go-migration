@@ -17,7 +17,8 @@ test("Nueva intake renders complete and missing records in both languages, with 
     configFile: false,
     root: process.cwd(),
     cacheDir: path.join(directory, "vite-cache"),
-    plugins: [(await import("@vitejs/plugin-react")).default()],
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } },
     appType: "custom",
@@ -81,8 +82,21 @@ test("Nueva intake renders complete and missing records in both languages, with 
     await page.getByTestId("nueva-intake").waitFor();
     await page.getByText("María Test").waitFor();
     await page.getByText("Frágiles; mantener arriba.").waitFor();
-    await page.getByText("12.4 m³").first().waitFor();
+    await page.getByTestId("intake-inventory").getByText("16 records", { exact: false }).waitFor();
+    await page.getByTestId("intake-inventory").getByText("35 counted units", { exact: false }).waitFor();
+    await page.getByTestId("intake-inventory").getByText("Complete coverage", { exact: true }).first().waitFor();
+    await page.getByText("Public quote", { exact: true }).waitFor();
+    await page.getByText("Mudanzas del Valle").first().waitFor();
+    await page.getByText("Lucía Captura").waitFor();
+    await page.getByText("owner@example.test").waitFor();
+    await page.getByTestId("intake-inventory").getByText("12.4 m³", { exact: false }).waitFor();
+    await page.getByTestId("intake-inventory").getByText("Required crew: 3", { exact: false }).waitFor();
+    await page.getByText("configured category averages", { exact: false }).first().waitFor();
+    assert.equal(await page.getByText("Unit value:", { exact: false }).count(), 0,
+      "inventory measurements are not item sale prices");
     await page.getByText("Saved cartons × 5", { exact: false }).waitFor();
+    await page.getByTestId("intake-pricing").getByText("Preliminary pricing · reference").waitFor();
+    await page.getByTestId("intake-unanswered").getByText("Confirm access details directly with the customer").waitFor();
     assert.equal(await page.getByTestId("intake-requested-date").textContent(), "Oct 18, 2026",
       "the API's midnight UTC calendar choice must not become October 17 in Mexico City");
     await page.getByTestId("intake-availability").getByText(/^Oct 18, 2026 ·/).waitFor();
@@ -151,11 +165,25 @@ test("Nueva intake renders complete and missing records in both languages, with 
     await page.goto(`${base}?lang=es&missing=1`, { waitUntil: "domcontentloaded" });
     await page.getByTestId("nueva-intake").waitFor();
     await page.getByText("Sin datos guardados").first().waitFor();
-    await page.getByText("El cliente no guardó artículos individuales.").waitFor();
+    await page.getByText("No hay artículos individuales registrados; esto no confirma que el inventario esté vacío.").waitFor();
     await page.getByRole("button", { name: "Pasar a Revisión" }).waitFor();
     await page.getByText("La adecuación solo compara capacidad estimada. No valida ruta, cuadrilla ni accesos.").waitFor();
+    await page.getByTestId("intake-pricing").getByText("Precio no registrado").waitFor();
+    await page.getByText("No proporcionado").first().waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "desktop layout has no horizontal overflow");
     assert.ok(requestPaths.some(p => p.endsWith("/intake-availability")));
+    assert.deepEqual(runtimeErrors, []);
+
+    await page.goto(`${base}?lang=en&load=partial`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("intake-inventory").getByText("Partial coverage / pending", { exact: true }).first().waitFor();
+    await page.getByText("No configured category match").waitFor();
+    assert.equal(await page.getByTestId("intake-inventory").getByText("—", { exact: true }).count(), 0,
+      "pending estimate measurements are shown as pending rather than as zero or a dash");
+
+    await page.goto(`${base}?lang=en&load=invalid`, { waitUntil: "domcontentloaded" });
+    await page.getByText("1 invalid quantities").waitFor();
+    await page.getByTestId("intake-inventory").getByText("Qty: Pending").waitFor();
+    await page.getByTestId("intake-inventory").getByText("Partial coverage / pending", { exact: true }).first().waitFor();
     assert.deepEqual(runtimeErrors, []);
   } finally {
     await context.close();

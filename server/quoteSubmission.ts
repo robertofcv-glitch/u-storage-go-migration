@@ -103,8 +103,11 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       // Session possession may submit an unowned draft, but may not claim it.
       const canClaim = Boolean(userId && verifiedEmail && contactEmail.success && verifiedEmail === contactEmail.data);
       const ownerId = quote.userId || (canClaim ? userId : null);
+      const { quoteInventoryLoad } = await import("./services/inventoryLoad");
+      const inventoryLoad = await quoteInventoryLoad(quote, inventory, tx, true);
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
+        finalReview: { ...quote.finalReview, inventoryLoad },
         // Unverified intake must not trigger partner solicitation.
         workflowStatus: ownerId ? "solicited" : "intake",
         userId: ownerId, companyId: quote.companyId || (ownerId ? companyId : null), updatedAt: new Date(),

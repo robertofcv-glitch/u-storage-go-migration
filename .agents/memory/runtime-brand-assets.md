@@ -17,3 +17,7 @@ the final deletion list; do not regenerate brand artwork to repair tracking.
 An unanchored brand directory rule also ignores the application's nested runtime
 assets. Keep narrowly scoped runtime exceptions, including their parent
 directories, rather than exposing unrelated ignored authoring and runtime trees.
+
+For a clean baseline comparison, check runtime brand components and PDF fonts
+before interpreting import or font-loading failures as behavior regressions.
+An archive of tracked files alone can omit these legacy runtime prerequisites.

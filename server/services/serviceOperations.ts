@@ -298,6 +298,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const originCountry = quote.fromAddress?.includes("México") ? "México" : undefined;
     const pricing = await storage.getResolvedPricing(originCity, originCountry);
     const categories = await storage.getInventoryCategories();
+    const { estimateInventoryLoad } = await import("@shared/inventoryLoad");
+    const inventoryLoad = estimateInventoryLoad(items, categories, new Date().toISOString(), "saved");
     const categoryWeights = new Map(categories.map(category => [
       category.key,
       Number.parseFloat(category.avgWeightKg?.toString() || "20"),
@@ -326,6 +328,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
       estimatedCostHigh: highEstimate.toFixed(2),
       estimatedCurrency: pricing.currency || "MXN",
       finalReview: { ...quote.finalReview,
+        inventoryLoad,
         estimateHistory: {
           original: quote.finalReview?.estimateHistory?.original || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },
           previous: quote.finalReview?.estimateHistory?.previous || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },

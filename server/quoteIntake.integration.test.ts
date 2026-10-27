@@ -131,7 +131,20 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
     const projection = await available.json();
     assert.equal(projection.windows[0].candidates[0].availability, "available");
     assert.equal(projection.windows[1].candidates[0].availability, "unknown");
-    assert.equal(projection.windows[0].candidates[0].suitability, "suitable");
+    assert.equal(projection.windows[0].candidates[0].suitability, "unknown",
+      "operational requirement fields without load evidence cannot establish suitability");
+    const { inventoryCategories, inventoryItems } = await import("@shared/schema");
+    const categoryKey = `intake-load-${crypto.randomUUID()}`;
+    await db.insert(inventoryCategories).values({
+      key: categoryKey, labelEs: "Carga de prueba", labelEn: "Fixture load", avgVolumeM3: "10", avgWeightKg: "500",
+    });
+    await db.insert(inventoryItems).values({ quoteId: fresh.id, itemName: "Fixture load", category: categoryKey, quantity: 1 });
+    const measured = await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json();
+    assert.equal(measured.windows[0].candidates[0].suitability, "suitable");
+    await db.insert(inventoryItems).values({ quoteId: fresh.id, itemName: "Unmatched load", category: "not-configured", quantity: 1 });
+    const partialLoad = await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json();
+    assert.equal(partialLoad.windows[0].candidates[0].suitability, "unknown",
+      "partial load totals must not establish suitability");
     assert.ok(!JSON.stringify(projection).includes("PRIVATE-PLATE"));
     assert.equal((await fetch(`${dispatchBase}/fleet`, { headers: headers(sales.id) })).status, dispatchAccessBefore,
       "reading candidates does not change existing dispatch permissions");

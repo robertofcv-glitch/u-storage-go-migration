@@ -5,6 +5,8 @@ import { quotes, partnerVehicles, moverProfiles, truckTypes, vehicleAvailability
 import { projectIntakeAvailability, requestedIntakeWindows } from "@shared/quoteIntakeAvailability";
 import { QuoteLifecycleError } from "./quoteLifecycle";
 import { configuredAppointmentCity } from "./cityAppointments";
+import { inventoryItems } from "@shared/schema";
+import { quoteInventoryLoad } from "./inventoryLoad";
 
 /** Minimal quote-scoped read projection; never exposes contact, plates, other
  * quote IDs, reservation IDs or dispatch write capabilities. No external traffic. */
@@ -15,7 +17,13 @@ export async function quoteIntakeAvailability(quoteId: string) {
     let originTimezone: string | null = null;
     try { originTimezone = (await configuredAppointmentCity(tx, saved.finalReview?.preparationDraft?.originCityId)).timezone; }
     catch { /* No fleet suitability claim until a configured origin is reviewed. */ }
-    const quote = { ...saved, originTimezone };
+    const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, saved.id));
+    const load = await quoteInventoryLoad(saved, items, tx);
+    // Operational requirements may predate the inventory. Never use partial sums
+    // or unrelated old truck fields to label the current load suitable.
+    const quote = { ...saved, originTimezone,
+      requiredVehicleVolumeM3: load.volumeComplete ? load.volumeM3 : null,
+      requiredVehicleWeightKg: load.weightComplete ? load.weightKg : null };
     const requested = requestedIntakeWindows(quote);
     if (!requested.windows.length) return projectIntakeAvailability(quote, []);
     const start = requested.windows[0].startsAt;

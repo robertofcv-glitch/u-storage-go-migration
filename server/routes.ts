@@ -154,6 +154,7 @@ import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
+import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
@@ -2594,6 +2595,12 @@ export async function registerRoutes(
               quoteId: id, itemName: item.name, room: item.room || "unassigned",
               category: item.category || null, quantity: item.quantity || 1, notes: item.notes || null,
             })));
+            const savedItems = await db.select().from(draftInventory).where(eq(draftInventory.quoteId, id));
+            const inventoryLoad = await quoteInventoryLoad(saved, savedItems, db, true);
+            const [withLoad] = await db.update(quotes).set({
+              finalReview: { ...saved.finalReview, inventoryLoad },
+            }).where(eq(quotes.id, id)).returning();
+            return { ...saved, finalReview: withLoad.finalReview };
           }
           return saved;
         });
@@ -4185,7 +4192,10 @@ export async function registerRoutes(
       if (!quote.fromAddress || quote.fromAddress === "Pending" || !quote.toAddress || quote.toAddress === "Pending" || !quote.moveAvailabilityStart || !quote.moveAvailabilityEnd) {
         throw new AssistedDraftError("INVALID_DRAFT", 400, "Complete route and availability before submitting");
       }
-      const finalized = await storage.updateQuote(quote.id, { isPartial: false, workflowStatus: "intake" });
+      const inventory = await storage.getInventoryByQuote(quote.id);
+      const inventoryLoad = await quoteInventoryLoad(quote, inventory, db, true);
+      const finalized = await storage.updateQuote(quote.id, { isPartial: false, workflowStatus: "intake",
+        finalReview: { ...quote.finalReview, inventoryLoad } });
       await storage.createQuoteActivityLog({
         quoteId: quote.id, actionType: "assisted_draft_finalized", actorType: "admin", actorId: getCallerUserId(req),
         description: "Assisted quote finalized",

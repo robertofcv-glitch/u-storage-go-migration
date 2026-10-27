@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
+import type { InventoryLoad } from "@shared/inventoryLoad";
 
 type Lang = "es" | "en";
 type Owner = { id?: string; fullName?: string | null; email?: string | null } | null;
@@ -32,7 +33,12 @@ type Availability = {
 type Props = { quoteId: string; quote?: any; lang: Lang };
 const copy = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const field = (value: unknown) => value == null || value === "" ? "—" : String(value);
-const numberText = (value: unknown, lang: Lang) => value == null || value === "" ? "—" : Number(value).toLocaleString(lang === "es" ? "es-MX" : "en-US", { maximumFractionDigits: 2 });
+  const numberText = (value: unknown, lang: Lang) => value == null || value === "" || !Number.isFinite(Number(value)) ? "—" : Number(value).toLocaleString(lang === "es" ? "es-MX" : "en-US", { maximumFractionDigits: 2 });
+const validPositive = (value: unknown) => {
+  if (value == null || value === "" || (typeof value !== "number" && typeof value !== "string")) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
 
 export function NuevaIntake({ quoteId, quote, lang }: Props) {
   const queryClient = useQueryClient();
@@ -144,32 +150,82 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
   const clientName = quote?.contactName || quote?.user?.fullName;
   const contactEmail = quote?.contactEmail || quote?.user?.email;
   const contactPhone = quote?.contactPhone || quote?.user?.phone;
-  const inventory: Array<{ id?: string; itemName: string; quantity: number; room?: string | null; category?: string | null; notes?: string | null }> = quote?.inventoryItems || [];
-  const totalItems = inventory.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const inventory: Array<{ id?: string; itemName: string; quantity?: number | null; room?: string | null; category?: string | null; notes?: string | null }> = quote?.inventoryItems || [];
+  const inventoryLoad = quote?.inventoryLoad as InventoryLoad | undefined;
   const details = review.data?.details;
   const existingStorage = quote?.storageContractStatus === "existing" || quote?.storageExistingAreaM2 != null || quote?.storageExistingHeightM != null;
-  const inventoryVolume = quote?.requiredVehicleVolumeM3 == null ? null : Number(quote.requiredVehicleVolumeM3);
+  const inventoryVolume = inventoryLoad?.volumeComplete ? inventoryLoad.volumeM3 : null;
+  const crewCount = Number.isSafeInteger(Number(quote?.requiredCrewCount)) && Number(quote?.requiredCrewCount) > 0
+    ? Number(quote.requiredCrewCount) : null;
+  const notProvided = copy(lang, "No proporcionado", "Not provided");
+  const labelValue = (value: any) => typeof value === "string" || typeof value === "number" ? String(value) : value?.name || value?.label || value?.displayName || null;
+  const originLabels: Record<string, string> = {
+    public: copy(lang, "Cotizador público", "Public quote"),
+    self_service: copy(lang, "Autoservicio del cliente", "Customer self-service"),
+    assisted: copy(lang, "Venta asistida", "Assisted sales"),
+  };
+  const sourceLabel = originLabels[quote?.quoteOrigin] || labelValue(quote?.quoteOrigin) ||
+    labelValue(quote?.requestSource) || labelValue(quote?.source) || labelValue(quote?.channel);
+  const partnerLabel = labelValue(quote?.partnerName) || labelValue(quote?.partner) || labelValue(quote?.sourcePartner);
+  const submittedAt = quote?.submittedAt || quote?.submissionTime || quote?.createdAt;
+  const creator = quote?.creator || quote?.createdBy || quote?.creatorUser;
+  const owner = quote?.followUpOwner || quote?.followUpOwnerUser;
+  const localizedHomeSize = (value: unknown) => {
+    if (value == null || value === "") return notProvided;
+    const labels: Record<string, [string, string]> = {
+      studio: ["Estudio", "Studio"], "1br": ["1 recámara", "1 bedroom"], "2br": ["2 recámaras", "2 bedrooms"],
+      "3br": ["3 recámaras", "3 bedrooms"], "4br": ["4+ recámaras", "4+ bedrooms"],
+      apartment: ["Departamento", "Apartment"], house: ["Casa", "House"],
+      small: ["Pequeña", "Small"], medium: ["Mediana", "Medium"], large: ["Grande", "Large"],
+      office: ["Oficina", "Office"],
+    };
+    const match = labels[String(value).toLowerCase()];
+    return match ? (lang === "es" ? match[0] : match[1]) : String(value);
+  };
+  const submittedDate = submittedAt ? new Date(submittedAt) : null;
+  const submittedLabel = submittedDate && Number.isFinite(submittedDate.getTime()) ? submittedDate.toLocaleString(lang === "es" ? "es-MX" : "en-US") : notProvided;
+  const displayMoney = (value: unknown) => {
+    if (value == null || value === "" || (typeof value !== "number" && typeof value !== "string")) return notProvided;
+    const amount = Number(value);
+    return Number.isFinite(amount) ? `${quote?.estimatedCurrency ? `${quote.estimatedCurrency} ` : ""}${numberText(amount, lang)}` : notProvided;
+  };
+  const unanswered: string[] = [];
+  if (!clientName || (!contactEmail && !contactPhone)) unanswered.push(copy(lang, "Completar datos de contacto", "Complete customer contact details"));
+  if (!quote?.fromAddress || !quote?.toAddress) unanswered.push(copy(lang, "Confirmar origen y destino", "Confirm origin and destination"));
+  if (!quote?.moveDate && !quote?.moveAvailabilityStart && !quote?.moveAvailabilityEnd) unanswered.push(copy(lang, "Acordar fecha o ventana de mudanza", "Agree on a move date or window"));
+  if (!inventory.length) unanswered.push(copy(lang, "Capturar inventario", "Capture inventory"));
+  if (inventoryLoad && (!inventoryLoad.volumeComplete || !inventoryLoad.weightComplete)) unanswered.push(copy(lang, "Completar mediciones estimadas por categoría", "Complete category-based estimated measurements"));
+  if (!inventoryLoad) unanswered.push(copy(lang, "Verificar mediciones del inventario", "Verify inventory measurements"));
+  unanswered.push(copy(lang, "Confirmar accesos directamente con el cliente", "Confirm access details directly with the customer"));
 
-  return <div className="space-y-4" data-testid="nueva-intake">
+  return <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]" data-testid="nueva-intake">
     <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa]">
       <CardHeader className="border-b border-[#4e2069]/10 bg-[#fbf7fc] pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{copy(lang, "Intake guardado", "Saved intake")}</p><CardTitle className="mt-1 text-lg text-[#24152e]">{copy(lang, "Solicitud nueva · revisión de entrada", "New request · intake review")}</CardTitle></div>
-          <Badge variant="outline" className="border-[#d9d0df] text-[#62556a]">{quote?.isPartial ? copy(lang, "Parcial", "Partial") : copy(lang, "Enviada", "Submitted")}</Badge>
+          <Badge variant="outline" className="border-[#d9d0df] text-[#62556a]">{quote?.isPartial === true ? copy(lang, "Parcial", "Partial") : quote?.isPartial === false ? copy(lang, "Recibida", "Submitted") : notProvided}</Badge>
         </div>
         <p className="max-w-3xl text-sm text-[#6d6075]">{copy(lang, "Consulta la información original del cliente. Las estimaciones y las coincidencias de disponibilidad son orientativas; todavía no hay fecha final acordada.", "Review the customer's saved request. Estimates and availability matches are indicative; no final move date has been agreed.")}</p>
       </CardHeader>
       <CardContent className="space-y-5 p-4 sm:p-5">
-        <section aria-labelledby="nueva-contact" className="grid gap-3 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-[1fr_1.5fr]">
-          <div className="flex items-start gap-3"><span className="rounded-lg bg-[#f7f1f8] p-2 text-[#4e2069]"><UserRound className="h-4 w-4" /></span><div><h3 id="nueva-contact" className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Contacto", "Contact")}</h3><p className="mt-1 font-semibold text-[#24152e]">{field(clientName)}</p></div></div>
-          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2"><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Correo", "Email")}</dt><dd className="break-all">{field(contactEmail)}</dd></div><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Teléfono", "Phone")}</dt><dd>{field(contactPhone)}</dd></div></dl>
+        <section aria-labelledby="nueva-contact" className="grid gap-4 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-[1fr_1.5fr]">
+          <div className="flex items-start gap-3"><span className="rounded-lg bg-[#f7f1f8] p-2 text-[#4e2069]"><UserRound className="h-4 w-4" /></span><div><h3 id="nueva-contact" className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Contacto del cliente", "Customer contact")}</h3><p className="mt-1 font-semibold text-[#24152e]">{clientName || notProvided}</p>
+            <dl className="mt-3 grid gap-2 text-sm"><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Correo de contacto", "Contact email")}</dt><dd className="break-all">{contactEmail || notProvided}</dd></div><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Teléfono de contacto", "Contact phone")}</dt><dd>{contactPhone || notProvided}</dd></div></dl>
+          </div></div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <dl className="space-y-2 text-sm"><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Origen de solicitud", "Request source")}</dt><dd>{sourceLabel || notProvided}</dd></div><div><dt className="text-xs text-[#6d6075]">{copy(lang, "Socio / canal", "Partner / channel")}</dt><dd>{partnerLabel || notProvided}</dd></div><div><dt className="text-xs text-[#6d6075]">{quote?.submittedAt || quote?.submissionTime ? copy(lang, "Solicitud enviada", "Request submitted") : copy(lang, "Solicitud creada", "Request created")}</dt><dd>{submittedLabel}</dd></div></dl>
+            <dl className="space-y-2 border-t border-[#eee8ef] pt-2 text-sm sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Creada originalmente por", "Original creator")}</dt><dd>{creator?.fullName || creator?.name || notProvided}</dd><dd className="break-all text-xs text-[#6d6075]">{creator?.email || notProvided}</dd></div>
+              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Responsable de seguimiento", "Follow-up owner")}</dt><dd>{owner?.fullName || owner?.name || notProvided}</dd><dd className="break-all text-xs text-[#6d6075]">{owner?.email || notProvided}</dd></div>
+            </dl>
+          </div>
         </section>
 
         <section className="grid gap-3 md:grid-cols-2">
           <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
             <h3 className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><MapPin className="h-4 w-4 text-[#ff6c00]" />{copy(lang, "Ruta completa", "Full route")}</h3>
-            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2"><div><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Origen", "Origin")}</p><p className="mt-1 whitespace-pre-wrap break-words">{field(quote?.fromAddress)}</p></div><div><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Destino", "Destination")}</p><p className="mt-1 whitespace-pre-wrap break-words">{field(quote?.toAddress)}</p></div></div>
-            <h4 className="mt-4 border-t border-[#eee8ef] pt-3 text-xs font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Acceso y revisión final", "Access & final review")}</h4>
+            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2"><div><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Origen", "Origin")}</p><p className="mt-1 whitespace-pre-wrap break-words">{quote?.fromAddress || notProvided}</p></div><div><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Destino", "Destination")}</p><p className="mt-1 whitespace-pre-wrap break-words">{quote?.toAddress || notProvided}</p></div></div>
+            <h4 className="mt-4 border-t border-[#eee8ef] pt-3 text-xs font-bold uppercase tracking-wide text-[#6d6075]">{copy(lang, "Evidencia de revisión final · no es declaración original del cliente", "Final-review evidence · not an original customer statement")}</h4>
             {review.isLoading ? <p className="mt-2 text-sm text-muted-foreground">{copy(lang, "Cargando detalles…", "Loading details…")}</p> : review.isError ? <div className="mt-2 text-sm" role="alert">{copy(lang, "No se pudo cargar la revisión final.", "Final review could not be loaded.")} <Button variant="link" className="h-auto p-1" onClick={() => review.refetch()}>{copy(lang, "Reintentar", "Retry")}</Button></div> : <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">{[
               [copy(lang, "Acceso en origen", "Origin access"), details?.originAccess],
               [copy(lang, "Acceso en destino", "Destination access"), details?.destinationAccess],
@@ -181,19 +237,39 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
           <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
             <h3 className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><CalendarDays className="h-4 w-4 text-[#ff6c00]" />{copy(lang, "Fechas solicitadas", "Requested timing")}</h3>
             <dl className="mt-3 space-y-3 text-sm">
-              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Rango disponible", "Availability range")}</dt><dd className="mt-0.5 font-medium">{dateLabel(quote?.moveAvailabilityStart) || "—"} – {dateLabel(quote?.moveAvailabilityEnd) || "—"}</dd></div>
+              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Rango disponible", "Availability range")}</dt><dd className="mt-0.5 font-medium">{quote?.moveAvailabilityStart || quote?.moveAvailabilityEnd ? `${dateLabel(quote?.moveAvailabilityStart) || notProvided} – ${dateLabel(quote?.moveAvailabilityEnd) || notProvided}` : notProvided}</dd></div>
               <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Fecha solicitada", "Requested date")}</dt><dd data-testid="intake-requested-date">{requestedDateLabel || copy(lang, "No especificada", "Not specified")}</dd></div>
-              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Preferidas", "Preferred")}</dt><dd>{quote?.preferredMoveDates?.map(dateLabel).filter(Boolean).join(", ") || "—"}</dd></div>
-              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "No disponibles", "Blocked")}</dt><dd>{quote?.blockedMoveDates?.map(dateLabel).filter(Boolean).join(", ") || "—"}</dd></div>
+              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "Preferidas", "Preferred")}</dt><dd>{quote?.preferredMoveDates?.length ? quote.preferredMoveDates.map(dateLabel).filter(Boolean).join(", ") : notProvided}</dd></div>
+              <div><dt className="text-xs text-[#6d6075]">{copy(lang, "No disponibles", "Blocked")}</dt><dd>{quote?.blockedMoveDates?.length ? quote.blockedMoveDates.map(dateLabel).filter(Boolean).join(", ") : notProvided}</dd></div>
             </dl>
             <p className="mt-3 flex items-start gap-2 rounded-lg bg-white p-2 text-xs text-[#6d6075]"><Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ff6c00]" />{copy(lang, "La fecha y el horario final requieren confirmación con el cliente.", "The final date and time still require customer confirmation.")}</p>
           </div>
         </section>
 
-        <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><Package className="h-4 w-4 text-[#ff6c00]" />{copy(lang, "Inventario guardado", "Saved inventory")}</h3><p className="mt-1 text-xs text-[#6d6075]">{inventory.length} {copy(lang, "registros", "records")} · {totalItems} {copy(lang, "unidades", "units")}{quote?.homeSize ? ` · ${quote.homeSize}` : ""}</p></div>
-            <div className="flex gap-2 text-right"><div className="rounded-lg bg-[#f7f1f8] px-3 py-2"><p className="text-[10px] font-bold uppercase text-[#6d6075]">{copy(lang, "Volumen requerido", "Required volume")}</p><p className="font-semibold text-[#4e2069]">{numberText(quote?.requiredVehicleVolumeM3, lang)} m³</p></div><div className="rounded-lg bg-[#f7f1f8] px-3 py-2"><p className="text-[10px] font-bold uppercase text-[#6d6075]">{copy(lang, "Peso requerido", "Required weight")}</p><p className="font-semibold text-[#4e2069]">{numberText(quote?.requiredVehicleWeightKg, lang)} kg</p></div></div></div>
-          {!inventory.length ? <p className="mt-3 rounded-md bg-[#fbf9f6] p-3 text-sm text-[#6d6075]">{copy(lang, "El cliente no guardó artículos individuales.", "No individual inventory items were saved.")}</p> : <div className="mt-3 divide-y divide-[#eee8ef]">{inventory.map((item, index) => <div key={item.id || `${item.itemName}-${index}`} className="grid gap-1 py-2 text-sm sm:grid-cols-[1.3fr_.7fr_.6fr_2fr]"><span className="font-medium">{item.itemName}</span><span className="text-[#6d6075]">{field(item.room || item.category)}</span><span>{copy(lang, "Cantidad", "Qty")}: {item.quantity}</span><span className="whitespace-pre-wrap text-[#6d6075]">{item.notes || "—"}</span></div>)}</div>}
+        <section className="rounded-xl border border-[#d9d0df] bg-white p-4" data-testid="intake-inventory">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><Package className="h-4 w-4 text-[#ff6c00]" />{copy(lang, "Inventario guardado", "Saved inventory")}</h3><p className="mt-1 text-xs text-[#6d6075]">{inventory.length} {copy(lang, "registros", "records")} · {inventoryLoad && inventoryLoad.totalUnits > 0 ? `${inventoryLoad.totalUnits} ${copy(lang, "unidades contabilizadas", "counted units")}` : copy(lang, "Unidades pendientes", "Units pending")}{inventoryLoad?.invalidQuantityRows ? ` · ${inventoryLoad.invalidQuantityRows} ${copy(lang, "cantidades inválidas", "invalid quantities")}` : ""} · {copy(lang, "Tamaño del hogar", "Home size")}: {localizedHomeSize(quote?.homeSize)}</p></div>
+            <div className="grid w-full grid-cols-2 gap-2 text-right sm:w-auto">
+              <div className="rounded-lg bg-[#f7f1f8] px-3 py-2"><p className="text-[10px] font-bold uppercase text-[#6d6075]">{copy(lang, "Volumen estimado", "Estimated volume")}</p><p className="text-lg font-semibold text-[#4e2069]">{inventoryLoad?.volumeM3 == null ? copy(lang, "Pendiente", "Pending") : `${numberText(inventoryLoad.volumeM3, lang)} m³`}</p><p className="text-[10px] text-[#6d6075]">{inventoryLoad?.volumeComplete ? copy(lang, "Cobertura completa", "Complete coverage") : copy(lang, "Cobertura parcial / pendiente", "Partial coverage / pending")}</p></div>
+              <div className="rounded-lg bg-[#f7f1f8] px-3 py-2"><p className="text-[10px] font-bold uppercase text-[#6d6075]">{copy(lang, "Peso estimado", "Estimated weight")}</p><p className="text-lg font-semibold text-[#4e2069]">{inventoryLoad?.weightKg == null ? copy(lang, "Pendiente", "Pending") : `${numberText(inventoryLoad.weightKg, lang)} kg`}</p><p className="text-[10px] text-[#6d6075]">{inventoryLoad?.weightComplete ? copy(lang, "Cobertura completa", "Complete coverage") : copy(lang, "Cobertura parcial / pendiente", "Partial coverage / pending")}</p></div>
+            </div>
+          </div>
+          {inventoryLoad ? <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#fbf9f6] px-3 py-2 text-xs text-[#6d6075]">
+            <span>{copy(lang, "Origen de estimación", "Estimate source")}: {copy(lang, "promedios de categorías configuradas", "configured category averages")} · {inventoryLoad.basis === "saved" ? copy(lang, "instantánea guardada", "saved snapshot") : copy(lang, "configuración actual", "current configuration")}</span>
+            <span>{inventoryLoad.calculatedAt ? `${copy(lang, "Calculado", "Calculated")} ${new Date(inventoryLoad.calculatedAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")}` : copy(lang, "Fecha de cálculo no disponible", "Calculation date unavailable")}</span>
+          </div> : <p className="mt-3 rounded-md bg-[#fff4e9] px-3 py-2 text-xs text-[#77502e]">{copy(lang, "Estimación de carga pendiente; las mediciones no están disponibles.", "Load estimate pending; measurements are unavailable.")}</p>}
+          {!inventory.length ? <p className="mt-3 rounded-md bg-[#fbf9f6] p-3 text-sm text-[#6d6075]">{copy(lang, "No hay artículos individuales registrados; esto no confirma que el inventario esté vacío.", "No individual items are recorded; this does not confirm an empty inventory.")}</p> : <div className="mt-3 divide-y divide-[#eee8ef]">{inventory.map((item, index) => {
+            const loadRow = inventoryLoad?.rows?.find(row => row.index === index);
+            const quantity = Number.isSafeInteger(item.quantity) && Number(item.quantity) > 0 ? Number(item.quantity) : null;
+            const missingVolume = !loadRow?.unitVolumeM3 || !loadRow?.volumeM3;
+            const missingWeight = !loadRow?.unitWeightKg || !loadRow?.weightKg;
+            return <div key={item.id || `${item.itemName}-${index}`} className="grid gap-2 py-3 text-sm sm:grid-cols-[1.2fr_.5fr_1fr_1.3fr]">
+              <div className="min-w-0"><p className="font-semibold">{item.itemName || notProvided}</p><p className="mt-0.5 text-xs text-[#6d6075]">{copy(lang, "Habitación", "Room")}: {item.room || notProvided} · {copy(lang, "Categoría", "Category")}: {item.category || notProvided}</p></div>
+              <span>{copy(lang, "Cantidad", "Qty")}: {quantity ?? copy(lang, "Pendiente", "Pending")}</span>
+              <span className="break-words text-[#6d6075]">{copy(lang, "Notas", "Notes")}: {item.notes || notProvided}</span>
+              <span className="text-xs">{copy(lang, "Estimación", "Estimate")}: {missingVolume ? copy(lang, "Volumen pendiente", "Volume pending") : `${numberText(loadRow.unitVolumeM3, lang)} m³ × ${quantity} = ${numberText(loadRow.volumeM3, lang)} m³`}<br />{missingWeight ? copy(lang, "Peso pendiente", "Weight pending") : `${numberText(loadRow.unitWeightKg, lang)} kg × ${quantity} = ${numberText(loadRow.weightKg, lang)} kg`}{inventoryLoad && (!loadRow?.category || missingVolume || missingWeight) && <span className="block text-[#9a5428]">{!loadRow?.category ? copy(lang, "Categoría sin coincidencia configurada", "No configured category match") : copy(lang, "Medición parcial o no configurada", "Measurement partial or not configured")}</span>}</span>
+            </div>;
+          })}</div>}
+          {(validPositive(quote?.requiredVehicleVolumeM3) || validPositive(quote?.requiredVehicleWeightKg) || crewCount !== null) && <div className="mt-3 rounded-lg border border-[#e7e0e8] p-3 text-xs text-[#6d6075]"><p className="font-semibold text-[#24152e]">{copy(lang, "Requisitos operativos registrados (separados de la estimación del inventario)", "Recorded operational requirements (separate from inventory estimates)")}</p><p className="mt-1">{copy(lang, "Volumen requerido", "Required volume")}: {validPositive(quote?.requiredVehicleVolumeM3) ? `${numberText(validPositive(quote?.requiredVehicleVolumeM3), lang)} m³` : notProvided} · {copy(lang, "Peso requerido", "Required weight")}: {validPositive(quote?.requiredVehicleWeightKg) ? `${numberText(validPositive(quote?.requiredVehicleWeightKg), lang)} kg` : notProvided} · {copy(lang, "Cuadrilla requerida", "Required crew")}: {crewCount ?? notProvided}</p><p>{copy(lang, "No confirman que un vehículo o servicio sea adecuado.", "These do not confirm vehicle or service suitability.")}</p></div>}
         </section>
 
         {quote && <StorageMoveContext quote={quote as any} lang={lang} compact />}
@@ -201,30 +277,37 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
         <div className="grid gap-3 md:grid-cols-2">
           <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
             <h3 className="text-sm font-bold text-[#24152e]">{copy(lang, "Alcance solicitado", "Requested scope")}</h3>
-            <p className="mt-2 text-sm">{quote?.quoteServices?.map((item: any) => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || copy(lang, "Sin servicios registrados", "No services recorded")}</p>
-            <div className="mt-3 flex flex-wrap gap-2">{([
-              ["needsPacking", copy(lang, "Empaque", "Packing")],
-              ["needsUnpacking", copy(lang, "Desempaque", "Unpacking")],
-              ["needsInsurance", copy(lang, "Seguro", "Insurance")],
-              ["needsBox", copy(lang, "Cajas", "Boxes")],
-            ] as Array<[string, string]>).filter(([key]) => !!quote?.[key]).map(([key, label]) => <Badge key={key} variant="secondary">{label}</Badge>)}
-              {!quote?.needsPacking && !quote?.needsUnpacking && !quote?.needsInsurance && !quote?.needsBox && <span className="text-xs text-muted-foreground">{copy(lang, "Sin servicios adicionales indicados.", "No additional needs indicated.")}</span>}
-            </div>
+            <p className="mt-2 text-sm">{quote?.quoteServices?.length ? quote.quoteServices.map((item: any) => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || notProvided : notProvided}</p>
+            <p className="mt-2 text-xs text-[#6d6075]">{copy(lang, "Las selecciones adicionales se muestran en el resumen canónico y no se infieren de campos vacíos.", "Additional selections appear in the canonical summary and are not inferred from empty fields.")}</p>
           </section>
           <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
             <h3 className="text-sm font-bold text-[#24152e]">{copy(lang, "Almacenaje solicitado", "Storage requested")}</h3>
-            <p className="mt-2 text-sm">{field(quote?.storageOption || quote?.storageContractStatus || quote?.storageRentalIntent)}</p>
+            <p className="mt-2 text-sm">{quote?.storageOption || quote?.storageContractStatus || quote?.storageRentalIntent || notProvided}</p>
             <p className="mt-2 rounded-md bg-[#fff4e9] p-2 text-xs text-[#77502e]">{copy(lang, "La opción guardada no confirma disponibilidad ni reserva una bodega.", "The saved option does not confirm availability or reserve a storage unit.")}</p>
           </section>
           <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
             <h3 className="mb-2 text-sm font-bold text-[#24152e]">{copy(lang, "Servicios adicionales seleccionados", "Selected ancillary services")}</h3>
-            <AncillarySelectionSummary quote={quote || {}} isSpanish={lang === "es"} includeUnavailable />
+            {Array.isArray(quote?.finalReview?.ancillarySelections) ||
+              (quote?.quoteAddOns?.length > 0) ||
+              ["needsInsurance", "needsBox", "needsPacking", "needsUnpacking"].some(key => quote?.[key] === true)
+              ? <AncillarySelectionSummary quote={quote || {}} isSpanish={lang === "es"} includeUnavailable />
+              : <p className="text-sm text-muted-foreground">{copy(lang, "Sin selecciones registradas; confirmar con el cliente.", "No selections recorded; confirm with the customer.")}</p>}
           </section>
         </div>
-        {(quote?.estimatedCost != null || quote?.estimatedCostHigh != null) && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6c8a9] bg-[#fff8ef] p-4">
-          <div><p className="text-xs font-bold uppercase tracking-wide text-[#765438]">{copy(lang, "Rango estimado · referencia", "Estimated range · reference")}</p><p className="mt-1 text-xl font-bold text-[#4e2069]">{quote?.estimatedCurrency || "MXN"} {numberText(quote?.estimatedCost, lang)} – {numberText(quote?.estimatedCostHigh, lang)}</p></div>
-          <p className="max-w-md text-xs text-[#765438]">{copy(lang, "Este rango es una estimación y no representa un precio final acordado ni una oferta aceptada.", "This is an estimate—not a final agreed price or an accepted offer.")}</p>
-        </section>}
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6c8a9] bg-[#fff8ef] p-4" data-testid="intake-pricing">
+          <div><p className="text-xs font-bold uppercase tracking-wide text-[#765438]">{copy(lang, "Precio preliminar · referencia", "Preliminary pricing · reference")}</p>
+            <p className="mt-1 text-xl font-bold text-[#4e2069]">{quote?.estimatedCost != null || quote?.estimatedCostHigh != null
+              ? `${quote?.estimatedCost != null ? displayMoney(quote.estimatedCost) : notProvided} – ${quote?.estimatedCostHigh != null ? displayMoney(quote.estimatedCostHigh) : notProvided}`
+              : copy(lang, "Precio no registrado", "No pricing recorded")}</p>
+            {!quote?.estimatedCurrency && (quote?.estimatedCost != null || quote?.estimatedCostHigh != null) && <p className="text-xs text-[#765438]">{copy(lang, "Moneda no especificada", "Currency not specified")}</p>}
+          </div>
+          <p className="max-w-md text-xs text-[#765438]">{copy(lang, "Es una referencia preliminar; no representa un precio final acordado ni una oferta aceptada.", "This is a preliminary reference, not a final agreed price or accepted offer.")}</p>
+        </section>
+        <section className="rounded-xl border border-[#d9d0df] bg-white p-4" data-testid="intake-unanswered">
+          <h3 className="text-sm font-bold text-[#24152e]">{copy(lang, "Pendiente de confirmar con el cliente", "Still to confirm with the customer")}</h3>
+          <p className="mt-1 text-xs text-[#6d6075]">{copy(lang, "Lista de preguntas para seguimiento; la evidencia de revisión final no sustituye una afirmación original del cliente.", "Follow-up questions; final-review evidence does not replace an original customer statement.")}</p>
+          <ul className="mt-3 list-inside list-disc space-y-1 text-sm">{unanswered.map(item => <li key={item}>{item}</li>)}</ul>
+        </section>
         <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
           <h3 className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><FileText className="h-4 w-4 text-[#ff6c00]" />{copy(lang, "Notas del cliente", "Customer notes")}</h3>
           <p className="mt-2 whitespace-pre-wrap text-sm">{quote?.clientNotes || copy(lang, "Sin notas registradas.", "No notes saved.")}</p>
