@@ -3,6 +3,7 @@ import { getAccountDatabase } from "./db";
 import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships, clientProspects } from "@shared/schema";
 import { eligibleUnclaimedProspect, lockProspectEmail } from "./services/clientProspects";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
+import { suppliedAccountName } from "@shared/accountNames";
 
 export const INITIAL_ADMIN_EMAIL = "moof@u-storagelogistics.com";
 export type VerifiedIdentity = { subject: string; email: string; verified: boolean; firstName?: string | null; lastName?: string | null };
@@ -17,6 +18,7 @@ export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: s
 }
 // Only the server-side Clerk adapter calls this; no public request fields enter it.
 export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
+  identity = { ...identity, firstName: suppliedAccountName(identity.firstName), lastName: suppliedAccountName(identity.lastName) };
   if (!identity.verified || !identity.subject || !identity.email) throw new Error("Verified email required");
   identity = { ...identity, email: identity.email.trim().toLowerCase() };
   return getAccountDatabase().transaction(async tx => {
@@ -71,8 +73,17 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
         subject: identity.subject, userId: user.id, initialVerifiedEmail: identity.email.toLowerCase(),
       }).returning();
     }
-    const [user] = await tx.select().from(users).where(eq(users.id, mapping.userId));
+    let [user] = await tx.select().from(users).where(eq(users.id, mapping.userId));
     if (!user?.isActive) throw new IdentityProvisioningError("ACCOUNT_UNAVAILABLE");
+    // Repair absent descriptive data on an already mapped account, never replace
+    // an administrator's saved names with stale provider/profile metadata.
+    const firstName = user.firstName?.trim() || identity.firstName;
+    const lastName = user.lastName?.trim() || identity.lastName;
+    const fullName = user.fullName?.trim() || [firstName, lastName].filter(Boolean).join(" ") || null;
+    if (firstName !== (user.firstName || undefined) || lastName !== (user.lastName || undefined) || fullName !== user.fullName) {
+      [user] = await tx.update(users).set({ firstName, lastName, fullName, updatedAt: new Date() })
+        .where(eq(users.id, user.id)).returning();
+    }
     if (eligibleInitialAdmin(identity, mapping.initialVerifiedEmail)) {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('initial-super-admin'))`);
       const [existing] = await tx.select().from(initialAdminClaims).where(eq(initialAdminClaims.key, "initial-super-admin"));

@@ -36,7 +36,7 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
       },
     }],
   });
-  app.get(["/sign-in", "/sign-up", "/auth/continue"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+  app.get(["/sign-in", "/sign-up", "/sign-up/verify-email-address", "/auth/continue"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/authRedirectBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -47,6 +47,29 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
   const base = `http://127.0.0.1:${address.port}`;
   const errors: string[] = [];
   try {
+    // Native name collection precedes provider signup, but never blocks login or
+    // interrupts an existing provider email-verification flow.
+    for (const width of [390, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      await context.addInitScript(() => { (window as any).__authFixture = { signedIn: false }; });
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(base + "/sign-up");
+      await page.locator("#signup-first-name").waitFor();
+      assert.equal(await page.locator("#clerk-login").count(), 0);
+      assert.equal(await page.getByRole("button", { name: /^(Continue|Continuar)$/ }).isDisabled(), true);
+      await page.locator("#signup-first-name").fill("Ana María");
+      await page.locator("#signup-last-name").fill("De la Cruz García");
+      await page.getByRole("button", { name: /^(Continue|Continuar)$/ }).click();
+      await page.locator("#clerk-login").waitFor();
+      assert.deepEqual(await page.evaluate(() => (window as any).__clerkProps.unsafeMetadata),
+        { accountFirstName: "Ana María", accountLastName: "De la Cruz García" });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await page.goto(base + "/sign-up/verify-email-address");
+      await page.locator("#clerk-login").waitFor();
+      assert.equal(await page.locator("#signup-first-name").count(), 0);
+      await context.close();
+    }
     for (const fixture of [
       { user: { email: "root@u-storage.com.mx", roles: [{ role: "admin" }, { role: "client" }], platformRoles: ["super_admin"], effectivePermissions: ["*"] }, destination: "/admin/dashboard" },
       { user: { email: "sales@u-storage.com.mx", roles: [{ role: "admin" }, { role: "client" }], platformRoles: ["ventas"], effectivePermissions: ["module:quotes"] }, destination: "/admin/dashboard/quotes", returnTo: "/sign-in" },

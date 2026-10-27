@@ -45,7 +45,9 @@ test("existing platform: reviewed operator binding, no import marker, collision 
     ({status: revoked ? "revoked" : "active", userId: sid}));
   mock.method(clerkClient.users, "getUser", async (id: string) => {
     const entry = identities[id];
-    return {id, passwordEnabled: !googleOnly, primaryEmailAddressId: "primary", emailAddresses: [{
+    return {id, passwordEnabled: !googleOnly,
+      unsafeMetadata: id === "client" ? { accountFirstName: "Ana María", accountLastName: "De la Cruz García" } : {},
+      primaryEmailAddressId: "primary", emailAddresses: [{
       id: "primary", emailAddress: entry.email,
       verification: {status: entry.verified ? "verified" : "unverified"},
     }], externalAccounts: googleLinked ? [{
@@ -122,6 +124,9 @@ test("existing platform: reviewed operator binding, no import marker, collision 
     assert.equal((await request("rootreplacement")).status, 409);
     assert.equal((await request("client", "/api/root")).status, 403);
     const client = await (await request("client")).json();
+    assert.equal(client.user.firstName, "Ana María");
+    assert.equal(client.user.lastName, "De la Cruz García");
+    assert.equal(client.user.fullName, "Ana María De la Cruz García");
     assert.deepEqual(client.user.roles.map((r: any) => r.role), ["client"]);
     assert.equal((await request("lookalike", "/api/root")).status, 403);
     await db.update(userRoles).set({isActive: false}).where(and(eq(userRoles.userId, operator.id), eq(userRoles.role, "super_admin")));

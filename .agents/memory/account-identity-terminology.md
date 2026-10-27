@@ -9,6 +9,18 @@ Display email alongside names when dealing with account relationships and the Or
 
 **How to apply:** Include both identity fields in authorized relationship displays, account selectors and confirmations, including deletion pop-ups and dependency warnings as explicitly requested by the user; do not confuse a company's contact email with its members' account emails.
 
+Collect user account names as separate first-name and last-name fields, not a
+single combined field. Allow authorized administrators to correct saved names.
+Do not guess surname boundaries in historical display names.
+
+**Why:** The user explicitly required first and last name collection after finding
+an unnamed account and a failing name edit. Compound given names and surnames
+cannot be reliably reconstructed by splitting a display name.
+
+**How to apply:** Keep full names as a derived display value for newly structured
+account edits. Preserve local corrections on later provider sign-ins. Name data
+is descriptive and must never become account-linking or permission evidence.
+
 Deletion pop-ups must fit their contents without horizontal scrolling.
 
 **Why:** The user reported that sideways scrolling makes the deletion pop-up awkward and explicitly requested that it fit fully.

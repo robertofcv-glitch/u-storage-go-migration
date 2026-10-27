@@ -157,6 +157,7 @@ import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExi
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
+import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
 import { internalQuoteScope } from "./services/internalQuoteScope";
@@ -4431,6 +4432,16 @@ export async function registerRoutes(
     try {
       const { userId } = req.params;
       const { fullName, firstName, lastName, email, phone, preferredLanguage, isActive } = req.body;
+      let names: { fullName?: string; firstName?: string; lastName?: string } = {};
+      if (firstName !== undefined || lastName !== undefined) {
+        try { names = accountNameParts({ firstName, lastName }); }
+        catch { return res.status(400).json({ code: "INVALID_ACCOUNT_NAME", message: "Nombre y apellidos son obligatorios (máximo 120 caracteres cada uno)." }); }
+      } else if (fullName !== undefined) {
+        // Compatibility for existing display-name clients, without guessing parts.
+        if (typeof fullName !== "string" || !fullName.trim() || fullName.trim().length > 241)
+          return res.status(400).json({ message: "Invalid name" });
+        names = { fullName: fullName.trim() };
+      }
       if (isActive !== undefined && typeof isActive !== "boolean") return res.status(400).json({ message: "isActive must be a boolean" });
       if (preferredLanguage !== undefined && !["es", "en"].includes(preferredLanguage)) return res.status(400).json({ message: "Unsupported language" });
 
@@ -4460,7 +4471,7 @@ export async function registerRoutes(
           message: "Sign-in email must be changed and verified with the identity provider, not in the local account editor" });
       }
 
-      const updatedUser = await db.transaction(async tx => {
+      const updatedUser = await getAccountDatabase().transaction(async tx => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('account-superadmin-lifecycle'))`);
         if (isActive === false) {
           const privileged = await tx.execute(sql`SELECT u.id FROM users u WHERE u.is_active = true
@@ -4470,7 +4481,7 @@ export async function registerRoutes(
           if (privileged.rows.some(row => row.id === userId) && privileged.rows.length <= 1)
             throw new Error("The last active superadmin cannot be suspended");
         }
-        const [updated] = await tx.update(users).set({ fullName, firstName, lastName, email, phone, preferredLanguage, isActive, updatedAt: new Date() }).where(eq(users.id, userId)).returning();
+        const [updated] = await tx.update(users).set({ ...names, phone, preferredLanguage, isActive, updatedAt: new Date() }).where(eq(users.id, userId)).returning();
         await tx.insert(activityLogs).values({ userId: getCallerUserId(req), action: "user.account.updated",
           entityType: "user", entityId: userId, details: { isActive, preferredLanguage } });
         return updated;

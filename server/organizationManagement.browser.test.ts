@@ -113,7 +113,11 @@ test("organization workspace renders navigation, creation, two-way membership ch
       Object.assign(member, body); return send(member);
     }
     if (p === "/api/admin/users/person") {
-      if (method === "PATCH") { Object.assign(person, route.request().postDataJSON()); writes.push(route.request().postDataJSON()); }
+      if (method === "PATCH") {
+        const body = route.request().postDataJSON(); writes.push(body);
+        if (mutationFailure) return send({ message: "No se pudo actualizar la cuenta. Reintenta." }, 500);
+        Object.assign(person, body, body.firstName ? { fullName: `${body.firstName} ${body.lastName}` } : {});
+      }
       return send({ user: person });
     }
     if (p === "/api/admin/users/person/roles") return send({ roles: [{ role: "client", isActive: true }, { role: "mover", isActive: true }], platformRoles: [], effectivePermissions: [] });
@@ -146,7 +150,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByRole("tab", { name: "Companies", exact: true }).focus();
     await page.keyboard.press("ArrowRight");
     await page.getByRole("tab", { name: "Users", exact: true, selected: true }).waitFor();
-    await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).waitFor();
+    await page.getByRole("link", { name: new RegExp(person.fullName) }).waitFor();
     await page.getByRole("textbox", { name: "Search", exact: true }).fill("Patricia");
     await page.getByRole("tab", { name: "Companies", exact: true }).click();
     assert.ok(page.url().includes("cpage=2"), "company page survives switching tabs");
@@ -199,6 +203,26 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByRole("tab", { name: "Users", exact: true }).click();
     await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).click();
     await page.getByTestId("card-user-identity-summary").waitFor();
+    await page.getByTestId("button-edit-user").click();
+    await page.getByTestId("input-firstname").fill("Ana María");
+    await page.getByTestId("input-lastname").fill("De la Cruz García");
+    mutationFailure = true;
+    await page.getByTestId("button-save-user").click();
+    await page.getByText("No se pudo actualizar la cuenta. Reintenta.", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("input-firstname").inputValue(), "Ana María");
+    assert.equal(await page.getByTestId("input-lastname").inputValue(), "De la Cruz García");
+    mutationFailure = false;
+    await page.getByTestId("button-save-user").click();
+    await page.getByTestId("button-edit-user").waitFor();
+    const nameSave = writes.find(body => body.firstName === "Ana María");
+    assert.equal(nameSave.lastName, "De la Cruz García");
+    assert.equal(nameSave.isActive, undefined, "a profile edit never submits lifecycle state");
+    await page.reload();
+    await page.getByTestId("button-edit-user").click();
+    assert.equal(await page.getByTestId("input-firstname").inputValue(), "Ana María");
+    assert.equal(await page.getByTestId("input-lastname").inputValue(), "De la Cruz García");
+    await page.getByTestId("button-save-user").click();
+    await page.getByTestId("button-edit-user").waitFor();
     await page.getByRole("tab", { name: "Company memberships", exact: true }).click();
     const userRole = page.getByLabel(/Membership role|Member role/, { exact: true });
     assert.equal(await userRole.count(), 1);
@@ -246,7 +270,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
     assert.equal(await page.getByLabel("Type", { exact: true }).textContent(), "Movers");
     superadmin = false; protectedReads.length = 0;
     await visit("?tab=users");
-    await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).waitFor();
+    await page.getByRole("link", { name: new RegExp(person.fullName) }).waitFor();
     assert.equal(await page.getByRole("tab", { name: /Administration/ }).count(), 0);
     assert.equal(await page.getByRole("tab", { name: /Companies/ }).count(), 0);
     assert.deepEqual(protectedReads, []);

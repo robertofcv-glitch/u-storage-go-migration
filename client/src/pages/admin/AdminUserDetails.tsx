@@ -171,13 +171,11 @@ export default function AdminUserDetails() {
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const adminAccessRef = useRef<HTMLDivElement>(null);
   const [editForm, setEditForm] = useState({
-    fullName: '',
     firstName: '',
     lastName: '',
     email: '',
     phone: '',
     preferredLanguage: 'es',
-    isActive: true,
   });
 
   const { data: userData, isLoading, isError: userError, refetch: refetchUser } = useQuery<{ user: UserDetails }>({
@@ -304,6 +302,7 @@ export default function AdminUserDetails() {
     mutationFn: async (data: typeof editForm) => {
       const res = await fetch(`/api/admin/users/${userId}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
@@ -325,10 +324,10 @@ export default function AdminUserDetails() {
         description: lang === 'es' ? 'Los cambios se guardaron correctamente' : 'Changes saved successfully',
       });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: lang === 'es' ? 'Error' : 'Error',
-        description: lang === 'es' ? 'No se guardaron los cambios. Los datos siguen disponibles para reintentar.' : 'Changes were not saved. Your input is still available to retry.',
+        description: error.message || (lang === 'es' ? 'No se guardaron los cambios. Los datos siguen disponibles para reintentar.' : 'Changes were not saved. Your input is still available to retry.'),
         variant: 'destructive',
       });
     },
@@ -401,19 +400,21 @@ export default function AdminUserDetails() {
   const startEditing = () => {
     if (user) {
       setEditForm({
-        fullName: user.fullName || '',
         firstName: user.firstName || '',
         lastName: user.lastName || '',
         email: user.email || '',
         phone: user.phone || '',
         preferredLanguage: user.preferredLanguage || 'es',
-        isActive: user.isActive !== false,
       });
       setIsEditing(true);
     }
   };
 
   const handleSave = () => {
+    if (!editForm.firstName.trim() || !editForm.lastName.trim()) {
+      toast({ title: lang === 'es' ? 'Nombre y apellidos son obligatorios' : 'First and last names are required', variant: 'destructive' });
+      return;
+    }
     updateMutation.mutate(editForm);
   };
 
@@ -564,13 +565,26 @@ export default function AdminUserDetails() {
                 <>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>{lang === 'es' ? 'Nombre completo' : 'Full name'}</Label>
+                      <Label htmlFor="account-first-name">{lang === 'es' ? 'Nombre(s)' : 'First name'}</Label>
                       <Input
-                        value={editForm.fullName}
-                        onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                        data-testid="input-fullname"
+                        id="account-first-name"
+                        autoComplete="given-name"
+                        maxLength={120}
+                        required
+                        value={editForm.firstName}
+                        onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+                        data-testid="input-firstname"
                       />
                     </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="account-last-name">{lang === 'es' ? 'Apellido(s)' : 'Last name'}</Label>
+                      <Input id="account-last-name" autoComplete="family-name" maxLength={120} required
+                        value={editForm.lastName} onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+                        data-testid="input-lastname" />
+                    </div>
+                    {user.fullName && !user.firstName && !user.lastName && <p className="text-sm text-muted-foreground sm:col-span-2">
+                      {lang === 'es' ? 'Nombre guardado anteriormente: ' : 'Previously saved name: '}{user.fullName}
+                    </p>}
                     <div className="space-y-2">
                       <Label>{lang === 'es' ? 'Email' : 'Email'}</Label>
                       <Input
@@ -610,7 +624,7 @@ export default function AdminUserDetails() {
                   <div className="flex items-center justify-between">
                     <Label>{lang === 'es' ? 'Usuario activo' : 'Active user'}</Label>
                     <Switch
-                      checked={editForm.isActive}
+                      checked={user.isActive !== false}
                        disabled
                       data-testid="switch-active"
                     />

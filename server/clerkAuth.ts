@@ -5,6 +5,7 @@ import connectPg from "connect-pg-simple";
 import { eq } from "drizzle-orm";
 import { db, getAccountDatabase } from "./db";
 import { freshLaunchState } from "@shared/schema";
+import { suppliedAccountName } from "@shared/accountNames";
 import { provisionVerifiedIdentity, IdentityProvisioningError } from "./clerkIdentity";
 import { storage } from "./storage";
 import { inspectAccountSchema } from "./accountReadiness";
@@ -129,7 +130,9 @@ export async function setupAuth(app: Express) {
       step = "local-identity";
       const user = await provisionVerifiedIdentity({
         subject: providerUser.id, email: email.emailAddress, verified: true,
-        firstName: providerUser.firstName, lastName: providerUser.lastName,
+        // Names are descriptive data only, never identity/linking/role evidence.
+        firstName: suppliedAccountName(providerUser.unsafeMetadata?.accountFirstName) || suppliedAccountName(providerUser.firstName),
+        lastName: suppliedAccountName(providerUser.unsafeMetadata?.accountLastName) || suppliedAccountName(providerUser.lastName),
       });
       step = "preferences";
       const preferences = (req as any).session;

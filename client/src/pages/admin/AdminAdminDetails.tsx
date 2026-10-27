@@ -22,6 +22,8 @@ interface AdminDetails {
   id: string;
   email: string | null;
   fullName: string | null;
+  firstName: string | null;
+  lastName: string | null;
   phone: string | null;
   preferredLanguage: string | null;
   isActive: boolean | null;
@@ -95,7 +97,8 @@ export default function AdminAdminDetails() {
   const queryClient = useQueryClient();
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({
-    fullName: '',
+    firstName: '',
+    lastName: '',
     email: '',
     phone: '',
     preferredLanguage: 'es',
@@ -118,6 +121,7 @@ export default function AdminAdminDetails() {
     mutationFn: async (data: typeof editForm) => {
       const res = await fetch(`/api/admin/users/${adminId}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
@@ -145,7 +149,8 @@ export default function AdminAdminDetails() {
   const startEditing = () => {
     if (admin) {
       setEditForm({
-        fullName: admin.fullName || '',
+        firstName: admin.firstName || '',
+        lastName: admin.lastName || '',
         email: admin.email || '',
         phone: admin.phone || '',
         preferredLanguage: admin.preferredLanguage || 'es',
@@ -155,6 +160,10 @@ export default function AdminAdminDetails() {
   };
 
   const handleSave = async () => {
+    if (!editForm.firstName.trim() || !editForm.lastName.trim()) {
+      toast({ title: lang === 'es' ? 'Nombre y apellidos son obligatorios' : 'First and last names are required', variant: 'destructive' });
+      return;
+    }
     await updateMutation.mutateAsync(editForm);
   };
 
@@ -230,17 +239,25 @@ export default function AdminAdminDetails() {
               {isEditing ? (
                 <>
                   <div className="space-y-2">
-                    <Label>{lang === 'es' ? 'Nombre completo' : 'Full name'}</Label>
+                    <Label htmlFor="admin-first-name">{lang === 'es' ? 'Nombre(s)' : 'First name'}</Label>
                     <Input
-                      value={editForm.fullName}
-                      onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                      data-testid="input-fullname"
+                      id="admin-first-name" autoComplete="given-name" required maxLength={120}
+                      value={editForm.firstName}
+                      onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+                      data-testid="input-firstname"
                     />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="admin-last-name">{lang === 'es' ? 'Apellido(s)' : 'Last name'}</Label>
+                    <Input id="admin-last-name" autoComplete="family-name" required maxLength={120}
+                      value={editForm.lastName} onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+                      data-testid="input-lastname" />
                   </div>
                   <div className="space-y-2">
                     <Label>{lang === 'es' ? 'Email' : 'Email'}</Label>
                     <Input
                       type="email"
+                      readOnly
                       value={editForm.email}
                       onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                       data-testid="input-email"

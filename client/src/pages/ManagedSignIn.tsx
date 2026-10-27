@@ -1,4 +1,7 @@
 import { SignIn, SignUp } from "@clerk/react";
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { ArrowLeft, Menu } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/useAuth";
@@ -337,6 +340,8 @@ export interface ManagedSignInProps {
 }
 
 export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
+  const [accountNames, setAccountNames] = useState({ firstName: "", lastName: "" });
+  const [namesCollected, setNamesCollected] = useState(false);
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { clerkSignedIn, identityError, isLoading } = useAuth();
@@ -479,8 +484,24 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               <span>{signup ? copy.createAccount : copy.welcomeBack}</span>
               <span className="usg-auth-form-accent" aria-hidden="true" />
             </div>
-            {signup ? (
+            {signup && !namesCollected && window.location.pathname.replace(/\/$/, "") === signUpPath ? (
+              <form className="space-y-4" onSubmit={event => {
+                event.preventDefault();
+                if (accountNames.firstName.trim() && accountNames.lastName.trim()) setNamesCollected(true);
+              }}>
+                <div className="space-y-2"><label htmlFor="signup-first-name">{isSpanish ? "Nombre(s)" : "First name"}</label>
+                  <Input id="signup-first-name" autoComplete="given-name" required maxLength={120}
+                    value={accountNames.firstName} onChange={event => setAccountNames({ ...accountNames, firstName: event.target.value })} /></div>
+                <div className="space-y-2"><label htmlFor="signup-last-name">{isSpanish ? "Apellido(s)" : "Last name"}</label>
+                  <Input id="signup-last-name" autoComplete="family-name" required maxLength={120}
+                    value={accountNames.lastName} onChange={event => setAccountNames({ ...accountNames, lastName: event.target.value })} /></div>
+                <Button type="submit" className="w-full" disabled={!accountNames.firstName.trim() || !accountNames.lastName.trim()}>
+                  {isSpanish ? "Continuar" : "Continue"}
+                </Button>
+              </form>
+            ) : signup ? (
               <SignUp
+                unsafeMetadata={namesCollected ? { accountFirstName: accountNames.firstName.trim(), accountLastName: accountNames.lastName.trim() } : undefined}
                 routing="path"
                 path={signUpPath}
                 signInUrl={signInPath}
