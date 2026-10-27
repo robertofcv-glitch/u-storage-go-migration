@@ -19,7 +19,7 @@ const quoteColumns = [
 ];
 
 /** SELECT-only inspection, on the selected connection. Never installs schema. */
-export async function inspectAssistedDiscardReadiness(database = db) {
+export async function inspectAssistedDiscardReadiness(database = db, allOrigins = false) {
   const requiredColumns = [
     ...quoteColumns.map(column => ["quotes", column]),
     ...["quote_id", "discarded_by", "discarded_at"].map(column => ["assisted_draft_closures", column]),
@@ -29,7 +29,7 @@ export async function inspectAssistedDiscardReadiness(database = db) {
     ["quotes", "assisted_closed_quote_guard", "guard_closed_assisted_quote"],
     ["quotes", "assisted_original_creator_guard", "guard_assisted_original_creator"],
     ["inventory_items", "assisted_closed_child_guard", "guard_closed_assisted_child"],
-    ["assisted_draft_closures", "assisted_closure_guard", "guard_assisted_closure"],
+    ["assisted_draft_closures", "assisted_closure_guard", allOrigins ? "guard_all_draft_closure" : "guard_assisted_closure"],
     ["assisted_draft_closures", "assisted_closure_audit", "audit_assisted_closure"],
   ];
   const result = await database.execute(sql`
@@ -37,7 +37,7 @@ export async function inspectAssistedDiscardReadiness(database = db) {
     required_triggers(t,g,f) AS (VALUES ${sql.join(triggers.map(([t,g,f]) => sql`(${t},${g},${f})`), sql`, `)}
       UNION SELECT table_name, 'assisted_closed_child_guard', 'guard_closed_assisted_child'
         FROM information_schema.columns WHERE table_schema='public' AND column_name='quote_id'
-        AND table_name IN (${sql.join(children.map(t => sql`${t}`), sql`, `)})
+        AND table_name IN (${sql.join([...children, ...(allOrigins ? ["quote_prospects", "quote_client_intakes"] : [])].map(t => sql`${t}`), sql`, `)})
       UNION SELECT relname, 'assisted_closed_history_guard', 'guard_closed_assisted_child'
         FROM pg_class WHERE oid IN (to_regclass('public.quote_activity_log'),to_regclass('public.quote_status_history'))),
     blockers AS (
@@ -46,7 +46,8 @@ export async function inspectAssistedDiscardReadiness(database = db) {
         WHERE x.table_schema='public' AND x.table_name=r.t AND x.column_name=r.c)
       UNION ALL SELECT 'missing_or_disabled_guard:' || t || '.' || g FROM required_triggers r
       WHERE NOT EXISTS (SELECT 1 FROM pg_trigger x JOIN pg_proc p ON p.oid=x.tgfoid
-        WHERE x.tgrelid=to_regclass('public.' || r.t) AND x.tgname=r.g AND x.tgenabled='O' AND p.proname=r.f)
+         WHERE x.tgrelid=to_regclass('public.' || r.t) AND x.tgname=r.g AND x.tgenabled='O'
+           AND (p.proname=r.f OR (r.f='guard_assisted_closure' AND p.proname='guard_all_draft_closure')))
       UNION ALL SELECT 'missing_closure_primary_key' WHERE NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.assisted_draft_closures') AND contype='p'
           AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
@@ -77,13 +78,13 @@ export async function inspectAssistedDiscardReadiness(database = db) {
 /** SELECT-only capability for list requests. Inspect both safeguards and
  * writability on the same selected target/role, never two independent pools.
  * Mutations still recheck readiness inside their own locked transaction. */
-export async function inspectAssistedDiscardCapability() {
+export async function inspectAssistedDiscardCapability(allOrigins = false) {
   const operationApproved = isAssistedDiscardApproved();
   const scoped = process.env.FRESH_LAUNCH_MODE !== "true" &&
     process.env.CLERK_ACCOUNT_MODE === "existing-platform";
   const readiness = operationApproved && scoped
-    ? await inspectQuoteWriter(inspectAssistedDiscardReadiness)
-    : await inspectAssistedDiscardReadiness();
+    ? await inspectQuoteWriter(database => inspectAssistedDiscardReadiness(database, allOrigins))
+    : await inspectAssistedDiscardReadiness(db, allOrigins);
   const reason = !readiness.schemaReady ? "schema_unavailable"
     : !operationApproved ? "approval_required" : !readiness.writable ? "writer_unavailable" : null;
   return { ...readiness, operationApproved, available: reason === null, reason };

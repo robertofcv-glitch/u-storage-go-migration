@@ -41,7 +41,12 @@ export async function assertAssistedDraftAccess(id: string, actorId: string, act
       403, "Only the original creator or a superadmin may access this draft.");
 }
 
-export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null) {
+export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null, allOrigins = false) {
+  if (allOrigins) {
+    const actor = await assistedDiscardActor(actorId, activeRole);
+    if (!actor.superadmin) throw new AssistedDraftError("ASSISTED_DISCARD_FORBIDDEN", 403, "Only a superadmin may discard customer-created drafts.");
+    return;
+  }
   return assertAssistedDraftAccess(id, actorId, activeRole, "discard");
 }
 
@@ -50,9 +55,9 @@ export class AssistedDraftError extends Error {
 }
 
 /** Read-only capability check. Never install migrations at application startup. */
-export async function assistedDiscardReady() {
+export async function assistedDiscardReady(allOrigins = false) {
   if (!isAssistedDiscardApproved()) return false;
-  const readiness = await inspectAssistedDiscardReadiness();
+  const readiness = await inspectAssistedDiscardReadiness(db, allOrigins);
   return readiness.schemaReady && readiness.writable;
 }
 
@@ -82,14 +87,14 @@ export async function withActiveAssistedDraft<T>(id: string, work: (quote: Quote
   });
 }
 
-export async function discardAssistedDraft(id: string, actorId: string, activeRole?: string | null) {
+export async function discardAssistedDraft(id: string, actorId: string, activeRole?: string | null, allOrigins = false) {
   return inDatabaseTransaction(async () => {
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id)).for("update");
-    if (!quote || quote.quoteOrigin !== "assisted") throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Assisted draft not found");
+    if (!quote || (!allOrigins && quote.quoteOrigin !== "assisted")) throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Draft not found");
     const actor = await assistedDiscardActor(actorId, activeRole);
-    if (!canDiscardAssistedDraft(quote, actor))
+    if (allOrigins ? !actor.superadmin : !canDiscardAssistedDraft(quote, actor))
       throw new AssistedDraftError("ASSISTED_DISCARD_FORBIDDEN", 403, "Only the original creator or a superadmin may discard this draft.");
-    if (!await assistedDiscardReady()) throw new AssistedDraftError("ASSISTED_DISCARD_UNAVAILABLE", 503, "Discard is unavailable. An administrator must verify its schema and write safeguards. Nothing changed.");
+    if (!await assistedDiscardReady(allOrigins)) throw new AssistedDraftError("ASSISTED_DISCARD_UNAVAILABLE", 503, "Discard is unavailable. An administrator must verify its schema and write safeguards. Nothing changed.");
     const [previous] = await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, id));
     if (previous) return previous;
     // Eligibility, related commitments, immutability and the single audit event
@@ -99,7 +104,7 @@ export async function discardAssistedDraft(id: string, actorId: string, activeRo
       return closure;
     } catch (error: any) {
       if (error?.cause?.code === "23514" || error?.code === "23514")
-        throw new AssistedDraftError("DRAFT_NOT_DISCARDABLE", 409, "Only active assisted drafts without submitted, payment or operational commitments can be discarded. Reload Quotes.");
+        throw new AssistedDraftError("DRAFT_NOT_DISCARDABLE", 409, "Only active drafts without submitted, payment or operational commitments can be discarded. Reload Quotes.");
       throw error;
     }
   });

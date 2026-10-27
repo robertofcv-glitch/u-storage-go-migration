@@ -73,6 +73,8 @@ try {
     datasetDigest: bundle.datasetDigest, manifestDigest: bundle.manifestDigest,
     preparedTargetVerified: true, receipt, operationApproved, ...readiness,
     discardAvailable: receipt.approved && operationApproved && readiness.schemaReady && readiness.writable,
+    allDraftsAvailable: receipt.approved && operationApproved &&
+      readiness.allOrigins?.schemaReady === true && readiness.allOrigins?.writable === true,
     signedInWorkflowVerified: false,
   }, null, 2));
 } catch {

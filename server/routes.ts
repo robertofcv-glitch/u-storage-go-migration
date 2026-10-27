@@ -1333,6 +1333,7 @@ export async function registerRoutes(
       if (!workspaceContains(await clientWorkspace(req), quote)) {
         return res.status(403).json({ message: "Access denied" });
       }
+      await assertDraftOpen(quote.id);
       
       // Get inventory items
       const inventoryItems = await storage.getInventoryByQuote(quoteId);
@@ -2525,6 +2526,7 @@ export async function registerRoutes(
             return res.status(403).json({ message: "Access denied: valid quote session required" });
           }
         }
+        await assertDraftOpen(existingQuote.id);
 
         // Update existing partial quote with all provided fields
         const updateData: any = {
@@ -2948,6 +2950,7 @@ export async function registerRoutes(
         res.json({ quote: activeUserId ? quote : { id: quote.id } });
       }
     } catch (error: any) {
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
       if (sendQuoteEligibilityError(res, error)) return;
       if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
       if (error?.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") return res.status(503).json({
@@ -3460,6 +3463,7 @@ export async function registerRoutes(
           return res.status(403).json({ message: "Access denied" });
         }
       }
+      await assertDraftOpen(quote.id);
 
       // Get associated data
       const inventory = await storage.getInventoryByQuote(id);
@@ -3474,6 +3478,7 @@ export async function registerRoutes(
         addOns: selectedAddOns,
       });
     } catch (error: any) {
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -3504,6 +3509,7 @@ export async function registerRoutes(
           return res.status(403).json({ message: "Access denied" });
         }
       }
+      await assertDraftOpen(existing.id);
 
       // Owner edits are explicitly bounded. Commercial decisions, payment
       // state and assignments must use their versioned, audited workflow APIs.
@@ -3529,6 +3535,7 @@ export async function registerRoutes(
       const quote = await storage.updateQuote(id, { ...quoteUpdates, ...branchSelection });
       res.json({ quote });
     } catch (error: any) {
+      if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
       if (sendQuoteEligibilityError(res, error)) return;
       res.status(500).json({ message: error.message });
     }
@@ -4097,17 +4104,31 @@ export async function registerRoutes(
     code: error instanceof AssistedDraftError ? error.code : "ASSISTED_DISCARD_FAILED",
     message: error instanceof AssistedDraftError ? error.message : "Could not discard draft. Nothing changed; retry or reload Quotes.",
   });
-  app.post(["/api/admin/assisted-quotes/drafts/:id/discard", "/api/admin/quotes/assisted/drafts/:id/discard"], ...assistedGuard,
+  app.get("/api/admin/quotes/drafts/discard-capability", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"),
+    async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      try {
+        await assertAssistedDiscardAccess("", getCallerUserId(req)!, (req as any).session?.activePlatformRole, true);
+        const readiness = await inspectAssistedDiscardCapability(true);
+        res.json({ allowed: true, available: readiness.available, reason: readiness.reason, checkedAt: readiness.checkedAt,
+          diagnostics: { targetFingerprint: readiness.targetFingerprint, schemaReady: readiness.schemaReady,
+            writable: readiness.writable, operationApproved: readiness.operationApproved, blockers: readiness.blockers } });
+      } catch (error) { discardFailure(res, error); }
+    });
+  app.post(["/api/admin/assisted-quotes/drafts/:id/discard", "/api/admin/quotes/assisted/drafts/:id/discard",
+    "/api/admin/quotes/drafts/:id/discard"], ...assistedGuard,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
-        await assertAssistedDiscardAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+        const allOrigins = req.path.startsWith("/api/admin/quotes/drafts/");
+        await assertAssistedDiscardAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole, allOrigins);
         if (!z.object({ confirm: z.literal(true) }).strict().safeParse(req.body).success)
           return res.status(400).json({ code: "CONFIRMATION_REQUIRED", message: "Confirm discard before continuing." });
         next();
       } catch (error) { discardFailure(res, error); }
     }, assistedDiscardAccess, async (req: Request, res: Response) => {
     try {
-      const closure = await discardAssistedDraft(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+      const closure = await discardAssistedDraft(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole,
+        req.path.startsWith("/api/admin/quotes/drafts/"));
       res.set("Cache-Control", "no-store").json({ discarded: true, closure });
     } catch (error) {
       discardFailure(res, error);

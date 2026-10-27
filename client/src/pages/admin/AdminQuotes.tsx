@@ -93,6 +93,22 @@ export default function AdminQuotes() {
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/quotes/assisted", permissions);
+  const superadmin = permissions.includes("*");
+  const allDraftDiscardQuery = useQuery<AssistedDiscardCapability>({
+    queryKey: ["/api/admin/quotes/drafts/discard-capability"],
+    enabled: superadmin,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/admin/quotes/drafts/discard-capability", { credentials: "include", cache: "no-store", signal });
+      if (!response.ok) throw new Error("Draft discard availability could not be checked");
+      const body = await response.json();
+      if (typeof body.available !== "boolean" || body.allowed !== true) throw new Error("Invalid discard capability");
+      return body;
+    },
+  });
 
   const quotesQuery = useQuery<{ quotes?: Quote[] } | Quote[]>({
     queryKey: ["/api/admin/quotes"],
@@ -273,7 +289,7 @@ export default function AdminQuotes() {
             </>}
             <div className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div><h3 className="font-semibold">{assistedQuery.data?.scope === "all" ? (spanish ? "Todos los borradores" : "All drafts") : (spanish ? "Mis borradores" : "My drafts")}</h3><p className="text-xs text-muted-foreground">{assistedQuery.data?.scope === "all" ? (spanish ? "Como superadministrador puedes ver y descartar cualquier borrador asistido elegible." : "As a superadmin, you can view and discard any eligible assisted draft.") : (spanish ? "Solo los borradores que creaste; puedes continuarlos o descartarlos." : "Only drafts you created; you can resume or discard them.")}</p></div>
+                <div><h3 className="font-semibold">{assistedQuery.data?.scope === "all" ? (spanish ? "Todos los borradores" : "All drafts") : (spanish ? "Mis borradores" : "My drafts")}</h3><p className="text-xs text-muted-foreground">{superadmin ? (spanish ? "Puedes descartar borradores elegibles de cualquier usuario, incluidos clientes. Se conserva su historial; no se descartan cotizaciones enviadas ni compromisos." : "You can discard eligible drafts from any user, including customers. History is retained; submitted quotes and commitments stay protected.") : (spanish ? "Solo los borradores que creaste; puedes continuarlos o descartarlos." : "Only drafts you created; you can resume or discard them.")}</p></div>
                 <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
               </div>
               {quotesQuery.isLoading && <div role="status" className="mt-3 text-sm text-muted-foreground">{spanish ? "Cargando otros borradores parciales…" : "Loading other partial drafts…"}</div>}
@@ -286,7 +302,22 @@ export default function AdminQuotes() {
               </div> : assistedAccess && assistedQuery.isLoading ? <div className="workspace-skeleton mt-3 h-24" /> : <div className="mt-3 space-y-3">
                 {assistedAccess && <AssistedDraftCards drafts={assistedDrafts} discard={assistedQuery.data?.discard} spanish={spanish} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} limit={null} checking={assistedQuery.isFetching} recheck={() => { void assistedQuery.refetch(); }} />}
               </div>}
-                {!quotesQuery.isError && otherDrafts.map(draft => <div key={draft.id} className="mt-3 flex flex-col justify-between gap-3 rounded-lg border bg-[#fbf9fc] p-3 sm:flex-row sm:items-center">
+                {superadmin && otherDrafts.length > 0 && !quotesQuery.isError && <section className="mt-4 space-y-3" aria-label={spanish ? "Borradores de clientes y otros orígenes" : "Customer and other drafts"}>
+                  <h4 className="text-sm font-semibold">{spanish ? "Borradores de clientes y otros orígenes" : "Customer and other drafts"}</h4>
+                  {allDraftDiscardQuery.isError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                    <span>{spanish ? "No se pudo verificar la disponibilidad para descartar estos borradores." : "Discard availability for these drafts could not be checked."}</span>
+                    <Button variant="outline" size="sm" onClick={() => { void allDraftDiscardQuery.refetch(); }}>{spanish ? "Reintentar" : "Retry"}</Button>
+                  </div> : null}
+                  <AssistedDraftCards assisted={false} drafts={otherDrafts.map(draft => ({
+                    ...draft, customerName: draft.contactName || draft.user?.fullName || undefined,
+                    customerEmail: draft.contactEmail || draft.user?.email || undefined, discard: { allowed: true },
+                  }))} discard={allDraftDiscardQuery.isError ? undefined : allDraftDiscardQuery.data}
+                    discardBasePath="/api/admin/quotes/drafts" spanish={spanish} limit={null}
+                    open={id => setLocation(`/admin/dashboard/quotes/${id}`)}
+                    checking={allDraftDiscardQuery.isFetching || allDraftDiscardQuery.isLoading}
+                    recheck={() => { void allDraftDiscardQuery.refetch(); }} />
+                </section>}
+                {!superadmin && !quotesQuery.isError && otherDrafts.map(draft => <div key={draft.id} className="mt-3 flex flex-col justify-between gap-3 rounded-lg border bg-[#fbf9fc] p-3 sm:flex-row sm:items-center">
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{draft.quoteNumber || draft.id.slice(0, 8)}</span><Badge variant="secondary">{spanish ? "Borrador parcial" : "Partial draft"}</Badge></div><p className="mt-1 truncate text-sm">{draft.contactName || draft.user?.fullName || draft.contactEmail || draft.user?.email || (spanish ? "Cliente sin nombre" : "Unnamed customer")}</p><p className="text-xs text-muted-foreground">{draft.fromAddress || "—"} <span className="text-[#ff6c00]">→</span> {draft.toAddress || "—"}</p></div>
                   <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/${draft.id}`)}>{spanish ? "Ver detalle" : "View details"}</Button>
                 </div>)}

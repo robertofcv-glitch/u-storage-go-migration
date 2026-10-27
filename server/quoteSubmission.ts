@@ -17,6 +17,7 @@ import { validateAncillarySubmission } from "./services/ancillaryServices";
 import { assertProspectWriteReady, sendQuoteSavingUnavailable } from "./services/quoteProspectReadiness";
 import { chargeGuestSubmission, chargeDraftCreation, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { storageReceipt } from "./services/submittedStorage";
+import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -69,11 +70,15 @@ export const resolvePartialQuoteRetry: RequestHandler = async (req, res, next) =
       res.status(403).json({ message: copyFor(req).denied });
       (res.locals as any).releaseQuoteDraft?.(); return;
     }
+    if (bySession) await assertDraftOpen(bySession.id);
     if (bySession) req.body.id = bySession.id;
     if (!bySession && !req.body.id) await chargeDraftCreation(req, res);
     next();
   } catch (error) {
     (res.locals as any).releaseQuoteDraft?.();
+    if (error instanceof AssistedDraftError) {
+      res.status(error.status).json({ code: error.code, message: error.message }); return;
+    }
     if (sendQuoteBudgetError(res, error)) return;
     logEvent("quote.persistence_failed", { error, quoteStage: "draft-lookup", status: 503 }, "error");
     (res.locals as any).releaseQuoteDraft?.();
@@ -91,6 +96,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const [quote] = await tx.select().from(quotes).where(eq(quotes.id, req.params.id)).for("update");
       if (!quote || quote.quoteOrigin === "assisted" || quote.quoteSessionId !== req.body.quoteSessionId ||
           (quote.userId && quote.userId !== userId)) return null;
+      await assertDraftOpen(quote.id);
       const [submission] = await tx.select().from(guestQuoteSubmissions).where(eq(guestQuoteSubmissions.quoteId, quote.id));
       // A retry receives a receipt, never the private quote or inventory.
       if (!quote.isPartial) return submission || quote.userId === userId
@@ -128,6 +134,9 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
     res.once("finish", wakePreQuoteNotificationWorker);
     res.set("Cache-Control", "no-store").json(receipt);
   } catch (error) {
+    if (error instanceof AssistedDraftError) {
+      res.status(error.status).json({ code: error.code, message: error.message }); return;
+    }
     if (sendQuoteBudgetError(res, error)) return;
     if ((error as any)?.code === "ADD_ON_CONFIGURATION") {
       res.status((error as any).status || 409).json({ message: (error as Error).message, code: "ADD_ON_CONFIGURATION" });

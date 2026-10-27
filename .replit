@@ -89,56 +89,56 @@ isValidation = true
 name = "ancillary-services"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts server/services/ancillaryServices.db.test.ts server/ancillaryServices.integration.test.ts server/ancillaryServices.browser.test.ts server/ancillaryCapture.browser.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts server/services/ancillaryServices.db.test.ts server/ancillaryServices.integration.test.ts server/ancillaryServices.browser.test.ts server/ancillaryCapture.browser.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
 
 [[workflows.workflow]]
 name = "direct-allocation"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/services/dispatchService.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/services/dispatchService.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
 
 [[workflows.workflow]]
 name = "sourcing-bidding"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts"
 
 [[workflows.workflow]]
 name = "organization-management"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs server/organizationManagement.integration.test.ts server/organizationVisibility.test.ts server/organizationManagement.browser.test.ts server/adminMoverCreation.integration.test.ts server/adminMoverCreation.browser.test.ts server/partnerTeam.integration.test.ts server/companyAuthorization.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/organizationManagement.integration.test.ts server/organizationVisibility.test.ts server/organizationManagement.browser.test.ts server/adminMoverCreation.integration.test.ts server/adminMoverCreation.browser.test.ts server/partnerTeam.integration.test.ts server/companyAuthorization.test.ts"
 
 [[workflows.workflow]]
 name = "mover-setup"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs server/moverSetup.integration.test.ts server/moverSetup.browser.test.ts server/companyTeamCreation.integration.test.ts server/membershipOnboarding.integration.test.ts server/membershipOnboarding.browser.test.ts client/src/pages/mover/MoverTeam.browser.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/moverSetup.integration.test.ts server/moverSetup.browser.test.ts server/companyTeamCreation.integration.test.ts server/membershipOnboarding.integration.test.ts server/membershipOnboarding.browser.test.ts client/src/pages/mover/MoverTeam.browser.test.ts"
 
 [agent]
 mockupState = "FULLSTACK"

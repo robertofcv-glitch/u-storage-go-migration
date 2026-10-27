@@ -3,7 +3,12 @@
 import { db, pool } from "../server/db";
 import { inspectAssistedDiscardReadiness } from "../server/services/assistedDiscardReadiness";
 try {
-  console.log(JSON.stringify(await inspectAssistedDiscardReadiness(db), null, 2));
+  const assisted = await inspectAssistedDiscardReadiness(db);
+  const allOrigins = await inspectAssistedDiscardReadiness(db, true);
+  console.log(JSON.stringify({ ...assisted, allOrigins: {
+    schemaReady: allOrigins.schemaReady, writable: allOrigins.writable,
+    blockers: allOrigins.blockers, targetFingerprint: allOrigins.targetFingerprint,
+  } }, null, 2));
 } finally {
   await pool.end();
 }

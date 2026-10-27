@@ -3,6 +3,17 @@ name: Browser testing runtime
 description: Testing callback and local Chromium availability can differ in this workspace.
 ---
 
+Keep configured browser validation suites serialized when running in the shared
+preview workspace.
+
+**Why:** Concurrent cold Vite/Chromium builds produced changing page-load
+timeouts across otherwise passing suites; unchanged suites passed separately.
+The user approved running these checks one at a time.
+
+**How to apply:** Preserve the same tests and assertions. Keep the shared
+workspace-local validation lock for browser suites, and distinguish scheduling
+failures from application regressions. Type checking can run independently.
+
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 
 Use explicit response gates when asserting a pending browser request, not a

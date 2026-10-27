@@ -227,6 +227,51 @@ test("real assisted routes: retained discard, authorization, rollout, stale and 
         assert.equal((await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, row.id))).length, 0);
       }
     });
+    await t.test("superadmin may discard customer drafts only after separately reviewed safeguards", async () => {
+      const customerDraft = await create({
+        quoteOrigin: "public", createdByAdminId: null, actingEmployeeId: null,
+        userId: customer.id, leadCustomerId: customer.id, quoteSessionId: "synthetic-customer-draft-session-293",
+      });
+      const generic = `/api/admin/quotes/drafts/${customerDraft.id}/discard`;
+      assert.equal((await request("/api/admin/quotes/drafts/discard-capability")).status, 200);
+      assert.equal((await (await request("/api/admin/quotes/drafts/discard-capability")).json()).available, false);
+      assert.equal((await request(generic, "POST", { confirm: true }, "sales")).status, 403);
+      assert.equal((await request(generic, "POST", { confirm: true }, "client")).status, 403);
+      assert.equal((await request(generic, "POST", {})).status, 400);
+      assert.equal((await request(generic, "POST", { confirm: true })).status, 503);
+      assert.ok((await storage.getAdminQuotesList()).some(q => q.id === customerDraft.id));
+      await db.execute(sql.raw(await readFile("migrations/0067_all_user_draft_discard.sql", "utf8")));
+      assert.equal(await assistedDiscardReady(true), true);
+      const ready = await (await request("/api/admin/quotes/drafts/discard-capability")).json();
+      assert.equal(ready.available, true, JSON.stringify(ready.diagnostics));
+      assert.equal((await request("/api/admin/quotes/drafts/discard-capability", "GET", undefined, "sales")).status, 403);
+      assert.equal((await request(`${prefixes[0]}/${customerDraft.id}/discard`, "POST", { confirm: true })).status, 404,
+        "assisted alias does not acquire customer authority");
+      const before = await storage.getQuote(customerDraft.id);
+      const stock = await storage.getInventoryByQuote(customerDraft.id);
+      for (let i = 0; i < 2; i++) assert.equal((await request(generic, "POST", { confirm: true })).status, 200);
+      assert.deepEqual(await storage.getQuote(customerDraft.id), before);
+      assert.deepEqual(await storage.getInventoryByQuote(customerDraft.id), stock);
+      const events = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, customerDraft.id));
+      assert.equal(events.filter(e => e.actionType === "assisted_draft_discarded" && e.actorId === identities.root).length, 1);
+      assert.ok(!(await storage.getAdminQuotesList()).some(q => q.id === customerDraft.id));
+      assert.ok(!(await storage.getQuotesByUser(customer.id)).some(q => q.id === customerDraft.id));
+      const staleRead = await request(`/api/quotes/${customerDraft.id}`);
+      assert.equal(staleRead.status, 410, await staleRead.clone().text());
+      assert.equal((await staleRead.json()).code, "ASSISTED_DRAFT_DISCARDED");
+      await assert.rejects(storage.updateQuote(customerDraft.id, { isPartial: false }), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await assert.rejects(db.delete(inventoryItems).where(eq(inventoryItems.quoteId, customerDraft.id)), errorMatches(/ASSISTED_DRAFT_DISCARDED/));
+      await db.execute(sql`INSERT INTO quote_client_intakes(quote_id) VALUES(${customerDraft.id}) ON CONFLICT DO NOTHING`).then(
+        () => assert.fail("closed customer intake cannot be reopened"),
+        error => assert.match(error.cause?.message || error.message, /ASSISTED_DRAFT_DISCARDED/),
+      );
+      await assert.rejects(db.delete(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, customerDraft.id)), errorMatches(/immutable/));
+      const committed = await create({ quoteOrigin: "public", createdByAdminId: null, finalPrice: "100" });
+      assert.equal((await request(`/api/admin/quotes/drafts/${committed.id}/discard`, "POST", { confirm: true })).status, 409);
+      const submitted = await create({ quoteOrigin: "public", createdByAdminId: null, isPartial: false });
+      assert.equal((await request(`/api/admin/quotes/drafts/${submitted.id}/discard`, "POST", { confirm: true })).status, 409);
+      assert.equal((await db.select().from(assistedDraftClosures).where(eq(assistedDraftClosures.quoteId, committed.id))).length, 0);
+    });
     await t.test("discard/finalize and commitment races serialize under the same parent lock", async () => {
       for (let i = 0; i < 5; i++) {
         const quote = await create();

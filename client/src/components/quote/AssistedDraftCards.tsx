@@ -8,7 +8,7 @@ export type AssistedDraftCard = {
   id: string; quoteNumber?: string | null; customerName?: string; customerEmail?: string; customerPhone?: string;
   contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null;
   status?: string; createdBy?: { fullName?: string; email?: string }; creator?: { fullName?: string | null; email?: string | null };
-  followUpOwner?: { fullName?: string | null; email?: string | null };
+  followUpOwner?: { fullName?: string | null; email?: string | null } | null;
   discard?: { allowed: boolean };
 };
 
@@ -20,9 +20,11 @@ export type AssistedDiscardCapability = {
   };
 };
 
-export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, checking = false, recheck }: {
+export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, checking = false, recheck,
+  assisted = true, discardBasePath = "/api/admin/assisted-quotes/drafts" }: {
   drafts: AssistedDraftCard[]; discard?: AssistedDiscardCapability; spanish: boolean; open: (id: string) => void; limit?: number | null;
   checking?: boolean; recheck?: () => void;
+  assisted?: boolean; discardBasePath?: string;
 }) {
   const queries = useQueryClient();
   const [selected, setSelected] = useState<AssistedDraftCard | null>(null);
@@ -35,7 +37,7 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, 
     if (!selected || pending.current) return;
     pending.current = true; setBusy(true); setError(""); setSuccess(false);
     try {
-      const response = await fetch(`/api/admin/assisted-quotes/drafts/${encodeURIComponent(selected.id)}/discard`, {
+      const response = await fetch(`${discardBasePath}/${encodeURIComponent(selected.id)}/discard`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
       });
       if (!response.ok) {
@@ -47,6 +49,9 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, 
       for (const key of ["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"])
         queries.setQueriesData({ queryKey: [key] }, (old: any) =>
           old ? { ...old, drafts: old.drafts?.filter((d: AssistedDraftCard) => d.id !== selected.id) } : old);
+      queries.setQueryData(["/api/admin/quotes"], (old: any) => Array.isArray(old)
+        ? old.filter((d: AssistedDraftCard) => d.id !== selected.id)
+        : old ? { ...old, quotes: old.quotes?.filter((d: AssistedDraftCard) => d.id !== selected.id) } : old);
       setSelected(null); setSuccess(true);
       await Promise.all([
         queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] }),
@@ -62,11 +67,14 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, 
       // Refresh the list; the server remains authoritative on every retry.
       void queries.invalidateQueries({ queryKey: ["/api/admin/assisted-quotes/drafts"] });
       void queries.invalidateQueries({ queryKey: ["/api/admin/quotes/assisted/drafts"] });
+      void queries.invalidateQueries({ queryKey: ["/api/admin/quotes/drafts/discard-capability"] });
       const code = failure instanceof Error ? failure.message : "";
       setError(code === "ASSISTED_DISCARD_FORBIDDEN"
         ? (spanish ? "Solo el creador original o un superadministrador puede descartar este borrador." : "Only the original creator or a superadmin may discard this draft.")
         : code === "ASSISTED_DISCARD_UNAVAILABLE"
           ? (spanish ? "Descartar no está disponible por las protecciones o la autorización de escritura. Nada cambió; pide a un administrador verificar la activación." : "Discard is unavailable because of write safeguards or write approval. Nothing changed; ask an administrator to verify activation.")
+          : code === "DRAFT_NOT_DISCARDABLE"
+            ? (spanish ? "Este borrador tiene evidencia de envío o compromisos de pago, reserva u operación y no se puede descartar. No cambió." : "This draft has submission evidence or payment, booking or operational commitments and cannot be discarded. Nothing changed.")
           : (spanish ? "No se pudo descartar el borrador. Reintenta o recarga Cotizaciones para verificar su estado." : "Could not discard the draft. Retry or reload Quotes to check its status."));
     } finally { pending.current = false; setBusy(false); }
   };
@@ -99,11 +107,11 @@ export function AssistedDraftCards({ drafts, discard, spanish, open, limit = 6, 
     }</p>}
     {!drafts.length ? <p className="text-sm text-muted-foreground">{spanish ? "No hay borradores disponibles para tu cuenta." : "There are no drafts available for your account."}</p> :
       <div className="grid gap-2 md:grid-cols-2">{(limit == null ? drafts : drafts.slice(0, limit)).map(draft =>
-        <div key={draft.id} data-testid={`assisted-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
-          <div className="flex items-start justify-between gap-2"><strong className="break-words">{label(draft)}</strong><Badge className="bg-[#4e2069]">{spanish ? "Asistida" : "Assisted"}</Badge></div>
-          <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (spanish ? "Equipo de ventas" : "Sales team")} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>
+        <div key={draft.id} data-testid={`${assisted ? "assisted" : "partial"}-draft-${draft.id}`} className="min-w-0 rounded-lg border bg-white p-3">
+          <div className="flex items-start justify-between gap-2"><strong className="break-words">{label(draft)}</strong><Badge className="bg-[#4e2069]">{assisted ? (spanish ? "Asistida" : "Assisted") : (spanish ? "Borrador parcial" : "Partial draft")}</Badge></div>
+          <p className="break-words text-xs text-muted-foreground">{spanish ? "Creador" : "Creator"}: {draft.createdBy?.fullName || draft.creator?.fullName || draft.createdBy?.email || draft.creator?.email || (assisted ? (spanish ? "Equipo de ventas" : "Sales team") : (spanish ? "Cliente / origen público" : "Customer / public intake"))} · {spanish ? "Seguimiento" : "Follow-up"}: {draft.followUpOwner?.fullName || draft.followUpOwner?.email || "—"}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => open(draft.id)}>{spanish ? "Continuar borrador" : "Resume draft"}</Button>
+            <Button type="button" variant="outline" onClick={() => open(draft.id)}>{assisted ? (spanish ? "Continuar borrador" : "Resume draft") : (spanish ? "Ver detalle" : "View details")}</Button>
             {draft.discard?.allowed && <Button type="button" variant="ghost" disabled={!discard?.available || busy || checking} onClick={() => { setSelected(draft); setError(""); }} className="text-destructive">{spanish ? "Descartar borrador" : "Discard draft"}</Button>}
           </div>
         </div>)}</div>}

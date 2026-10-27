@@ -23,7 +23,7 @@ export function hasQuoteWriteScope() {
 }
 
 export function isAssistedDiscardRoute(method: string, path: string) {
-  return method === "POST" && /^\/api\/admin\/(?:assisted-quotes|quotes\/assisted)\/drafts\/[^/]+\/discard$/.test(path);
+  return method === "POST" && /^\/api\/admin\/(?:assisted-quotes|quotes\/assisted|quotes)\/drafts\/[^/]+\/discard$/.test(path);
 }
 
 // Install only after authentication, per-record authorization and confirmation.

@@ -200,6 +200,171 @@ and retained history. Never modify a customer draft as a test.
   public landing page, not the signed-in dashboard. It establishes only that
   the running public app renders, not that authenticated discard was exercised.
 
+## Actual reported preview acceptance remains blocked — 2026-10-27
+
+A fresh investigation at 20:19 UTC did **not** establish the cause of the
+owner's signed-in safeguard warning or perform a runtime repair.
+
+- The exact reported host,
+  `c7117eab-12df-444f-ac7a-dc6ff407722c-00-36uke2eenmj8w.kirk.replit.dev`,
+  returned HTTP 307 for the draft-list request, redirecting to
+  `replit.com/__replshield`. No authorized response was accessible. Redirect
+  query parameters and response payloads were not included in evidence.
+- The current task workspace's development-host draft-list request returned
+  HTTP 401. No authorized owner, creator or second-staff session was available.
+  Neither result proves what the owner's signed-in browser receives.
+- The SELECT-only listener inspector identified PID 932 on port 5000 in this
+  task workspace, verified the prepared dataset and manifest recorded above,
+  and found the existing target-bound receipt approved. It reported
+  `schemaReady=true`, `writable=true`, `operationApproved=true`, `blockers=[]`,
+  `discardAvailable=true`, and target fingerprint
+  `352618bd7481da5c236b21ac35f610ad`.
+  It explicitly reported `signedInWorkflowVerified=false`.
+
+The reported host has **not** been correlated with that listener. These checks
+cannot distinguish a different target, stale backend, request-scoped difference
+or stale client state. No schema activation, approval transfer, synthetic
+creation, discard, general write activation or application restart was attempted.
+No new causal regression can honestly be claimed from this evidence.
+
+**Required next action:** continue in the workspace actually serving the
+reported host, with access through its normal authorized session. Compare the
+superadmin draft-list availability diagnostics with the listener inspector in
+that workspace before choosing a repair. Never request session cookies or
+tokens, bypass sign-in, or copy a task workspace's approval receipt. If genuine
+target-local safeguards are missing, obtain approval for that exact target
+before the existing bounded repair. Then perform the approved labeled synthetic
+closure acceptance, retained-history/audit checks, cancellation, retry,
+stale-write denial, reload and managed-restart checks there. Actual-preview
+acceptance remains unresolved; this is not a completion report.
+
+### Subsequent owner-provided signed-in evidence — 2026-10-27
+
+The owner supplied a screenshot from the currently open preview at
+`c7117eab-12df-444f-ac7a-dc6ff407722c-00-36uke2eenmj8w-o0du2mhd.kirk.replit.dev/admin/dashboard/quotes`.
+It shows the superadmin all-drafts view with the discard confirmation dialog
+open and its confirm button enabled. The owner reports that it seems to be
+working. This establishes that the previously disabled control is enabled in
+that signed-in view; it does not establish why the earlier warning occurred.
+The screenshot contains no completed-discard result or expanded target
+diagnostics. No customer identifiers from it are reproduced here.
+
+An unauthenticated request to this newer hostname reached the application:
+the dashboard returned HTTP 200 and the draft-list endpoint returned HTTP 401,
+without the access-shield redirect observed on the original hostname.
+The task listener's fresh SELECT-only inspection at 20:22 UTC still reported
+the same prepared dataset, approved receipt, healthy safeguards and fingerprint
+recorded above. Correlation with the authenticated response remains unverified.
+
+Successful synthetic closure, cancellation without changes, pending counts,
+retained history and unique audit attribution, retry/stale-write denial, reload
+and managed-restart persistence remain unverified on the owner's preview.
+Do not confirm discard of a real customer draft to obtain acceptance evidence.
+
+### Owner confirmation, retained closure and production boundary — 2026-10-27
+
+The owner subsequently confirmed pressing discard in the signed-in preview.
+SELECT-only inspection of the screenshot's draft in the prepared dataset found
+one retained quote, one recent closure and exactly one discard audit event whose
+admin actor matches the closure actor. The contact snapshot remains present.
+No associated registered-user or prospect profile was found by the inspected
+joins; without a before-state this does not establish deletion or prove profile
+retention. The agent did not create or discard any draft, and the owner did not
+establish that this was a labeled synthetic acceptance record.
+
+One managed `Start application` restart replaced listener PID 932 with PID 6045.
+The dataset, manifest, approval receipt and target fingerprint remained
+unchanged. Safeguards and operation approval remained ready. The retained quote,
+closure, contact snapshot and single matching audit event were still present
+after restart. Managed logs recorded authenticated draft-list and quote-list
+responses with HTTP 200 after restart. The signed-in rendered cards/counts,
+confirmation cancellation, stale writes and safe retries were not directly
+verified. These observations support the reported recovery but do not establish
+the historical warning's cause or complete all acceptance scenarios.
+
+The owner requested that superadmins can discard drafts from all users when
+published. Current authority covers individually eligible assisted drafts
+regardless of immutable creator; it does not expand discard to public or
+customer-created partial drafts. Clarification of that distinction is pending.
+
+A fresh metadata-only **production** SELECT returned:
+`closure_table_present=true`, `discard_functions_present=0`,
+`enabled_discard_guards=0`. Production configuration inspection found the
+independent discard approval configured and existing-platform account mode.
+This is separate from the healthy prepared preview: production remains blocked
+by missing safeguard functions/triggers. Publishing code or a table declaration
+is not acceptance evidence for installing those guards.
+
+Before production acceptance, a separately approved target-specific rollout
+must install only the reviewed narrow safeguards from migrations 0022 and 0026,
+verify the complete readiness predicate on the actual application writer, and
+exercise authorized superadmin access to an approved synthetic draft owned by
+another account while preserving ordinary creator-only access. Do not use the
+preview activation command against production, copy its receipt, install DDL
+at startup, broaden general write access, or discard real customer records as
+tests. No production write, deployment or configuration change was performed.
+
+### Implemented extension pending separately approved rollout
+
+The owner clarified that “all users” includes customer-created drafts. Code
+now offers eligible non-assisted drafts on the superadmin Quotes screen with
+the same named confirmation and retained closure; ordinary staff continue to
+see only their own assisted drafts for discard. The new root-only draft endpoint
+shares the existing locked closure transaction, but cannot be used by Sales
+staff or clients. Submitted quotes and drafts with offer, payment, reservation,
+submission or operational commitments still fail closed. Public stale session
+save/submission paths and inventory/intake guards cannot reopen a closed draft.
+This is not an approval to permanently delete anything.
+
+The narrowly reviewed `migrations/0067_all_user_draft_discard.sql` replaces
+the closure eligibility guard with an all-origin draft guard and protects
+installed intake/prospect links. It neither changes data nor enables writes.
+It must be applied to each intended target only after that target's separate
+schema approval, **after** the existing 0022 and 0026 prerequisites. It is
+never applied automatically on startup or by ordinary quote writes.
+Readiness checks distinguish assisted-only and all-origin guards. Until
+0067 is installed on the exact selected writer, customer-draft buttons remain
+disabled while previously approved assisted discard may continue.
+
+After a separately approved production rollout, use a metadata-only inspection
+to confirm the reviewed functions, triggers, foreign keys, writer writability
+and target fingerprint. Check the authenticated superadmin capability endpoint
+and lists against that selected target; exercise an approved labeled synthetic
+customer-created draft in production only if separately authorized. Verify
+its unique actor-matched closure audit, retained history, reload/restart,
+safe retries and stale-write denial; also verify ordinary staff cannot
+discard another person's assisted draft or any customer-created draft.
+Publishing code alone has not demonstrated that Replit will install the
+trigger functions. Do not run the preview-only activator against production.
+
+Focused synthetic database regressions cover approval/readiness,
+unauthorized staff/client attempts, customer draft closure and immutable
+history, submitted/committed denials, and assisted ownership. Browser fixtures
+cover superadmin customer card confirmation/cancellation, refresh/reload and
+ordinary Sales isolation. These tests do **not** verify the owner's currently
+signed-in preview for the new customer-draft path, nor production.
+
+`npm run check` passed. The focused discard/readiness/assisted-start and public
+submission integration packet passed, and the expanded bilingual browser
+fixture passed. Completion checks initially hit page-load timeouts in
+`direct-allocation`, `organization-management` and `mover-setup` while browser
+builds ran concurrently. Each exact failing suite subsequently passed
+unchanged when run separately; no product permissions, financial deadlines
+or assertions were relaxed to obtain those passes.
+
+The owner approved serial execution of the configured browser suites. Each
+suite now uses the same workspace-local file lock, retaining the original
+test list and assertions while preventing competing cold browser builds.
+The type check remains independent. This scheduling change does not activate
+discard safeguards or establish signed-in acceptance.
+
+After the code batch, the managed preview restarted cleanly with PID 9393 on
+the same dataset and fingerprint. The listener inspector reports assisted
+discard ready but `allDraftsAvailable=false`: the new all-origin guard and
+intake/prospect child guards have not been activated on this target.
+The unauthenticated screenshot renders the public landing page, so it does not
+verify the updated signed-in customer-draft controls.
+
 ## Refresh and consistent capability inspection — 2026-10-27
 
 The owner requested continuing and delivering the code without access to real

@@ -60,7 +60,13 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       drafts: Array.from({ length: 7 }, (_, i) => ({ id: `draft-${i}`, quoteNumber: `SYN-${i}`, contactName: `Synthetic lead ${i}`, creator: { fullName: "Synthetic creator" }, discard: { allowed } })).filter(d => !removed.has(d.id) && (actor === "root" || d.id === "draft-0")),
       discard: { allowed, available, reason },
     } });
-    if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: [] } });
+    if (p === "/api/admin/quotes/drafts/discard-capability") return route.fulfill({
+      json: { allowed: true, available, reason },
+    });
+    if (p === "/api/admin/quotes") return route.fulfill({ json: { quotes: removed.has("public-0") ? [] : [{
+      id: "public-0", quoteOrigin: "public", isPartial: true, status: "pending",
+      commercialStage: "draft", contactName: "Synthetic public lead",
+    }] } });
     if (p === "/api/admin/quotes/sales-attribution") return route.fulfill({ json: { mine: [], unknown: [], scope: "all_available_history" } });
     if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ json: commercialOutcomeReport({
       quotes: [], services: [], completions: [], offers: [], receipts: [],
@@ -90,6 +96,22 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.getByRole("heading", { name: spanish ? "Todos los borradores" : "All drafts", exact: true }).waitFor();
       assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name, exact: true }).isEnabled(), true, "superadmin can discard another salesperson's draft");
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "the dedicated draft workspace shows all drafts");
+      const publicCard = page.getByTestId("partial-draft-public-0");
+      await publicCard.waitFor();
+      assert.equal(await publicCard.getByRole("button", { name, exact: true }).isEnabled(), true);
+      const beforePublicCancel = requests;
+      await publicCard.getByRole("button", { name, exact: true }).click();
+      const publicDialog = page.getByRole("alertdialog");
+      await publicDialog.getByText("Synthetic public lead", { exact: false }).waitFor();
+      await publicDialog.getByRole("button", { name: spanish ? "Conservar borrador" : "Keep draft" }).click();
+      assert.equal(requests, beforePublicCancel, "cancel never writes the customer draft");
+      await publicCard.getByRole("button", { name, exact: true }).click();
+      const beforePublic = requests;
+      await publicDialog.getByRole("button", { name, exact: true }).click();
+      await waitForRequest(beforePublic); release!();
+      await publicCard.waitFor({ state: "detached" });
+      await page.reload(); await page.getByTestId("tab-assisted-sales").click();
+      assert.equal(await page.getByTestId("partial-draft-public-0").count(), 0, "customer draft stays absent after reload");
       assert.equal(await page.locator("button button").count(), 0);
       const beforeCancel = requests;
       await first.getByRole("button", { name, exact: true }).focus();
@@ -197,6 +219,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await page.getByRole("heading", { name: lang === "es" ? "Mis borradores" : "My drafts", exact: true }).waitFor();
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 1);
       assert.equal(await page.getByTestId("assisted-draft-draft-1").count(), 0);
+      assert.equal(await page.getByTestId("partial-draft-public-0").count(), 0, "ordinary sales has no superadmin customer discard card");
       assert.equal(await page.getByRole("button", { name: lang === "es" ? "Descartar borrador" : "Discard draft", exact: true }).isEnabled(), true);
     }
     actor = "root";
@@ -204,7 +227,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     await page.getByTestId("tab-assisted-sales").click();
     allowed = false;
     await page.reload(); await page.getByTestId("tab-assisted-sales").click(); await page.getByTestId("assisted-draft-draft-1").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Discard draft", exact: true }).count(), 0);
+    assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Discard draft", exact: true }).count(), 0);
     await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Resume draft" }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");
     assert.deepEqual(errors, []);
