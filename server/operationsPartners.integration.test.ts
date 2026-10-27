@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import express from "express";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { activityLogs, adminPermissions, companies, dispatchAssignments, moverProfiles, partnerParticipation, partnerVehicles, platformRoles, platformRoleModules, quoteBids, quoteInvitations, quotes, users, userRoles, operationalServices, partnerCompanyMemberships } from "@shared/schema";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
@@ -138,6 +138,41 @@ test("isolated partner configuration, authorization, migration, sourcing and com
     await db.update(companies).set({ isActive: false }).where(eq(companies.id, partner.id));
     await assert.rejects(() => assertPartnerEligibility(partner.id, "directAllocation"), /not reviewed/);
     assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);
+    // Optional participation rollout must not break core directory or history.
+    // Keep the existing reviewed row so absence cannot silently authorize it.
+    await db.execute(sql`ALTER TABLE partner_participation RENAME TO fixture_partner_participation`);
+    try {
+      const unavailable = await ok(await request(base));
+      assert.equal(unavailable.partners.length, 2);
+      for (const row of unavailable.partners) {
+        assert.equal(row.participationAvailable, false);
+        assert.equal(row.participation.reviewed, false);
+        assert.equal(row.participation.enabled, false);
+        assert.equal(row.eligibleDirectAllocation, false);
+        assert.equal(row.eligibleBidding, false);
+      }
+      const detail = await ok(await request(`${base}/${partner.id}`));
+      assert.equal(detail.partner.participationAvailable, false);
+      assert.ok(detail.commitments.assignments.some((row: any) => row.id === assignment.id), "existing commitments remain readable");
+      assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);
+      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 409);
+      await assert.rejects(() => assertPartnerEligibility(partner.id, "directAllocation"), /setup is unavailable/);
+      assert.equal((await request(base, "commercial")).status, 403, "fallback preserves directory permission checks");
+      const unchanged = await db.execute(sql`SELECT version FROM fixture_partner_participation WHERE mover_profile_id=${partner.id}`);
+      assert.equal(unchanged.rows[0].version, 4, "blocked writes cannot alter retained settings");
+    } finally {
+      await db.execute(sql`ALTER TABLE fixture_partner_participation RENAME TO partner_participation`);
+    }
+    // Partially applied schema is unavailable too; never query absent columns.
+    await db.execute(sql`ALTER TABLE partner_participation RENAME COLUMN reviewed_at TO fixture_reviewed_at`);
+    try {
+      const partial = await ok(await request(base));
+      assert.ok(partial.partners.every((row: any) => row.participationAvailable === false));
+      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 409);
+    } finally {
+      await db.execute(sql`ALTER TABLE partner_participation RENAME COLUMN fixture_reviewed_at TO reviewed_at`);
+    }
+    assert.ok((await ok(await request(base))).partners.every((row: any) => row.participationAvailable === true), "schema availability is rechecked without a process restart");
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

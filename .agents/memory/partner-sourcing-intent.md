@@ -39,3 +39,17 @@ or the immutable job/range revision needed to authorize a new sourcing result.
 **How to apply:** Start new rounds only from an explicit current review. Preserve
 old records for deliberate resolution; enabling bidding never upgrades or sends
 historical records.
+
+Core Operations Mover listings and commitment history must remain readable when
+optional participation setup is missing or only partly installed. That state
+must be visibly unavailable, not a completed review or permission to source.
+New sourcing and participation-setting writes must remain blocked.
+
+**Why:** Optional sourcing setup previously prevented the entire partner
+directory from loading. Preserving core reads must not silently activate
+unreviewed Movers or require automatic schema changes.
+
+**How to apply:** Check the required participation contract before querying it.
+Report unavailable setup separately from ordinary first-review status, preserve
+authorization and retained commitments, and let unexpected database errors fail
+explicitly rather than disguising them as an empty directory.

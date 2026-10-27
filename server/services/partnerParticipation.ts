@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { activityLogs, companies, moverProfiles, partnerParticipation } from "@shared/schema";
@@ -8,12 +8,27 @@ export class PartnerParticipationError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 
+/** Optional sourcing setup must not disable the core partner directory. */
+export async function partnerParticipationSchemaReady(executor: any = db) {
+  const expected = Object.values(getTableColumns(partnerParticipation)).map(column => column.name);
+  const result = await executor.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='partner_participation'`);
+  const available = new Set(result.rows.map((row: any) => row.column_name));
+  return expected.every(name => available.has(name));
+}
+
+async function requireParticipationSchema(executor: any) {
+  if (!await partnerParticipationSchemaReady(executor))
+    throw new PartnerParticipationError("Participation setup is unavailable. New sourcing and settings changes are disabled. / La configuración de participación no está disponible. Las nuevas asignaciones y los cambios están deshabilitados.");
+}
+
 // Match the settings write lock so new commitments cannot race deactivation.
 export async function lockPartnerParticipation(executor: any, id: string) {
   await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"partner-participation:" + id}, 0))`);
 }
 
 export async function assertPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any = db) {
+  await requireParticipationSchema(executor);
   const [row] = await executor.select({ profile: moverProfiles, settings: partnerParticipation, company: companies })
     .from(moverProfiles)
     .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
@@ -40,6 +55,7 @@ export const participationInput = z.object({
 
 export async function configurePartnerParticipation(id: string, actorId: string, input: z.infer<typeof participationInput>) {
   return db.transaction(async tx => {
+    await requireParticipationSchema(tx);
     await lockPartnerParticipation(tx, id);
     const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, id)).for("update");
     if (!profile) throw new PartnerParticipationError("Partner not found", 404);
@@ -60,18 +76,23 @@ export async function configurePartnerParticipation(id: string, actorId: string,
 }
 
 export async function listOperationsPartners() {
+  const participationAvailable = await partnerParticipationSchemaReady();
   const rows = await db.select({
     id: moverProfiles.id, companyName: moverProfiles.companyName,
     isInternal: moverProfiles.isInternal, partnerStatus: moverProfiles.partnerStatus,
-    serviceAreas: moverProfiles.serviceAreas, settings: partnerParticipation,
+    serviceAreas: moverProfiles.serviceAreas,
     operatingTimezone: moverProfiles.operatingTimezone, travelBufferMinutes: moverProfiles.travelBufferMinutes, turnaroundBufferMinutes: moverProfiles.turnaroundBufferMinutes,
     companyId: companies.id, companyActive: companies.isActive, classification: companies.classification,
   }).from(moverProfiles)
-    .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
     .leftJoin(companies, eq(companies.moverProfileId, moverProfiles.id)).orderBy(moverProfiles.companyName);
-  return rows.map(({ settings, ...row }) => ({
-    ...row, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
-    eligibleDirectAllocation: isPartnerEligible(row, settings, "directAllocation", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
-    eligibleBidding: isPartnerEligible(row, settings, "bidding", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
-  }));
+  const settingsRows = participationAvailable && rows.length ? await db.select().from(partnerParticipation) : [];
+  const settingsByPartner = new Map(settingsRows.map(settings => [settings.moverProfileId, settings]));
+  return rows.map(row => {
+    const settings = settingsByPartner.get(row.id);
+    return {
+      ...row, participationAvailable, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
+      eligibleDirectAllocation: isPartnerEligible(row, settings, "directAllocation", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
+      eligibleBidding: isPartnerEligible(row, settings, "bidding", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
+    };
+  });
 }

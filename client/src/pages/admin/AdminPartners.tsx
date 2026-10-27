@@ -17,6 +17,7 @@ type Participation = { reviewed: boolean; enabled: boolean; directAllocation: bo
 type Partner = {
   id: string; companyName: string; isInternal: boolean; partnerStatus: string;
   serviceAreas: string[]; participation: Participation; companyId: string | null;
+  participationAvailable?: boolean;
   eligibleDirectAllocation?: boolean; eligibleBidding?: boolean; companyActive?: boolean;
   classification?: string | null;
   operatingTimezone?: string | null; travelBufferMinutes?: number | null; turnaroundBufferMinutes?: number | null;
@@ -58,6 +59,7 @@ const copy = {
     noResults: "No companies match this view.", back: "All Movers", loading: "Loading Mover directory", error: "Mover directory could not be loaded.", retry: "Try again",
     participation: "Sourcing participation", enabled: "Eligible for new sourcing", direct: "Direct allocation", bidding: "Bidding", internalFleet: "Internal fleet", save: "Save configuration", saving: "Saving…", cancel: "Discard changes",
     note: "These settings only restrict new sourcing. They do not cancel bids, assignments, or services already in progress.", setupNote: "Review these settings and save to record the first participation review. Internal fleet still requires real resources and Mover acceptance.",
+    participationUnavailable: "Participation setup is unavailable for this partner. The optional participation schema is not configured, so these settings cannot be edited or saved. This is different from a partner awaiting its first review.",
     status: "Mover status", areas: "Service areas", profile: "Mover profile", documents: "Documents", history: "Status history", membership: "Company membership",
     commitments: "Commitment history", bids: "Bids", assignments: "Assignments", services: "Services", none: "No records yet.", quote: "Quote", statusLabel: "Status",
     saveError: "Configuration was not saved.", conflict: "Another administrator changed these settings. Reload this record before saving.", permissionHint: "Membership management requires the users permission.",
@@ -70,6 +72,7 @@ const copy = {
     noResults: "Ninguna empresa coincide con esta vista.", back: "Todos los Movers", loading: "Cargando directorio de Movers", error: "No se pudo cargar el directorio.", retry: "Intentar de nuevo",
     participation: "Participación en asignaciones", enabled: "Elegible para nuevas asignaciones", direct: "Asignación directa", bidding: "Cotización competitiva", internalFleet: "Flota interna", save: "Guardar configuración", saving: "Guardando…", cancel: "Descartar cambios",
     note: "Estos ajustes solo restringen nuevas asignaciones. No cancelan ofertas, asignaciones ni servicios en curso.", setupNote: "Revisa y guarda estos ajustes para registrar la primera revisión de participación. La flota interna también requiere recursos reales y aceptación del Mover.",
+    participationUnavailable: "La configuración de participación no está disponible para este Mover. El esquema opcional de participación no está configurado, por lo que estos ajustes no se pueden editar ni guardar. Esto es distinto de un Mover que aún espera su primera revisión.",
     status: "Estado del Mover", areas: "Zonas de servicio", profile: "Perfil del Mover", documents: "Documentos", history: "Historial de estado", membership: "Membresía de empresa",
     commitments: "Historial de compromisos", bids: "Ofertas", assignments: "Asignaciones", services: "Servicios", none: "Aún no hay registros.", quote: "Cotización", statusLabel: "Estado",
     saveError: "No se guardó la configuración.", conflict: "Otro administrador modificó estos ajustes. Recarga este registro antes de guardar.", permissionHint: "La gestión de membresías requiere permiso de usuarios.",
@@ -85,7 +88,9 @@ function tagClass(tone: "green" | "amber" | "stone" | "blue") {
 
 function PartnerBadges({ partner, text }: { partner: Partner; text: PartnerCopy }) {
   return <div className="flex flex-wrap gap-1.5">
-    {!partner.participation.reviewed && <Badge variant="outline" className={tagClass("amber")}>{text.setup}</Badge>}
+    {partner.participationAvailable === false
+      ? <Badge variant="outline" className={tagClass("stone")}>{text.participationUnavailable}</Badge>
+      : !partner.participation.reviewed && <Badge variant="outline" className={tagClass("amber")}>{text.setup}</Badge>}
     <Badge variant="outline" className={tagClass(partner.isInternal ? "blue" : "stone")}>{partner.isInternal ? text.internal : text.external}</Badge>
     {partner.participation.reviewed && <Badge variant="outline" className={tagClass(partner.participation.enabled ? "green" : "stone")}>{partner.participation.enabled ? text.active : text.inactive}</Badge>}
     {(partner.eligibleDirectAllocation ?? partner.participation.directAllocation) && <Badge variant="outline" className={tagClass("green")}>{text.direct}</Badge>}
@@ -105,7 +110,7 @@ function Directory() {
   const visible = useMemo(() => partners.filter((partner) => {
     const term = search.trim().toLocaleLowerCase();
     const matchesTerm = !term || `${partner.companyName} ${partner.serviceAreas.join(" ")}`.toLocaleLowerCase().includes(term);
-    const matchesFilter = filter === "all" || (filter === "setup" ? !partner.participation.reviewed : filter === "enabled" ? partner.participation.enabled : filter === "internal" ? partner.isInternal : filter === "external" ? !partner.isInternal : filter === "direct" ? partner.eligibleDirectAllocation : filter === "bidding" ? partner.eligibleBidding : partner.participation.reviewed && !partner.participation.enabled);
+    const matchesFilter = filter === "all" || (filter === "setup" ? partner.participationAvailable !== false && !partner.participation.reviewed : filter === "enabled" ? partner.participation.enabled : filter === "internal" ? partner.isInternal : filter === "external" ? !partner.isInternal : filter === "direct" ? partner.eligibleDirectAllocation : filter === "bidding" ? partner.eligibleBidding : partner.participation.reviewed && !partner.participation.enabled);
     return matchesTerm && matchesFilter;
   }), [partners, search, filter]);
   return <main className="mx-auto w-full max-w-7xl space-y-7">
@@ -242,17 +247,19 @@ function PartnerDetail() {
       <Card className="overflow-hidden rounded-3xl border-[#dfdbd0] bg-[#fbfaf6]">
         <CardHeader className="border-b border-[#e9e5dc] px-5 py-5 sm:px-7"><div className="flex items-center gap-2 text-[#75877d]"><SlidersHorizontal className="h-4 w-4" /><span className="text-xs font-semibold uppercase tracking-[.15em]">{text.eyebrow}</span></div><CardTitle className="pt-1 text-xl text-[#263b35]">{text.participation}</CardTitle></CardHeader>
         <CardContent className="space-y-1 p-5 sm:p-7">
-          {!row.participation.reviewed && <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{text.setupNote}</p>}
+           {row.participationAvailable === false
+             ? <p className="mb-4 rounded-xl border border-stone-200 bg-stone-100 p-3 text-sm text-stone-700">{text.participationUnavailable}</p>
+             : !row.participation.reviewed && <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{text.setupNote}</p>}
           {([
             ["enabled", text.enabled],
             ["directAllocation", text.direct],
             ["bidding", text.bidding],
             ["isInternal", text.internalFleet],
-           ] as ["enabled" | "directAllocation" | "bidding" | "isInternal", string][]).map(([field, label]) => <label key={field} className="flex min-h-14 items-center justify-between gap-4 border-b border-[#e9e5dc] py-3 last:border-0"><span className="text-sm font-medium text-[#354840]">{label}</span><Switch checked={draft[field]} disabled={mutation.isPending} onCheckedChange={(checked) => setDraftValue(field, checked)} aria-label={label} /></label>)}
+            ] as ["enabled" | "directAllocation" | "bidding" | "isInternal", string][]).map(([field, label]) => <label key={field} className="flex min-h-14 items-center justify-between gap-4 border-b border-[#e9e5dc] py-3 last:border-0"><span className="text-sm font-medium text-[#354840]">{label}</span><Switch checked={draft[field]} disabled={row.participationAvailable === false || mutation.isPending} onCheckedChange={(checked) => setDraftValue(field, checked)} aria-label={label} /></label>)}
           <div className="mt-5 rounded-2xl bg-[#eef1eb] p-4 text-sm leading-6 text-[#495a50]"><ShieldCheck className="mr-2 inline h-4 w-4 text-[#597464]" />{text.note}</div>
           {conflict && <p role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{text.conflict} <Button variant="link" className="h-auto p-0 text-amber-950 underline" onClick={() => void detail.refetch()}>{text.retry}</Button></p>}
           {mutation.isError && !conflict && <p role="alert" className="mt-4 text-sm text-destructive">{mutation.error.message || text.saveError}</p>}
-       <div className="mt-5 flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!dirty || mutation.isPending} onClick={() => setDraft({ ...row.participation, isInternal: row.isInternal })}>{text.cancel}</Button><Button disabled={(!dirty && row.participation.reviewed) || conflict || mutation.isPending} onClick={() => mutation.mutate({ partnerId: id!, scopeKey: scope, data: draft })}>{mutation.isPending ? text.saving : text.save}</Button></div>
+        <div className="mt-5 flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={row.participationAvailable === false || !dirty || mutation.isPending} onClick={() => setDraft({ ...row.participation, isInternal: row.isInternal })}>{text.cancel}</Button><Button disabled={row.participationAvailable === false || (!dirty && row.participation.reviewed) || conflict || mutation.isPending} onClick={() => mutation.mutate({ partnerId: id!, scopeKey: scope, data: draft })}>{mutation.isPending ? text.saving : text.save}</Button></div>
           {mutation.isSuccess && <p role="status" className="mt-3 text-right text-sm text-emerald-800">{text.updated}</p>}
         </CardContent>
       </Card>
