@@ -1,5 +1,40 @@
 # Assisted existing-bodega completion: evidence and remaining gates
 
+## Current main-workspace repair, 2026-10-28
+
+A fresh inspection after merge found both measurement columns absent from the
+current managed development database and managed production database. Earlier
+task-local preparation was not evidence that this workspace was release-ready.
+Production runtime logs at 20:20:17, 20:22:18 and 20:22:28 UTC independently
+recorded assisted-save failures: HTTP 503, `storage-measurements-unavailable`.
+
+With the owner's instruction to fix the issue in Build mode, the existing
+`0023_assisted_existing_storage.sql` migration was applied to the fingerprint-
+verified managed development target only. A private custom-format quotes backup
+was verified first. An exclusive transaction compared all original quote content
+before and after, confirming all 14 existing quotes unchanged. Both nullable
+numeric columns and both validated positive-finite constraints are now present.
+
+The Publish schema preview was inspected after this preparation. It contains
+exactly four additive statements: the two columns and their two checks.
+It reports no table/column removal, truncation, structural data loss, compatibility
+warning or other schema change. No production mutation or publish was performed.
+The user must apply this reviewed database diff through Publish, without replacing
+production data. Merging code or retrying the form alone cannot install the
+missing production fields.
+
+Verification after this preparation: all three isolated suites passed
+(`assistedStorage.integration`, `assistedSalesAccess.integration`,
+`assistedStorage.browser`), including measurement persistence, finalization,
+active-role access and bilingual browser regressions. Type checking and the
+dropdown audit passed. The running public homepage rendered successfully.
+These synthetic checks do not establish a real signed-in production save.
+
+Production is **not yet verified repaired**. After Publish, recheck the production
+columns and constraints, then verify an authorized save/reload and successful
+submission of the same quote. Do not remove the unavailable warning while
+production capability is false.
+
 ## Diagnosis boundary
 
 The earlier investigation recorded a 2026-10-28 16:24:29 UTC production PATCH

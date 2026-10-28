@@ -26,3 +26,16 @@ evidence did not measure that updated contract.
 assertion, adapt fixtures to its real requirements without weakening guards, and
 rerun the affected integrated packet against the current tree. Do not combine
 pre-merge passes with post-merge passes as if they measured one revision.
+
+Task-local database preparation is not proof that the current main workspace's
+managed development database received that preparation. Verify its actual schema
+and the Publish diff independently after merge.
+
+**Why:** A merged bodega repair reported task-local development preparation, but
+the current main development and production databases still lacked the measurement
+fields. Retry handling alone could not unblock saving.
+
+**How to apply:** Inspect the actual managed development schema before promising
+release readiness. Keep loopback preview, task-local, main development and
+production evidence separate; only the reviewed Publish diff establishes what
+managed production will receive.
