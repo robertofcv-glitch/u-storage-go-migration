@@ -118,6 +118,7 @@ import { aiConnectionService } from "./services/aiConnectionService";
 import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
+import { loadClaraContext, timeClaraStage } from "./services/claraContext";
 import { logEvent } from "./privateLogging";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { recordDatabaseView } from "./adminDatabaseAudit";
@@ -8111,7 +8112,7 @@ ONLY return valid JSON, no explanations.`;
       console.log(`[Clara] Received inventory: ${inventoryCount} unique items, ${totalQuantity} total quantity`);
       
       // Get AI agent config
-      const config = await storage.getAiAgentConfig();
+      const config = await timeClaraStage("clara-config", () => storage.getAiAgentConfig());
       const availability = getClaraAvailability(!!config?.active, getAiProviderStatus().connected);
       if (availability !== "ready") {
         console.warn("[Clara] Request unavailable:", { code: availability === "disabled" ? "AI_DISABLED" : "AI_NOT_CONFIGURED" });
@@ -8119,11 +8120,10 @@ ONLY return valid JSON, no explanations.`;
       }
       if (!config) return res.status(503).json(claraUnavailableResponse("disabled", language));
 
-      // Get location-based pricing (fallback to defaults if not found)
-      const pricing = await storage.getResolvedPricing(originCity, originCountry);
-      
-      // Get active AI pricing prompt for additional instructions
-      const aiPricingPrompt = await storage.getActiveAiPricingPrompt('global');
+      // Load independent reference reads together, only after the existing
+      // configuration/provider gate. Never cache authorization or quote data.
+      const { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems } =
+        await loadClaraContext(storage, originCity, originCountry);
 
       const openai = boundedQuoteAi(createAiClient());
 
@@ -8134,12 +8134,6 @@ ONLY return valid JSON, no explanations.`;
       const inventoryRules = isSpanish ? config.inventoryRulesEs : config.inventoryRules;
       const costRules = isSpanish ? config.costEstimationRulesEs : config.costEstimationRules;
 
-      // Get dynamic categories, rooms, truck types, and catalog items from database
-      const categories = await storage.getInventoryCategories();
-      const rooms = await storage.getInventoryRooms();
-      const truckTypes = await storage.getTruckTypes();
-      const catalogItems = await storage.getCatalogItems();
-      
       // Build categories with weight information for AI estimation
       const categoriesText = categories.filter(c => c.isActive).map(c => 
         `- ${c.key}: ${c.description || c.labelEs} (peso promedio: ${c.avgWeightKg || 20}kg, rango: ${c.minWeightKg || 5}-${c.maxWeightKg || 50}kg)`
@@ -8390,8 +8384,10 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       // Add current message
       messages.push({ role: 'user', content: message });
 
+      let providerCalls = 0;
       const parsed = await createClaraReply({
-        create: request => openai.chat.completions.create(request),
+        create: request => timeClaraStage(providerCalls++ === 0 ? "clara-primary" : "clara-recovery",
+          () => openai.chat.completions.create(request)),
         message,
         isSpanish,
         itemNames: catalogItems.flatMap(item => [item.nameEs, item.nameEn]),

@@ -10,6 +10,7 @@ import { fleetReadIdentifiers } from "./fleetReadContract";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+  "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
@@ -104,7 +105,8 @@ export function logEvent(event: Event, metadata: {
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
-       || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage)))) record.stage = metadata.stage;
+       || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
+       || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event === "dispatch.schema_unavailable" ? fleetReadIdentifiers : event.startsWith("auth.") || event === "partner.team_schema"
       ? accountSchemaLogIdentifiers

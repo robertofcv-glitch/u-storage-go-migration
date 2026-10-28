@@ -37,6 +37,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
   let rows: any[] = [];
   let recipientStatus = "pending";
   let loadState = "ready";
+  let createFailure = 0;
   let loads = 0;
   await context.route("**/api/**", async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
@@ -53,14 +54,16 @@ test("real invitation components save before sending, show lifecycle recovery, a
             supportReference: "11111111-1111-4111-8111-111111111111" },
         });
       }
-      if (body) rows.push({ ...body, id: "synthetic-invitation", status: "draft", deliveryStatus: "not_sent", version: 1 });
-      json = body ? { invitation: rows[0] } : { invitations: rows, roles: loadState === "empty" ? [] : [
+      if (body && createFailure) return route.fulfill({ status: createFailure, json: { code: "SYNTHETIC_REJECTION" } });
+      if (body) rows.push({ ...body, id: `synthetic-invitation-${rows.length}`, status: "draft", deliveryStatus: "not_sent", version: 1 });
+      json = body ? { invitation: rows.at(-1) } : { invitations: rows, delivery: { ready: true, reason: null }, roles: loadState === "empty" ? [] : [
         { slug: "quotes", name: "Quotes only" }, { slug: "operations", name: "Operations" }] };
     } else if (pathname.includes("/platform-invitations/")) {
-      rows[0] = { ...rows[0], version: rows[0].version + 1,
+      const index = rows.findIndex(row => pathname.includes(`/${row.id}/`));
+      rows[index] = { ...rows[index], version: rows[index].version + 1,
         status: pathname.endsWith("/revoke") ? "revoked" : "pending",
         deliveryStatus: pathname.endsWith("/resend") ? "uncertain" : "provider_accepted" };
-      json = { invitation: rows[0] };
+      json = { invitation: rows[index] };
     } else if (pathname === "/api/admin/active-platform-role") json = { activePlatformRole: "operations", effectivePermissions: ["module:quotes"] };
     else if (pathname.endsWith("/status")) json = { status: recipientStatus, canAccept: recipientStatus === "pending", roleName: "Quotes only" };
     else if (pathname.endsWith("/accept")) { recipientStatus = "accepted"; json = { invitation: { status: "accepted" } }; }
@@ -148,6 +151,59 @@ test("real invitation components save before sending, show lifecycle recovery, a
     page.on("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Revoke", exact: true }).click();
     await page.getByText("Revoked", { exact: true }).waitFor();
+    // List onboarding reuses the individual create/send APIs. Previewing and
+    // saving never send; only reviewed valid rows become drafts, not accounts.
+    for (const language of ["en", "es"]) {
+      rows = [];
+      await page.setViewportSize(language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 });
+      await page.goto(base + "/__invitation-manager?lang=" + language);
+      await page.getByRole("button", { name: language === "es" ? "Importar CSV" : "Import CSV", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      const before = calls.length;
+      await dialog.locator('input[type="file"]').setInputFiles({
+        name: "admins.csv", mimeType: "text/csv",
+        buffer: Buffer.from("fullName,email,roleSlug\nFirst Person,first@u-storage.com.mx,quotes\nSecond Person,second@u-storage.com.mx,operations\nInvalid Person,other@example.test,quotes\nDuplicate One,dup@u-storage.com.mx,quotes\nDuplicate Two,dup@u-storage.com.mx,quotes"),
+      });
+      await dialog.getByText(language === "es" ? "5 filas · 2 válidas" : "5 rows · 2 valid", { exact: true }).waitFor();
+      assert.equal(calls.length, before);
+      const save = dialog.getByRole("button", { name: language === "es" ? "Guardar borradores válidos" : "Save valid drafts", exact: true });
+      await save.click();
+      await dialog.getByText(language === "es" ? "2 borradores guardados" : "2 drafts saved", { exact: true }).waitFor();
+      assert.equal(rows.length, 2);
+      assert.equal(calls.slice(before).filter(call => call.path.endsWith("/send")).length, 0);
+      assert.equal(await save.isDisabled(), true, "saved rows cannot be created again by the batch");
+      const send = dialog.getByRole("button", { name: language === "es" ? "Enviar 2 borradores guardados" : "Send 2 saved drafts", exact: true });
+      assert.equal(await send.isDisabled(), true);
+      await dialog.getByRole("checkbox").check();
+      await send.click();
+      await dialog.getByText(language === "es" ? "Lote de envío terminado. Consulta el historial para confirmar el estado." : "Send batch finished. Check history to confirm status.", { exact: true }).waitFor();
+      assert.equal(calls.slice(before).filter(call => call.path.endsWith("/send")).length, 2);
+      assert.equal(rows.every(row => row.deliveryStatus === "provider_accepted"), true);
+      assert.equal(await dialog.getByText(language === "es" ? "Proveedor aceptó la solicitud; no confirma entrega." : "Provider accepted the request; delivery is not confirmed.", { exact: true }).count(), 2);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await dialog.getByRole("button", { name: language === "es" ? "Cerrar" : "Close", exact: true }).first().click();
+    }
+    for (const failure of [403, 503]) {
+      rows = [];
+      createFailure = failure;
+      await page.goto(base + "/__invitation-manager");
+      await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator('input[type="file"]').setInputFiles({ name: "admins.csv", mimeType: "text/csv",
+        buffer: Buffer.from("fullName,email,roleSlug\nFirst Person,first@u-storage.com.mx,quotes\nSecond Person,second@u-storage.com.mx,operations") });
+      await dialog.getByText("2 rows · 2 valid", { exact: true }).waitFor();
+      const before = calls.length;
+      const save = dialog.getByRole("button", { name: "Save valid drafts", exact: true });
+      await save.click();
+      await dialog.getByText("Save finished. Drafts were not sent.", { exact: true }).waitFor();
+      assert.equal(calls.slice(before).filter(call => call.path === "/api/admin/platform-invitations").length, failure === 403 ? 1 : 2);
+      assert.equal(rows.length, 0);
+      assert.equal(await save.isDisabled(), true, "rejected/uncertain creates cannot be blindly replayed");
+      assert.equal(await dialog.getByRole("checkbox").count(), 0);
+      if (failure === 503) assert.equal(await dialog.getByText(/Outcome could not be confirmed/).count(), 2);
+      await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+    }
+    createFailure = 0;
     const token = "11111111-1111-4111-8111-111111111111." + "s".repeat(43);
     await page.goto(base + "/admin-invitation#" + token);
     await page.getByRole("button", { name: "Accept invitation", exact: true }).waitFor();

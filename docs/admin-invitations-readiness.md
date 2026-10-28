@@ -1,3 +1,46 @@
+# Individual invitations and CSV onboarding in the isolated preview
+
+The preview failure reported on 2026-10-28 was correlated to its exact support
+reference: invitation-history reads failed with PostgreSQL `42P01`. The existing
+marker-verified loopback preview had no `platform_invitations` table. Its launcher
+now installs the existing reviewed invitation and delivery-evidence migrations
+only after validating the prepared preview marker. The source/managed database
+and production are not targets of that launcher change. This creates no people,
+grants, invitation rows or outbound messages.
+
+The existing individual save/edit/send/revoke/accept flow remains authoritative.
+CSV onboarding is a client-side review over those same endpoints, not a separate
+bulk grant, identity store or email transport:
+
+- Use a UTF-8 `.csv` with `fullName,email,roleSlug` headers (reordering is allowed).
+  Comma and semicolon delimiters, BOM, CRLF, quoted commas and escaped quotes are
+  supported. Download the template in the import dialog and use its displayed
+  assignable role slugs.
+- Limits: 100 recipients and 256 KiB. Every duplicate email within the file is
+  blocked. Existing draft/pending emails, non-corporate addresses, invalid names,
+  malformed emails and unavailable roles are marked before saving.
+- Save valid drafts is explicit and sends nothing. The server rechecks all
+  permissions, current role policy and pending-email uniqueness for each row.
+- Sending the saved drafts is a separate confirmed action, gated on the existing
+  invitation-only delivery readiness. Results are shown per recipient; provider
+  acceptance never means delivery or recipient acceptance.
+- Session/account/active-role/impersonation changes retire the import context.
+  Interrupted or uncertain operations cannot be blindly replayed from that batch;
+  review the canonical invitation history instead. A 401/403 stops the batch.
+- The isolated preview's existing outbound guards remain enabled. No real
+  invitations were sent during repair or tests.
+
+Verification: the invitation-load, invitation lifecycle, existing-platform
+scoped-writer, invitation-only transport and real-component browser suites pass
+in disposable fixtures. Three CSV parser tests also pass, along with TypeScript
+and the dropdown audit. Browser coverage includes Spanish/mobile and
+English/desktop import review, saving only valid rows, separate confirmed sends,
+provider-status wording, denied batch termination and uncertain-create replay
+prevention. The permission-denial fixture explicitly grants its disposable reader
+access to audit evidence so role-retirement checks cannot mask the table being
+tested. No application grants were broadened. The signed-out invitation landing
+was visually checked; a real signed-in manager session was not visually verified.
+
 # Administrator invitations and approval readiness
 
 ## Owner-approved invitation-only sending

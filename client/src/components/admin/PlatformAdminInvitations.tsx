@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PlatformInvitationImport } from "./PlatformInvitationImport";
 
 interface PlatformInvitation {
   id: string;
@@ -236,6 +237,20 @@ export function PlatformAdminInvitations() {
         </div> : <>
           <div>
             <div className="mb-3 flex items-center gap-2"><Mail className="h-4 w-4 text-[var(--usg-orange)]" /><h3 className="font-semibold">{es ? "Invitaciones pendientes" : "Pending invitations"}</h3><Badge variant="secondary">{pending.length}</Badge></div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{es ? "Importación por lote" : "Bulk import"}</p>
+                <p className="text-xs text-muted-foreground">{es ? "Revisa filas y guarda solo borradores válidos." : "Review rows and save valid drafts only."}</p>
+              </div>
+              <PlatformInvitationImport
+                roles={roles}
+                existingEmails={pending.map(item => item.email)}
+                disabled={!canManage}
+                deliveryReady={invitations.data?.delivery?.ready === true}
+                onRefresh={refreshRelated}
+                sessionScope={`${identity.sessionId || "signed-out"}:${identity.data?.user?.id || "unknown"}:${identity.data?.user?.activePlatformRole || ""}:${identity.data?.isImpersonated ? "impersonated" : "direct"}`}
+              />
+            </div>
             {!pending.length ? <div className="rounded-lg border border-dashed px-4 py-7 text-center text-sm text-muted-foreground">{es ? "No hay invitaciones pendientes. Las cuentas activas se muestran por separado." : "No pending invitations. Active accounts are shown separately."}</div> :
               <div className="space-y-3">{pending.map(item => {
                 const canResend = item.status === "pending" && !["queued", "uncertain"].includes(item.deliveryStatus);

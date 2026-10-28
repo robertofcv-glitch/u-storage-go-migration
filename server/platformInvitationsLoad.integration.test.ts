@@ -118,7 +118,10 @@ test("invitation load diagnoses prerequisites and recovers in existing-platform 
       // client prevents SET ROLE from leaking onto an ordinary application pool.
       await database.$client.query("CREATE ROLE fixture_invitation_reader NOLOGIN");
       await database.$client.query("GRANT USAGE ON SCHEMA public TO fixture_invitation_reader");
-      await database.$client.query("GRANT SELECT ON platform_roles, platform_role_modules, platform_invitations TO fixture_invitation_reader");
+      // Role retirement and direct-assignment supersession are also read from
+      // audit evidence. Grant only this disposable reader its intended baseline
+      // so each targeted REVOKE measures the table it actually names.
+      await database.$client.query("GRANT SELECT ON platform_roles, platform_role_modules, platform_invitations, activity_logs TO fixture_invitation_reader");
       const connection = await database.$client.connect();
       try {
         for (const table of ["platform_roles", "platform_role_modules", "platform_invitations"]) {

@@ -1,6 +1,8 @@
 import { logEvent } from './privateLogging';
 import { sendAutomatedSupportEmail, type AutomationContext } from './services/supportInboxSend';
+import { inspectGmailConnection } from './services/gmailConnectionStatus';
 import { mailboxStatus } from './services/supportMailboxControl';
+export type { GmailConnectionStatus } from './services/gmailConnectionStatus';
 import { SUPPORT_MAILBOX } from '@shared/emailInbox';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
 
@@ -31,21 +33,8 @@ export function applyUStorageGoEmailBrand(html: string): string {
     .replace(/border-radius:\s*5px/gi, 'border-radius: 8px');
 }
 
-export interface GmailConnectionStatus {
-  isConnected: boolean;
-  primaryEmail: string | null;
-  sendAsAddresses: Array<{ email: string; displayName: string; isDefault: boolean; isPrimary: boolean }>;
-  error?: string;
-}
-
-export async function checkGmailConnectionStatus(): Promise<GmailConnectionStatus> {
-  const status = await mailboxStatus();
-  return {
-    isConnected: status.identityVerified, primaryEmail: status.identityVerified ? status.from : null,
-    sendAsAddresses: status.identityVerified
-      ? [{ email: status.from, displayName: status.senderName, isDefault: true, isPrimary: true }] : [],
-    error: status.sendReady ? "Gmail acceptance does not prove delivery or reading." : status.reason,
-  };
+export async function checkGmailConnectionStatus() {
+  return inspectGmailConnection();
 }
 
 export interface EmailAttachment {

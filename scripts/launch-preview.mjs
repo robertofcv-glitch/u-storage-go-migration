@@ -57,6 +57,10 @@ try {
   await verification.query(await readFile("migrations/0018_staff_signup_policy.sql", "utf8"));
   await verification.query(await readFile("migrations/0019_quote_access_rate_limits.sql", "utf8"));
   await verification.query(await readFile("migrations/0030_claimable_client_profiles.sql", "utf8"));
+  // Reviewed administrator invitation prerequisites, on this marker-verified
+  // loopback preview only. No accounts, grants, invitations or emails are created.
+  await verification.query(await readFile("migrations/0023_platform_invitations.sql", "utf8"));
+  await verification.query(await readFile("migrations/0024_invitation_email_delivery.sql", "utf8"));
   // This additive outbox belongs only to the verified loopback rehearsal.
   // Never run it against the restored source or implicitly enable delivery.
   await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));
