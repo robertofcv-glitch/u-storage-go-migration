@@ -18,7 +18,7 @@ const assisted = params.get("surface") === "assisted";
 await i18n.changeLanguage(spanish ? "es" : "en");
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 if (params.has("cacheFailure")) client.invalidateQueries = async () => { throw new Error("Synthetic cache refresh failure"); };
-createRoot(document.getElementById("root")!).render(<QueryClientProvider client={client}>
+createRoot(document.getElementById("root")!).render(<ClerkProvider><QueryClientProvider client={client}>
   {params.get("surface") === "client-new" || params.get("surface") === "client-dashboard"
     ? <ClerkProvider>{params.get("surface") === "client-new" ? <ClientNewQuote /> : <ClientDashboard />}</ClerkProvider>
     : params.get("surface") === "assisted-flow" ? <>
@@ -27,4 +27,4 @@ createRoot(document.getElementById("root")!).render(<QueryClientProvider client=
     </>
     : assisted ? <><h1>Solicitud guardada · RK-SAVED</h1><SubmittedStorage reference="RK-SAVED" assistedQuoteId="saved-id" isSpanish={spanish} /></>
     : <QuoteSubmissionConfirmation reference="RK-SAVED" isSpanish={spanish} onRestart={() => { restartQuote("public"); location.assign("/__submitted?restarted=true"); }} />}
-</QueryClientProvider>);
+</QueryClientProvider></ClerkProvider>);

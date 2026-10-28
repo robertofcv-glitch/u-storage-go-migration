@@ -95,6 +95,7 @@ import { platformRoleAuditRecord } from "./platformRoleAudit";
 import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
+import { reportedStorageSizes } from "./services/ustorageReportedSizesService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
 import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft, isContinuableSalesOrigin } from "./services/assistedDraftClosure";
@@ -2170,6 +2171,21 @@ export async function registerRoutes(
 
   // Server-only bridge to the temporary public availability source. The
   // browser never contacts this undocumented endpoint directly.
+  app.get("/api/ustorage/reported-sizes", async (req: Request, res: Response) => {
+    try {
+      const branchId = typeof req.query.branchId === "string" ? req.query.branchId : "";
+      const branch = branchId ? await storage.getUstorageBranch(branchId) : undefined;
+      if (branch) await assertBranchCovered(branch.id);
+      if (!branch || !branch.isActive || branch.catalogStatus !== "official" || !branch.googlePlaceId) {
+        return res.status(404).json({ status: "wrong_branch", coverage: "partial", options: [] });
+      }
+      res.json(await reportedStorageSizes.getReportedSizes(branch));
+    } catch (error) {
+      if (sendCoverageError(res, error)) return;
+      res.status(503).json({ status: "unavailable", coverage: "partial", options: [], retryable: true });
+    }
+  });
+
   app.get("/api/ustorage/availability", async (req: Request, res: Response) => {
     try {
       const branchId = typeof req.query.branchId === "string" ? req.query.branchId : "";
@@ -2342,7 +2358,7 @@ export async function registerRoutes(
         const branch = await storage.getUstorageBranch(recommendation.branch.id);
         // An existing-unit comparison uses all reported sizes, not just units
         // large enough for a proposed new rental.
-        if (branch) existingUnitSizes = await createUStorageAvailabilityAdapter().getAvailability(branch);
+        if (branch) existingUnitSizes = await reportedStorageSizes.getReportedSizes(branch);
       }
       res.json({
         recommendation: recommendation ? { ...recommendation, availability } : null,
@@ -4190,11 +4206,18 @@ export async function registerRoutes(
       if (body.storageExistingHeightM !== undefined) data.storageExistingHeightM = body.storageExistingHeightM?.toString() ?? null;
       // Branch-specific facts must not become a rental selection or survive an
       // ownership/direction change as active assessment data.
-      const contract = body.storageContractStatus === undefined ? existing.storageContractStatus : body.storageContractStatus;
-      const movingOut = body.fromBranchId || (body.fromBranchId === undefined && existing.storageMoveType === "out_of_storage");
-      const branchChanged = (body.toBranchId !== undefined && body.toBranchId !== existing.storageBranchId)
-        || (body.fromBranchId !== undefined && body.fromBranchId !== null && body.fromBranchId !== existing.storageBranchId);
-      if (contract !== "existing" || movingOut || branchChanged) {
+      const nextFrom = body.fromBranchId === undefined
+        ? (existing.storageMoveType === "out_of_storage" ? existing.storageBranchId : null) : body.fromBranchId;
+      const nextTo = body.toBranchId === undefined
+        ? (existing.storageMoveType === "into_storage" ? existing.storageBranchId : null) : body.toBranchId;
+      const movingOut = !!nextFrom;
+      const contract = movingOut ? "existing"
+        : body.storageContractStatus === undefined ? existing.storageContractStatus : body.storageContractStatus;
+      const nextDirection = nextFrom ? "out_of_storage" : nextTo ? "into_storage" : null;
+      const branchChanged = (nextFrom || nextTo || null) !== existing.storageBranchId
+        || nextDirection !== existing.storageMoveType;
+      if (movingOut) data.storageContractStatus = "existing";
+      if (contract !== "existing" || branchChanged) {
         data.storageExistingAreaM2 = null;
         data.storageExistingHeightM = null;
       }

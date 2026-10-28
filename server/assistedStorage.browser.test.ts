@@ -32,6 +32,12 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
     { code: "fixture-unit", usableSizeM2: 5.946, heightM: 2.4, capacityM3: 14.2704, recommended: true, fit: "recommended" },
     { code: "fixture-large", usableSizeM2: 10, heightM: null, capacityM3: 30, fit: "larger" },
   ];
+  const reportedOptions = [
+    ...options,
+    { usableSizeM2: 11, heightM: null, capacityM3: null },
+    { usableSizeM2: 12, heightM: 2.4 }, { usableSizeM2: 12, heightM: 3 },
+    ...Array.from({ length: 10 }, (_, index) => ({ usableSizeM2: 20 + index, heightM: 2.4, available: false })),
+  ];
   try {
     for (const language of ["es", "en"]) {
       const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
@@ -40,6 +46,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       let moveType = "into_storage";
       let volume: number | null = 12;
       let available = true;
+      let measurementsReady = true;
       let recommendationState = "success";
       let coverageMode = "disabled";
       const recommendations: any[] = [];
@@ -78,7 +85,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
             json: { code: "ELIGIBILITY_UNAVAILABLE", message: "Failed query SELECT private@example.test" } });
           if (recommendationState === "null") return route.fulfill({ json: { recommendation: null } });
           return route.fulfill({ json: {
-          existingMeasurementsAvailable: true,
+          existingMeasurementsAvailable: measurementsReady,
           existingUnitSizes: moveType === "out_of_storage" && request.postDataJSON().includeExistingUnitSizes
             ? { status: available ? "available" : "unavailable", options: available ? options : [] } : null,
           recommendation: {
@@ -86,6 +93,10 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           distanceKm: 5, suggestedTier: { m2: 10, labelEn: "Suggested", labelEs: "Sugerida" },
           availability: { status: available ? "available" : "unavailable", options: available ? options : [] },
         } } }); }
+        if (pathname === "/api/ustorage/reported-sizes") return route.fulfill({ json: {
+          branchId: branch.id, coverage: "partial", status: available ? "reported" : "unavailable",
+          options: available ? reportedOptions : [],
+        } });
         if (pathname === "/api/quotes/calculate-estimate") return route.fulfill({ json: {
           distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
           trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
@@ -93,7 +104,10 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           truckRecommendation: { totalVolumeM3: volume, totalWeightKg: 20, recommendedTruck: "Fixture", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
         } });
         if (pathname.startsWith("/api/admin/assisted-quotes/drafts/") || pathname === "/api/quotes/partial") {
-          writes.push(request.postDataJSON());
+          const body = request.postDataJSON();
+          writes.push(body);
+          if (!measurementsReady && (body.storageExistingAreaM2 != null || body.storageExistingHeightM != null))
+            return route.fulfill({ status: 503, json: { code: "STORAGE_MEASUREMENTS_UNAVAILABLE", message: "Measurements not saved" } });
           return route.fulfill({ json: { id: "fixture-draft" } });
         }
         if (request.method() === "GET") return route.fulfill({ json: [] });
@@ -169,42 +183,52 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await page.getByTestId("existing-storage-size-1").click();
       assert.equal(await area.inputValue(), "10");
       assert.equal(await height.inputValue(), "3", "height can be derived from scraped capacity divided by area");
+      assert.equal(await page.locator('[data-testid^="existing-storage-size-"]').count(), 15, "No eight-option rental cap");
+      await page.getByTestId("existing-storage-size-2").focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await area.inputValue(), "11");
+      assert.equal(await height.inputValue(), "", "A size without height never inherits the previous unit height");
+      await page.getByTestId("existing-storage-size-3").click();
+      assert.equal(await height.inputValue(), "2.4");
+      await page.getByTestId("existing-storage-size-4").click();
+      assert.equal(await height.inputValue(), "3", "Same-area height variants remain distinct");
       await page.getByTestId("existing-storage-size-0").click();
       assert.equal(await area.inputValue(), "5.946");
       assert.equal(await height.inputValue(), "2.4");
       const resultPanel = page.getByTestId("existing-storage-result");
       const recommendationPanel = page.getByTestId("existing-storage-recommendation");
-      await resultPanel.getByRole("heading", { name: language === "es" ? "Resultado" : "Result", exact: true }).waitFor();
-      await recommendationPanel.getByRole("heading", { name: language === "es" ? "Recomendación para la conversación" : "Conversation guidance", exact: true }).waitFor();
+      await resultPanel.getByRole("heading").waitFor();
+      assert.equal(await resultPanel.getAttribute("aria-live"), "polite");
+      assert.equal(await resultPanel.getAttribute("data-tone"), "green");
       assert.match(await resultPanel.innerText(), /12 m³/);
-      assert.match(await resultPanel.innerText(), /14\.27 m³/);
+      assert.match(await resultPanel.innerText(), /14\.2704 m³/);
       assert.match(await recommendationPanel.innerText(), language === "es" ? /no garantiza/ : /does not guarantee/);
       await area.fill("1");
-      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /posiblemente insuficiente/ : /may be insufficient/).waitFor();
-      assert.match(await recommendationPanel.innerText(), language === "es" ? /Puedes continuar con la cotización/ : /You can continue with the moving quote/);
-      assert.match(await recommendationPanel.innerText(), language === "es" ? /sin reservar otra bodega por defecto/ : /without defaulting to a new unit reservation/);
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /supera/ : /exceeds/).waitFor();
+      assert.equal(await resultPanel.getAttribute("data-tone"), "red");
+      assert.match(await resultPanel.innerText(), language === "es" ? /continuar/ : /continue/);
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /no se reserva otra bodega/ : /no other unit is reserved/);
       const resultBox = await resultPanel.boundingBox(), recommendationBox = await recommendationPanel.boundingBox();
       assert.ok(resultBox && recommendationBox);
-      if (language === "es") assert.ok(recommendationBox.y > resultBox.y, "Result and guidance stack on mobile");
-      else assert.ok(recommendationBox.x > resultBox.x, "Result and guidance sit side by side on desktop");
+      assert.ok(recommendationBox.y >= resultBox.y, "Next action remains within the accessible result");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
       await resultPanel.locator("..").screenshot({ path: `/tmp/existing-storage-panels-${language}.png` });
-      await area.fill("7.123");
-      await height.fill("3.1");
+      await area.fill("7,123");
+      await height.fill("3,1");
       await page.waitForFunction(() => document.querySelector("#existing-storage-area")?.getAttribute("aria-invalid") === "false");
       await new Promise(resolve => setTimeout(resolve, 750));
       assert.equal(writes.at(-1).storageExistingAreaM2, 7.123);
       await next.click();
-      assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /7.12 m²/);
+      assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /7\.123 m²/);
       await back.click();
-      assert.equal(await area.inputValue(), "7.123");
+      assert.equal(await area.inputValue(), "7,123");
       // Re-enter via inventory: the provider recommendation must not replace the answer.
       await back.click();
       volume = 100;
       await next.click();
       await area.waitFor();
-      assert.equal(await area.inputValue(), "7.123");
-      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /posiblemente insuficiente/ : /may be insufficient/).waitFor();
+      assert.equal(await area.inputValue(), "7,123");
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /supera/ : /exceeds/).waitFor();
       await next.click();
       await page.getByTestId("button-submit-quote").click();
       await page.waitForFunction(() => !document.querySelector('[data-testid="button-submit-quote"][disabled]'));
@@ -236,12 +260,12 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await back.click();
       volume = null;
       await next.click();
-      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /no disponible/ : /unavailable/).waitFor();
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /Falta el volumen/ : /unavailable/).waitFor();
       assert.match(await resultPanel.innerText(), language === "es" ? /No disponible/ : /Unavailable/);
-      assert.match(await recommendationPanel.innerText(), language === "es" ? /medidas faltantes/ : /missing area or height measurements/);
+      assert.match(await recommendationPanel.innerText(), language === "es" ? /inventario/ : /inventory/);
       available = false;
-      await page.getByRole("button", { name: language === "es" ? "Actualizar tamaños de la sucursal" : "Refresh branch sizes" }).click();
-      await page.getByText(language === "es" ? /No hay tamaños verificables/ : /No verifiable sizes/).waitFor();
+      await page.getByTestId("existing-storage-assessment").getByRole("button", { name: language === "es" ? "Reintentar consulta" : "Retry size check" }).click();
+      await page.getByText(language === "es" ? /No se pudieron consultar tamaños/ : /Reported sizes could not be retrieved/).waitFor();
       assert.equal(await area.inputValue(), "10");
       await page.locator('label[for="storage-contract-needs-unit"]').click();
       await page.getByTestId("storage-availability-options").waitFor();
@@ -274,7 +298,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(await page.getByTestId("moveout-size-area").count(), 0);
       await page.getByTestId("moveout-size-opt-in").click();
       await page.getByTestId("moveout-size-option-1").click();
-      assert.equal(recommendations.at(-1).includeExistingUnitSizes, true);
+      assert.equal(recommendations.at(-1).includeExistingUnitSizes, undefined, "Reported sizes use the independent branch path");
       const optionalArea = page.getByTestId("moveout-size-area");
       const optionalHeight = page.getByTestId("moveout-size-height");
       assert.equal(await optionalArea.inputValue(), "10");
@@ -298,13 +322,51 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(writes.at(-1).storageExistingAreaM2, 7.123);
       assert.equal(writes.at(-1).storageExistingHeightM, null);
       await page.getByTestId("moveout-size-comparison").waitFor();
+      submitted = null;
+      await page.getByTestId("button-submit-quote").click();
+      await page.waitForFunction(() => !document.querySelector('[data-testid="button-submit-quote"][disabled]'));
+      await page.waitForTimeout(100);
+      assert.equal(submitted.storageExistingAreaM2, 7.123, "Public move-out submits area without requiring height");
+      assert.equal(submitted.storageExistingHeightM, null);
+      assert.equal(submitted.storageRentalIntent, "no_reservation");
       await back.click();
       await page.getByTestId("optional-moveout-size").getByRole("button", {
-        name: language === "es" ? /sin este dato/ : /without/i,
+        name: language === "es" ? /Omitir este dato/ : /Skip this information/i,
       }).click();
       await next.click();
       assert.equal(writes.at(-1).storageExistingAreaM2, null);
       assert.equal(writes.at(-1).storageExistingHeightM, null);
+      // Recording unavailable: an existing move-in cannot report a false saved
+      // success. Entered values remain available for correction/retry.
+      assisted = true; moveType = "into_storage"; measurementsReady = false; submitted = null;
+      draft = { ...draft, fromAddress: "Fixture origin address", toAddress: branch.address,
+        storageMoveType: moveType, storageContractStatus: null, storageExistingAreaM2: null, storageExistingHeightM: null };
+      await services();
+      await page.locator('label[for="storage-contract-existing"]').click();
+      await area.fill("10"); await height.fill("3");
+      await next.click();
+      await page.getByTestId("alert-quote-save-error").waitFor();
+      assert.equal(await area.inputValue(), "10");
+      assert.equal(await page.getByTestId("button-submit-quote").count(), 0);
+      assert.equal(submitted, null);
+      // A resumed optional move-out must offer an explicit skip even if the
+      // first autosave occurs before Services. Never silently drop its values.
+      assisted = false; moveType = "out_of_storage";
+      draft = { ...draft, fromAddress: branch.address, toAddress: "Fixture destination address", storageMoveType: moveType,
+        storageContractStatus: "existing", storageExistingAreaM2: 7.123, storageExistingHeightM: 3.1 };
+      await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+      await next.click();
+      await page.getByRole("button", { name: language === "es" ? "Continuar sin medidas de origen" : "Continue without origin measurements" }).click();
+      await next.click(); await next.click();
+      await page.getByTestId("storage-move-out").waitFor();
+      assert.equal(await page.getByTestId("moveout-size-area").count(), 0);
+      await next.click();
+      await page.getByTestId("button-submit-quote").click();
+      await page.waitForFunction(() => !document.querySelector('[data-testid="button-submit-quote"][disabled]'));
+      await page.waitForTimeout(100);
+      assert.equal(submitted.storageExistingAreaM2, null);
+      assert.equal(submitted.storageExistingHeightM, null);
+      assert.equal(submitted.storageRentalIntent, "no_reservation");
       assert.deepEqual(errors, []);
       assert.deepEqual(unexpected, []);
       await page.close();

@@ -36,6 +36,19 @@ changes. Use area and height only as a review signal; truck sizing remains based
 on inventory weight and volume. Never substitute a generic size catalog or
 claim the scraped listing proves ownership or current availability.
 
+Apply the same optional move-out disclosure to assisted operators, using
+operator-appropriate language. Compare the declared moving inventory for
+consistency, not destination fit or an assumption that the origin must be full.
+A low comparison may mean a partly empty bodega, partial removal, or missing
+items; ask for review without treating it as an error or increasing the truck.
+
+**Why:** The user explicitly distinguished move-out inventory review from
+move-in estimated fit, including partial occupancy and partial removal.
+
+**How to apply:** Treat any numeric caution threshold as disclosed display
+guidance, not a commercial rule or a truck-sizing input. Keep current inventory
+evidence separate from stale or operational capacity requirements.
+
 **How to apply:** Verify the chosen identity against the current official catalog
 and service policy. Reject unavailable or invalid selections explicitly rather
 than substituting a nearby branch. Report unavailable rental listings honestly

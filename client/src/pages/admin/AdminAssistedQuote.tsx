@@ -143,6 +143,14 @@ function AssistedQuoteFlow() {
         setError(isSpanish ? "Esta cotización fue descartada. Su historial se conserva y no puede continuarse." : "This quote was discarded. Its history is retained and it cannot be continued.");
         return;
       }
+      if (caught.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") {
+        const message = isSpanish
+          ? "Las medidas de bodega no se guardaron. Este entorno necesita la habilitación de medidas aprobada por separado. Tus valores siguen en el formulario; reintenta cuando esté habilitada. En una salida puedes omitir este dato opcional."
+          : "Unit measurements were not saved. This environment needs the separately approved measurement rollout. Your values remain in the form; retry once recording is enabled. For a move-out, you can skip this optional information.";
+        setError(message);
+        toast({ variant: "destructive", title: isSpanish ? "Medidas sin guardar" : "Measurements not saved", description: message });
+        return;
+      }
       const message = isSpanish ? "No pudimos confirmar el envío. Reintenta con esta misma cotización; si ya se guardó, recuperaremos su confirmación sin crear otra solicitud." : "We couldn't confirm submission. Retry this same quote; if it was saved, we'll recover its receipt without creating another request.";
       setError(message);
       toast({

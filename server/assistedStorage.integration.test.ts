@@ -66,6 +66,27 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     await expectOk(await request("/api/impersonate/current"));
     const [branch] = await db.select().from(ustorageBranches);
     assert.ok(branch);
+    const loopbackFetch = globalThis.fetch;
+    const listingUrls: string[] = [];
+    mock.method(globalThis, "fetch", async (input: any, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.hostname === "u-storage.com.mx" && url.pathname === "/plugin/datos") {
+        listingUrls.push(url.toString());
+        return Response.json({ [branch.externalId!]: { m: Object.fromEntries(Array.from({ length: 14 }, (_, i) =>
+          [String(i), { me: i + 0.25, heig: 2.4, available: false }])) } });
+      }
+      return loopbackFetch(input, init);
+    });
+    const sizes = await expectOk(await request(`/api/ustorage/reported-sizes?branchId=${branch.id}&volumeM3=999`));
+    assert.equal(sizes.status, "reported");
+    assert.equal(sizes.coverage, "partial");
+    assert.equal(sizes.branchId, branch.id);
+    assert.equal(sizes.options.length, 14);
+    assert.equal(listingUrls.length, 1, "One bounded unfiltered provider request");
+    const sameSizes = await expectOk(await request(`/api/ustorage/reported-sizes?branchId=${branch.id}&volumeM3=1`));
+    assert.deepEqual(sameSizes.options, sizes.options, "Inventory cannot filter an existing branch size");
+    assert.equal(listingUrls.length, 1, "Read-only source is cached independently from rental recommendations");
+    assert.equal((await request("/api/ustorage/reported-sizes?branchId=not-an-official-branch")).status, 404);
     const selectedUnit = { code: "synthetic-selected-unit", usableSizeM2: 5.946, heightM: 2.4, capacityM3: 14.2704 };
     const customerSelection = await expectOk(await request("/api/quotes/partial", "POST", {
       fromAddress: "Synthetic customer origin", toAddress: branch.address, toBranchId: branch.id,
@@ -151,7 +172,8 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     assert.equal(stored.isPartial, false);
     assert.equal(Number(stored.storageExistingAreaM2), 1, "small estimate does not block moving quote");
     assert.equal(Number(stored.storageExistingHeightM), 1);
-    // Move-out needs no destination size, including stale fields sent by a client.
+    // Changing direction clears stale measurements, then explicit optional
+    // origin measurements persist on the verified branch just like public input.
     const third = await expectOk(await request(prefix, "POST", { customerName: "Third synthetic customer", customerPhone: "5551234569", confirmNewLead: true }));
     const thirdEndpoint = `${prefix}/${third.quote.id}`;
     await expectOk(await request(thirdEndpoint, "PATCH", {
@@ -162,7 +184,18 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     }));
     const out = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
     assert.equal(out.quote.storageExistingAreaM2, null);
+    await expectOk(await request(thirdEndpoint, "PATCH", {
+      fromBranchId: branch.id, toBranchId: null,
+      storageContractStatus: "existing", storageExistingAreaM2: 10.125, storageExistingHeightM: 3,
+      storageSelectedUnitCode: "must-not-be-a-rental", storageRentalIntent: "reserve",
+    }));
+    const measuredOut = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
+    assert.equal(Number(measuredOut.quote.storageExistingAreaM2), 10.125);
+    assert.equal(Number(measuredOut.quote.storageExistingHeightM), 3);
+    assert.equal(measuredOut.quote.storageSelectedUnitCode, null);
+    assert.equal(measuredOut.quote.storageRentalIntent, "no_reservation");
     await expectOk(await request(`${thirdEndpoint}/finalize`, "POST"));
+    assert.equal(Number((await storage.getQuote(third.quote.id))?.storageExistingAreaM2), 10.125);
     // Missing optional metadata must not break authorized lists, detail,
     // draft creation/resume, or basic saves. Positive input fails atomically.
     const moveOutInput = {
@@ -200,6 +233,32 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       fromAddress: "Synthetic new origin", toAddress: branch.address, fromBranchId: null, toBranchId: branch.id,
     }));
     assert.equal((await storage.getQuote(moveOutId))?.storageExistingAreaM2, null, "Endpoint changes retire old measurements");
+    const publicFields = {
+      homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+      preferredMoveDates: ["2035-01-01"], blockedMoveDates: [],
+      storageContractStatus: "existing", storageRentalIntent: "no_reservation",
+      inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
+    };
+    for (const outOfStorage of [true]) {
+      const input = { ...publicFields, quoteSessionId: `qs_${crypto.randomUUID()}`,
+        contactName: "Synthetic public storage contact", contactEmail: `${crypto.randomUUID()}@example.test`,
+        fromAddress: outOfStorage ? branch.address : "Synthetic pickup address",
+        toAddress: outOfStorage ? "Synthetic destination address" : branch.address,
+        fromBranchId: outOfStorage ? branch.id : null, toBranchId: outOfStorage ? null : branch.id,
+        storageExistingAreaM2: 7.123, storageExistingHeightM: 3.1 };
+      const saved = await expectOk(await request("/api/quotes/partial", "POST", input));
+      const reloaded = await storage.getQuote(saved.quote.id);
+      assert.equal(Number(reloaded?.storageExistingAreaM2), 7.123);
+      assert.equal(Number(reloaded?.storageExistingHeightM), 3.1);
+      await expectOk(await request("/api/quotes/partial", "POST", { ...input, id: saved.quote.id }));
+      const receipt = await expectOk(await request(`/api/quotes/${saved.quote.id}/submit`, "POST", { quoteSessionId: input.quoteSessionId }));
+      assert.equal((await storage.getQuote(saved.quote.id))?.isPartial, false);
+      assert.equal(Number((await storage.getQuote(saved.quote.id))?.storageExistingAreaM2), 7.123);
+      assert.equal((await storage.getQuote(saved.quote.id))?.storageSelectedUnitCode, null);
+      assert.deepEqual(await expectOk(await request("/api/ustorage/reservation-handoff", "POST", {
+        receipt: receipt.storageReceipt, open: true,
+      })), { eligible: false });
+    }
 
     await db.execute(sql`ALTER TABLE quotes DROP COLUMN storage_existing_area_m2,
       DROP COLUMN storage_existing_height_m`);
@@ -228,6 +287,13 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     const fourthEndpoint = `${prefix}/${fourth.quote.id}`;
     const resumedWithoutMetadata = await expectOk(await request(`${fourthEndpoint}/resume`, "POST"));
     assert.equal(resumedWithoutMetadata.quote.storageExistingMeasurementsAvailable, false);
+    const withoutMeasurements = { ...publicFields, quoteSessionId: `qs_${crypto.randomUUID()}`,
+      contactName: "Synthetic no-measurement contact", contactEmail: `${crypto.randomUUID()}@example.test`,
+      fromAddress: branch.address, toAddress: "Synthetic destination address", fromBranchId: branch.id, toBranchId: null };
+    const unrelated = await expectOk(await request("/api/quotes/partial", "POST", withoutMeasurements));
+    await expectOk(await request("/api/quotes/partial", "POST", { ...withoutMeasurements, id: unrelated.quote.id }));
+    await expectOk(await request(`/api/quotes/${unrelated.quote.id}/submit`, "POST", { quoteSessionId: withoutMeasurements.quoteSessionId }));
+    assert.equal((await storage.getQuote(unrelated.quote.id))?.isPartial, false, "Optional schema does not block ordinary submissions");
     await expectOk(await request(fourthEndpoint, "PATCH", { homeSize: "medium", storageExistingAreaM2: null }));
     const beforeWrite = await storage.getQuote(fourth.quote.id);
     const unavailable = await request(fourthEndpoint, "PATCH", { homeSize: "large", storageExistingAreaM2: 9 });

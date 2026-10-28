@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 test("receipt handoff: bilingual success, refresh, explicit new tab, blocked popups, stale units, retries and restart", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "submitted-storage-browser-"));
   const app = express(), server = createServer(app);
+  app.get("/__fixture/provider-session", (_req, res) => res.json({ isLoaded: true, isSignedIn: true, sessionId: "root" }));
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({
     cacheDir: path.join(directory, "cache"),
@@ -98,6 +99,8 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
     }
     const page = await browser.newPage();
     page.setDefaultTimeout(10_000);
+    const flowErrors: string[] = [];
+    page.on("pageerror", error => flowErrors.push(error.message));
     let saved = false, finalizations = 0, patches = 0, summaries = 0, immediateSuccess = false;
     let releaseFinalize: (() => void) | undefined;
     const held = new Promise<void>(resolve => { releaseFinalize = resolve; });
@@ -124,7 +127,7 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
     });
     await page.goto(`${base}/admin/dashboard/quotes/assisted/saved-id?surface=assisted-flow&lang=es&cacheFailure=1`);
     const submit = page.getByTestId("fixture-submit");
-    await submit.waitFor();
+    await submit.waitFor().catch(error => { throw new Error(`${error.message}\nBrowser errors: ${flowErrors.join("; ")}\n${page.url()}`); });
     await submit.click();
     await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[data-testid="fixture-submit"]')?.disabled);
     assert.equal(summaries, 0);

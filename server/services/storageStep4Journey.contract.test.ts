@@ -22,7 +22,7 @@ test("move-in records existing-contract and needs-unit decisions separately", ()
 });
 
 test("public move-in retains its default while assisted move-in requires a choice", () => {
-  assert.match(source, /assistedMode \? \(preserveAssistedDecision \? storageContractStatus : null\) : 'needs_unit'/);
+  assert.match(source, /assistedMode \? \(preserveAssistedDecision \? activeStorageValues\.current\.storageContractStatus : null\) : 'needs_unit'/);
   assert.match(source, /setStorageContractStatus\(defaultContractStatus\)/);
   assert.match(source, /form\.setValue\('storage', defaultContractStatus === 'existing' \? 'none' : 'need'\)/);
   assert.match(source, /storageContractStatus === 'needs_unit'/);

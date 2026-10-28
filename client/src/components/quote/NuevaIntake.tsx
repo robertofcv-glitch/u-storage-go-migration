@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Badge } from "@/components/ui/badge";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
+import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import type { InventoryLoad } from "@shared/inventoryLoad";
 
@@ -273,7 +274,13 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
         </section>
 
         {quote && <StorageMoveContext quote={quote as any} lang={lang} compact />}
-        {existingStorage && <ExistingStorageAssessment readOnly isSpanish={lang === "es"} area={String(quote?.storageExistingAreaM2 ?? "")} height={String(quote?.storageExistingHeightM ?? "")} volume={inventoryVolume} options={[]} loading={false} onChange={() => undefined} onRetry={() => undefined} />}
+        {existingStorage && (quote?.storageMoveType === "out_of_storage"
+          ? <OptionalMoveOutStorageSize readOnly assistedMode isSpanish={lang === "es"}
+            optedIn={quote?.storageExistingAreaM2 != null || quote?.storageExistingHeightM != null}
+            area={String(quote?.storageExistingAreaM2 ?? "")} height={String(quote?.storageExistingHeightM ?? "")}
+            inventoryVolume={inventoryVolume} options={[]} loading={false} failed={false}
+            onOptInChange={() => undefined} onChange={() => undefined} onRetry={() => undefined} />
+          : <ExistingStorageAssessment readOnly isSpanish={lang === "es"} area={String(quote?.storageExistingAreaM2 ?? "")} height={String(quote?.storageExistingHeightM ?? "")} volume={inventoryVolume} options={[]} loading={false} onChange={() => undefined} onRetry={() => undefined} />)}
         <div className="grid gap-3 md:grid-cols-2">
           <section className="rounded-xl border border-[#d9d0df] bg-white p-4">
             <h3 className="text-sm font-bold text-[#24152e]">{copy(lang, "Alcance solicitado", "Requested scope")}</h3>

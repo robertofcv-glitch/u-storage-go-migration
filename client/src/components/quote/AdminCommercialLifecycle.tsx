@@ -25,6 +25,9 @@ import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
+import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
+import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
+import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { COMMERCIAL_LABELS, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
@@ -162,6 +165,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [transitionTarget, setTransitionTarget] = useState<QuoteStage | null>(null);
   const [reason, setReason] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [moveOutDisclosureOpen, setMoveOutDisclosureOpen] = useState(false);
   const [coverageRecoveryOpen,setCoverageRecoveryOpen]=useState(false);
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
@@ -222,18 +226,13 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     },
   });
   const selectedBranchId = intake.fromBranchId || intake.toBranchId;
-  const branchSizes = useQuery<{ availability?: { options?: Array<{ usableSizeM2?: unknown; heightM?: unknown; capacityM3?: unknown }> } }>({
-    queryKey: ["/api/ustorage/availability", selectedBranchId, quote?.requiredVehicleVolumeM3],
-    enabled: workspaceOpen && !!selectedBranchId,
-    queryFn: async () => {
-      const params = new URLSearchParams({ branchId: selectedBranchId });
-      if (quote?.requiredVehicleVolumeM3 != null) params.set("volumeM3", String(quote.requiredVehicleVolumeM3));
-      const response = await fetch(`/api/ustorage/availability?${params}`, { credentials: "include" });
-      if (!response.ok) throw new Error("Could not load branch sizes");
-      const result = await response.json();
-      return { availability: result };
-    },
-  });
+  useEffect(() => { setMoveOutDisclosureOpen(false); }, [selectedBranchId, quoteId]);
+  const branchSizes = useReportedStorageSizes(selectedBranchId || null,
+    workspaceOpen && (intake.storageContractStatus === "existing" || !!intake.fromBranchId));
+  // Operational truck requirements are not a fresh inventory measurement.
+  const assessmentVolume = quote?.inventoryLoad?.volumeComplete
+    && JSON.stringify(inventoryDraft) === JSON.stringify(quote.inventoryItems || [])
+    ? quote.inventoryLoad.volumeM3 : null;
   const addOnCatalog = useQuery({
     queryKey: [`/api/admin/quotes/${quoteId}/addon-catalog`],
     queryFn: async () => {
@@ -324,6 +323,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         ...item,
         ...(id && !String(id).startsWith("draft-") ? { id } : {}),
       }));
+      for (const measurement of [intake.storageExistingAreaM2, intake.storageExistingHeightM]) {
+        if (measurement.trim() && positiveStorageMeasurement(measurement) === null)
+          throw new Error(t(lang, "Las medidas deben ser números finitos mayores que cero.", "Measurements must be finite numbers greater than zero."));
+      }
       const normalizedIntake = {
         ...intake,
         needsInsurance: (addOnCatalog.data?.addOns || []).some((item: any) => selectedAddOnIds.includes(item.id) && item.legacyFlag === "needsInsurance"),
@@ -337,10 +340,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         toPlaceId: intake.toPlaceId || null,
         fromBranchId: intake.fromBranchId || null,
         toBranchId: intake.toBranchId || null,
-        storageExistingAreaM2: intake.storageExistingAreaM2 || null,
-        storageExistingHeightM: intake.storageExistingHeightM || null,
-        storageContractStatus: intake.storageContractStatus || null,
-        storageRentalIntent: intake.storageRentalIntent || null,
+        storageExistingAreaM2: positiveStorageMeasurement(intake.storageExistingAreaM2)?.toString() ?? null,
+        storageExistingHeightM: positiveStorageMeasurement(intake.storageExistingHeightM)?.toString() ?? null,
+        storageContractStatus: intake.fromBranchId ? "existing" : intake.storageContractStatus || null,
+        storageRentalIntent: intake.fromBranchId || intake.storageContractStatus === "existing" ? "no_reservation" : intake.storageRentalIntent || null,
         preferredMoveDates: intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean),
         blockedMoveDates: intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean),
         contactName: intake.contactName || null,
@@ -821,7 +824,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) || null}
                onChange={(value, placeId) => setIntake(v => ({ ...v, fromAddress: value, fromPlaceId: placeId || (value === v.fromAddress ? v.fromPlaceId : ""), fromBranchId: value === v.fromAddress ? v.fromBranchId : "", ...(value !== v.fromAddress ? emptyBranchDetails : {}) }))}
                onClearSelection={() => setIntake(v => ({ ...v, fromBranchId: "", fromPlaceId: "", ...emptyBranchDetails }))}
-               onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.fromBranchId ? emptyBranchDetails : {}), fromAddress: branch.address, fromPlaceId: branch.googlePlaceId, fromBranchId: branch.id }))}
+               onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.fromBranchId ? emptyBranchDetails : {}), fromAddress: branch.address, fromPlaceId: branch.googlePlaceId, fromBranchId: branch.id, storageContractStatus: "existing", storageRentalIntent: "no_reservation" }))}
                placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-origin" />
                {intake.fromPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.fromPlaceId}</p>}</div>
              <div><Label>{t(lang, "Destino", "Destination")}</Label><AddressAutocomplete value={intake.toAddress} allowBranchSelection
@@ -845,17 +848,26 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              <div><Label>{t(lang, "Almacenaje", "Storage")}</Label><Input value={intake.storageOption} onChange={e => setIntake(v => ({ ...v, storageOption: e.target.value }))} /></div>
              <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3 sm:grid-cols-2">
                <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega existente · medidas confirmadas", "Existing storage · confirmed measurements")}</p>
-               <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
+               {!intake.fromBranchId && <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
                  <option value="">{t(lang, "Sin confirmar", "Not confirmed")}</option><option value="existing">{t(lang, "Ya tiene contrato", "Existing contract")}</option><option value="needs_unit">{t(lang, "Necesita una unidad", "Needs a unit")}</option>
-               </PlatformSelect></div>
-               {intake.storageContractStatus === "needs_unit" && <div className="sm:col-span-2"><Label>{t(lang, "Intención de renta", "Rental intent")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageRentalIntent} onChange={e => setIntake(v => ({ ...v, storageRentalIntent: e.target.value }))}>
+               </PlatformSelect></div>}
+               {!intake.fromBranchId && intake.storageContractStatus === "needs_unit" && <div className="sm:col-span-2"><Label>{t(lang, "Intención de renta", "Rental intent")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageRentalIntent} onChange={e => setIntake(v => ({ ...v, storageRentalIntent: e.target.value }))}>
                  <option value="">{t(lang, "Aún no acordada", "Not agreed")}</option><option value="no_reservation">{t(lang, "Sin reserva", "No reservation")}</option><option value="reserve">{t(lang, "Interés en reservar, sujeto a disponibilidad", "Interested in reserving, subject to availability")}</option>
                </PlatformSelect><p className="mt-1 text-[11px] text-[#6d6075]">{t(lang, "Registrar interés no reserva una unidad ni confirma disponibilidad.", "Recording intent does not reserve a unit or confirm availability.")}</p></div>}
-               <div className="sm:col-span-2"><ExistingStorageAssessment isSpanish={lang === "es"} area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} volume={quote?.requiredVehicleVolumeM3 == null ? null : Number(quote.requiredVehicleVolumeM3)}
-                 options={branchSizes.data?.availability?.options || []} loading={branchSizes.isFetching}
+               {intake.storageContractStatus === "existing" && !intake.fromBranchId && <div className="sm:col-span-2"><ExistingStorageAssessment isSpanish={lang === "es"} area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} volume={assessmentVolume}
+                 options={branchSizes.options} loading={branchSizes.loading} failed={branchSizes.failed}
                  onChange={(area, height) => setIntake(v => ({ ...v, storageExistingAreaM2: area, storageExistingHeightM: height }))}
-                 onRetry={() => { void branchSizes.refetch(); }} /></div>
-               {branchSizes.isError && <p role="alert" className="sm:col-span-2 text-sm text-red-800">{t(lang, "No se pudieron consultar los tamaños de esta sucursal. Puedes capturar medidas manuales o reintentar.", "Could not check sizes for this branch. Enter manual measurements or retry.")}</p>}
+                 onRetry={branchSizes.retry} /></div>}
+               {!!intake.fromBranchId && <div className="sm:col-span-2"><OptionalMoveOutStorageSize assistedMode isSpanish={lang === "es"}
+                 optedIn={moveOutDisclosureOpen || !!(intake.storageExistingAreaM2 || intake.storageExistingHeightM)}
+                 onOptInChange={value => {
+                   setMoveOutDisclosureOpen(value);
+                   if (!value) setIntake(v => ({ ...v, storageExistingAreaM2: "", storageExistingHeightM: "" }));
+                 }}
+                 area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} inventoryVolume={assessmentVolume}
+                 options={branchSizes.options} loading={branchSizes.loading} failed={branchSizes.failed}
+                 onChange={(area, height) => setIntake(v => ({ ...v, storageContractStatus: "existing", storageRentalIntent: "no_reservation", storageExistingAreaM2: area, storageExistingHeightM: height }))}
+                 onRetry={branchSizes.retry} /></div>}
                <p className="sm:col-span-2 text-[11px] text-[#6d6075]">{t(lang, "Al cambiar domicilio se descarta la identidad anterior. Selecciona una identidad oficial desde el flujo de ubicación antes de guardar cambios de ruta.", "Changing an address clears its previous identity. Select a canonical location identity in the location workflow before saving route changes.")}</p>
              </div>
              <div className="sm:col-span-2"><Label>{t(lang, "Notas del cliente", "Customer notes")}</Label><Textarea value={intake.clientNotes} onChange={e => setIntake(v => ({ ...v, clientNotes: e.target.value }))} /></div>

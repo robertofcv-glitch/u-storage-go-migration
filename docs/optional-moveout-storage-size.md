@@ -3,18 +3,32 @@
 For a verified U-Storage origin, the Services step offers an optional existing
 unit size disclosure. It is not a rental selection and never requires a new unit.
 
-- Opt-in requests reported sizes from that exact branch's existing listing
-  adapter, without an inventory-volume filter or a generic fallback catalog.
+- Opt-in requests reported sizes from that exact branch's separate unfiltered
+  reported-size adapter, without an inventory-volume filter, rental ranking,
+  eight-option cap or generic fallback catalog. Coverage is explicitly partial.
 - Customers can choose a reported area or enter their own square meters.
   Height is optional; listing height or capacity/area can prefill it.
 - Area alone is saved. With valid area and height, the UI compares estimated
   unit volume with the current inventory volume as a review signal.
 - Inventory weight and volume still determine truck recommendations.
+- The unit may be partly empty or only some contents may be moving. Below 25%
+  inventory/capacity is a yellow confirmation prompt, not an occupancy error;
+  from 25% through 100% is green and above 100% asks for measurement/inventory
+  review in red. These are display heuristics only; no truck is increased by
+  this comparison. Missing/stale inventory is unknown, never an assumed zero.
 - Failed/empty listings retain manual entry. Skipping clears recorded optional
   measurements. Branch/direction changes retire the old unit's measurements.
 - The review step shows entered measurements. The public save route validates
   them and requires a canonical storage origin; missing persistence fails
   explicitly and atomically, never silently acknowledging unsaved information.
+- Both assisted and public paths persist optional area/height, support decimal
+  commas or points and share the same direction-specific read-only assessment.
+  If recording is unavailable, entered values are retained visibly and saves
+  fail explicitly; the optional information can be deliberately skipped, even
+  when a resumed save fails before Services.
+
+See `docs/assisted-existing-storage.md` for provider investigation, catalog
+limitations, request bounds, heuristic rationale and isolated evidence.
 
 ## Release boundary
 
