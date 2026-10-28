@@ -174,6 +174,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           catalogItems[index] = { ...catalogItems[index], ...body, version: catalogItems[index].version + 1 };
           data = { addOn: catalogItems[index] };
         }
+        else if (p === "/api/admin/quotes/viewing-access") data = { canManage: true };
         else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
         else if (p === "/api/admin/active-platform-role") {
           identityPermissions = route.request().postDataJSON().role === "full" ? ["*"] : ["module:quotes"];

@@ -22,6 +22,7 @@ import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClo
 import { getPaidHandoff, retryServiceConfirmation } from "./services/paidServiceConfirmation";
 import { serviceCommand } from "./services/serviceExecution";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
+import { requireQuoteViewing } from "./quoteViewingAccess";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -100,7 +101,7 @@ export function registerServiceOperationsRouter() {
   r.get("/admin/quotes/eligible-owners", ...admin, async (_req, res) => {
     try { res.json({ teamMembers: await eligibleQuoteOwners() }); } catch (e) { errors(res, e); }
   });
-  r.get("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
+  r.get("/admin/quotes/:quoteId/commercial", requireAdmin, requireQuoteViewing, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });

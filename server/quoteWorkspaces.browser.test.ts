@@ -132,6 +132,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         category: "legacy", sources: ["history:history"] }],
       sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" },
     } });
+    if (p === "/api/admin/quotes/viewing-access") return route.fulfill({ json: { canManage: true } });
     if (p.endsWith("/documents")) return route.fulfill({ json: { documents: [] } });
     if (p.endsWith("/crm-outbox")) return route.fulfill({ json: { entries: [] } });
     if (p.endsWith("/ratings")) return route.fulfill({ json: [] });

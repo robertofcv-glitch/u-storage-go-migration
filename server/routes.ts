@@ -3,6 +3,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
+import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrManagement } from "./quoteViewingAccess";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
@@ -389,6 +390,7 @@ export async function registerRoutes(
   guardAdminModule("module:users", ["admins", "users", "roles", "non-admin-users"]);
   guardAdminModule("module:companies", ["movers", "partners", "active-partners", "partner-documents", "documents", "document-types"]);
   guardAdminModule("module:quotes", ["quotes", "bids", "invitations"]);
+  app.use("/api/admin/quotes", requireQuoteViewing);
   app.use("/api", opportunityTimelineRouter());
   guardAdminModule("module:analytics", ["analytics"]);
   guardAdminModule("module:ratings", ["ratings", "rating-requests"]);
@@ -3439,7 +3441,7 @@ export async function registerRoutes(
   });
 
   // Get quote by ID
-  app.get("/api/quotes/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/quotes/:id", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const activeUserId = getActiveUserId(req);
@@ -3543,7 +3545,7 @@ export async function registerRoutes(
   // ---------- QUOTE PDF ROUTES ----------
 
   // Generate and save PDF for a quote
-  app.post("/api/quotes/:id/pdf", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/quotes/:id/pdf", isAuthenticated, requireQuoteOwnerOrManagement, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { language } = req.body;
@@ -3589,7 +3591,7 @@ export async function registerRoutes(
   });
 
   // Get list of PDF documents for a quote
-  app.get("/api/quotes/:id/pdf", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/quotes/:id/pdf", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const userId = getUserId(req);
@@ -3624,7 +3626,7 @@ export async function registerRoutes(
   });
 
   // Download PDF document
-  app.get("/api/quotes/:quoteId/pdf/:docId/download", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/quotes/:quoteId/pdf/:docId/download", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId, docId } = req.params;
       const userId = getUserId(req);
@@ -3670,7 +3672,7 @@ export async function registerRoutes(
   });
 
   // Preview PDF (inline display)
-  app.get("/api/quotes/:quoteId/pdf/:docId/preview", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/quotes/:quoteId/pdf/:docId/preview", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId, docId } = req.params;
       const userId = getUserId(req);
@@ -3716,7 +3718,7 @@ export async function registerRoutes(
   });
 
   // Generate PDF on-the-fly (without saving)
-  app.get("/api/quotes/:id/pdf/generate", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/quotes/:id/pdf/generate", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const language = (req.query.language as string) === 'en' ? 'en' : 'es';
@@ -3755,7 +3757,7 @@ export async function registerRoutes(
   });
 
   // Generate PDF and send by email (requires authentication and authorization)
-  app.post("/api/quotes/:id/pdf/send", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/quotes/:id/pdf/send", isAuthenticated, requireQuoteOwnerOrManagement, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { email, language } = req.body;
@@ -4312,7 +4314,16 @@ export async function registerRoutes(
   });
 
   // Get all quotes (admin) - basic list
-  app.get("/api/admin/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+  app.get("/api/admin/quotes/viewing-access", isAuthenticated, requireQuoteViewing, async (req, res) => {
+    try {
+      const access = (req as any).platformAdminAccess;
+      const permissions = await storage.getAdminPermissions(getCallerUserId(req)!);
+      res.json({ canManage: access.effectivePermissions.includes("*") || permissions?.canManageQuotes === true });
+    } catch {
+      res.status(503).json({ message: "Action authority could not be verified" });
+    }
+  });
+  app.get("/api/admin/quotes", isAuthenticated, requireAdmin, requireQuoteViewing, async (req: Request, res: Response) => {
     try {
       const { status } = req.query;
       const quotes = await visibleAssistedDrafts(await storage.getAdminQuotesList(status as string | undefined), req);
@@ -4584,7 +4595,7 @@ export async function registerRoutes(
   });
 
   // Get quote with full details (admin)
-  app.get("/api/admin/quotes/:id", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
+  app.get("/api/admin/quotes/:id", isAuthenticated, requireAdmin, requireQuoteViewing, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       await quoteReadStage("quote-closures", () => assertDraftOpen(id));
@@ -5173,7 +5184,7 @@ export async function registerRoutes(
   });
 
   // Get quote status history (admin)
-  app.get("/api/admin/quotes/:quoteId/history", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
+  app.get("/api/admin/quotes/:quoteId/history", isAuthenticated, requireAdmin, requireQuoteViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId } = req.params;
       const history = await storage.getQuoteStatusHistory(quoteId);
@@ -5184,7 +5195,7 @@ export async function registerRoutes(
   });
 
   // Get quote activity log (admin) - comprehensive tracking of all changes
-  app.get("/api/admin/quotes/:quoteId/activity-log", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
+  app.get("/api/admin/quotes/:quoteId/activity-log", isAuthenticated, requireAdmin, requireQuoteViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId } = req.params;
       const activityLog = await storage.getQuoteActivityLog(quoteId);
@@ -5244,7 +5255,7 @@ export async function registerRoutes(
   });
 
   // Get quote documents (admin)
-  app.get("/api/admin/quotes/:quoteId/documents", isAuthenticated, requireAdmin, requireAdminPermission('canManageQuotes'), async (req: Request, res: Response) => {
+  app.get("/api/admin/quotes/:quoteId/documents", isAuthenticated, requireAdmin, requireQuoteViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId } = req.params;
       const documents = await storage.getQuoteDocuments(quoteId);
@@ -5558,7 +5569,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/admin/quotes/:quoteId/attachments", ...reviewAdmin, async (req, res) => {
+  app.get("/api/admin/quotes/:quoteId/attachments", isAuthenticated, requireAdmin, requireQuoteViewing, async (req, res) => {
     try {
       const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!quote) return res.status(404).json({ message: "Quote not found" });
@@ -5588,7 +5599,7 @@ export async function registerRoutes(
     } catch (error: any) { res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error.message }); }
   });
 
-  app.get("/api/admin/quotes/:quoteId/attachments/:attachmentId/content", ...reviewAdmin, async (req, res) => {
+  app.get("/api/admin/quotes/:quoteId/attachments/:attachmentId/content", isAuthenticated, requireAdmin, requireQuoteViewing, async (req, res) => {
     try {
       const [row] = await db.select().from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.id, req.params.attachmentId), eq(quoteIntakeAttachments.quoteId, req.params.quoteId))).limit(1);
       if (!row) return res.status(404).json({ message: "Attachment not found" });
@@ -6027,7 +6038,7 @@ export async function registerRoutes(
   });
 
   // Recalculate quote estimates based on current inventory
-  app.post("/api/quotes/:id/recalculate", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/quotes/:id/recalculate", isAuthenticated, requireQuoteOwnerOrManagement, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const userId = getUserId(req);

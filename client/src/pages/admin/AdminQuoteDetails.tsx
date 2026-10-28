@@ -56,6 +56,7 @@ import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
+import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
 
 interface CrmOutboxEntry {
   id: string;
@@ -300,6 +301,10 @@ const bidStatusColors: Record<string, string> = {
 };
 
 export default function AdminQuoteDetails() {
+  return <QuoteViewingBoundary managed={<ManagedQuoteDetails />} />;
+}
+
+function ManagedQuoteDetails() {
   const { t, i18n } = useTranslation();
   const [_, setLocation] = useLocation();
   const [match, params] = useRoute("/admin/dashboard/quotes/:quoteId");

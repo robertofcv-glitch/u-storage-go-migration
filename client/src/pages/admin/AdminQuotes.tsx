@@ -117,7 +117,7 @@ export default function AdminQuotes() {
     queryKey: ["/api/admin/quotes"],
     queryFn: async ({ signal }) => {
       const response = await fetch("/api/admin/quotes", { credentials: "include", signal });
-      if (!response.ok) throw new Error("Could not load quotes");
+      if (!response.ok) throw Object.assign(new Error("Could not load quotes"), { status: response.status });
       const body = await response.json();
       if (!Array.isArray(body) && !Array.isArray(body?.quotes)) throw new Error("Quote collection unavailable");
       return body;
@@ -159,14 +159,16 @@ export default function AdminQuotes() {
     queryKey: ["/api/admin/assisted-quotes/metrics"],
     enabled: assistedAccess,
   });
-  const ownersQuery = useQuery<{ teamMembers: Array<{ id: string; fullName: string | null }> }>({
-    queryKey: ["/api/admin/quotes/eligible-owners"],
-  });
 
   const quotes = useMemo(() => {
     const raw = quotesQuery.data;
     return (Array.isArray(raw) ? raw : raw?.quotes) || [];
   }, [quotesQuery.data]);
+  // Filtering uses only owners already disclosed by the permitted collection.
+  // The eligible-owners endpoint is for assigning an owner, not for viewing.
+  const owners = useMemo(() => [...new Map(quotes.flatMap(quote =>
+    quote.followUpOwner?.id ? [[quote.followUpOwner.id, { ...quote.followUpOwner, id: quote.followUpOwner.id }] as const] : []
+  )).values()], [quotes]);
   const partition = useMemo(() => partitionSalesQuotes(quotes), [quotes]);
   const submitted = partition.submitted;
   const submittedIds = useMemo(() => new Set(submitted.map(quote => quote.id)), [submitted]);
@@ -387,7 +389,7 @@ export default function AdminQuotes() {
                   <SelectItem value="all">{spanish ? "Todos los responsables" : "All follow-up owners"}</SelectItem>
                   <SelectItem value="mine">{spanish ? "A mi seguimiento" : "Assigned to me"}</SelectItem>
                   <SelectItem value="unassigned">{spanish ? "Sin responsable" : "Unassigned"}</SelectItem>
-                  {ownersQuery.data?.teamMembers?.map(owner => <SelectItem key={owner.id} value={owner.id}>{owner.fullName || owner.id}</SelectItem>)}
+                  {owners.map(owner => <SelectItem key={owner.id} value={owner.id}>{owner.fullName || owner.id}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={stageFilter} onValueChange={setStageFilter}>
@@ -409,7 +411,9 @@ export default function AdminQuotes() {
               </CardHeader>
               <CardContent className="p-3 sm:p-4">
                 {quotesQuery.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 p-4">
-                  <p className="text-sm">{spanish ? "No se pudieron cargar las cotizaciones." : "Could not load quotes."}</p>
+                  <p className="text-sm">{(quotesQuery.error as { status?: number })?.status === 403
+                    ? spanish ? "Tu rol activo no permite ver cotizaciones." : "Your active role cannot view quotes."
+                    : spanish ? "No se pudieron cargar las cotizaciones." : "Could not load quotes."}</p>
                   <Button variant="outline" onClick={() => quotesQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
                 </div> : quotesQuery.isLoading ? <div className="space-y-2" aria-label={spanish ? "Cargando cotizaciones" : "Loading quotes"}><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-20" /></div>
                   : cohort === "mine" && attributionQuery.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 p-4">

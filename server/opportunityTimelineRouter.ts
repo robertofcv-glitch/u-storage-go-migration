@@ -6,11 +6,12 @@ import { activityLogs, quoteAuditEvents, users } from "@shared/schema";
 import { requireAuth, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { buildOpportunityTimeline } from "./services/opportunityTimeline";
+import { requireQuoteViewing } from "./quoteViewingAccess";
 
 export function opportunityTimelineRouter() {
   const router = Router();
   router.get("/admin/quotes/:quoteId/timeline", requireAuth, requireAdmin,
-    requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes"), async (req, res) => {
+    requireQuoteViewing, async (req, res) => {
       res.set("Cache-Control", "no-store");
       try {
         const quoteId = req.params.quoteId;
