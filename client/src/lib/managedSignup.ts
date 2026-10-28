@@ -1,3 +1,5 @@
+import { quoteBrowserSession as sessionStorage } from "./quoteBrowserSession";
+
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 function safeReturnPath(path: string) {

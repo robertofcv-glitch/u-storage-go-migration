@@ -1,4 +1,5 @@
 import { inArray, sql } from "drizzle-orm";
+import { quotePrimarySource } from "@shared/quoteAttribution";
 import { db } from "../db";
 import { quotes, quoteAuditEvents, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteCancellations, quoteRefunds,
@@ -70,7 +71,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
       "Stage duration sums each observed visit; reentry starts a new interval. Terminal stages stop duration. Only the latest matching nonterminal interval runs through asOf. Missing or inconsistent stage history is excluded, never backfilled.",
       "Attribution uses immutable creator and first-send/first-confirmation snapshots, independently from current assignee and marketing source. Unassigned and unknown identities remain explicit.",
     ] };
-  const sourceOf = (q: Row) => q.utmSource || "unknown";
+  const sourceOf = (q: Row) => quotePrimarySource(q);
   report.sources = [...new Set(input.quotes.filter(q => !q.isPartial).map(sourceOf))].sort();
   const closureMap = new Map<string, { stage: string; reason: string; count: number }>();
   for (const q of input.quotes) {

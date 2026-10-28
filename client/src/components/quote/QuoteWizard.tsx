@@ -17,7 +17,8 @@ import { Separator } from "@/components/ui/separator";
 import { AddressAutocomplete, UStorageBranch } from "@/components/ui/address-autocomplete";
 import { InventorySummary } from "@/components/quote/InventorySummary";
 import { MessageCircle } from "lucide-react";
-import { getAttribution } from "@/lib/attribution";
+import { getQuoteAttribution } from "@/lib/attribution";
+import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession";
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { useStorageServicePolicy } from "@/hooks/useStorageServicePolicy";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
@@ -776,7 +777,7 @@ export function QuoteWizard({
       values.availabilityEnd,
       values.blockedDates ?? [],
     );
-    const attribution = getAttribution();
+    const attribution = assistedMode ? null : getQuoteAttribution();
     const totalQuantity = inventoryItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
     console.log(`[QuoteWizard] Saving partial quote ${partialQuoteId || 'new'}:`, {
       lineItems: inventoryItems.length,
@@ -811,6 +812,7 @@ export function QuoteWizard({
           truckRecommendation: truckRecommendation || undefined,
           inventoryItems: inventoryItems,
           partner: partnerTheme?.id || attribution?.partner || undefined,
+          acquisition: assistedMode ? undefined : attribution?.acquisition,
           utmSource: attribution?.utmSource || undefined,
           utmMedium: attribution?.utmMedium || undefined,
           utmCampaign: attribution?.utmCampaign || undefined,

@@ -18,6 +18,11 @@ import { mergeAttributionParams } from "@/lib/attribution";
  */
 export const EMBED_NAMESPACE = "ruku-embed";
 
+export function isTrustedEmbedMessage(event: Pick<MessageEvent, "source" | "origin">): boolean {
+  return window.parent !== window && event.source === window.parent &&
+    [window.location.origin, "https://u-storage.com.mx", "https://www.u-storage.com.mx"].includes(event.origin);
+}
+
 /** True when the current window is rendered inside an iframe. */
 export function isEmbedded(): boolean {
   try {
@@ -80,6 +85,7 @@ export function useEmbedResize(enabled: boolean = true): EmbedResizeApi {
     window.addEventListener("resize", postHeight);
 
     const handleMessage = (event: MessageEvent) => {
+      if (!isTrustedEmbedMessage(event)) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.type === `${EMBED_NAMESPACE}:params` && data.params) {

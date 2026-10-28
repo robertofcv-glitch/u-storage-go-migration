@@ -18,6 +18,7 @@ import { assertProspectWriteReady, sendQuoteSavingUnavailable } from "./services
 import { chargeGuestSubmission, chargeDraftCreation, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { storageReceipt } from "./services/submittedStorage";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
+import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -115,6 +116,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const submittedAt = new Date();
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
+        ...quoteAcquisitionUpdate(quote, req.body),
         finalReview: { ...quote.finalReview, inventoryLoad },
         // Unverified intake must not trigger partner solicitation.
         workflowStatus: ownerId ? "solicited" : "intake",

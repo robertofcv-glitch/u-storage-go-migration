@@ -29,6 +29,7 @@ import NotFound from "@/pages/not-found";
 import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 import { PartnerWorkGuard } from "@/components/mover/PartnerWorkGuard";
+import { PublicArrivalCapture } from "@/components/PublicArrivalCapture";
 
 const Home = lazy(() => import("@/pages/Home"));
 const Quote = lazy(() => import("@/pages/Quote"));
@@ -327,6 +328,7 @@ function App() {
         <TooltipProvider>
           <Toaster />
           <QuoteLimitRecovery />
+          <PublicArrivalCapture />
           <ConditionalAnalytics />
           <PageTracker />
           <IdentityGate>

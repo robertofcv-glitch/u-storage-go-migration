@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { aggregateQuoteFunnel, funnelFiltersSchema, type FunnelInput } from "./quoteFunnel";
+import { makeAcquisitionTouch } from "@shared/quoteAttribution";
+
+test("normalized latest source filters and exports preserve cohort money and employee credit", () => {
+  const input = fixture();
+  const first = makeAcquisitionTouch({ capturedAt: Date.now() - 1000, landingPage: "/", utmSource: "google", utmMedium: "cpc" })!;
+  const latest = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/QR", qrPlacement: "branch-door" })!;
+  input.quotes[0].acquisition = { version: 1, first, latest };
+  // Contradictory legacy fields must not win over coherent snapshots.
+  const report = aggregateQuoteFunnel(input, { source: "qr" });
+  assert.equal(report.opportunities.length, 1);
+  assert.equal(report.opportunities[0].source, "qr");
+  assert.equal(report.opportunities[0].id, "paid");
+  assert.ok(!JSON.stringify(report).includes("branch-door"));
+  const none = aggregateQuoteFunnel(input, { source: "google" });
+  assert.equal(none.opportunities.length, 0);
+  assert.deepEqual(report.owners, aggregateQuoteFunnel(fixture(), { source: "google" }).owners);
+  assert.deepEqual(report.revenue, aggregateQuoteFunnel(fixture(), { source: "google" }).revenue);
+});
 
 const at = (h: number) => new Date(Date.UTC(2026, 9, 1, h));
 function fixture(): FunnelInput {

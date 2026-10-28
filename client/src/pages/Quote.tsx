@@ -1,10 +1,11 @@
 import { Navbar } from "@/components/layout/Navbar";
+import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession";
 import { QuoteWizard, QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useTranslation } from "react-i18next";
 import { useLocation, Link } from "wouter";
 import { useState, useEffect, useRef } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { captureAttribution } from "@/lib/attribution";
+import { captureAttribution, getAttribution } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
 import { SEO, structuredData } from "@/components/SEO";
@@ -76,6 +77,7 @@ export default function Quote() {
           credentials: 'include',
           body: JSON.stringify({
             isPartial: false,
+            acquisition: getAttribution()?.acquisition,
             partner: partner || undefined,
             quoteSessionId: quoteSessionId || undefined,
             addOnIds: data.addOnIds || [],

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'wouter';
 import { getAttribution } from '@/lib/attribution';
+import { publicLandingPath, referringHost } from '@shared/quoteAttribution';
 
 const SESSION_ID_KEY = 'ruku_session_id';
 
@@ -18,18 +19,18 @@ function isDashboardRoute(path: string): boolean {
 }
 
 async function trackPageView(path: string, locale: string): Promise<void> {
-  if (isDashboardRoute(path)) return;
-  
-  const attribution = getAttribution();
-  const sessionId = getOrCreateSessionId();
-  
+  const safePath = publicLandingPath(path);
+  if (isDashboardRoute(path) || !safePath || navigator.doNotTrack === "1" ||
+      (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) return;
   try {
+    const attribution = getAttribution();
+    const sessionId = getOrCreateSessionId();
     await fetch('/api/track/pageview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({
-        pagePath: path,
+        pagePath: safePath,
         pageTitle: document.title,
         locale,
         utmSource: attribution?.utmSource,
@@ -38,7 +39,7 @@ async function trackPageView(path: string, locale: string): Promise<void> {
         utmTerm: attribution?.utmTerm,
         utmContent: attribution?.utmContent,
         partner: attribution?.partner,
-        referrerUrl: attribution?.referrerUrl || document.referrer,
+        referrerUrl: attribution?.referrerUrl || referringHost(document.referrer),
         sessionId,
       }),
     });

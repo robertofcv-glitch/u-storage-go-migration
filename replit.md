@@ -1,3 +1,14 @@
+# Detailed quote origins
+
+See `docs/quote-origin-tagging.md` for campaign link templates, safe evidence limits,
+trusted embed protocol and the source projection contract. Acquisition is
+browser-supplied evidence, separate from capture mode, partner/owner identity and
+employee credit. First arrival stays fixed; latest qualifying referral updates
+only before submission. Generic printed `/QR` remains a coming-soon page and
+cannot identify a physical placement. Nullable acquisition storage and its guards
+require the separately approved `0068_quote_acquisition.sql` rollout; no backfill
+or production activation is authorized by this implementation.
+
 # Ruku Move - Moving Services Marketplace
 
 ## Dropdown controls

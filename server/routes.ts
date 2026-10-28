@@ -120,6 +120,7 @@ import { logEvent } from "./privateLogging";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
+import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
@@ -1444,6 +1445,7 @@ export async function registerRoutes(
       // Only pass fields that are part of InsertQuote schema
       const newQuote = await storage.createQuote({
         userId,
+        ...quoteAcquisitionUpdate(null, req.body),
         contactName: req.body.contactName, contactEmail: req.body.contactEmail, contactPhone: req.body.contactPhone,
         companyId: (await clientWorkspace(req, true)).companyId,
         isPartial: true,
@@ -2381,7 +2383,11 @@ export async function registerRoutes(
     try {
       assertNoDerivedEligibilityFields(req.body);
       const branchSelection = endpointSelection(req.body);
-      const result = insertQuoteSchema.safeParse(req.body);
+      // Acquisition is optional metadata with its own shared sanitizer, never
+      // a reason to reject an otherwise valid quote.
+      const quoteBody = { ...req.body };
+      for (const key of ["acquisition", "utmSource", "utmMedium", "utmCampaign", "utmTerm", "utmContent", "landingPage", "referrerUrl"]) delete quoteBody[key];
+      const result = insertQuoteSchema.safeParse(quoteBody);
       if (!result.success) {
         return res.status(400).json({
           message: fromZodError(result.error).message,
@@ -2391,6 +2397,7 @@ export async function registerRoutes(
       const context = await clientWorkspace(req, true);
       const quote = await storage.createQuote({
         ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: context.companyId,
+        ...quoteAcquisitionUpdate(null, req.body),
         addOnIds: req.body.addOnIds,
         addOnQuantities: req.body.addOnQuantities,
       });
@@ -2615,15 +2622,9 @@ export async function registerRoutes(
         if (estimatedCostHigh !== undefined) updateData.estimatedCostHigh = estimatedCostHigh.toString();
         if (estimatedCurrency !== undefined) updateData.estimatedCurrency = estimatedCurrency;
         
-        // Update attribution fields (only on first save, don't overwrite existing)
+        // Partner identity is separate from acquisition evidence.
         if (partner !== undefined) updateData.partner = partner;
-        if (utmSource !== undefined) updateData.utmSource = utmSource;
-        if (utmMedium !== undefined) updateData.utmMedium = utmMedium;
-        if (utmCampaign !== undefined) updateData.utmCampaign = utmCampaign;
-        if (utmTerm !== undefined) updateData.utmTerm = utmTerm;
-        if (utmContent !== undefined) updateData.utmContent = utmContent;
-        if (landingPage !== undefined) updateData.landingPage = landingPage;
-        if (referrerUrl !== undefined) updateData.referrerUrl = referrerUrl;
+        Object.assign(updateData, quoteAcquisitionUpdate(existingQuote, req.body));
         
         const quote = await inDatabaseTransaction(async () => {
           const saved = await storage.updateQuote(id, updateData);
@@ -2916,13 +2917,7 @@ export async function registerRoutes(
           storageAvailabilityCheckedAt: storageCheckedAtOrNull(storageAvailabilityCheckedAt),
           clientNotes: clientNotes || null,
           partner: partner || null,
-          utmSource: utmSource || null,
-          utmMedium: utmMedium || null,
-          utmCampaign: utmCampaign || null,
-          utmTerm: utmTerm || null,
-          utmContent: utmContent || null,
-          landingPage: landingPage || null,
-          referrerUrl: referrerUrl || null,
+          ...quoteAcquisitionUpdate(null, req.body),
           ...branchSelection,
         });
         // Set workflow status after creation

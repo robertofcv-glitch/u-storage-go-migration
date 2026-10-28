@@ -4,6 +4,7 @@ import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { isValidTimezone } from "./timezone";
+import type { QuoteAcquisition } from "./quoteAttribution";
 export * from "./releaseOperations";
 export * from "./adminDeletionSchema";
 export * from "./freshLaunch";
@@ -517,6 +518,7 @@ export const quotes = pgTable("quotes", {
   utmContent: text("utm_content"), // Ad variation
   landingPage: text("landing_page"), // URL path where user landed
   referrerUrl: text("referrer_url"), // Where the user came from
+  acquisition: jsonb("acquisition").$type<QuoteAcquisition>(), // Coherent first/latest, client-supplied; no historical backfill
   // Distance calculation from Google Maps
   estimatedDistanceKm: decimal("estimated_distance_km", { precision: 10, scale: 2 }), // Actual route distance from Google
   distanceCalculatedAt: timestamp("distance_calculated_at"), // When distance was calculated

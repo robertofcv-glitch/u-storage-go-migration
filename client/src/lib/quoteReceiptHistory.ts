@@ -1,3 +1,5 @@
+import { quoteBrowserSession as sessionStorage } from "./quoteBrowserSession";
+
 // Only a public reference is retained, scoped to this browser history entry.
 // A reference never authorizes private quote access.
 export function readQuoteReceipt(surface: string): string {

@@ -11,6 +11,8 @@ import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
 import { quoteAccessRateLimits } from "@shared/schema";
+import { makeAcquisitionTouch } from "@shared/quoteAttribution";
+import { readFile } from "node:fs/promises";
 
 test("submit first: atomic receipts, no private guest access, verified cross-device claims and ownership isolation", { timeout: 90_000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -25,6 +27,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
     collision: { email: "historical@example.test" },
     unverified: { email: "quote-owner@example.test", verified: false },
     repeat: { email: "repeat-guest@example.test" },
+    origin: { email: "signed-origin@example.test" },
   };
   let revoked = false;
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: revoked ? "revoked" : "active", userId: subject }));
@@ -75,6 +78,45 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
     return { id: quote.id as string, input };
   }
   try {
+    await db.execute(await readFile("migrations/0068_quote_acquisition.sql", "utf8"));
+    await t.test("guest and signed-in snapshots freeze at submission without campaign mixing or ownership changes", async () => {
+      for (const subject of [undefined, "origin"]) {
+        const now = Date.now();
+        const first = makeAcquisitionTouch({ capturedAt: now - 1000, landingPage: "/",
+          utmSource: "google", utmMedium: "cpc", utmCampaign: "first", utmTerm: "supplied" })!;
+        const latest = makeAcquisitionTouch({ capturedAt: now, landingPage: "/quote",
+          utmSource: "instagram", utmMedium: "social", utmContent: "bio" })!;
+        const acquisition = { version: 1 as const, first, latest: first };
+        const input = { ...fields(undefined, subject ? provider[subject].email : "origin-guest@example.test"), acquisition };
+        const created = await request("/api/quotes/partial", input, subject);
+        assert.equal(created.status, 200, await created.clone().text());
+        const id = (await created.json()).quote.id;
+        const newer = { version: 1, first: latest, latest };
+        const save = await request("/api/quotes/partial", { ...input, id, acquisition: newer }, subject);
+        assert.equal(save.status, 200, await save.clone().text());
+        const stale = await request("/api/quotes/partial", { ...input, id }, subject);
+        assert.equal(stale.status, 200);
+        const before = (await storage.getQuote(id))!;
+        assert.deepEqual(before.acquisition, { version: 1, first, latest });
+        assert.equal(before.utmSource, "instagram");
+        assert.equal(before.utmCampaign, null);
+        assert.equal(before.utmTerm, null);
+        assert.equal(before.createdByAdminId, null);
+        await assert.rejects(() => storage.updateQuote(id, { acquisition: { version: 1, first: latest, latest } }), /immutable|Failed query/);
+        const malformed = await request("/api/quotes/partial", { ...input, id, acquisition: { first: "malformed" } }, subject);
+        assert.equal(malformed.status, 200);
+        assert.deepEqual((await storage.getQuote(id))!.acquisition, before.acquisition);
+        const submitted = await request(`/api/quotes/${id}/submit`, { ...input, acquisition: newer }, subject);
+        assert.equal(submitted.status, 200, await submitted.clone().text());
+        const after = (await storage.getQuote(id))!;
+        assert.equal(after.isPartial, false);
+        const staleAfterSubmit = await request("/api/quotes/partial", { ...input, id }, subject);
+        assert.equal(staleAfterSubmit.status, 200);
+        assert.deepEqual((await storage.getQuote(id))!.acquisition, after.acquisition);
+        assert.equal((await storage.getQuote(id))!.createdByAdminId, null);
+        await assert.rejects(() => storage.updateQuote(id, { acquisition }), /immutable|Failed query/);
+      }
+    });
     await t.test("assisted drafts cannot use the public finalization path", async () => {
       const assisted = await draft();
       await storage.updateQuote(assisted.id, { quoteOrigin: "assisted" });

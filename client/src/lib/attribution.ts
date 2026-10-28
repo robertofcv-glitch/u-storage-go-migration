@@ -1,131 +1,129 @@
-const ATTRIBUTION_KEY = 'ruku_attribution';
-const ATTRIBUTION_TTL_DAYS = 30;
+import {
+  acquisitionProjection, makeAcquisitionTouch, marketingText, mergeQuoteAcquisition,
+  publicLandingPath, referringHost, sanitizeAcquisition, ATTRIBUTION_WINDOW_MS, type QuoteAcquisition,
+} from "@shared/quoteAttribution";
 
+const ATTRIBUTION_KEY = "ruku_attribution_v2";
 export interface AttributionData {
   partner?: string;
+  acquisition?: QuoteAcquisition;
   utmSource?: string;
   utmMedium?: string;
-  utmCampaign?: string;
-  utmTerm?: string;
-  utmContent?: string;
+  utmCampaign?: string | null;
+  utmTerm?: string | null;
+  utmContent?: string | null;
   landingPage?: string;
-  referrerUrl?: string;
+  referrerUrl?: string | null;
   capturedAt: number;
 }
-
-export function captureAttribution(): void {
-  const params = new URLSearchParams(window.location.search);
-  const existing = getAttribution();
-  
-  const newPartner = params.get('partner') || undefined;
-  const newUtmSource = params.get('utm_source') || undefined;
-  const newUtmMedium = params.get('utm_medium') || undefined;
-  const newUtmCampaign = params.get('utm_campaign') || undefined;
-  const newUtmTerm = params.get('utm_term') || undefined;
-  const newUtmContent = params.get('utm_content') || undefined;
-  
-  const hasNewUtmData = newUtmSource || newUtmMedium || newUtmCampaign || newUtmTerm || newUtmContent;
-  
-  const fullLandingUrl = window.location.pathname + window.location.search;
-  
-  const attribution: AttributionData = {
-    partner: newPartner ?? existing?.partner,
-    utmSource: newUtmSource ?? existing?.utmSource,
-    utmMedium: newUtmMedium ?? existing?.utmMedium,
-    utmCampaign: newUtmCampaign ?? existing?.utmCampaign,
-    utmTerm: newUtmTerm ?? existing?.utmTerm,
-    utmContent: newUtmContent ?? existing?.utmContent,
-    landingPage: existing?.landingPage || fullLandingUrl,
-    referrerUrl: existing?.referrerUrl || document.referrer || undefined,
-    capturedAt: hasNewUtmData ? Date.now() : (existing?.capturedAt || Date.now()),
-  };
-  
-  localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(attribution));
+let memory: AttributionData | null = null;
+let lastArrival = "";
+let documentArrivalCaptured = false;
+function optedOut() {
+  return navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
 }
-
+function write(value: AttributionData) {
+  memory = value;
+  try { localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(value)); } catch { /* Memory-only capture. */ }
+}
+function legacyPartner(): string | undefined {
+  // Preserve partner continuity, but never promote mixed legacy UTM fields to history.
+  try {
+    const stored = localStorage.getItem("ruku_attribution");
+    if (!stored || stored.length > 10_000) return;
+    const old = JSON.parse(stored);
+    const age = Date.now() - old?.capturedAt;
+    if (Number.isFinite(age) && age >= 0 && age <= ATTRIBUTION_WINDOW_MS) return marketingText(old?.partner, 80);
+  } catch { /* Optional legacy compatibility. */ }
+}
 export function getAttribution(): AttributionData | null {
+  if (optedOut()) return null;
+  let raw = memory;
   try {
     const stored = localStorage.getItem(ATTRIBUTION_KEY);
-    if (!stored) return null;
-    
-    const attribution: AttributionData = JSON.parse(stored);
-    
-    const ttlMs = ATTRIBUTION_TTL_DAYS * 24 * 60 * 60 * 1000;
-    if (Date.now() - attribution.capturedAt > ttlMs) {
-      localStorage.removeItem(ATTRIBUTION_KEY);
-      return null;
-    }
-    
-    return attribution;
-  } catch {
-    return null;
-  }
+    if (stored && stored.length < 10_000) raw = JSON.parse(stored);
+  } catch { /* Storage can be denied or corrupted. */ }
+  if (!raw) return null;
+  const acquisition = sanitizeAcquisition(raw.acquisition);
+  if (!acquisition) return null;
+  return { partner: marketingText(raw.partner, 80), acquisition,
+    ...acquisitionProjection(acquisition), capturedAt: acquisition.first.capturedAt };
 }
-
-/**
- * Merge attribution params received out-of-band (e.g. via postMessage from a
- * host page embedding the widget in an iframe). Accepts either raw query-string
- * keys (`utm_source`, `partner`) or the camelCase equivalents. Existing values
- * are preserved when a param is not present.
- */
-export function mergeAttributionParams(
-  params: Record<string, string | undefined>,
-): void {
-  if (!params || typeof params !== "object") return;
-
-  const pick = (...keys: string[]): string | undefined => {
-    for (const key of keys) {
-      const value = params[key];
-      if (value) return value;
-    }
-    return undefined;
-  };
-
+function capture(params: Record<string, unknown>, landingPage: string, referrer: string) {
+  if (optedOut() || !publicLandingPath(landingPage)) return;
   const existing = getAttribution();
-  const fullLandingUrl = window.location.pathname + window.location.search;
-
-  const newPartner = pick("partner");
-  const newUtmSource = pick("utm_source", "utmSource");
-  const newUtmMedium = pick("utm_medium", "utmMedium");
-  const newUtmCampaign = pick("utm_campaign", "utmCampaign");
-  const newUtmTerm = pick("utm_term", "utmTerm");
-  const newUtmContent = pick("utm_content", "utmContent");
-
-  const hasNewUtmData =
-    newUtmSource || newUtmMedium || newUtmCampaign || newUtmTerm || newUtmContent;
-
-  if (!newPartner && !hasNewUtmData) return;
-
-  const attribution: AttributionData = {
-    partner: newPartner ?? existing?.partner,
-    utmSource: newUtmSource ?? existing?.utmSource,
-    utmMedium: newUtmMedium ?? existing?.utmMedium,
-    utmCampaign: newUtmCampaign ?? existing?.utmCampaign,
-    utmTerm: newUtmTerm ?? existing?.utmTerm,
-    utmContent: newUtmContent ?? existing?.utmContent,
-    landingPage: existing?.landingPage || fullLandingUrl,
-    referrerUrl: existing?.referrerUrl || document.referrer || undefined,
-    capturedAt: hasNewUtmData ? Date.now() : existing?.capturedAt || Date.now(),
-  };
-
-  localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(attribution));
+  const pick = (snake: string, camel: string) => params[snake] ?? params[camel];
+  const touch = makeAcquisitionTouch({
+    capturedAt: Date.now(), landingPage,
+    referringHost: referringHost(referrer),
+    utmSource: pick("utm_source", "utmSource"), utmMedium: pick("utm_medium", "utmMedium"),
+    utmCampaign: pick("utm_campaign", "utmCampaign"), utmTerm: pick("utm_term", "utmTerm"),
+    utmContent: pick("utm_content", "utmContent"),
+    qrId: pick("qr_id", "qrId"), qrPlacement: pick("qr_placement", "qrPlacement"),
+    // Only presence leaves the capture boundary; raw click identifiers are discarded.
+    paidMarker: params.gclid || params.gbraid || params.wbraid || params.googleClick === true ? "google" : undefined,
+  });
+  if (!touch) return;
+  const acquisition = mergeQuoteAcquisition(existing?.acquisition, {
+    version: 1, first: touch, ...(touch.basis !== "direct_unknown" ? { latest: touch } : {}),
+  });
+  if (!acquisition) return;
+  write({ partner: marketingText(params.partner, 80) || existing?.partner || legacyPartner(),
+    acquisition, ...acquisitionProjection(acquisition), capturedAt: acquisition.first.capturedAt });
 }
-
+/** Runs on public document entry and SPA routes before the quote wizard mounts. */
+export function captureAttribution(allowEmbeddedFallback = false): void {
+  const path = publicLandingPath(window.location.pathname);
+  if (!path) { documentArrivalCaptured = true; return; }
+  let params = Object.fromEntries(new URLSearchParams(window.location.search));
+  // Give a trusted host's handshake the first opportunity to describe arrival.
+  // Untagged iframe referrers otherwise identify the host, not its visitor source.
+  if (!allowEmbeddedFallback && window.self && window.self !== window.top &&
+      !Object.keys(params).some(key => /^(utm_|qr_|gclid$|gbraid$|wbraid$)/.test(key))) return;
+  const key = window.location.pathname + window.location.search;
+  const existing = getAttribution();
+  if (lastArrival === key && existing) return;
+  lastArrival = key;
+  let referrer = "";
+  let internal = documentArrivalCaptured;
+  if (!documentArrivalCaptured) {
+    documentArrivalCaptured = true;
+    try {
+      const url = new URL(document.referrer);
+      internal = url.origin === window.location.origin || url.hostname === window.location.hostname;
+      if (!internal) referrer = document.referrer;
+    } catch { /* Hidden referrer is direct/unknown. */ }
+  }
+  // Tags carried on internal links or sign-in returns are not a fresh acquisition.
+  if (internal && path !== "/QR") {
+    if (existing) {
+      const partner = marketingText(params.partner, 80);
+      if (partner) write({ ...existing, partner });
+      return;
+    }
+    params = {};
+  }
+  capture(params, path, referrer);
+}
+export function getQuoteAttribution(): AttributionData | null {
+  // A denied/missing host handshake still records honest browser evidence.
+  captureAttribution(true);
+  return getAttribution();
+}
+/** Only call after checking both MessageEvent source and its exact trusted origin. */
+export function mergeAttributionParams(params: Record<string, unknown>): void {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return;
+  capture(params, publicLandingPath(params.landingPage) || window.location.pathname, typeof params.referringHost === "string" ? params.referringHost : "");
+  documentArrivalCaptured = true;
+  lastArrival = window.location.pathname + window.location.search;
+}
 export function updateAttributionPartner(partner: string): void {
   const existing = getAttribution();
-  if (existing) {
-    existing.partner = partner;
-    localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(existing));
-  } else {
-    const fullLandingUrl = window.location.pathname + window.location.search;
-    localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify({
-      partner,
-      landingPage: fullLandingUrl,
-      capturedAt: Date.now(),
-    }));
-  }
+  if (existing) write({ ...existing, partner: marketingText(partner, 80) });
 }
-
 export function clearAttribution(): void {
-  localStorage.removeItem(ATTRIBUTION_KEY);
+  memory = null;
+  lastArrival = "";
+  documentArrivalCaptured = false;
+  try { localStorage.removeItem(ATTRIBUTION_KEY); localStorage.removeItem("ruku_attribution"); } catch { /* Optional. */ }
 }

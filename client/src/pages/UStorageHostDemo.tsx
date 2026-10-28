@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EMBED_NAMESPACE } from "@/lib/embed";
+import { publicLandingPath, referringHost } from "@shared/quoteAttribution";
 
 const USTORAGE_URL = "https://u-storage.com.mx";
 
@@ -23,19 +24,23 @@ export default function UStorageHostDemo() {
     let seenFirstScrollRequest = false;
     const handleMessage = (event: MessageEvent) => {
       // Only accept protocol messages coming from our own embed iframe.
-      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
 
       if (data.type === `${EMBED_NAMESPACE}:ready`) {
         // Forward host URL params (utm_*, partner) to the widget, like the real host page would.
-        const params: Record<string, string> = {};
+        const params: Record<string, unknown> = {
+          landingPage: publicLandingPath(window.location.pathname),
+          referringHost: document.referrer ? referringHost(document.referrer) : undefined,
+        };
         new URLSearchParams(window.location.search).forEach((value, key) => {
-          params[key] = value;
+          if (["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "qr_id", "qr_placement"].includes(key)) params[key] = value;
+          if (["gclid", "gbraid", "wbraid"].includes(key) && value) params.googleClick = true;
         });
         iframeRef.current?.contentWindow?.postMessage(
           { type: `${EMBED_NAMESPACE}:params`, params: { partner: "u-storage", ...params } },
-          "*",
+          window.location.origin,
         );
       }
 

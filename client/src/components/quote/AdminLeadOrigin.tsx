@@ -1,10 +1,12 @@
 import { Activity } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Quote } from "@shared/schema";
+import { primaryAcquisition } from "@shared/quoteAttribution";
+import { AcquisitionEvidence } from "./AcquisitionEvidence";
 
 export type LeadOriginDetails = Partial<Pick<Quote,
   "partner" | "utmSource" | "utmMedium" | "utmCampaign" |
-  "utmTerm" | "utmContent" | "landingPage" | "referrerUrl"
+  "utmTerm" | "utmContent" | "landingPage" | "referrerUrl" | "acquisition"
 >> & {
   quoteOrigin?: string | null;
   creator?: { fullName?: string | null; email?: string | null } | null;
@@ -29,6 +31,7 @@ export function AdminLeadOrigin({ quote, lang }: { quote: LeadOriginDetails; lan
     .map(([label, value]) => `${label}: ${value}`).join(" · ")
     || (text(quote.referrerUrl) ? `${es ? "Referente" : "Referrer"}: ${text(quote.referrerUrl)}` : missing);
   const assisted = quote.quoteOrigin === "assisted";
+  const primary = quote.acquisition ? primaryAcquisition(quote.acquisition) : null;
   const capture = assisted ? (es ? "Venta asistida" : "Assisted sale")
     : quote.quoteOrigin === "public" ? (es ? "Formulario público (autoservicio)" : "Public form (self-service)")
     : quote.quoteOrigin === "self_service" ? (es ? "Autoservicio" : "Self-service") : missing;
@@ -49,7 +52,7 @@ export function AdminLeadOrigin({ quote, lang }: { quote: LeadOriginDetails; lan
         <dl className="grid min-w-0 gap-4 md:grid-cols-2">
           <div className="min-w-0">
             <dt className="text-sm text-muted-foreground">{es ? "Canal de adquisición registrado" : "Recorded acquisition channel"}</dt>
-            <dd className="mt-1 font-medium [overflow-wrap:anywhere]" data-testid="lead-channel">{channel}</dd>
+            <dd className="mt-1 font-medium [overflow-wrap:anywhere]" data-testid="lead-channel">{primary ? `${primary.source} · ${primary.channel}` : channel}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-sm text-muted-foreground">{es ? "Tipo de captura" : "Capture type"}</dt>
@@ -62,6 +65,7 @@ export function AdminLeadOrigin({ quote, lang }: { quote: LeadOriginDetails; lan
             </dd>
           </div>}
         </dl>
+        <AcquisitionEvidence acquisition={quote.acquisition} es={es} />
         {fields.some(([, value]) => value) && <dl className="grid min-w-0 gap-4 border-t pt-4 md:grid-cols-2 lg:grid-cols-4">
           {fields.filter(([, value]) => value).map(([label, value]) => (
             <div key={label} className="min-w-0">

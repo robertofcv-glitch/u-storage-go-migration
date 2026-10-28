@@ -1,10 +1,11 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { QuoteWizard, type QuoteFormData, type ReservationContext } from "@/components/quote/QuoteWizard";
-import { captureAttribution, mergeAttributionParams } from "@/lib/attribution";
+import { captureAttribution, getAttribution, updateAttributionPartner } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
@@ -157,14 +158,8 @@ export default function MudanzaReserva() {
     window.history.replaceState(window.history.state, "", `/mudanza/reserva${safeSearch ? `?${safeSearch}` : ""}`);
     if (reference) return;
     captureAttribution();
-    mergeAttributionParams({
-      partner: "u-storage",
-      utm_campaign: "reserva-confirmada",
-      utm_source: params.get("utm_source") || undefined,
-      utm_medium: params.get("utm_medium") || undefined,
-      utm_term: params.get("utm_term") || undefined,
-      utm_content: params.get("utm_content") || undefined,
-    });
+    // Operational reservation metadata is not evidence of a marketing campaign.
+    updateAttributionPartner("u-storage");
     track("arrival", { tokenState: params.has("t") ? "confirmed" : "none" });
     exchange();
   }, []); // token is intentionally read once for this landing session
@@ -194,7 +189,7 @@ export default function MudanzaReserva() {
       if (draftId) {
         const link = await fetch(`/api/quotes/${draftId}/submit`, {
           method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": i18n.language.startsWith("es") ? "es" : "en" }, credentials: "include",
-          body: JSON.stringify({ isPartial: false, partner: "u-storage", quoteSessionId, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
+          body: JSON.stringify({ isPartial: false, acquisition: getAttribution()?.acquisition, partner: "u-storage", quoteSessionId, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
         });
         if (!link.ok) {
           const error = await link.json().catch(() => ({}));

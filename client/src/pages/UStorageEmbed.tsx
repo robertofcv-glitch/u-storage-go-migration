@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { motion } from "framer-motion";
@@ -21,6 +22,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import {
   captureAttribution,
+  getAttribution,
   updateAttributionPartner,
 } from "@/lib/attribution";
 import { PARTNER_THEMES } from "@/lib/partnerThemes";
@@ -158,7 +160,7 @@ export default function UStorageEmbed() {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept-Language": isSpanish ? "es" : "en" },
         credentials: "include",
-        body: JSON.stringify({ isPartial: false, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
+        body: JSON.stringify({ isPartial: false, acquisition: getAttribution()?.acquisition, partner: PARTNER_ID, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
