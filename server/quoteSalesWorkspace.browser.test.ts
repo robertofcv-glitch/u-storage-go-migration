@@ -31,13 +31,29 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0;
   let holdAttribution = false, holdQuotes = false, evidenceRecovered = false;
   let releaseAttribution: (() => void) | undefined, releaseQuotes: (() => void) | undefined;
+  let contactsOnly = false;
+  const contactCases = [
+    { id: "saved", contactPhone: " +52 55 0000 1001 ", expected: "+52 55 0000 1001" },
+    { id: "linked", user: { phone: "+52 55 0000 1002" }, expected: "+52 55 0000 1002" },
+    { id: "conflicting", contactPhone: "+52 55 0000 1003", user: { phone: "+52 55 9999 9999" }, expected: "+52 55 0000 1003" },
+    { id: "blank-fallback", contactPhone: " \t ", user: { phone: " +52 55 0000 1004 " }, expected: "+52 55 0000 1004" },
+    { id: "phone-only", contactName: null, contactEmail: null, contactPhone: "+52 55 0000 1005", expected: "+52 55 0000 1005" },
+    { id: "missing", expected: null },
+    { id: "blank", contactPhone: " \t ", user: { phone: " \n " }, expected: null },
+    { id: "empty", contactPhone: "", user: { phone: null }, expected: null },
+  ];
   const mutations: string[] = [], settingsReads: string[] = [];
   const quote = (id: string, commercialState: string, extra = {}) => ({
     id, quoteNumber: `Q-${id}`, commercialState, contactName: `Synthetic ${id}`,
     fromAddress: "Synthetic origin", toAddress: "Synthetic destination", createdAt: "2026-10-01T12:00:00Z",
     finalPrice: "1500", estimatedCurrency: "MXN", followUpOwnerId: "replacement", followUpOwner: { id: "replacement", fullName: "Replacement owner" }, ...extra,
   });
-  const records = () => zero ? [] : [
+   const records = () => zero ? [] : contactsOnly
+     ? ["public", "assisted"].flatMap(quoteOrigin => contactCases.map(({ id, expected, ...contact }) =>
+       quote(`${quoteOrigin}-${id}`, "draft", {
+         isPartial: true, quoteOrigin, contactEmail: "long.synthetic.customer.contact@example.test", ...contact,
+       })))
+     : [
     ...COMMERCIAL_STAGES.map(stage => quote(stage, stage, { quoteOrigin: stage === "under_review" ? "assisted" : stage === "sent" ? "partner" : "public" })),
     quote("review", evidenceRecovered ? "submitted_new" : "needs_review", {
       commercialEvidenceUnavailable: !evidenceRecovered, commercialClassificationFallback: evidenceRecovered,
@@ -101,7 +117,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       cancellations: [{ id: "c", quoteId: "cancelled", status: "cancelled", approvedBy: "admin-fixture", refundAmount: "700.00", calculation: { paid: "1500.00", currency: "MXN" } }],
     }) });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ status: failDrafts ? 503 : 200, json: {
-      drafts: zero ? [] : [...Array.from({ length: 7 }, (_, i) => ({
+      drafts: zero || contactsOnly ? [] : [...Array.from({ length: 7 }, (_, i) => ({
         id: `draft-${i}`, contactName: `Synthetic draft ${i}`, quoteOrigin: "assisted", discard: { allowed: i === 0 },
       })).filter(d => !(discarded && d.id === "draft-0") && !(submittedDraft && d.id === "draft-6")),
       { id: "draft-1", contactName: "Duplicated draft" }, { id: "sent", contactName: "Stale submitted cache" }],
@@ -225,6 +241,40 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         await page.screenshot({ path: "generated-artifacts/quote-sales-overview.png", fullPage: true });
       }
     }
+    contactsOnly = true;
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 }); await visit("es");
+      await page.getByTestId("quote-row-public-saved").waitFor();
+      for (const view of ["Lista", "Kanban"]) {
+        await page.getByRole("button", { name: view, exact: true }).click();
+        for (const origin of ["public", "assisted"]) for (const contact of contactCases) {
+          const card = page.getByTestId(`quote-row-${origin}-${contact.id}`);
+          const phone = card.getByTestId("quote-contact-phone");
+          assert.match(await card.innerText(), /Iniciada/);
+          await card.getByRole("button", { name: "Continuar", exact: true }).waitFor();
+          assert.equal(await phone.count(), contact.expected ? 1 : 0, `${origin}/${contact.id}/${view}/${width}`);
+          if (!contact.expected) continue;
+          assert.equal(await phone.innerText(), contact.expected);
+          assert.equal(await card.getByText("+52 55 9999 9999", { exact: true }).count(), 0);
+          const geometry = await phone.evaluate(element => {
+            const bounds = element.getBoundingClientRect();
+            const previous = element.previousElementSibling!.getBoundingClientRect();
+            const cardBounds = element.closest("article")!.getBoundingClientRect();
+            return { below: bounds.top >= previous.bottom, fits: bounds.left >= cardBounds.left &&
+              bounds.right <= cardBounds.right && element.scrollWidth <= element.clientWidth + 1 };
+          });
+          assert.deepEqual(geometry, { below: true, fits: true }, `${origin}/${contact.id}/${view}/${width} phone below email/name, readable without overflow`);
+          if (view === "Kanban") assert.equal(await card.locator("xpath=ancestor::section[@aria-labelledby='sales-column-draft']").count(), 1);
+        }
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.getByTestId("quote-row-public-saved").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `generated-artifacts/quote-phones-${view}-${width}.png` });
+      }
+      await page.getByTestId("quote-row-assisted-phone-only").getByRole("button", { name: "Continuar", exact: true }).click();
+      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/assisted-phone-only");
+    }
+    contactsOnly = false;
     role = "superadmin"; permission = ["*"];
     await page.setViewportSize({ width: 1024, height: 900 }); await visit("es");
     await page.getByRole("button", { name: "Kanban", exact: true }).click();

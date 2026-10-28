@@ -102,11 +102,20 @@ test("assisted starts allocate real numbers through the scoped writer, never the
         assert.equal(quote.contactName, identities.client.fullName);
         assert.equal(quote.contactPhone, identities.client.phone);
         assert.equal((await call(`${prefix}/drafts/${quote.id}`, "PATCH", { contactName: "Quote contact only" })).status, 200);
-        assert.equal((await call(`${prefix}/drafts/${quote.id}/resume`, "POST", {})).status, 200);
-        const created = await call(`${prefix}/drafts`, "POST", lead());
+        const resumed = await call(`${prefix}/drafts/${quote.id}/resume`, "POST", {});
+        assert.equal(resumed.status, 200);
+        assert.equal((await resumed.json()).quote.contactPhone, identities.client.phone);
+        assert.equal((await storage.getAdminQuotesList()).find(row => row.id === quote.id)?.contactPhone, identities.client.phone);
+        const phoneOnly = lead();
+        const created = await call(`${prefix}/drafts`, "POST", phoneOnly);
         assert.equal(created.status, 201, await created.clone().text());
         const createdQuote = (await created.json()).quote;
         assert.equal(createdQuote.userId, null);
+        assert.equal(createdQuote.contactEmail, null);
+        assert.equal(createdQuote.contactPhone, phoneOnly.customerPhone);
+        const continued = await call(`${prefix}/drafts/${createdQuote.id}/resume`, "POST", {});
+        assert.equal(continued.status, 200);
+        assert.equal((await continued.json()).quote.contactPhone, phoneOnly.customerPhone);
         const [link] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, createdQuote.id));
         assert.equal((await setup.select().from(clientProspects).where(eq(clientProspects.userId, link.userId)))[0].state, "unclaimed");
       }
@@ -158,6 +167,7 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       const updated = await call(`${prefixes[0]}/drafts/${quote.id}`, "PATCH", {
         moveAvailabilityStart: "2035-02-01", moveAvailabilityEnd: "2035-02-03",
         preferredMoveDates: ["2035-02-02"], blockedMoveDates: [],
+        inventoryItems: [{ name: "Synthetic chair", quantity: 1, category: "chairs", room: "living" }],
       });
       assert.equal(updated.status, 200, await updated.clone().text());
       const final = await call(`${prefixes[0]}/drafts/${quote.id}/finalize`, "POST", {});

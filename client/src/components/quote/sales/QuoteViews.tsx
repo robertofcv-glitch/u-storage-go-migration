@@ -56,6 +56,7 @@ function QuoteCard<T extends SalesQuoteRow>({
   onDelete?: (quote: T) => React.ReactNode;
 }) {
   const stage = salesStage(quote);
+  const phone = quote.contactPhone?.trim() || quote.user?.phone?.trim();
   const customer = quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email ||
     (spanish ? "Cliente sin nombre" : "Unnamed customer");
   const owner = quote.followUpOwner?.fullName || quote.followUpOwner?.email ||
@@ -100,7 +101,7 @@ function QuoteCard<T extends SalesQuoteRow>({
       <div className="mt-2 min-w-0">
         <p className="break-words text-[15px] font-semibold leading-snug text-[#24152e]" title={customer}>{customer}</p>
         {(quote.contactEmail || quote.user?.email) && <p className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{quote.contactEmail || quote.user?.email}</p>}
-        {(quote.contactPhone || quote.user?.phone) && <p className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{quote.contactPhone || quote.user?.phone}</p>}
+        {phone && <p data-testid="quote-contact-phone" className="mt-0.5 break-all text-xs leading-5 text-muted-foreground">{phone}</p>}
         {sourceLabel && <Badge variant="outline" className="mt-1 border-[#4e2069]/20 text-[10px] font-medium text-[#6d6075]">{spanish ? `Origen · ${sourceLabel}` : `Source · ${sourceLabel}`}</Badge>}
       </div>
 

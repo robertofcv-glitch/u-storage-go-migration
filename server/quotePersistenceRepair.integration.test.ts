@@ -124,7 +124,7 @@ test("approved quote repair preserves legacy data and enables only quote request
     });
     const input = {
       quoteSessionId: `qs_${randomUUID()}`, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
-      contactName: "Synthetic client", contactEmail: "synthetic@example.test", homeSize: "medium",
+      contactName: "Synthetic client", contactEmail: "synthetic@example.test", contactPhone: "+52 55 0000 1234", homeSize: "medium",
       moveAvailabilityStart: "2035-02-01", moveAvailabilityEnd: "2035-02-03",
       preferredMoveDates: ["2035-02-02"], blockedMoveDates: [],
       inventoryItems: [{ name: "Synthetic chair", quantity: 2, category: "chairs", room: "living" }],
@@ -220,9 +220,12 @@ test("approved quote repair preserves legacy data and enables only quote request
     const first = await post("/api/quotes/partial", input);
     assert.equal(first.status, 200, await first.clone().text());
     const { quote } = await first.json();
+    assert.deepEqual(Object.keys(quote), ["id"], "Anonymous saves must not echo private contact data");
+    assert.equal((await storage.getQuote(quote.id))?.contactPhone, input.contactPhone);
     const retry = await post("/api/quotes/partial", input);
     assert.equal(retry.status, 200, await retry.clone().text());
     assert.equal((await retry.json()).quote.id, quote.id);
+    assert.equal((await storage.getQuote(quote.id))?.contactPhone, input.contactPhone);
     assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_client_intakes WHERE quote_id=${quote.id}`)).rows[0].count, 1);
     assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM quote_prospects WHERE quote_id=${quote.id}`)).rows[0].count, 1);
     assert.equal((await admin.execute(sql`SELECT count(*)::int AS count FROM client_prospects WHERE email='synthetic@example.test'`)).rows[0].count, 1);
@@ -242,7 +245,9 @@ test("approved quote repair preserves legacy data and enables only quote request
     assert.equal((await continued.json()).quote.id, quote.id);
     const receipt = await post(`/api/quotes/${quote.id}/submit`, input);
     assert.equal(receipt.status, 200, await receipt.clone().text());
-    assert.deepEqual(Object.keys(await receipt.json()), ["reference"]);
+    const submittedReceipt = await receipt.json();
+    assert.deepEqual(Object.keys(submittedReceipt).sort(), ["reference", "storageReceipt"]);
+    assert.equal(submittedReceipt.reference, (await storage.getQuote(quote.id))?.quoteNumber);
     const receiptRetry = await post(`/api/quotes/${quote.id}/submit`, input);
     assert.equal(receiptRetry.status, 200, await receiptRetry.clone().text());
     const guest = await admin.execute(sql`SELECT is_partial, user_id FROM quotes WHERE id=${quote.id}`);
@@ -259,6 +264,7 @@ test("approved quote repair preserves legacy data and enables only quote request
       });
       assert.equal(blank.status, 200, await blank.clone().text());
       const blankId = (await blank.json()).quote.id;
+      assert.equal((await storage.getQuote(blankId))?.contactPhone, "525500001111");
       const saved = await admin.execute(sql`SELECT user_id, sourcing_required FROM quotes WHERE id=${blankId}`);
       assert.equal(saved.rows[0].user_id, null);
       assert.equal(saved.rows[0].sourcing_required, false);
