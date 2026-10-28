@@ -11,6 +11,17 @@ and height entry because those are the measurements salespeople can provide.
 The user requires the rented bodega's size to be recorded whether the client
 selected it or the commercial team entered it; a temporary UI estimate is not enough.
 
+Existing-bodega completion must be fixed in production; development-only
+readiness is not the requested outcome.
+
+**Why:** The user corrected the development-preparation framing: “i just
+ewant this to be fixed in propduciton”.
+
+**How to apply:** Keep production recovery as the completion criterion. Explain
+release/access blockers directly rather than asking the user to choose a
+development-only outcome. This does not override target-specific schema,
+production-release or task-fork safeguards.
+
 **How to apply:** Keep customer-provided existing-unit measurements distinct from
 suggested/new rental units. Describe returned scraped sizes as partial listings,
 not a full catalog, ownership lookup, or confirmed availability.

@@ -36,6 +36,22 @@ test("quote diagnostics expose authored missing prerequisites, not arbitrary dat
   } finally { restore(); }
 });
 
+test("measurement failures expose readiness separately from permissions without customer input", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("quote.persistence_failed", {
+      stage: "assisted-save", status: 503, result: "blocked",
+      reason: "storage-measurements-unavailable", error: { message: privateValues.join(" ") },
+    }, "warn");
+    const entry = JSON.parse(lines[0]);
+    assert.equal(entry.reason, "storage-measurements-unavailable");
+    assert.equal(entry.status, 503);
+    assert.equal(entry.stage, "assisted-save");
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
 test("auth diagnostics expose only authored reasons, schema components and bounded error classifications", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));

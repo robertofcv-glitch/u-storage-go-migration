@@ -1,5 +1,6 @@
 - [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
+- [PostgreSQL backup targets](postgres-backup-targets.md) — verify the target and use explicit connection-string handling for libpq backups; Node connectivity alone is insufficient.
 - [Launch and authentication scope](fresh-launch-policy.md) — repair Clerk on the existing platform without a separate workspace; clean-data launch remains separately approved.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
 - [Browser map recovery](browser-map-recovery.md) — separate browser-key approval from server Places; timed-out script retries must not rejoin stalled requests.

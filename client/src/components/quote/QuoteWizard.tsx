@@ -349,6 +349,7 @@ export function QuoteWizard({
   const { policy: servicePolicy, state: policyState, retry: retryPolicy } = useStorageServicePolicy();
   const [branchHydrationAttempt, setBranchHydrationAttempt] = useState(0);
   const [persistenceError, setPersistenceError] = useState<{ message: string; retryable: boolean; reference?: string; code?: string } | null>(null);
+  const [retryingMeasurements, setRetryingMeasurements] = useState(false);
   const [addressValidating, setAddressValidating] = useState(false);
   const [addressValidationError, setAddressValidationError] = useState<{
     message?: string;
@@ -772,6 +773,14 @@ export function QuoteWizard({
   };
 
   const retryAvailability = () => {
+    if (persistenceError?.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") {
+      // Retry the retained input, not just the policy lookup. Clearing the
+      // error before an acknowledged write would imply rejected values saved.
+      if (retryingMeasurements) return;
+      setRetryingMeasurements(true);
+      void savePartialQuote().finally(() => setRetryingMeasurements(false));
+      return;
+    }
     retryPolicy();
     setBranchHydrationAttempt((value) => value + 1);
     setPersistenceError(null);
@@ -928,6 +937,10 @@ export function QuoteWizard({
       }
       if (submitBeforeAccess && !assistedMode) {
         sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext() }));
+      }
+      const savedQuote = data.quote || data.draft;
+      if (typeof savedQuote?.storageExistingMeasurementsAvailable === "boolean") {
+        setMoveOutMeasurementsAvailable(savedQuote.storageExistingMeasurementsAvailable);
       }
        if (data.quote?.id || data.draft?.id || data.id) {
          setPartialQuoteId(data.quote?.id || data.draft?.id || data.id);
@@ -1627,7 +1640,7 @@ export function QuoteWizard({
                     }}>{isSpanish ? "Continuar sin medidas de origen" : "Continue without origin measurements"}</Button>
                   )}
                   {persistenceError.retryable && (
-                    <Button type="button" variant="outline" size="sm" onClick={retryAvailability}>
+                    <Button type="button" variant="outline" size="sm" disabled={retryingMeasurements} onClick={retryAvailability}>
                       {isSpanish ? "Reintentar" : "Try again"}
                     </Button>
                   )}

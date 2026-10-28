@@ -47,6 +47,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       let volume: number | null = 12;
       let available = true;
       let measurementsReady = true;
+       let disableMeasurementsOnRecommendation = false;
       let recommendationState = "success";
       let coverageMode = "disabled";
       const recommendations: any[] = [];
@@ -80,6 +81,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         if (pathname === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (pathname === "/api/ustorage/service-policy") return route.fulfill({ json: { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true } });
         if (pathname === "/api/quotes/storage-recommendation") {
+           if (disableMeasurementsOnRecommendation) measurementsReady = false;
           recommendations.push(request.postDataJSON());
           if (recommendationState === "http") return route.fulfill({ status: 503,
             json: { code: "ELIGIBILITY_UNAVAILABLE", message: "Failed query SELECT private@example.test" } });
@@ -108,7 +110,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           writes.push(body);
           if (!measurementsReady && (body.storageExistingAreaM2 != null || body.storageExistingHeightM != null))
             return route.fulfill({ status: 503, json: { code: "STORAGE_MEASUREMENTS_UNAVAILABLE", message: "Measurements not saved" } });
-          return route.fulfill({ json: { id: "fixture-draft" } });
+           return route.fulfill({ json: { quote: { id: "fixture-draft", storageExistingMeasurementsAvailable: measurementsReady } } });
         }
         if (request.method() === "GET") return route.fulfill({ json: [] });
         unexpected.push(`${request.method()} ${pathname}`);
@@ -238,9 +240,43 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(submitted.storageRentalIntent, "no_reservation");
       assert.equal(submitted.storageSelectedUnitSnapshot, null);
       draft = { ...draft, ...writes.at(-1), storageMoveType: moveType, storageBranchSnapshot: branch };
+       disableMeasurementsOnRecommendation = true;
       await services();
       await area.waitFor();
+       disableMeasurementsOnRecommendation = false;
       assert.equal(await area.inputValue(), "7.123");
+       const disabledRecording = page.getByText(language === "es"
+         ? "El guardado de medidas de bodega aún no está habilitado. Las medidas ingresadas no se guardarán; el sistema rechazará el intento de guardarlas."
+         : "Saving existing-bodega measurements is not enabled yet. Entered measurements will not be saved; the system will reject attempts to save them.");
+       await disabledRecording.waitFor();
+       // A failed autosave retains both values; retry really writes and does
+       // not dismiss the error while storage is still unavailable.
+       await area.fill("8,125");
+       await height.fill("2,75");
+       const saveError = page.getByTestId("alert-quote-save-error");
+       await saveError.waitFor();
+       const retrySave = saveError.getByRole("button", { name: language === "es" ? "Reintentar" : "Try again", exact: true });
+       const failedWrites = writes.length;
+       await retrySave.click();
+       await page.waitForFunction(() => !document.querySelector('[data-testid="alert-quote-save-error"] button[disabled]'));
+       assert.ok(writes.length > failedWrites, "Retry sends the rejected measurements again");
+       assert.equal(await saveError.count(), 1, "A second rejection stays visible");
+       assert.equal(await area.inputValue(), "8,125");
+       assert.equal(await height.inputValue(), "2,75");
+       measurementsReady = true;
+       const recoveredWrite = page.waitForResponse(response =>
+         response.url().includes("/api/admin/assisted-quotes/drafts/") && response.status() === 200);
+       await retrySave.click();
+       await recoveredWrite;
+       await saveError.waitFor({ state: "detached" });
+       await disabledRecording.waitFor({ state: "detached" });
+       assert.equal(writes.at(-1).storageExistingAreaM2, 8.125);
+       assert.equal(writes.at(-1).storageExistingHeightM, 2.75);
+       assert.equal(writes.at(-1).storageContractStatus, "existing");
+       await next.click();
+       assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /8\.125 m²/);
+       await back.click();
+       assert.equal(await area.inputValue(), "8,125");
       // No-unit branch clears existing measurements and retains optional rental selection.
       await page.locator('label[for="storage-contract-needs-unit"]').click();
       await page.getByTestId("storage-option-fixture-unit").click();

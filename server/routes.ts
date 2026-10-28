@@ -4183,6 +4183,10 @@ export async function registerRoutes(
       const body = parsed.data;
       if ((body.storageExistingAreaM2 != null || body.storageExistingHeightM != null)
         && !await existingStorageMeasurementsReady()) {
+        logEvent("quote.persistence_failed", {
+          stage: "assisted-save", status: 503, result: "blocked",
+          reason: "storage-measurements-unavailable",
+        }, "warn");
         throw new AssistedDraftError("STORAGE_MEASUREMENTS_UNAVAILABLE", 503,
           "Existing-bodega measurements cannot be saved until their separately approved schema rollout. Nothing changed.");
       }

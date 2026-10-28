@@ -159,6 +159,13 @@ to work around an existing-unit recording failure.
 
 ### Verification scope
 
+For the subsequent production schema diagnosis, completed bounded managed
+development preparation and merge/release handoff, see
+`docs/assisted-bodega-completion-diagnosis.md`. The authenticated production
+inspection supersedes the earlier access denial: both measurement columns and
+both checks were absent. Development is now prepared; production save/reload
+and submission remain unverified until the owner's post-release walkthrough.
+
 Type checking, the platform dropdown audit and the production build passed.
 The running public quote entry was visually checked at mobile width; real
 signed-in production UI was not exercised. Routed browser fixtures exercise

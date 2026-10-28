@@ -4,8 +4,9 @@ import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { and, eq } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
 import { db, pool } from "./db";
-import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, userRoles } from "@shared/schema";
+import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, userRoles, ustorageBranches } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
@@ -44,6 +45,9 @@ test("assisted sales follows active-role quotes access without a separate capabi
   const cap = "capability:quotes:assisted";
   const full = ["module:quotes", cap];
   try {
+    await pool.query(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8"));
+    const [branch] = await db.select().from(ustorageBranches);
+    assert.ok(branch);
     const identities: Record<string, string> = {};
     for (const actor of Object.keys(emails)) {
       const response = await request("/api/impersonate/current", "GET", undefined, actor);
@@ -68,30 +72,70 @@ test("assisted sales follows active-role quotes access without a separate capabi
         }
       }
     };
-    const createAndResume = async () => {
+    const createAndResume = async (actor = "sales") => {
       for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
         const created = await request(`${prefix}/drafts`, "POST", {
           customerName: "Synthetic sales lead", customerPhone: "+525555555555", confirmNewLead: true,
           quoteOrigin: "public", createdByAdminId: identities.root,
           actingEmployeeId: identities.root, utmSource: "google",
-        }, "sales");
+        }, actor);
         assert.equal(created.status, 201, await created.clone().text());
         const { quote } = await created.json();
         assert.equal(quote.quoteOrigin, "assisted");
         assert.equal(quote.acquisitionAvailable, false, "uninstalled optional origin history does not block an assisted start");
-        assert.equal(quote.actingEmployeeId, identities.sales);
-        assert.equal(quote.createdByAdminId, identities.sales, "creator comes from the authenticated staff account");
+        assert.equal(quote.actingEmployeeId, identities[actor]);
+        assert.equal(quote.createdByAdminId, identities[actor], "creator comes from the authenticated staff account");
         assert.equal(quote.utmSource, null, "assisted capture must not fabricate a marketing source");
-        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "GET", undefined, "sales")).status, 200);
+        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "GET", undefined, actor)).status, 200);
+        const context = await request(`${prefix}/drafts/${quote.id}`, "PATCH", {
+          fromAddress: "Synthetic pickup", toAddress: branch.address,
+          fromBranchId: null, toBranchId: branch.id,
+        }, actor);
+        assert.equal(context.status, 200, await context.clone().text());
         const updated = await request(`${prefix}/drafts/${quote.id}`, "PATCH", {
           customerName: "Updated synthetic sales lead", customerPhone: "+525555555555",
-        }, "sales");
+          fromAddress: "Synthetic pickup", toAddress: branch.address,
+          fromBranchId: null, toBranchId: branch.id, homeSize: "medium",
+          moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+          preferredMoveDates: ["2035-01-01"], blockedMoveDates: [],
+          storageContractStatus: "existing", storageExistingAreaM2: 7.123,
+          storageExistingHeightM: 2.75, clientNotes: "Synthetic access matrix",
+          needsPacking: false, needsUnpacking: false, needsInsurance: false, needsBox: false,
+          inventoryItems: [{ name: "Synthetic chair", quantity: 2, room: "living", category: "chairs" }],
+        }, actor);
         assert.equal(updated.status, 200, await updated.clone().text());
+        const resumed = await request(`${prefix}/drafts/${quote.id}/resume`, "POST", undefined, actor);
+        assert.equal(resumed.status, 200, await resumed.clone().text());
+        const saved = (await resumed.json()).quote;
+        assert.equal(Number(saved.storageExistingAreaM2), 7.123);
+        assert.equal(Number(saved.storageExistingHeightM), 2.75);
+        assert.equal(saved.storageExistingMeasurementsAvailable, true);
+        assert.equal(saved.storageBranchId, branch.id);
+        assert.equal(saved.storageContractStatus, "existing");
+        assert.equal(saved.storageRentalIntent, "no_reservation");
+        assert.equal(saved.storageSelectedUnitCode, null);
+        assert.equal(saved.createdByAdminId, identities[actor]);
+        assert.equal(saved.contactName, "Updated synthetic sales lead");
+        assert.equal(saved.clientNotes, "Synthetic access matrix");
+        for (const key of ["needsPacking", "needsUnpacking", "needsInsurance", "needsBox"])
+          assert.equal(saved[key], false, key);
+        assert.equal(saved.inventoryItems[0].quantity, 2);
+        const finalized = await request(`${prefix}/drafts/${quote.id}/finalize`, "POST", undefined, actor);
+        assert.equal(finalized.status, 200, await finalized.clone().text());
+        const submitted = (await finalized.json()).quote;
+        assert.equal(submitted.isPartial, false);
+        assert.equal(Number(submitted.storageExistingAreaM2), 7.123);
+        assert.equal(submitted.storageContractStatus, "existing");
+        assert.equal(submitted.quoteOrigin, "assisted");
+        assert.equal(submitted.createdByAdminId, identities[actor]);
+        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "PATCH", { homeSize: "large" }, actor)).status, 409);
       }
     };
     assert.equal((await activate("ventas")).status, 200);
     assert.deepEqual((await identity()).effectivePermissions.sort(), [...full].sort());
     await reads(200);
+    await createAndResume();
+    await createAndResume("root");
     const save = await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Ventas edited", modules: full });
     assert.equal(save.status, 200, await save.clone().text());
     assert.deepEqual((await save.json()).modules.sort(), [...full].sort());
@@ -133,6 +177,14 @@ test("assisted sales follows active-role quotes access without a separate capabi
     for (const actor of ["client", ""]) {
       assert.ok([401, 403].includes((await request("/api/admin/assisted-quotes/drafts", "GET", undefined, actor)).status));
       assert.ok([401, 403].includes((await request("/api/admin/quotes/sales-attribution", "GET", undefined, actor)).status));
+      for (const [suffix, method, body] of [
+        ["", "POST", { customerName: "Denied synthetic lead", customerPhone: "5551234567" }],
+        ["/unavailable-id", "PATCH", { storageExistingAreaM2: 7.123, storageExistingHeightM: 2.75 }],
+        ["/unavailable-id/resume", "POST", undefined],
+        ["/unavailable-id/finalize", "POST", undefined],
+      ] as const) {
+        assert.ok([401, 403].includes((await request(`/api/admin/assisted-quotes/drafts${suffix}`, method, body, actor)).status));
+      }
     }
 
     // Existing Commercial policy works without seeding a new capability grant.

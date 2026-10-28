@@ -308,6 +308,34 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     await db.execute(sql`ALTER TABLE quotes ADD COLUMN storage_existing_area_m2 numeric`);
     assert.equal((await storage.getQuote(fourth.quote.id))?.storageExistingMeasurementsAvailable, false);
     assert.equal((await request(fourthEndpoint, "PATCH", { storageExistingAreaM2: 9 })).status, 503);
+    assert.deepEqual(await storage.getQuote(fourth.quote.id), beforeWrite, "Partial rollout remains atomic");
+    // Finish the reviewed additive rollout only in this disposable database,
+    // then retry the very same rejected draft rather than creating another.
+    await db.execute(sql.raw(measurementMigration));
+    const constraints = await db.execute(sql`SELECT conname FROM pg_constraint
+      WHERE conrelid='public.quotes'::regclass AND convalidated
+      AND conname IN ('quotes_existing_area_positive','quotes_existing_height_positive')`);
+    assert.equal(constraints.rows.length, 2);
+    assert.equal((await storage.getQuote(fourth.quote.id))?.storageExistingMeasurementsAvailable, true);
+    await expectOk(await request(fourthEndpoint, "PATCH", {
+      fromAddress: "Synthetic recovered origin", toAddress: branch.address,
+      fromBranchId: null, toBranchId: branch.id,
+    }));
+    await expectOk(await request(fourthEndpoint, "PATCH", {
+      fromAddress: "Synthetic recovered origin", toAddress: branch.address,
+      fromBranchId: null, toBranchId: branch.id, homeSize: "medium",
+      ...publicFields, storageExistingAreaM2: 9.125, storageExistingHeightM: 2.75,
+    }));
+    const recovered = await expectOk(await request(`${fourthEndpoint}/resume`, "POST"));
+    assert.equal(Number(recovered.quote.storageExistingAreaM2), 9.125);
+    assert.equal(Number(recovered.quote.storageExistingHeightM), 2.75);
+    await expectOk(await request(`${fourthEndpoint}/finalize`, "POST"));
+    const recoveredSubmitted = await storage.getQuote(fourth.quote.id);
+    assert.equal(recoveredSubmitted?.isPartial, false);
+    assert.equal(Number(recoveredSubmitted?.storageExistingAreaM2), 9.125);
+    assert.equal(recoveredSubmitted?.storageBranchId, branch.id);
+    assert.equal(recoveredSubmitted?.storageRentalIntent, "no_reservation");
+    assert.equal(recoveredSubmitted?.storageSelectedUnitCode, null);
     await db.execute(sql`ALTER TABLE quotes DROP COLUMN from_address`);
     assert.equal((await request("/api/admin/quotes")).status, 503, "Required-column drift is still a failure");
   } finally {
