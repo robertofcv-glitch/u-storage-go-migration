@@ -26,3 +26,12 @@ operations. Do not disable global migration safeguards, activate general email o
 workers, or replay old queues. Verify the approved sender binding and retain
 durable provider evidence. Do not send a real invitation without a selected
 recipient or describe provider acceptance as confirmed inbox delivery.
+
+The owner wants to load a list of administrators and invite each person with a
+specific platform role.
+
+**Why:** The user described preparing a list of admins to join with assigned roles.
+
+**How to apply:** Reuse the existing invitation and acceptance flow for list
+onboarding. Loading a list is not acceptance, an active account, or authorization
+to send real emails without reviewed recipients and an explicit send action.
