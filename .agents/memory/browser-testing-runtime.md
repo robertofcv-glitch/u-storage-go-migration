@@ -235,3 +235,16 @@ runtime exceptions as well as geometry, and retain independent interaction/state
 tests. Label Chromium emulation, short-height approximations and real-device
 evidence separately. After a localized repair, supersede only that route's old
 evidence, not unrelated failures or untested states.
+
+Use real elapsed deadlines in animated wizard browser tests; keep accelerated
+timer tests at the request-helper level unless the animation clock is controlled
+independently.
+
+**Why:** Advancing Playwright's clock made the quote header report the next step
+while Framer Motion retained the exiting inventory panel indefinitely. The same
+request timeout/retry path rendered correctly with real elapsed time. That was
+a test-clock artifact, not evidence of a broken navigation handler.
+
+**How to apply:** For deadline integration checks, allow the real bounded request
+timeout and assert destination controls, not just the step number. Test stalled
+headers/body quickly with isolated unit timers that do not run UI animations.

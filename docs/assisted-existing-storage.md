@@ -202,3 +202,12 @@ five-minute run window. Those checks do not establish a full commercial
 end-to-end baseline. No financial, staffing or authorization rule was weakened
 to satisfy them; focused admin editing and storage handoff evidence above
 passed independently. They require separate fixture/journey investigation.
+
+### Wizard navigation recovery
+
+See `quote-navigation-recovery.md` for controlled reproduction of the retained-
+inventory measurement rejection, bounded save/estimate recovery, matching
+Back/Next pending states and ordered Retry/autosave acknowledgements. Those
+navigation checks do not authorize or certify target-specific save readiness.
+Required existing-destination measurements and optional origin skip remain
+distinct; rejected required measurements are never dropped to advance.

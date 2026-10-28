@@ -296,7 +296,10 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await back.click();
       volume = null;
       await next.click();
-      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /Falta el volumen/ : /unavailable/).waitFor();
+      await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /Falta el volumen/ : /unavailable/).waitFor().catch(async error => {
+        console.error("Missing-volume destination", { language, writes: writes.slice(-3), body: await page.locator("body").innerText(), errors });
+        throw error;
+      });
       assert.match(await resultPanel.innerText(), language === "es" ? /No disponible/ : /Unavailable/);
       assert.match(await recommendationPanel.innerText(), language === "es" ? /inventario/ : /inventory/);
       available = false;

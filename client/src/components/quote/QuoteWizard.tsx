@@ -33,6 +33,7 @@ import { estimateFailure, estimateFailureMessage, verifiedEstimate, type Estimat
 import { OptionalMoveOutStorageSize } from "./OptionalMoveOutStorageSize";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
+import { quoteRequest } from "@/lib/quoteRequest";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import {
@@ -175,13 +176,17 @@ export function QuoteWizard({
   reservationContext,
   quoteSessionId: providedQuoteSessionId,
 }: QuoteWizardProps) {
-  const fetch = useClientFetch();
+  const clientFetch = useClientFetch();
+  const fetch: typeof globalThis.fetch = (input, init) => quoteRequest(clientFetch, input, init);
   const { t, i18n } = useTranslation();
   const [step, setStep] = useState(1);
   const [highestVisitedStep, setHighestVisitedStep] = useState(1);
   const [showStepWarning, setShowStepWarning] = useState<string | null>(null);
   const advancingStep = useRef(false);
+  const advancingSignature = useRef("");
   const [isAdvancingStep, setIsAdvancingStep] = useState(false);
+  const navigationVersion = useRef(0);
+  useEffect(() => () => { ++navigationVersion.current; }, []);
   
   const primaryColor = partnerTheme?.primaryColor || "#4E2069";
   const secondaryColor = partnerTheme?.secondaryColor || "#FF6C00";
@@ -218,6 +223,7 @@ export function QuoteWizard({
   });
   
   const setPartialQuoteId = (id: string | null) => {
+    partialQuoteIdRef.current = id;
     if (id) {
       sessionStorage.setItem(`ruku_partial_quote_${quoteSessionId}`, id);
     } else {
@@ -225,6 +231,7 @@ export function QuoteWizard({
     }
     setPartialQuoteIdState(id);
   };
+  const partialQuoteIdRef = useRef(partialQuoteId);
   
   const [inventoryItems, setInventoryItems] = useState<Array<{id: string; name: string; room: string; category: string; quantity: number}>>([]);
   const latestInventory = useRef(inventoryItems);
@@ -315,6 +322,8 @@ export function QuoteWizard({
   const [selectedStorageOption, setSelectedStorageOption] = useState<any>(() =>
     initialDraftData?.storageContractStatus === "needs_unit" ? initialDraftData.storageSelectedUnitSnapshot || null : null);
   const assistedSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const saveVersion = useRef(0);
+  const pendingSave = useRef<{ key: string; promise: Promise<boolean> } | null>(null);
   const [storageAvailability, setStorageAvailability] = useState<{
     status: 'available' | 'unavailable' | 'wrong_branch' | 'no_availability' | string;
     checkedAt?: string | null;
@@ -772,18 +781,24 @@ export function QuoteWizard({
         : "We couldn't save your quote. Check the locations and try again.");
   };
 
-  const retryAvailability = () => {
-    if (persistenceError?.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") {
+  const retryLock = useRef(false);
+  const retryAvailability = (retrySave = false) => {
+    if (retrySave && persistenceError) {
       // Retry the retained input, not just the policy lookup. Clearing the
       // error before an acknowledged write would imply rejected values saved.
-      if (retryingMeasurements) return;
+      if (retryLock.current || advancingStep.current) return;
+      retryLock.current = true;
       setRetryingMeasurements(true);
-      void savePartialQuote().finally(() => setRetryingMeasurements(false));
+      void savePartialQuote().finally(() => {
+        retryLock.current = false;
+        setRetryingMeasurements(false);
+      });
       return;
     }
     retryPolicy();
     setBranchHydrationAttempt((value) => value + 1);
-    setPersistenceError(null);
+    // A successful read-side policy/branch check cannot acknowledge a rejected
+    // write. Only a later confirmed save may dismiss its persistence notice.
   };
 
   const localMeasurementContext = () => {
@@ -795,7 +810,20 @@ export function QuoteWizard({
     };
   };
 
+  // Read current React state through a ref after awaits, not the initiating render.
+  const inputSignature = useRef<() => string>(() => "");
+  inputSignature.current = () => {
+    // Account defaults are copied from contact on the review transition; they
+    // are not new evidence for the earlier capture steps.
+    const { name: _name, email: _email, ...values } = form.getValues();
+    return JSON.stringify([
+      values, latestInventory.current, activeStorageValues.current,
+      selectedBranches, selectedStorageOption, normalizedAddOnQuantities,
+    ]);
+  };
   const savePartialQuote = async (overrides: Record<string, any> = {}): Promise<boolean> => {
+    const signature = inputSignature.current();
+    const originatingNavigation = navigationVersion.current;
     const values = form.getValues();
     const legacyMoveDate = values.preferredDates[0] || firstNonBlockedAvailableDate(
       values.availabilityStart,
@@ -809,7 +837,6 @@ export function QuoteWizard({
       totalQuantity,
       step: currentStepType
     });
-    try {
       const requestBody = {
           id: partialQuoteId,
           fromAddress: values.fromAddress,
@@ -877,6 +904,14 @@ export function QuoteWizard({
           ...existingMeasurements,
           ...overrides,
       };
+    const key = JSON.stringify(requestBody);
+    if (pendingSave.current?.key === key) return pendingSave.current.promise;
+    const version = ++saveVersion.current;
+    const execute = async (): Promise<boolean> => {
+    // Collapse superseded queued snapshots; never send an older edit after a
+    // newer one. In-flight writes finish before the newest queued snapshot.
+    if (version !== saveVersion.current) return false;
+    try {
        const postPartialQuote = async (id: string | null) => {
          const send = () => fetch(assistedMode && assistedSessionId
             ? `/api/admin/assisted-quotes/drafts/${assistedSessionId}`
@@ -890,19 +925,22 @@ export function QuoteWizard({
         // budget rejection followed by refresh cannot discard unsent inventory.
         if (submitBeforeAccess && !assistedMode)
           sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext() }));
-        const serialize = assistedMode || selectedBranches.from !== null;
-        const pending = serialize ? assistedSaveQueue.current.then(send, send) : send();
-        if (serialize) assistedSaveQueue.current = pending.catch(() => {});
-        const response = await pending;
+        const response = await send();
         const responseData = await response.json().catch(() => ({}));
         return { response, responseData };
       };
-      let { response: res, responseData: data } = await postPartialQuote(partialQuoteId);
-      if (res.status === 404 && partialQuoteId && data.message === "Quote not found") {
+      let { response: res, responseData: data } = await postPartialQuote(partialQuoteIdRef.current);
+      if (res.status === 404 && partialQuoteIdRef.current && data.message === "Quote not found") {
         console.warn(`[QuoteWizard] Stored partial quote ${partialQuoteId} no longer exists; creating a replacement`);
         setPartialQuoteId(null);
         ({ response: res, responseData: data } = await postPartialQuote(null));
       }
+      // Retain acknowledged draft identity even if the user edited while saving.
+      // The next queued write must update this draft, never create another.
+      if (res.ok && !data.submitted && (data.quote?.id || data.draft?.id || data.id)) {
+        setPartialQuoteId(data.quote?.id || data.draft?.id || data.id);
+      }
+      if (version !== saveVersion.current || signature !== inputSignature.current()) return false;
       if (!res.ok) {
         const code = data.code || data.error?.code;
         if(code?.startsWith("COVERAGE_")) {
@@ -919,14 +957,14 @@ export function QuoteWizard({
           retryable: (res.status >= 500 && !code?.startsWith("QUOTE_BUDGET_")) || code === "ELIGIBILITY_UNAVAILABLE",
           reference: res.headers.get("X-Request-ID") || undefined,
         });
-        if (["BRANCH_UNAVAILABLE", "BRANCH_NOT_FOUND", "DIRECTION_DISABLED", "GENERAL_MOVES_DISABLED", "BRANCH_MOVES_DISABLED"].includes(code)) {
+        if (originatingNavigation === navigationVersion.current &&
+            ["BRANCH_UNAVAILABLE", "BRANCH_NOT_FOUND", "DIRECTION_DISABLED", "GENERAL_MOVES_DISABLED", "BRANCH_MOVES_DISABLED"].includes(code)) {
           setSelectedBranches({ from: null, to: null });
           setEligibilitySelection({ fromBranchId: null, toBranchId: null });
           setStep(1);
         }
         return false;
       }
-      setPersistenceError(null);
       if (data.submitted) {
         setPersistenceError({
           message: isSpanish ? "Esta cotización ya se envió. Usa Solicitar otra cotización desde la confirmación; tus cambios no se enviaron."
@@ -935,6 +973,16 @@ export function QuoteWizard({
         });
         return false;
       }
+      if (typeof (data.quote?.id || data.draft?.id || data.id) !== "string") {
+        setPersistenceError({
+          message: isSpanish
+            ? "No pudimos confirmar el guardado. Tus datos siguen en este formulario. Intenta de nuevo."
+            : "We couldn't confirm the save. Your details remain in this form. Please try again.",
+          retryable: true,
+        });
+        return false;
+      }
+      setPersistenceError(null);
       if (submitBeforeAccess && !assistedMode) {
         sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext() }));
       }
@@ -948,14 +996,29 @@ export function QuoteWizard({
       return true;
     } catch (error) {
       console.error("Error saving partial quote:", error);
+      if (version !== saveVersion.current || signature !== inputSignature.current()) return false;
       setPersistenceError({
-        message: isSpanish
+        message: error instanceof Error && error.message === "QUOTE_REQUEST_TIMEOUT"
+          ? (isSpanish
+            ? "El servicio tardó demasiado. No pudimos confirmar el guardado. Tus datos siguen en este formulario; vuelve a intentar en esta misma cotización."
+            : "The service took too long. We couldn't confirm the save. Your details remain in this form; retry in this same quote.")
+          : isSpanish
           ? "No pudimos conectar con el servicio. Intenta de nuevo."
           : "We couldn't connect to the service. Please try again.",
         retryable: true,
       });
       return false;
     }
+    };
+    // Serialize the entire acknowledgement, not just fetch headers. This also
+    // orders Retry, recommendation writes and measurement autosaves for guests.
+    const pending = assistedSaveQueue.current.then(execute, execute);
+    assistedSaveQueue.current = pending.catch(() => {});
+    pendingSave.current = { key, promise: pending };
+    void pending.finally(() => {
+      if (pendingSave.current?.promise === pending) pendingSave.current = null;
+    });
+    return pending;
   };
 
   // Debounce measurements, but serialize assisted writes so an older autosave
@@ -964,12 +1027,20 @@ export function QuoteWizard({
   latestSave.current = savePartialQuote;
   useEffect(() => {
     if (!(assistedExistingActive || moveOutSizeActive) || !storageRec || !partialQuoteId) return;
-    const timer = setTimeout(() => { void latestSave.current(); }, 500);
+    const timer = setTimeout(() => {
+      // Next already owns persistence for this snapshot. A redundant debounce
+      // must not supersede its acknowledgement; actual newer edits still queue.
+      if (advancingStep.current && advancingSignature.current === inputSignature.current()) return;
+      void latestSave.current();
+    }, 500);
     return () => clearTimeout(timer);
   }, [assistedExistingActive, moveOutSizeActive, existingArea, existingHeight, partialQuoteId, storageRec]);
 
   const nextStep = async () => {
     if (routeCalculating) return;
+    const version = navigationVersion.current;
+    const signature = inputSignature.current();
+    const stillCurrent = () => version === navigationVersion.current && signature === inputSignature.current();
     let validatedSelection = eligibilitySelection;
     // Validate based on current step type
     if (currentStepType === 'details') {
@@ -981,7 +1052,7 @@ export function QuoteWizard({
         'preferredDates',
         'blockedDates',
       ]);
-      if (!isValid) return;
+      if (!stillCurrent() || !isValid) return;
 
       // During restricted launch, a verified branch selection is the authority.
       setAddressValidating(true);
@@ -1049,6 +1120,7 @@ export function QuoteWizard({
         };
         const requestVersion = ++coverageRequestVersion.current;
         const coverage = await checkCoverage(endpointSnapshot);
+        if (!stillCurrent()) return;
         const currentEndpoints = {
           fromAddress: form.getValues("fromAddress"),
           toAddress: form.getValues("toAddress"),
@@ -1092,7 +1164,7 @@ export function QuoteWizard({
       
       // For logged-in users, save partial quote after details step (creates the quote)
       if (skipAccountStep) {
-        if (!await savePartialQuote(validatedSelection)) return;
+        if (!await savePartialQuote(validatedSelection) || !stillCurrent()) return;
       }
     }
     
@@ -1113,16 +1185,17 @@ export function QuoteWizard({
         return;
       }
       // For non-logged users, save partial quote after contact step (creates the quote with placeholder user)
-      if (!await savePartialQuote()) return;
+      if (!await savePartialQuote() || !stillCurrent()) return;
     }
     
     if (currentStepType === 'inventory') {
       const isValid = await form.trigger(['homeSize']);
-      if (!isValid) return;
+      if (!stillCurrent() || !isValid) return;
       setInventoryVolumeEstimate(null);
       const requestedInventory = JSON.stringify(inventoryItems);
       const requestedFrom = form.getValues('fromAddress');
       const requestedTo = form.getValues('toAddress');
+      let acceptedEstimate: any = null;
       const inputsStillCurrent = () => JSON.stringify(latestInventory.current) === requestedInventory &&
         form.getValues('fromAddress') === requestedFrom && form.getValues('toAddress') === requestedTo;
       const rejectChangedInputs = () => {
@@ -1159,6 +1232,7 @@ export function QuoteWizard({
             })
           });
           const calcData = await calcRes.json().catch(() => null);
+          if (!stillCurrent()) { rejectChangedInputs(); return; }
           // Inventory controls remain editable during a request. Evidence for
           // earlier inputs must not advance the current draft.
           if (!inputsStillCurrent()) { rejectChangedInputs(); return; }
@@ -1172,6 +1246,7 @@ export function QuoteWizard({
             setRouteError(estimateFailureMessage(recovery, isSpanish, assistedMode));
             return;
           }
+          acceptedEstimate = calcData;
           setDrivingRoute({
             distanceKm: calcData.distanceKm,
             durationMinutes: calcData.durationMinutes,
@@ -1198,13 +1273,19 @@ export function QuoteWizard({
       // Save inventory/home size selection
       if (partialQuoteId) {
         if (!await savePartialQuote({
+          ...(acceptedEstimate ? {
+            estimatedCost: acceptedEstimate.estimatedCost?.low,
+            estimatedCostHigh: acceptedEstimate.estimatedCost?.high,
+            estimatedCurrency: acceptedEstimate.estimatedCost?.currency,
+            truckRecommendation: acceptedEstimate.truckRecommendation,
+          } : {}),
           storageContractStatus,
           storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
           storageSelectedUnitCode: selectedStorageOption?.code || null,
           storageSelectedUnitSnapshot: selectedStorageOption || null,
         })) return;
       }
-      if (!inputsStillCurrent()) { rejectChangedInputs(); return; }
+      if (!stillCurrent() || !inputsStillCurrent()) { rejectChangedInputs(); return; }
     }
     
     if (currentStepType === 'services') {
@@ -1222,7 +1303,7 @@ export function QuoteWizard({
         return;
       }
       const isValid = await form.trigger(['storage']);
-      if (!isValid) return;
+      if (!stillCurrent() || !isValid) return;
       if (assistedMode && (selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
         setShowStepWarning(isSpanish ? "Verifica la sucursal antes de continuar. Intenta de nuevo." : "Verify the branch before continuing. Please retry.");
         return;
@@ -1268,6 +1349,12 @@ export function QuoteWizard({
       }
     }
     
+    if (!stillCurrent()) {
+      setShowStepWarning(isSpanish
+        ? "Los datos cambiaron durante la verificación. Revisa este paso y vuelve a intentar."
+        : "Your details changed during verification. Review this step and try again.");
+      return;
+    }
     const newStep = step + 1;
     if (currentStepType === 'inventory' && stepOrder[newStep - 1] === 'services') {
       setStorageRecLoading(true);
@@ -1284,25 +1371,42 @@ export function QuoteWizard({
     if (newStep > highestVisitedStep) {
       setHighestVisitedStep(newStep);
     }
+    return true;
   };
 
   const advanceOnce = async () => {
-    if (advancingStep.current) return;
+    if (advancingStep.current || retryLock.current) return;
+    ++navigationVersion.current;
+    const signature = inputSignature.current();
+    advancingSignature.current = signature;
+    setShowStepWarning(null);
     advancingStep.current = true;
     setIsAdvancingStep(true);
-    try { await nextStep(); }
+    try {
+      const moved = await nextStep();
+      // Keep the same activation locked while AnimatePresence replaces the
+      // outgoing step. A fast second click must not act on unseen controls.
+      if (moved) await new Promise(resolve => setTimeout(resolve, 350));
+    }
     finally {
+      if (signature !== inputSignature.current()) setShowStepWarning(isSpanish
+        ? "Los datos cambiaron durante la verificación. Revisa este paso y vuelve a intentar."
+        : "Your details changed during verification. Review this step and try again.");
       advancingStep.current = false;
       setIsAdvancingStep(false);
     }
   };
 
   const prevStep = () => {
-    if (!advancingStep.current) setStep(s => s - 1);
+    if (!advancingStep.current && !retryLock.current) {
+      ++navigationVersion.current;
+      setShowStepWarning(null);
+      setStep(s => Math.max(1, s - 1));
+    }
   };
 
   const handleStepClick = (targetStep: number, stepLabel: string) => {
-    if (routeCalculating || advancingStep.current) return;
+    if (routeCalculating || advancingStep.current || retryLock.current) return;
     const inventoryStep = stepOrder.indexOf('inventory') + 1;
     if (targetStep > inventoryStep && (!drivingRoute || routeError)) {
       setStep(inventoryStep);
@@ -1312,6 +1416,16 @@ export function QuoteWizard({
       return;
     }
     if (targetStep <= highestVisitedStep) {
+      // Previously visited does not mean current edits have been saved. Forward
+      // navigation must use the same validation/persistence gate as Next.
+      if (targetStep > step) {
+        if (targetStep === step + 1) void advanceOnce();
+        else setShowStepWarning(isSpanish
+          ? "Usa Siguiente Paso para verificar y guardar tus cambios antes de avanzar."
+          : "Use Next to verify and save your changes before continuing.");
+        return;
+      }
+      ++navigationVersion.current;
       setStep(targetStep);
       setShowStepWarning(null);
     } else {
@@ -1323,7 +1437,9 @@ export function QuoteWizard({
   };
 
   const handleFormSubmit = async (values: z.infer<typeof formSchema>) => {
-    if (isSubmitting) return;
+    if (isSubmitting || advancingStep.current || retryLock.current) return;
+    // Enter in an earlier input is Next, never an early final submission.
+    if (step < totalSteps) { await advanceOnce(); return; }
     if (ancillaryState.loading || ancillaryState.error || ancillaryState.missing) {
       setShowStepWarning(isSpanish
         ? "No se puede enviar hasta cargar el catálogo y resolver servicios no disponibles."
@@ -1523,7 +1639,8 @@ export function QuoteWizard({
             const isVisited = stepNumber <= highestVisitedStep;
             const isCompleted = step > stepNumber;
             const isCurrent = step === stepNumber;
-            const canNavigate = isVisited && !isCurrent;
+            const navigationLocked = isAdvancingStep || retryingMeasurements || routeCalculating;
+            const canNavigate = isVisited && !isCurrent && !navigationLocked;
             const stepLabel = getStepLabel(stepType);
             
             return (
@@ -1532,6 +1649,16 @@ export function QuoteWizard({
                 className={`flex flex-col items-center gap-2 px-2 transition-colors relative cursor-pointer`}
                 style={{ color: isVisited ? primaryColor : '#94a3b8' }}
                 onClick={() => handleStepClick(stepNumber, stepLabel)}
+                role="button"
+                tabIndex={navigationLocked ? -1 : 0}
+                aria-disabled={navigationLocked}
+                aria-current={isCurrent ? "step" : undefined}
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    handleStepClick(stepNumber, stepLabel);
+                  }
+                }}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
                 data-testid={`step-indicator-${stepType}`}
@@ -1583,7 +1710,7 @@ export function QuoteWizard({
               exit={{ opacity: 0, y: -10 }}
               className="mt-3 text-center"
             >
-              <span className="inline-flex items-center gap-2 px-4 py-2 bg-amber-50 text-amber-700 text-sm rounded-full border border-amber-200">
+              <span role="alert" className="inline-flex items-center gap-2 px-4 py-2 bg-amber-50 text-amber-700 text-sm rounded-full border border-amber-200">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
@@ -1640,7 +1767,7 @@ export function QuoteWizard({
                     }}>{isSpanish ? "Continuar sin medidas de origen" : "Continue without origin measurements"}</Button>
                   )}
                   {persistenceError.retryable && (
-                    <Button type="button" variant="outline" size="sm" disabled={retryingMeasurements} onClick={retryAvailability}>
+                    <Button type="button" variant="outline" size="sm" disabled={retryingMeasurements || isAdvancingStep} onClick={() => retryAvailability(true)}>
                       {isSpanish ? "Reintentar" : "Try again"}
                     </Button>
                   )}
@@ -1791,7 +1918,7 @@ export function QuoteWizard({
                           <div className="flex items-center justify-between gap-3">
                             <p>{addressValidationError.message}</p>
                             {addressValidationError.retryable && (
-                              <Button type="button" variant="outline" size="sm" onClick={retryAvailability}>
+                              <Button type="button" variant="outline" size="sm" onClick={() => retryAvailability()}>
                                 {isSpanish ? "Reintentar" : "Try again"}
                               </Button>
                             )}
@@ -1803,7 +1930,7 @@ export function QuoteWizard({
                               ? "No pudimos verificar tus direcciones en este momento. Por favor intenta de nuevo."
                               : "We couldn't verify your addresses right now. Please try again."}
                           </p>
-                           <Button type="button" variant="outline" size="sm" onClick={retryAvailability}>
+                           <Button type="button" variant="outline" size="sm" onClick={() => retryAvailability()}>
                             {isSpanish ? "Reintentar" : "Try again"}
                           </Button>
                           </div>
@@ -2704,7 +2831,7 @@ export function QuoteWizard({
               )}
               <div className="flex justify-between pt-6 border-t">
                 {step > 1 ? (
-                  <Button type="button" variant="outline" onClick={prevStep} disabled={routeCalculating} className="text-base" data-testid="button-back">
+                  <Button type="button" variant="outline" onClick={prevStep} disabled={routeCalculating || isAdvancingStep || retryingMeasurements} className="text-base" data-testid="button-back">
                     <ArrowLeft className="mr-2 w-4 h-4" /> {t('quote.form.back')}
                   </Button>
                 ) : (
@@ -2715,19 +2842,20 @@ export function QuoteWizard({
                   <Button 
                     type="button" 
                     onClick={advanceOnce}
-                    disabled={addressValidating || routeCalculating || isAdvancingStep || (currentStepType === "inventory" && estimateRetryBlocked)}
+                    disabled={addressValidating || routeCalculating || isAdvancingStep || retryingMeasurements || (currentStepType === "inventory" && estimateRetryBlocked)}
                     className="text-base px-8"
                     style={{ backgroundColor: primaryColor, color: '#FBF9F6' }}
                     data-testid="button-next"
                   >
                     {addressValidating
                       ? (isSpanish ? "Verificando..." : "Checking...")
+                      : isAdvancingStep || retryingMeasurements ? (isSpanish ? "Guardando y verificando…" : "Saving and checking…")
                       : t('quote.form.next')} <ArrowRight className="ml-2 w-4 h-4" />
                   </Button>
                 ) : (
                   <Button 
                     type="submit" 
-                    disabled={isSubmitting || form.formState.isSubmitting}
+                    disabled={isSubmitting || form.formState.isSubmitting || isAdvancingStep || retryingMeasurements}
                     className="text-[#24152E] text-base px-8 shadow-lg"
                     style={{ backgroundColor: secondaryColor }}
                     data-testid="button-submit-quote"
