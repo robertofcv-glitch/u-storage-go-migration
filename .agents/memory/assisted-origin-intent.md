@@ -15,3 +15,16 @@ also explicitly rejected ignoring origin tracking merely to allow saving.
 reassignable follow-up ownership. Preserve real acquisition evidence when known;
 never acknowledge detailed history as saved if its persistence was unavailable.
 Unknown acquisition details stay unknown, not invented direct/Google/QR values.
+
+For an existing started quote, later Commercial assistance does not replace its
+public source/campaign or its original assisted-sale creator. Show the lead's
+saved contact details when continuing capture and distinguish the staff member
+who helps complete it from its origin and current follow-up owner.
+
+**Why:** The user explicitly described public quotes and quotes started by
+another salesperson receiving Commercial help, and asked to reuse existing
+infrastructure to avoid downstream bugs from parallel systems.
+
+**How to apply:** Prefer the existing quote/contact snapshot, authenticated
+activity history and wizard. Opening or resuming is not successful completion;
+retain the existing Started-to-submitted lifecycle and do not infer sale credit.
