@@ -16,7 +16,7 @@ function AssessmentFixture() {
   const [opted, setOpted] = useState(true);
   const [readOnly, setReadOnly] = useState(false);
   const sizes = useReportedStorageSizes(branch, true);
-  const common = { isSpanish: es, area, height, options: sizes.options, loading: sizes.loading, failed: sizes.failed,
+  const common = { referenceScope: branch, isSpanish: es, area, height, options: sizes.options, loading: sizes.loading, failed: sizes.failed,
     assistedMode: assisted, readOnly, onChange: (a: string, h: string) => { setArea(a); setHeight(h); }, onRetry: sizes.retry };
   return <main className="mx-auto max-w-5xl p-4">
     <button onClick={() => { setBranch(branch === "a" ? "b" : "a"); setArea(""); setHeight(""); }}>Switch branch</button>

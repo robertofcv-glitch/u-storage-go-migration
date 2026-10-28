@@ -196,3 +196,45 @@ mtime_ms = 1793215397511
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/99a81e82-b0e6-4db2-9774-07e730f34386/d6ffb645-760c-43af-84dc-188b1f99c241"
 storage_version_token = "1793215411963392"
 content_type = "image/png"
+
+[[outputs]]
+id = "mGjYVb1Zo0yH_NQfA0IZ5"
+uri = "file://generated-artifacts/storage-reference-carousel/in-es-desktop-selected-browsing.png"
+type = "image"
+title = "Compact bodega browsing — desktop"
+description = "Selected measurements remain visible while browsing other sizes."
+logical_id = "d276f135-2541-45d3-8826-9c20cd9e3247"
+content_hash = "sha256:89d56fdcd133672ab87587fa4dca90917857313958a6e61c715ab90676fe0565"
+size = 32304
+mtime_ms = 1793220438267
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/d276f135-2541-45d3-8826-9c20cd9e3247/4b42cf38-4b9b-4d4e-8f93-181f2f82c328"
+storage_version_token = "1793220518494660"
+content_type = "image/png"
+
+[[outputs]]
+id = "Q_oYzLDkbjBLVDQF0vd3n"
+uri = "file://generated-artifacts/storage-reference-carousel/out-en-phone-selected.png"
+type = "image"
+title = "Compact bodega browsing — phone"
+description = "Narrow-phone layout with selected measurements, range and next-card cue."
+logical_id = "69d65704-ab4a-4f7e-b8bc-a725aa11eca9"
+content_hash = "sha256:ce85149a7c72056d00f1895fed734d195b696ae9485081fcdd53a133eaa267ce"
+size = 33912
+mtime_ms = 1793220462271
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/69d65704-ab4a-4f7e-b8bc-a725aa11eca9/a6f9f398-20b1-470d-b679-003b361a8430"
+storage_version_token = "1793220519094998"
+content_type = "image/png"
+
+[[outputs]]
+id = "xiIbWFSkgdjscKb_uXEdi"
+uri = "file://generated-artifacts/storage-reference-carousel/in-es-desktop-expanded.png"
+type = "image"
+title = "Expanded bodega comparison"
+description = "All reference sizes in the comparison grid, with distinct capacity variants."
+logical_id = "4799bbfd-20b2-4a63-82b6-df7618397e28"
+content_hash = "sha256:6db60a43d11bc9493453640c63d5bcabb80f97c6c30bddd5a5efb283ee322fd9"
+size = 132295
+mtime_ms = 1793220438555
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/4799bbfd-20b2-4a63-82b6-df7618397e28/114db0eb-af9b-40f3-bc49-044d2b84a08d"
+storage_version_token = "1793220519749788"
+content_type = "image/png"

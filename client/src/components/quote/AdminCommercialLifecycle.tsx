@@ -855,10 +855,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  <option value="">{t(lang, "Aún no acordada", "Not agreed")}</option><option value="no_reservation">{t(lang, "Sin reserva", "No reservation")}</option><option value="reserve">{t(lang, "Interés en reservar, sujeto a disponibilidad", "Interested in reserving, subject to availability")}</option>
                </PlatformSelect><p className="mt-1 text-[11px] text-[#6d6075]">{t(lang, "Registrar interés no reserva una unidad ni confirma disponibilidad.", "Recording intent does not reserve a unit or confirm availability.")}</p></div>}
                {intake.storageContractStatus === "existing" && !intake.fromBranchId && <div className="sm:col-span-2"><ExistingStorageAssessment isSpanish={lang === "es"} area={intake.storageExistingAreaM2} height={intake.storageExistingHeightM} volume={assessmentVolume}
+                 referenceScope={intake.toBranchId}
                  options={branchSizes.options} loading={branchSizes.loading} failed={branchSizes.failed}
                  onChange={(area, height) => setIntake(v => ({ ...v, storageExistingAreaM2: area, storageExistingHeightM: height }))}
                  onRetry={branchSizes.retry} /></div>}
                {!!intake.fromBranchId && <div className="sm:col-span-2"><OptionalMoveOutStorageSize assistedMode isSpanish={lang === "es"}
+                 referenceScope={intake.fromBranchId}
                  optedIn={moveOutDisclosureOpen || !!(intake.storageExistingAreaM2 || intake.storageExistingHeightM)}
                  onOptInChange={value => {
                    setMoveOutDisclosureOpen(value);

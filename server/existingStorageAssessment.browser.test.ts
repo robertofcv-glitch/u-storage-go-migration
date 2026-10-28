@@ -187,7 +187,7 @@ test("reference cards preserve variants and precision across both pickers, audie
       assert.match(await longCard.innerText(), /29\.12345679/);
       assert.match(await cards.first().innerText(), es ? /Altura/ : /height/i);
       assert.match(await cards.first().innerText(), es ? /Volumen total/ : /Total volume/);
-      const grid = cards.first().locator("..");
+      const grid = page.getByRole("region", { name: es ? "Tamaños de referencia" : "Reference sizes", exact: true });
       const stem = `${out ? "move-out" : "move-in"}-${es ? "es" : "en"}-${assisted ? "assisted" : "customer"}`;
       for (const [name, width, fontSize] of [["desktop", 1280, "100%"], ["mobile", 320, "100%"], ["mobile-large-text", 320, "200%"]] as const) {
         await page.setViewportSize({ width, height: 1000 });
@@ -219,6 +219,7 @@ test("reference cards preserve variants and precision across both pickers, audie
       assert.equal(await area.count(), 0);
       assert.match(await page.locator("main").innerText(), /29\.12345679 m²/);
       await page.getByRole("button", { name: "Switch read-only" }).click();
+      await cards.nth(16).focus();
       await cards.nth(16).click();
       await page.getByRole("button", { name: "Switch read-only" }).click();
       await page.getByRole("button", { name: "Switch read-only" }).click();

@@ -24,6 +24,7 @@
 - [SQL console cleanup](sql-console-cleanup.md) — owner-run cleanup needs an atomic guarded statement; verify saved contents and production results, not editor appearance.
 - [Printed QR pre-launch](qr-prelaunch-policy.md) — keep /QR stable for materials being printed; branded Próximamente until launch, without quotation navigation.
 - [Calendar selection verification](calendar-selection-verification.md) — verify rendered day highlights as well as summaries; DayPicker can silently use internal selection.
+- [Carousel input continuity](carousel-input-continuity.md) — test swipe → keyboard selection and focused geometry; transform indices alone do not prove cards are revealed.
 - [Flagship truck](flagship-truck.md) — user-designated white-cab, purple-and-orange truck is the reference for reusable realistic and cartoon brand assets.
 - [Platform contact number](platform-contact-policy.md) — use 800 966 0000 throughout the platform, especially QR and customer/partner experiences.
 - [Client access intent](client-access-intent.md) — mostly one-off moves; explore quick verification and optional Google rather than profile-heavy onboarding.

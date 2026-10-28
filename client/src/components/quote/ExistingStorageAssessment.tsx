@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useStorageReferenceVariant } from "./useStorageReferenceVariant";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { StorageReferenceSizeGrid } from "./StorageReferenceSizeGrid";
@@ -21,6 +22,7 @@ type Props = {
   readOnly?: boolean;
   assistedMode?: boolean;
   failed?: boolean;
+  referenceScope?: string;
 };
 
 const tones = {
@@ -63,13 +65,15 @@ export function ExistingStorageAssessment({
   readOnly,
   assistedMode = true,
   failed = false,
+  referenceScope = "",
 }: Props) {
   const result = assessExistingStorage(area, height, volume, "into_storage");
   const formatter = new Intl.NumberFormat(es ? "es-MX" : "en-US", { maximumFractionDigits: 8 });
   const sizes = useMemo(() => normalizeReportedStorageSizes(options), [options]);
-  const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const areaValue = positiveStorageMeasurement(area);
   const heightValue = positiveStorageMeasurement(height);
+  const scope = JSON.stringify([referenceScope, sizes]);
+  const { selectedVariant, selectVariant, clearVariant } = useStorageReferenceVariant(scope, areaValue, heightValue);
   const invalid = areaValue === null || heightValue === null;
   const number = (value: number | null) => value === null ? (es ? "No disponible" : "Unavailable") : `${formatter.format(value)} m³`;
   const copy = {
@@ -149,7 +153,7 @@ export function ExistingStorageAssessment({
                 : (es ? "Revisa el espacio útil, la distribución y los artículos ya guardados. Esta comparación no garantiza que todo quepa." : "Review usable space, layout and items already stored. This comparison does not guarantee everything will fit."));
 
   return (
-    <section className="space-y-3 rounded-xl border border-[#4E2069]/20 bg-[#F7F1FA] p-3 sm:p-4" data-testid="existing-storage-assessment">
+    <section className="min-w-0 space-y-3 rounded-xl border border-[#4E2069]/20 bg-[#F7F1FA] p-3 sm:p-4 [overflow-wrap:anywhere]" data-testid="existing-storage-assessment">
       <div className="flex items-start gap-3">
         <span aria-hidden="true" className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#E9DDF0] text-[#4E2069]">
           <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 10.5 12 4l9 6.5V21H3V10.5Z" strokeLinejoin="round" /><path d="M8 21v-7h8v7M7 10h.01M12 10h.01M17 10h.01" strokeLinecap="round" /></svg>
@@ -162,26 +166,27 @@ export function ExistingStorageAssessment({
 
       {!readOnly && <>
         {sizes.length > 0 && <StorageReferenceSizeGrid
+          key={scope}
           isSpanish={es}
           options={sizes}
           area={areaValue}
           height={heightValue}
           testIdPrefix="existing-storage-size"
           selectedVariant={selectedVariant}
-          onSelect={(area, height, key) => { setSelectedVariant(key); onChange(area, height); }}
+          onSelect={(area, height, key) => { selectVariant(key, positiveStorageMeasurement(area), positiveStorageMeasurement(height)); onChange(area, height); }}
         />}
         {loading ? <p role="status" className="text-sm text-[#514659]">{copy.loading}</p>
           : failed ? <p role="alert" className="text-sm text-rose-800">{copy.failed}</p>
             : sizes.length === 0 ? <p className="text-sm text-[#514659]">{copy.empty}</p> : null}
-        <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={onRetry}>{copy.retry}</Button>
+        <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={loading} onClick={onRetry}>{copy.retry}</Button>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm font-medium" htmlFor="existing-storage-area">{copy.area}
             <Input id="existing-storage-area" inputMode="decimal" value={area} aria-invalid={areaValue === null}
-              aria-describedby="existing-storage-validation" onChange={event => onChange(event.target.value, height)} />
+              aria-describedby="existing-storage-validation" onChange={event => { clearVariant(); onChange(event.target.value, height); }} />
           </label>
           <label className="space-y-1 text-sm font-medium" htmlFor="existing-storage-height">{copy.height}
             <Input id="existing-storage-height" inputMode="decimal" value={height} aria-invalid={heightValue === null}
-              aria-describedby="existing-storage-validation" onChange={event => onChange(area, event.target.value)} />
+              aria-describedby="existing-storage-validation" onChange={event => { clearVariant(); onChange(area, event.target.value); }} />
           </label>
         </div>
         <p id="existing-storage-validation" className={`text-sm ${invalid ? "text-rose-800" : "text-[#514659]"}`}>{copy.validation}</p>

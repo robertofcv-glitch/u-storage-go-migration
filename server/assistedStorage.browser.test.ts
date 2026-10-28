@@ -194,6 +194,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(await height.inputValue(), "2.4");
       await page.getByTestId("existing-storage-size-4").click();
       assert.equal(await height.inputValue(), "3", "Same-area height variants remain distinct");
+      await page.getByTestId("existing-storage-size-0").focus();
       await page.getByTestId("existing-storage-size-0").click();
       assert.equal(await area.inputValue(), "5.946");
       assert.equal(await height.inputValue(), "2.4");

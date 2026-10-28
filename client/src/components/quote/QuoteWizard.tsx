@@ -2166,6 +2166,7 @@ export function QuoteWizard({
                             ? "Estas medidas aún no se pueden guardar. Se mantienen aquí, pero el guardado se rechazará. Reintenta después de habilitar el registro o elige continuar sin este dato."
                             : "These measurements cannot be saved yet. They remain here, but saving will be rejected. Retry after recording is enabled or choose to continue without this information."}</p>}
                           {moveOutMeasurementsAvailable || moveOutSizeOptedIn ? <OptionalMoveOutStorageSize
+                            referenceScope={storageRec?.branch?.id}
                             isSpanish={isSpanish} assistedMode={assistedMode} optedIn={moveOutSizeOptedIn}
                             onOptInChange={value => {
                               setMoveOutSizeOptedIn(value);
@@ -2233,6 +2234,7 @@ export function QuoteWizard({
                       </p>
                     )}
                     {assistedExistingActive && <ExistingStorageAssessment isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
+                      referenceScope={storageRec?.branch?.id}
                       options={reportedSizes.options} loading={reportedSizes.loading} failed={reportedSizes.failed}
                       onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}
                       onRetry={reportedSizes.retry} />}

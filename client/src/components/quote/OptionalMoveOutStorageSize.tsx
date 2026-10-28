@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useStorageReferenceVariant } from "./useStorageReferenceVariant";
 import { assessExistingStorage, normalizeReportedStorageSizes, positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ type Props = {
   onRetry: () => void;
   readOnly?: boolean;
   assistedMode?: boolean;
+  referenceScope?: string;
 };
 
 const tones = {
@@ -47,12 +49,14 @@ export function OptionalMoveOutStorageSize({
   onRetry,
   readOnly,
   assistedMode = false,
+  referenceScope = "",
 }: Props) {
   const formatter = new Intl.NumberFormat(es ? "es-MX" : "en-US", { maximumFractionDigits: 8 });
   const sizes = useMemo(() => normalizeReportedStorageSizes(options), [options]);
-  const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const areaValue = positiveStorageMeasurement(area);
   const heightValue = positiveStorageMeasurement(height);
+  const scope = JSON.stringify([referenceScope, optedIn, sizes]);
+  const { selectedVariant, selectVariant, clearVariant } = useStorageReferenceVariant(scope, areaValue, heightValue);
   const areaInvalid = area.trim() !== "" && areaValue === null;
   const heightInvalid = height.trim() !== "" && heightValue === null;
   const result = assessExistingStorage(area, height, inventoryVolume, "out_of_storage");
@@ -115,15 +119,15 @@ export function OptionalMoveOutStorageSize({
               : (es ? "Confirma si la bodega está parcialmente vacía y que el inventario incluya todo lo que se trasladará." : "Confirm whether the unit is partly empty and that inventory includes everything being moved.");
 
   return (
-    <section className="space-y-3 rounded-xl border border-[#4E2069]/20 bg-[#F7F1FA] p-3 sm:p-4" data-testid="optional-moveout-size">
+    <section className="min-w-0 space-y-3 rounded-xl border border-[#4E2069]/20 bg-[#F7F1FA] p-3 sm:p-4 [overflow-wrap:anywhere]" data-testid="optional-moveout-size">
       {!readOnly && <>
         <div>
           <h3 className="font-semibold text-[#35213F]">{copy.prompt}</h3>
           <p className="mt-1 text-sm leading-relaxed text-[#514659]">{copy.help}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant={optedIn ? "default" : "outline"} aria-pressed={optedIn} data-testid="moveout-size-opt-in" onClick={() => onOptInChange(true)}>{copy.yes}</Button>
-          <Button type="button" variant={!optedIn ? "secondary" : "ghost"} aria-pressed={!optedIn} onClick={() => onOptInChange(false)}>{copy.no}</Button>
+          <Button type="button" className="h-auto min-h-9 max-w-full whitespace-normal" variant={optedIn ? "default" : "outline"} aria-pressed={optedIn} data-testid="moveout-size-opt-in" onClick={() => onOptInChange(true)}>{copy.yes}</Button>
+          <Button type="button" className="h-auto min-h-9 max-w-full whitespace-normal" variant={!optedIn ? "secondary" : "ghost"} aria-pressed={!optedIn} onClick={() => onOptInChange(false)}>{copy.no}</Button>
         </div>
       </>}
 
@@ -131,28 +135,29 @@ export function OptionalMoveOutStorageSize({
         {!readOnly && <>
           <p className="text-sm leading-relaxed text-[#514659]">{copy.sources}</p>
           {sizes.length > 0 && <StorageReferenceSizeGrid
+            key={scope}
             isSpanish={es}
             options={sizes}
             area={areaValue}
             height={heightValue}
             testIdPrefix="moveout-size-option"
             selectedVariant={selectedVariant}
-            onSelect={(area, height, key) => { setSelectedVariant(key); onChange(area, height); }}
+            onSelect={(area, height, key) => { selectVariant(key, positiveStorageMeasurement(area), positiveStorageMeasurement(height)); onChange(area, height); }}
           />}
           {loading ? <p role="status" className="text-sm text-[#514659]">{copy.loading}</p>
             : failed ? <p role="alert" className="text-sm text-rose-800">{copy.failed}</p>
               : sizes.length === 0 ? <p className="text-sm text-[#514659]">{copy.empty}</p> : null}
-          <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={onRetry}>{copy.retry}</Button>
+          <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={loading} onClick={onRetry}>{copy.retry}</Button>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm font-medium" htmlFor="moveout-size-area">{copy.area}
               <Input id="moveout-size-area" data-testid="moveout-size-area" inputMode="decimal" value={area}
                 aria-invalid={areaInvalid} aria-describedby="moveout-size-validation"
-                onChange={event => onChange(event.target.value, height)} />
+                onChange={event => { clearVariant(); onChange(event.target.value, height); }} />
             </label>
             <label className="space-y-1 text-sm font-medium" htmlFor="moveout-size-height">{copy.height}
               <Input id="moveout-size-height" data-testid="moveout-size-height" inputMode="decimal" value={height}
                 aria-invalid={heightInvalid} aria-describedby="moveout-size-validation"
-                onChange={event => onChange(area, event.target.value)} />
+                onChange={event => { clearVariant(); onChange(area, event.target.value); }} />
             </label>
           </div>
           <p id="moveout-size-validation" className={`text-sm ${areaInvalid || heightInvalid ? "text-rose-800" : "text-[#514659]"}`}>{copy.validation}</p>
