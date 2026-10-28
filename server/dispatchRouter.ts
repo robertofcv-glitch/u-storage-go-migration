@@ -25,6 +25,7 @@ import { personnelAllocations, crewAssignmentReservations } from "@shared/schema
 import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import type { ErrorRequestHandler } from "express";
+import { FleetSchemaUnavailable, fleetUnavailableResponse, requireFleetReadSchema } from "./fleetReadiness";
 
 const id = z.string().min(1);
 const windowFields = { startsAt: z.coerce.date(), endsAt: z.coerce.date() };
@@ -33,6 +34,7 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 export function dispatchErrors(res: any, e: any) {
+  if (e instanceof FleetSchemaUnavailable) return fleetUnavailableResponse(res, e);
   if (e instanceof PersonnelError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
   if (e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
   if (e instanceof AvailabilityError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
@@ -90,7 +92,7 @@ export function registerDispatchRouter() {
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
   registerPersonnelRoutes(r, admin, errors);
 
-  r.get("/admin/dispatch/fleet", ...admin, async (_req, res) => res.json(await db.select({ vehicle: partnerVehicles, partner: moverProfiles }).from(partnerVehicles).leftJoin(moverProfiles, eq(partnerVehicles.moverProfileId, moverProfiles.id))));
+  r.get("/admin/dispatch/fleet", ...admin, requireFleetReadSchema("fleet"), async (_req, res) => res.json(await db.select({ vehicle: partnerVehicles, partner: moverProfiles }).from(partnerVehicles).leftJoin(moverProfiles, eq(partnerVehicles.moverProfileId, moverProfiles.id))));
   r.post("/admin/dispatch/fleet", ...admin, async (req, res) => {
     try { const data = vehicleSchema.extend({ truckTypeId: id }).parse(req.body); const type = await db.query.truckTypes.findFirst({ where: and(eq(truckTypes.id, data.truckTypeId), eq(truckTypes.isActive, true)) }); if (!type) return res.status(400).json({ message: "An active canonical truck type is required" }); const [row] = await db.insert(partnerVehicles).values({ ...data, legacyCapacityNeedsReview: false }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); }
   });
@@ -99,7 +101,7 @@ export function registerDispatchRouter() {
   });
   r.delete("/admin/dispatch/fleet/:id", ...admin, async (req, res) => { try { res.json(await updateVehicle(req.params.id, undefined, { isActive: false })); } catch (e) { errors(res, e); } });
 
-  r.get("/admin/dispatch/availability", ...admin, async (req, res) => {
+  r.get("/admin/dispatch/availability", ...admin, requireFleetReadSchema("availability"), async (req, res) => {
     const q = id.safeParse(req.query.vehicleId);
     const rows = await db.select().from(vehicleAvailabilityWindows).where(q.success ? eq(vehicleAvailabilityWindows.vehicleId, q.data) : undefined).orderBy(desc(vehicleAvailabilityWindows.startsAt));
     res.json(rows);
@@ -262,7 +264,7 @@ export function registerDispatchRouter() {
   r.post("/partner/dispatch/assignments/:id/respond", requireCompanyPermission("dispatch:manage"), async (req: any, res) => { try { const p = await partnerForUser(req); const body = z.object({ response: z.enum(["accepted", "declined"]), note: z.string().max(2000).optional() }).parse(req.body); const result = await respondToAssignment({ assignmentId: req.params.id, moverProfileId: p.id, actorId: getActiveUserId(req)!, companyId: req.company.id, membershipId: req.companyMembership.id, ...body } as any); res.json(result); } catch (e) { errors(res, e); } });
 
   // Partners may manage only their own fleet and windows.
-  r.get("/partner/dispatch/fleet", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json(await db.select().from(partnerVehicles).where(eq(partnerVehicles.moverProfileId, p.id))); });
+  r.get("/partner/dispatch/fleet", requireCompanyPermission("company:read"), requireFleetReadSchema("fleet"), async (req, res) => { const p = await partnerForUser(req); res.json(await db.select().from(partnerVehicles).where(eq(partnerVehicles.moverProfileId, p.id))); });
   r.get("/partner/dispatch/truck-types", requireCompanyPermission("company:read"), async (_req, res) => {
     res.json(await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).orderBy(truckTypes.sortOrder));
   });
@@ -281,7 +283,7 @@ export function registerDispatchRouter() {
   r.post("/partner/dispatch/fleet/:id/overrides", requireCompanyPermission("availability:manage"), async (req, res) => {
     try { const p = await partnerForUser(req); const q = z.object({ fromDate: z.string(), toDate: z.string(), blockIndex: z.number().int().min(0).max(2).nullable(), isAvailable: z.boolean(), expectedRevision: z.number().int().nonnegative(), confirmed: z.literal(true) }).parse(req.body); res.json(await saveOverrides(req.params.id, p.id, q)); } catch (e) { errors(res, e); }
   });
-  r.get("/partner/dispatch/availability", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: vehicleAvailabilityWindows, vehicle: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id)).where(eq(partnerVehicles.moverProfileId, p.id)); res.json(rows); });
+  r.get("/partner/dispatch/availability", requireCompanyPermission("company:read"), requireFleetReadSchema("availability"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: vehicleAvailabilityWindows, vehicle: partnerVehicles }).from(vehicleAvailabilityWindows).innerJoin(partnerVehicles, eq(vehicleAvailabilityWindows.vehicleId, partnerVehicles.id)).where(eq(partnerVehicles.moverProfileId, p.id)); res.json(rows); });
   r.post("/partner/dispatch/availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, vehicleId: id, label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.status(201).json(await changeWindow({ vehicleId: body.vehicleId, companyId: p.id, data: body })); } catch (e) { errors(res, e); } });
   r.patch("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => {
     try {
@@ -297,10 +299,10 @@ export function registerDispatchRouter() {
     } catch (e) { errors(res, e); }
   });
   r.delete("/partner/dispatch/availability/:id", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); res.json(await changeWindow({ id: req.params.id, companyId: p.id, remove: true })); } catch (e) { errors(res, e); } });
-  r.get("/partner/dispatch/crews", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); res.json((await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id))).map(safePerson)); });
+  r.get("/partner/dispatch/crews", requireCompanyPermission("company:read"), requireFleetReadSchema("personnel"), async (req, res) => { const p = await partnerForUser(req); res.json((await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, p.id))).map(safePerson)); });
   r.post("/partner/dispatch/crews", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.status(201).json(await savePerson(p.id, getActiveUserId(req)!, undefined, body.fields, body.reason)); } catch (e) { errors(res, e); } });
   r.patch("/partner/dispatch/crews/:id", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, async (req, res) => { try { const p = await partnerForUser(req); const body = profileBody(req.body); res.json(await savePerson(p.id, getActiveUserId(req)!, req.params.id, body.fields, body.reason)); } catch (e) { errors(res, e); } });
-  r.get("/partner/dispatch/crew-availability", requireCompanyPermission("company:read"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(eq(partnerCrews.moverProfileId, p.id)); res.json(rows.map(row => ({ window: { ...row.window, label: null }, crew: safePerson(row.crew) }))); });
+  r.get("/partner/dispatch/crew-availability", requireCompanyPermission("company:read"), requireFleetReadSchema("crew-windows"), async (req, res) => { const p = await partnerForUser(req); const rows = await db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(eq(partnerCrews.moverProfileId, p.id)); res.json(rows.map(row => ({ window: { ...row.window, label: null }, crew: safePerson(row.crew) }))); });
   r.post("/partner/dispatch/crew-availability", requireCompanyPermission("availability:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = z.object({ ...windowFields, crewId: id, label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.status(201).json(await changePersonnelWindow(p.id, getActiveUserId(req)!, undefined, body)); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/calendar", requireCompanyPermission("company:read"), async (req, res) => {
     try {

@@ -9,6 +9,9 @@ import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
 import { getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
+import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse } from "./fleetReadiness";
+import { dispatchErrors } from "./dispatchRouter";
+import type { FleetReadFeature } from "./fleetReadContract";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -34,6 +37,13 @@ export function registerOperationsPartnersRouter() {
     res.json({ partner, commitments: { bids, assignments, services }, legacyProfileAccess });
   });
   router.get("/admin/operations/partners/:id/resources/:resource", async (req, res) => {
+    try {
+    const features: Record<string, FleetReadFeature> = {
+      fleet: "fleet", availability: "availability", "crew-availability": "crew-windows",
+      "effective-availability": "availability", calendar: "calendar",
+    };
+    const feature = features[req.params.resource];
+    if (feature) await assertFleetReadReady(feature);
     const [p] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
     if (!p) return res.status(404).json({ message: "Mover not found" });
     switch (req.params.resource) {
@@ -53,6 +63,10 @@ export function registerOperationsPartnersRouter() {
         return res.json(req.params.resource === "effective-availability" ? await effectiveAvailability(from, to, p.id) : await partnerResourceCalendar(p, from, to));
       }
       default: return res.status(404).json({ message: "Resource not found" });
+    }
+    } catch (error) {
+      if (error instanceof FleetSchemaUnavailable) return fleetUnavailableResponse(res, error);
+      return dispatchErrors(res, error);
     }
   });
   router.put("/admin/operations/partners/:id/participation", async (req, res) => {

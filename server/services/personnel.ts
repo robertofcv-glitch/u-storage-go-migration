@@ -5,6 +5,7 @@ import { partnerCrews, crewAvailabilityWindows, crewAssignmentReservations, part
   operationalServices } from "@shared/schema";
 import { personnelIntervals, personnelProfileSchema, resolveRoster, type RosterEntry } from "@shared/personnel";
 import { checkedRange, coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
+import { assertFleetReadReady } from "../fleetReadiness";
 
 export class PersonnelError extends Error {
   constructor(message: string, public status = 409, public commitments: unknown[] = []) { super(message); }
@@ -19,6 +20,7 @@ export async function personnelCommitments(tx: any, crewId: string) {
 }
 export async function effectivePersonnel(tx: any, companyId: string, from: Date, to: Date, excludeAssignment?: string) {
   checkedRange(from, to);
+  await assertFleetReadReady("personnel-availability", tx);
   const company = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, companyId) });
   if (!company) throw new PersonnelError("Company not found", 404);
   const people = await tx.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, companyId));

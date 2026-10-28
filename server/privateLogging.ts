@@ -5,6 +5,7 @@ import { quoteReadIdentifiers, quoteReadStages } from "./quoteReadContract";
 import { accountSchemaLogIdentifiers } from "./accountSchemaContract";
 import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 import { budgetStages, budgetReasons } from "./services/quoteBudgetDiagnostics";
+import { fleetReadIdentifiers } from "./fleetReadContract";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -13,7 +14,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "admin.database_view_audit_unavailable" | "company.creation_failed" |
   "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
-  "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" |
+  "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" | "dispatch.schema_unavailable" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" |
@@ -105,7 +106,7 @@ export function logEvent(event: Event, metadata: {
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
        || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
-    const allowed = event.startsWith("auth.") || event === "partner.team_schema"
+    const allowed = event === "dispatch.schema_unavailable" ? fleetReadIdentifiers : event.startsWith("auth.") || event === "partner.team_schema"
       ? accountSchemaLogIdentifiers
       : ["quote.schema_checked", "quote.schema_repair", "quote.persistence_failed"].includes(event)
         ? quotePersistenceIdentifiers : quoteReadIdentifiers;

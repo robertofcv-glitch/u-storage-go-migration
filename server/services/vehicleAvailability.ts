@@ -3,6 +3,7 @@ import { db } from "../db";
 import { assignmentReservations, moverProfiles, partnerVehicles, partnerCalendarExceptions, vehicleAvailabilityWindows, vehicleScheduleEvents, truckTypes } from "@shared/schema";
 import { boundedRange, coversInterval, dailyBlocks, localBoundary, nextDate, resolveVehicleIntervals, schedulePatternSchema, validDate, type VehiclePattern } from "@shared/vehicleAvailability";
 import { formatDateOnly } from "@shared/timezone";
+import { assertFleetReadReady } from "../fleetReadiness";
 
 type Executor = Pick<typeof db, "select" | "query" | "execute" | "insert" | "update" | "delete">;
 export class AvailabilityError extends Error {
@@ -21,6 +22,7 @@ export async function lockVehicle(tx: Executor, vehicleId: string) {
 }
 export async function effectiveAvailability(from: Date, to: Date, companyId?: string, tx: Executor = db, vehicleIds?: string[], excludeAssignmentId?: string) {
   checkedRange(from, to);
+  await assertFleetReadReady("availability", tx);
   const fleet = await tx.select({ vehicle: partnerVehicles, company: moverProfiles }).from(partnerVehicles)
     .innerJoin(moverProfiles, eq(moverProfiles.id, partnerVehicles.moverProfileId))
     .where(and(companyId ? eq(partnerVehicles.moverProfileId, companyId) : undefined,

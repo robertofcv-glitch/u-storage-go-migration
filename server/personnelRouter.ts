@@ -8,6 +8,7 @@ import { getActiveUserId } from "./authMiddleware";
 import { allocationChange, replacePersonnel, safePerson, savePerson, validateRoster, changePersonnelWindow, PersonnelError } from "./services/personnel";
 import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { weeklyHoursSchema } from "@shared/personnel";
+import { requireFleetReadSchema } from "./fleetReadiness";
 
 const date = z.coerce.date();
 const allocation = z.object({ crewId: z.string().min(1), vehicleId: z.string().min(1), kind: z.enum(["regular", "temporary"]),
@@ -16,16 +17,16 @@ const roster = z.object({ moverProfileId: z.string().min(1), vehicleIds: z.array
   quoteId: z.string().optional(), crewIds: z.array(z.string()).optional(), startsAt: date, endsAt: date, requiredCount: z.number().int().min(0).max(100).optional() });
 export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: any, e: any) => any) {
   const handle = (fn: (req: any, res: any) => Promise<any>) => async (req: any, res: any) => { try { await fn(req, res); } catch (e) { errors(res, e); } };
-  r.get("/partner/dispatch/personnel", requireCompanyPermission("fleet:manage"), requirePartnerPersonnelSchema, handle(async (req, res) =>
+  r.get("/partner/dispatch/personnel", requireCompanyPermission("fleet:manage"), requireFleetReadSchema("personnel"), handle(async (req, res) =>
     res.json(await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));
-  r.get("/partner/dispatch/personnel-schedules", requireCompanyPermission("availability:manage"), handle(async (req, res) =>
+  r.get("/partner/dispatch/personnel-schedules", requireCompanyPermission("availability:manage"), requireFleetReadSchema("personnel"), handle(async (req, res) =>
     res.json(await db.select({ id: partnerCrews.id, weeklyHours: partnerCrews.weeklyHours }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));
   r.patch("/partner/dispatch/personnel/:id/schedule", requireCompanyPermission("availability:manage"), handle(async (req, res) => {
     const { weeklyHours } = z.object({ weeklyHours: weeklyHoursSchema.nullable() }).parse(req.body);
     const row = await savePerson(req.company.id, getActiveUserId(req)!, req.params.id, { weeklyHours }, "Weekly hours edit");
     res.json({ id: row.id, weeklyHours: row.weeklyHours });
   }));
-  r.get("/partner/dispatch/personnel-allocations", requireCompanyPermission("company:read"), handle(async (req, res) => {
+  r.get("/partner/dispatch/personnel-allocations", requireCompanyPermission("company:read"), requireFleetReadSchema("allocations"), handle(async (req, res) => {
     const rows = await db.select().from(personnelAllocations).where(eq(personnelAllocations.companyId, req.company.id));
     // Calendar/dispatch viewers can see resource relations, not HR notes or actors.
     const manage = req.companyPermissions.includes("fleet:manage");
@@ -43,7 +44,7 @@ export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: a
       isAvailable: z.boolean().optional(), removed: z.boolean().optional() }).parse(req.body);
     res.json(await changePersonnelWindow(req.company.id, getActiveUserId(req)!, req.params.id, body));
   }));
-  r.get("/admin/dispatch/personnel", ...admin, handle(async (req, res) => {
+  r.get("/admin/dispatch/personnel", ...admin, requireFleetReadSchema("personnel"), handle(async (req, res) => {
     const company = z.string().min(1).parse(req.query.companyId);
     res.json((await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, company))).map(safePerson));
   }));

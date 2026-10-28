@@ -15,6 +15,18 @@ while preserving recently merged metadata and business protections.
 metadata field by field, and distinguish tested code compatibility from actual
 schema reconciliation and real authorized published recovery.
 
+Evaluate readiness-gate transitions before approving even additive read recovery.
+Adding columns can make an unrelated feature's old column-only gate pass while
+its identity guards remain absent.
+
+**Why:** Fleet/personnel full-row reads need account metadata but do not authorize
+team linking. Installing optional team-linkage prerequisites solely for reads
+would conflate structural recovery with separately reviewed identity operations.
+
+**How to apply:** Keep read dependencies separate from optional write/linkage
+dependencies. Rehearse that unapproved feature gates remain unavailable after
+the selected additions; re-evaluate the exact gate state on each actual target.
+
 Treat database functions and triggers as separately reviewed migration
 deliverables; an ORM schema export or push is not proof the guards are installed.
 

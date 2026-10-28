@@ -1,0 +1,2554 @@
+{
+  "target": "managed development (not launch preview; not production)",
+  "observedOn": "2026-10-28",
+  "tables": [
+    {
+      "name": "partner_vehicles",
+      "present": true
+    },
+    {
+      "name": "partner_crews",
+      "present": true
+    },
+    {
+      "name": "crew_availability_windows",
+      "present": true
+    },
+    {
+      "name": "vehicle_availability_windows",
+      "present": true
+    },
+    {
+      "name": "vehicle_schedule_events",
+      "present": false
+    },
+    {
+      "name": "partner_company_memberships",
+      "present": true
+    },
+    {
+      "name": "personnel_allocations",
+      "present": false
+    },
+    {
+      "name": "personnel_events",
+      "present": false
+    },
+    {
+      "name": "assignment_crews",
+      "present": true
+    },
+    {
+      "name": "assignment_vehicles",
+      "present": true
+    },
+    {
+      "name": "assignment_reservations",
+      "present": true
+    },
+    {
+      "name": "crew_assignment_reservations",
+      "present": true
+    },
+    {
+      "name": "partner_calendar_exceptions",
+      "present": true
+    },
+    {
+      "name": "partner_operating_schedules",
+      "present": true
+    },
+    {
+      "name": "dispatch_assignments",
+      "present": true
+    },
+    {
+      "name": "operational_services",
+      "present": true
+    },
+    {
+      "name": "mover_profiles",
+      "present": true
+    },
+    {
+      "name": "users",
+      "present": true
+    },
+    {
+      "name": "auth_identities",
+      "present": true
+    },
+    {
+      "name": "truck_types",
+      "present": true
+    },
+    {
+      "name": "partner_documents",
+      "present": true
+    },
+    {
+      "name": "document_types",
+      "present": true
+    },
+    {
+      "name": "companies",
+      "present": true
+    },
+    {
+      "name": "company_memberships",
+      "present": true
+    }
+  ],
+  "columns": [
+    {
+      "table_name": "assignment_crews",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "assignment_crews",
+      "column_name": "assignment_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_crews",
+      "column_name": "crew_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "assignment_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "vehicle_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'tentative'::text"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "column_name": "released_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "column_name": "assignment_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "column_name": "vehicle_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "auth_identities",
+      "column_name": "subject",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "auth_identities",
+      "column_name": "user_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "auth_identities",
+      "column_name": "initial_verified_email",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "auth_identities",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "companies",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "companies",
+      "column_name": "name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "companies",
+      "column_name": "classification",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'client'::text"
+    },
+    {
+      "table_name": "companies",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "companies",
+      "column_name": "owner_user_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "companies",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "companies",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "companies",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "company_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "user_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "invited_email",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "invitation_token_hash",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "invitation_expires_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "role",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'viewer'::text"
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'invited'::text"
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "invited_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "accepted_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "invited_by",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "updated_by",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "company_memberships",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "assignment_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "crew_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'tentative'::text"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "column_name": "released_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "crew_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "is_available",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "label",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "quote_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'proposed'::text"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "proposed_by",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "responded_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "response_note",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "crew_count_required",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "vehicle_weight_required_kg",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "vehicle_volume_required_m3",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "vehicle_type_snapshot",
+      "data_type": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "column_name": "crew_snapshot",
+      "data_type": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "key",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "name_es",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "name_en",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "description_es",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "description_en",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "is_required",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "true"
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "true"
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "sort_order",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": "0"
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "document_types",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "user_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "company_name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "business_email",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "tax_id",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "insurance_info",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "service_areas",
+      "data_type": "ARRAY",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "fleet_size",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "verified",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "false"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "rating",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "total_jobs",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": "0"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "contact_phone",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "contact_whatsapp",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "website",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "description",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "move_types",
+      "data_type": "ARRAY",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "vehicle_types",
+      "data_type": "ARRAY",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "crew_size",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "years_in_business",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "operating_hours",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "onboarding_complete",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "false"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "partner_status",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": "'pending'::text"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "partner_status_note",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "partner_status_updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "is_internal",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "operating_timezone",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": "'America/Mexico_City'::text"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "operating_schedule",
+      "data_type": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "service_capabilities",
+      "data_type": "ARRAY",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "travel_buffer_minutes",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": "60"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "turnaround_buffer_minutes",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": "30"
+    },
+    {
+      "table_name": "mover_profiles",
+      "column_name": "onboarding_readiness",
+      "data_type": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "quote_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "assignment_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "customer_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "company_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "stage",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'planning'::text"
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "snapshot",
+      "data_type": "jsonb",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "started_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "finished_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "completed_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "cancelled_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "cancellation_reason",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "exception_reason",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "operational_services",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "kind",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'blackout'::text"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "label",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "timezone",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'America/Mexico_City'::text"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "company_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "user_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "invited_email",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "role",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'viewer'::text"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'invited'::text"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "invitation_token_hash",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "invited_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "accepted_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "invited_by",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "updated_by",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "column_name": "invitation_expires_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "role",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": "'crew'::text"
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "member_user_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_crews",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "document_type_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "file_name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "file_type",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "file_size",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "file_data",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "status",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'pending'::text"
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "reviewer_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "reviewed_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "review_note",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "uploaded_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_documents",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "day_of_week",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "starts_at",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "ends_at",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "timezone",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'America/Mexico_City'::text"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "mover_profile_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "registration",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "vehicle_type",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "capacity",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "truck_type_id",
+      "data_type": "character varying",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "legacy_capacity_needs_review",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "false"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "legacy_capacity_note",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "name_es",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "capacity_tons",
+      "data_type": "numeric",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "capacity_kg",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "included_movers",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": "2"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "base_service_hours",
+      "data_type": "numeric",
+      "is_nullable": "NO",
+      "column_default": "3.0"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "base_rate",
+      "data_type": "numeric",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "hourly_rate",
+      "data_type": "numeric",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "per_km_rate",
+      "data_type": "numeric",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "extra_mover_rate",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": "200.00"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "sort_order",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": "0"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "true"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "capacity_m3",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "capacity_m3_low",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "capacity_m3_high",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "truck_types",
+      "column_name": "usable_volume_factor",
+      "data_type": "numeric",
+      "is_nullable": "YES",
+      "column_default": "0.85"
+    },
+    {
+      "table_name": "users",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "users",
+      "column_name": "email",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "password",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "full_name",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "user_type",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": "'client'::text"
+    },
+    {
+      "table_name": "users",
+      "column_name": "phone",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "users",
+      "column_name": "first_name",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "last_name",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "profile_image_url",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "users",
+      "column_name": "preferred_language",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": "'es'::text"
+    },
+    {
+      "table_name": "users",
+      "column_name": "last_login_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "is_active",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": "true"
+    },
+    {
+      "table_name": "users",
+      "column_name": "timezone",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "timezone_source",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "users",
+      "column_name": "timezone_detected_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "vehicle_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "starts_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "ends_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "label",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "is_available",
+      "data_type": "boolean",
+      "is_nullable": "NO",
+      "column_default": "true"
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "column_name": "updated_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    }
+  ],
+  "indexes": [
+    {
+      "tablename": "assignment_crews",
+      "indexname": "assignment_crews_assignment_id_crew_id_key",
+      "indexdef": "CREATE UNIQUE INDEX assignment_crews_assignment_id_crew_id_key ON public.assignment_crews USING btree (assignment_id, crew_id)"
+    },
+    {
+      "tablename": "assignment_crews",
+      "indexname": "assignment_crews_pkey",
+      "indexdef": "CREATE UNIQUE INDEX assignment_crews_pkey ON public.assignment_crews USING btree (id)"
+    },
+    {
+      "tablename": "assignment_crews",
+      "indexname": "idx_assignment_crews_assignment",
+      "indexdef": "CREATE INDEX idx_assignment_crews_assignment ON public.assignment_crews USING btree (assignment_id)"
+    },
+    {
+      "tablename": "assignment_reservations",
+      "indexname": "assignment_reservations_pkey",
+      "indexdef": "CREATE UNIQUE INDEX assignment_reservations_pkey ON public.assignment_reservations USING btree (id)"
+    },
+    {
+      "tablename": "assignment_reservations",
+      "indexname": "idx_assignment_reservations_vehicle_time",
+      "indexdef": "CREATE INDEX idx_assignment_reservations_vehicle_time ON public.assignment_reservations USING btree (vehicle_id, starts_at, ends_at)"
+    },
+    {
+      "tablename": "assignment_vehicles",
+      "indexname": "assignment_vehicles_pkey",
+      "indexdef": "CREATE UNIQUE INDEX assignment_vehicles_pkey ON public.assignment_vehicles USING btree (id)"
+    },
+    {
+      "tablename": "assignment_vehicles",
+      "indexname": "idx_assignment_vehicles_assignment",
+      "indexdef": "CREATE INDEX idx_assignment_vehicles_assignment ON public.assignment_vehicles USING btree (assignment_id)"
+    },
+    {
+      "tablename": "assignment_vehicles",
+      "indexname": "uq_assignment_vehicles_assignment_vehicle",
+      "indexdef": "CREATE UNIQUE INDEX uq_assignment_vehicles_assignment_vehicle ON public.assignment_vehicles USING btree (assignment_id, vehicle_id)"
+    },
+    {
+      "tablename": "auth_identities",
+      "indexname": "auth_identities_pkey",
+      "indexdef": "CREATE UNIQUE INDEX auth_identities_pkey ON public.auth_identities USING btree (subject)"
+    },
+    {
+      "tablename": "auth_identities",
+      "indexname": "auth_identities_user_id_key",
+      "indexdef": "CREATE UNIQUE INDEX auth_identities_user_id_key ON public.auth_identities USING btree (user_id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "companies_mover_profile_id_key",
+      "indexdef": "CREATE UNIQUE INDEX companies_mover_profile_id_key ON public.companies USING btree (mover_profile_id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "companies_pkey",
+      "indexdef": "CREATE UNIQUE INDEX companies_pkey ON public.companies USING btree (id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "idx_companies_classification",
+      "indexdef": "CREATE INDEX idx_companies_classification ON public.companies USING btree (classification)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "idx_companies_mover_profile",
+      "indexdef": "CREATE INDEX idx_companies_mover_profile ON public.companies USING btree (mover_profile_id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "idx_companies_name",
+      "indexdef": "CREATE INDEX idx_companies_name ON public.companies USING btree (name)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "company_memberships_pkey",
+      "indexdef": "CREATE UNIQUE INDEX company_memberships_pkey ON public.company_memberships USING btree (id)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "idx_company_memberships_v2_company",
+      "indexdef": "CREATE INDEX idx_company_memberships_v2_company ON public.company_memberships USING btree (company_id, status)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "idx_company_memberships_v2_user",
+      "indexdef": "CREATE INDEX idx_company_memberships_v2_user ON public.company_memberships USING btree (user_id, status)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "uq_company_memberships_v2_invitation",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_v2_invitation ON public.company_memberships USING btree (invitation_token_hash) WHERE (invitation_token_hash IS NOT NULL)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "uq_company_memberships_v2_invited_email",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_v2_invited_email ON public.company_memberships USING btree (company_id, invited_email) WHERE (invited_email IS NOT NULL)"
+    },
+    {
+      "tablename": "company_memberships",
+      "indexname": "uq_company_memberships_v2_user",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_v2_user ON public.company_memberships USING btree (company_id, user_id) WHERE (user_id IS NOT NULL)"
+    },
+    {
+      "tablename": "crew_assignment_reservations",
+      "indexname": "crew_assignment_reservations_pkey",
+      "indexdef": "CREATE UNIQUE INDEX crew_assignment_reservations_pkey ON public.crew_assignment_reservations USING btree (id)"
+    },
+    {
+      "tablename": "crew_assignment_reservations",
+      "indexname": "idx_crew_reservations_crew_time",
+      "indexdef": "CREATE INDEX idx_crew_reservations_crew_time ON public.crew_assignment_reservations USING btree (crew_id, starts_at, ends_at)"
+    },
+    {
+      "tablename": "crew_availability_windows",
+      "indexname": "crew_availability_windows_pkey",
+      "indexdef": "CREATE UNIQUE INDEX crew_availability_windows_pkey ON public.crew_availability_windows USING btree (id)"
+    },
+    {
+      "tablename": "crew_availability_windows",
+      "indexname": "idx_crew_availability_crew_time",
+      "indexdef": "CREATE INDEX idx_crew_availability_crew_time ON public.crew_availability_windows USING btree (crew_id, starts_at, ends_at)"
+    },
+    {
+      "tablename": "dispatch_assignments",
+      "indexname": "dispatch_assignments_pkey",
+      "indexdef": "CREATE UNIQUE INDEX dispatch_assignments_pkey ON public.dispatch_assignments USING btree (id)"
+    },
+    {
+      "tablename": "dispatch_assignments",
+      "indexname": "idx_dispatch_assignments_partner_status",
+      "indexdef": "CREATE INDEX idx_dispatch_assignments_partner_status ON public.dispatch_assignments USING btree (mover_profile_id, status)"
+    },
+    {
+      "tablename": "dispatch_assignments",
+      "indexname": "idx_dispatch_assignments_quote",
+      "indexdef": "CREATE INDEX idx_dispatch_assignments_quote ON public.dispatch_assignments USING btree (quote_id)"
+    },
+    {
+      "tablename": "document_types",
+      "indexname": "document_types_key_unique",
+      "indexdef": "CREATE UNIQUE INDEX document_types_key_unique ON public.document_types USING btree (key)"
+    },
+    {
+      "tablename": "document_types",
+      "indexname": "document_types_pkey",
+      "indexdef": "CREATE UNIQUE INDEX document_types_pkey ON public.document_types USING btree (id)"
+    },
+    {
+      "tablename": "mover_profiles",
+      "indexname": "mover_profiles_pkey",
+      "indexdef": "CREATE UNIQUE INDEX mover_profiles_pkey ON public.mover_profiles USING btree (id)"
+    },
+    {
+      "tablename": "operational_services",
+      "indexname": "idx_operational_services_quote",
+      "indexdef": "CREATE INDEX idx_operational_services_quote ON public.operational_services USING btree (quote_id)"
+    },
+    {
+      "tablename": "operational_services",
+      "indexname": "idx_operational_services_stage",
+      "indexdef": "CREATE INDEX idx_operational_services_stage ON public.operational_services USING btree (stage, updated_at)"
+    },
+    {
+      "tablename": "operational_services",
+      "indexname": "operational_services_pkey",
+      "indexdef": "CREATE UNIQUE INDEX operational_services_pkey ON public.operational_services USING btree (id)"
+    },
+    {
+      "tablename": "operational_services",
+      "indexname": "operational_services_quote_id_key",
+      "indexdef": "CREATE UNIQUE INDEX operational_services_quote_id_key ON public.operational_services USING btree (quote_id)"
+    },
+    {
+      "tablename": "partner_calendar_exceptions",
+      "indexname": "idx_partner_calendar_exception_time",
+      "indexdef": "CREATE INDEX idx_partner_calendar_exception_time ON public.partner_calendar_exceptions USING btree (mover_profile_id, starts_at, ends_at)"
+    },
+    {
+      "tablename": "partner_calendar_exceptions",
+      "indexname": "partner_calendar_exceptions_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_calendar_exceptions_pkey ON public.partner_calendar_exceptions USING btree (id)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "idx_company_memberships_company_status",
+      "indexdef": "CREATE INDEX idx_company_memberships_company_status ON public.partner_company_memberships USING btree (company_id, status)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "idx_company_memberships_invited_email",
+      "indexdef": "CREATE INDEX idx_company_memberships_invited_email ON public.partner_company_memberships USING btree (invited_email)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "idx_company_memberships_user_status",
+      "indexdef": "CREATE INDEX idx_company_memberships_user_status ON public.partner_company_memberships USING btree (user_id, status)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "partner_company_memberships_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_company_memberships_pkey ON public.partner_company_memberships USING btree (id)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "uq_company_memberships_company_invited_email",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_company_invited_email ON public.partner_company_memberships USING btree (company_id, invited_email) WHERE (invited_email IS NOT NULL)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "uq_company_memberships_company_user",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_company_user ON public.partner_company_memberships USING btree (company_id, user_id) WHERE (user_id IS NOT NULL)"
+    },
+    {
+      "tablename": "partner_company_memberships",
+      "indexname": "uq_company_memberships_invitation_token",
+      "indexdef": "CREATE UNIQUE INDEX uq_company_memberships_invitation_token ON public.partner_company_memberships USING btree (invitation_token_hash) WHERE (invitation_token_hash IS NOT NULL)"
+    },
+    {
+      "tablename": "partner_crews",
+      "indexname": "idx_partner_crews_partner",
+      "indexdef": "CREATE INDEX idx_partner_crews_partner ON public.partner_crews USING btree (mover_profile_id)"
+    },
+    {
+      "tablename": "partner_crews",
+      "indexname": "partner_crews_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_crews_pkey ON public.partner_crews USING btree (id)"
+    },
+    {
+      "tablename": "partner_documents",
+      "indexname": "idx_partner_docs_mover",
+      "indexdef": "CREATE INDEX idx_partner_docs_mover ON public.partner_documents USING btree (mover_profile_id)"
+    },
+    {
+      "tablename": "partner_documents",
+      "indexname": "idx_partner_docs_status",
+      "indexdef": "CREATE INDEX idx_partner_docs_status ON public.partner_documents USING btree (status)"
+    },
+    {
+      "tablename": "partner_documents",
+      "indexname": "idx_partner_docs_type",
+      "indexdef": "CREATE INDEX idx_partner_docs_type ON public.partner_documents USING btree (document_type_id)"
+    },
+    {
+      "tablename": "partner_documents",
+      "indexname": "partner_documents_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_documents_pkey ON public.partner_documents USING btree (id)"
+    },
+    {
+      "tablename": "partner_operating_schedules",
+      "indexname": "idx_partner_schedule_partner_day",
+      "indexdef": "CREATE INDEX idx_partner_schedule_partner_day ON public.partner_operating_schedules USING btree (mover_profile_id, day_of_week)"
+    },
+    {
+      "tablename": "partner_operating_schedules",
+      "indexname": "partner_operating_schedules_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_operating_schedules_pkey ON public.partner_operating_schedules USING btree (id)"
+    },
+    {
+      "tablename": "partner_vehicles",
+      "indexname": "idx_partner_vehicles_partner",
+      "indexdef": "CREATE INDEX idx_partner_vehicles_partner ON public.partner_vehicles USING btree (mover_profile_id)"
+    },
+    {
+      "tablename": "partner_vehicles",
+      "indexname": "idx_partner_vehicles_truck_type",
+      "indexdef": "CREATE INDEX idx_partner_vehicles_truck_type ON public.partner_vehicles USING btree (truck_type_id)"
+    },
+    {
+      "tablename": "partner_vehicles",
+      "indexname": "partner_vehicles_pkey",
+      "indexdef": "CREATE UNIQUE INDEX partner_vehicles_pkey ON public.partner_vehicles USING btree (id)"
+    },
+    {
+      "tablename": "truck_types",
+      "indexname": "truck_types_pkey",
+      "indexdef": "CREATE UNIQUE INDEX truck_types_pkey ON public.truck_types USING btree (id)"
+    },
+    {
+      "tablename": "users",
+      "indexname": "users_email_unique",
+      "indexdef": "CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)"
+    },
+    {
+      "tablename": "users",
+      "indexname": "users_pkey",
+      "indexdef": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+    },
+    {
+      "tablename": "vehicle_availability_windows",
+      "indexname": "idx_vehicle_availability_time",
+      "indexdef": "CREATE INDEX idx_vehicle_availability_time ON public.vehicle_availability_windows USING btree (starts_at, ends_at)"
+    },
+    {
+      "tablename": "vehicle_availability_windows",
+      "indexname": "idx_vehicle_availability_vehicle_time",
+      "indexdef": "CREATE INDEX idx_vehicle_availability_vehicle_time ON public.vehicle_availability_windows USING btree (vehicle_id, starts_at, ends_at)"
+    },
+    {
+      "tablename": "vehicle_availability_windows",
+      "indexname": "vehicle_availability_windows_pkey",
+      "indexdef": "CREATE UNIQUE INDEX vehicle_availability_windows_pkey ON public.vehicle_availability_windows USING btree (id)"
+    }
+  ],
+  "constraints": [
+    {
+      "table_name": "assignment_crews",
+      "conname": "assignment_crews_assignment_id_crew_id_key",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (assignment_id, crew_id)"
+    },
+    {
+      "table_name": "assignment_crews",
+      "conname": "assignment_crews_assignment_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES dispatch_assignments(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "assignment_crews",
+      "conname": "assignment_crews_crew_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (crew_id) REFERENCES partner_crews(id)"
+    },
+    {
+      "table_name": "assignment_crews",
+      "conname": "assignment_crews_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "conname": "assignment_reservations_assignment_id_dispatch_assignments_id_f",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES dispatch_assignments(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "conname": "assignment_reservations_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "assignment_reservations",
+      "conname": "assignment_reservations_vehicle_id_partner_vehicles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (vehicle_id) REFERENCES partner_vehicles(id)"
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "conname": "assignment_vehicles_assignment_id_dispatch_assignments_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES dispatch_assignments(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "conname": "assignment_vehicles_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "assignment_vehicles",
+      "conname": "assignment_vehicles_vehicle_id_partner_vehicles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (vehicle_id) REFERENCES partner_vehicles(id)"
+    },
+    {
+      "table_name": "auth_identities",
+      "conname": "auth_identities_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (subject)"
+    },
+    {
+      "table_name": "auth_identities",
+      "conname": "auth_identities_user_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table_name": "auth_identities",
+      "conname": "auth_identities_user_id_key",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (user_id)"
+    },
+    {
+      "table_name": "companies",
+      "conname": "companies_mover_profile_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "companies",
+      "conname": "companies_mover_profile_id_key",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (mover_profile_id)"
+    },
+    {
+      "table_name": "companies",
+      "conname": "companies_owner_user_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "companies",
+      "conname": "companies_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "company_memberships",
+      "conname": "company_memberships_company_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "company_memberships",
+      "conname": "company_memberships_invited_by_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (invited_by) REFERENCES users(id)"
+    },
+    {
+      "table_name": "company_memberships",
+      "conname": "company_memberships_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "company_memberships",
+      "conname": "company_memberships_updated_by_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)"
+    },
+    {
+      "table_name": "company_memberships",
+      "conname": "company_memberships_user_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "conname": "crew_assignment_reservations_assignment_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES dispatch_assignments(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "conname": "crew_assignment_reservations_crew_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (crew_id) REFERENCES partner_crews(id)"
+    },
+    {
+      "table_name": "crew_assignment_reservations",
+      "conname": "crew_assignment_reservations_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "conname": "crew_availability_windows_crew_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (crew_id) REFERENCES partner_crews(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "crew_availability_windows",
+      "conname": "crew_availability_windows_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "conname": "dispatch_assignments_mover_profile_id_mover_profiles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id)"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "conname": "dispatch_assignments_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "conname": "dispatch_assignments_proposed_by_users_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (proposed_by) REFERENCES users(id)"
+    },
+    {
+      "table_name": "dispatch_assignments",
+      "conname": "dispatch_assignments_quote_id_quotes_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (quote_id) REFERENCES quotes(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "document_types",
+      "conname": "document_types_key_unique",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (key)"
+    },
+    {
+      "table_name": "document_types",
+      "conname": "document_types_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "mover_profiles",
+      "conname": "mover_profiles_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "mover_profiles",
+      "conname": "mover_profiles_user_id_users_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id)"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_assignment_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (assignment_id) REFERENCES dispatch_assignments(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_company_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_customer_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (customer_id) REFERENCES users(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_quote_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (quote_id) REFERENCES quotes(id) ON DELETE RESTRICT"
+    },
+    {
+      "table_name": "operational_services",
+      "conname": "operational_services_quote_id_key",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (quote_id)"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "conname": "partner_calendar_exceptions_mover_profile_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_calendar_exceptions",
+      "conname": "partner_calendar_exceptions_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "conname": "partner_company_memberships_company_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (company_id) REFERENCES mover_profiles(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "conname": "partner_company_memberships_invited_by_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (invited_by) REFERENCES users(id)"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "conname": "partner_company_memberships_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "conname": "partner_company_memberships_updated_by_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "conname": "partner_company_memberships_user_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_crews",
+      "conname": "partner_crews_member_user_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (member_user_id) REFERENCES users(id) ON DELETE SET NULL"
+    },
+    {
+      "table_name": "partner_crews",
+      "conname": "partner_crews_mover_profile_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_crews",
+      "conname": "partner_crews_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_documents",
+      "conname": "partner_documents_document_type_id_document_types_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (document_type_id) REFERENCES document_types(id)"
+    },
+    {
+      "table_name": "partner_documents",
+      "conname": "partner_documents_mover_profile_id_mover_profiles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id)"
+    },
+    {
+      "table_name": "partner_documents",
+      "conname": "partner_documents_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_documents",
+      "conname": "partner_documents_reviewer_id_users_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (reviewer_id) REFERENCES users(id)"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "conname": "partner_operating_schedules_mover_profile_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_operating_schedules",
+      "conname": "partner_operating_schedules_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "conname": "partner_vehicles_mover_profile_id_mover_profiles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (mover_profile_id) REFERENCES mover_profiles(id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "conname": "partner_vehicles_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "partner_vehicles",
+      "conname": "partner_vehicles_truck_type_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (truck_type_id) REFERENCES truck_types(id) ON DELETE RESTRICT"
+    },
+    {
+      "table_name": "truck_types",
+      "conname": "truck_types_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "users",
+      "conname": "users_email_unique",
+      "contype": "u",
+      "convalidated": true,
+      "definition": "UNIQUE (email)"
+    },
+    {
+      "table_name": "users",
+      "conname": "users_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "conname": "vehicle_availability_windows_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "vehicle_availability_windows",
+      "conname": "vehicle_availability_windows_vehicle_id_partner_vehicles_id_fk",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (vehicle_id) REFERENCES partner_vehicles(id) ON DELETE CASCADE"
+    }
+  ],
+  "triggers": [
+    {
+      "table_name": "company_memberships",
+      "tgname": "trg_generalized_membership_to_partner",
+      "tgenabled": "O",
+      "definition": "CREATE TRIGGER trg_generalized_membership_to_partner AFTER INSERT OR DELETE OR UPDATE ON public.company_memberships FOR EACH ROW EXECUTE FUNCTION sync_generalized_membership_to_legacy_partner()",
+      "proname": "sync_generalized_membership_to_legacy_partner",
+      "function_definition": "CREATE OR REPLACE FUNCTION public.sync_generalized_membership_to_legacy_partner()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nDECLARE should_sync boolean;\nBEGIN\n  IF pg_trigger_depth() > 1 THEN\n    IF TG_OP = 'DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;\n  END IF;\n  IF TG_OP = 'DELETE' THEN\n    DELETE FROM partner_company_memberships WHERE id = OLD.id;\n    RETURN OLD;\n  END IF;\n  SELECT EXISTS(SELECT 1 FROM partner_company_memberships p WHERE p.id = NEW.id)\n      OR EXISTS(SELECT 1 FROM companies c WHERE c.id = NEW.company_id AND c.classification = 'partner')\n    INTO should_sync;\n  IF NOT should_sync THEN RETURN NEW; END IF;\n  INSERT INTO partner_company_memberships\n    (id, company_id, user_id, invited_email, invitation_token_hash, invitation_expires_at, role, status,\n     invited_at, accepted_at, invited_by, updated_by, updated_at)\n  VALUES\n    (NEW.id, NEW.company_id, NEW.user_id, NEW.invited_email, NEW.invitation_token_hash, NEW.invitation_expires_at,\n     NEW.role, NEW.status, NEW.invited_at, NEW.accepted_at, NEW.invited_by, NEW.updated_by, NEW.updated_at)\n  ON CONFLICT (id) DO UPDATE SET\n    company_id=EXCLUDED.company_id, user_id=EXCLUDED.user_id,\n    invited_email=EXCLUDED.invited_email, invitation_token_hash=EXCLUDED.invitation_token_hash, invitation_expires_at=EXCLUDED.invitation_expires_at,\n    role=EXCLUDED.role, status=EXCLUDED.status, invited_at=EXCLUDED.invited_at,\n    accepted_at=EXCLUDED.accepted_at, invited_by=EXCLUDED.invited_by,\n    updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at;\n  RETURN NEW;\nEND $function$\n"
+    },
+    {
+      "table_name": "operational_services",
+      "tgname": "assisted_closed_child_guard",
+      "tgenabled": "O",
+      "definition": "CREATE TRIGGER assisted_closed_child_guard BEFORE INSERT OR DELETE OR UPDATE ON public.operational_services FOR EACH ROW EXECUTE FUNCTION guard_closed_assisted_child()",
+      "proname": "guard_closed_assisted_child",
+      "function_definition": "CREATE OR REPLACE FUNCTION public.guard_closed_assisted_child()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nDECLARE ids varchar[]; qid varchar;\nBEGIN\n  ids := CASE WHEN TG_OP='INSERT' THEN ARRAY[NEW.quote_id]\n    WHEN TG_OP='DELETE' THEN ARRAY[OLD.quote_id] ELSE ARRAY[OLD.quote_id,NEW.quote_id] END;\n  -- Stable lock order also protects a child being moved between quotes.\n  FOR qid IN SELECT DISTINCT unnest(ids) ORDER BY 1 LOOP\n    PERFORM 1 FROM quotes WHERE id=qid FOR UPDATE;\n    IF EXISTS(SELECT 1 FROM assisted_draft_closures WHERE quote_id=qid) THEN\n      RAISE EXCEPTION 'ASSISTED_DRAFT_DISCARDED: history retained; return to Quotes' USING ERRCODE='23514';\n    END IF;\n  END LOOP;\n  RETURN coalesce(NEW,OLD);\nEND $function$\n"
+    },
+    {
+      "table_name": "partner_company_memberships",
+      "tgname": "trg_partner_membership_to_generalized",
+      "tgenabled": "O",
+      "definition": "CREATE TRIGGER trg_partner_membership_to_generalized AFTER INSERT OR DELETE OR UPDATE ON public.partner_company_memberships FOR EACH ROW EXECUTE FUNCTION sync_legacy_partner_membership_to_generalized()",
+      "proname": "sync_legacy_partner_membership_to_generalized",
+      "function_definition": "CREATE OR REPLACE FUNCTION public.sync_legacy_partner_membership_to_generalized()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF pg_trigger_depth() > 1 THEN\n    IF TG_OP = 'DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;\n  END IF;\n  IF TG_OP = 'DELETE' THEN\n    DELETE FROM company_memberships WHERE id = OLD.id;\n    RETURN OLD;\n  END IF;\n  IF NOT EXISTS (SELECT 1 FROM companies c WHERE c.id = NEW.company_id) THEN\n    RETURN NEW;\n  END IF;\n  INSERT INTO company_memberships\n    (id, company_id, user_id, invited_email, invitation_token_hash, invitation_expires_at, role, status,\n     invited_at, accepted_at, invited_by, updated_by, updated_at)\n  VALUES\n    (NEW.id, NEW.company_id, NEW.user_id, NEW.invited_email, NEW.invitation_token_hash, NEW.invitation_expires_at,\n     NEW.role, NEW.status, NEW.invited_at, NEW.accepted_at, NEW.invited_by, NEW.updated_by, NEW.updated_at)\n  ON CONFLICT (id) DO UPDATE SET\n    company_id=EXCLUDED.company_id, user_id=EXCLUDED.user_id,\n    invited_email=EXCLUDED.invited_email, invitation_token_hash=EXCLUDED.invitation_token_hash, invitation_expires_at=EXCLUDED.invitation_expires_at,\n    role=EXCLUDED.role, status=EXCLUDED.status, invited_at=EXCLUDED.invited_at,\n    accepted_at=EXCLUDED.accepted_at, invited_by=EXCLUDED.invited_by,\n    updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at;\n  RETURN NEW;\nEND $function$\n"
+    }
+  ],
+  "functions": null
+}

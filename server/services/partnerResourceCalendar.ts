@@ -3,10 +3,12 @@ import { db } from "../db";
 import { assignmentCrews, assignmentVehicles, crewAvailabilityWindows, dispatchAssignments, operationalServices, partnerCalendarExceptions, partnerCrews, partnerOperatingSchedules, personnelAllocations, crewAssignmentReservations } from "@shared/schema";
 import { checkedRange, effectiveAvailability } from "./vehicleAvailability";
 import { effectivePersonnel, safePerson } from "./personnel";
+import { assertFleetReadReady } from "../fleetReadiness";
 
 /** One calendar projection for account and Operations read-only resource views. */
 export async function partnerResourceCalendar(p: { id: string; operatingTimezone: string | null }, from: Date, to: Date) {
   checkedRange(from, to);
+  await assertFleetReadReady("calendar");
   const [effective, crews, schedules, exceptions, assignments] = await Promise.all([
     effectiveAvailability(from, to, p.id),
     db.select({ window: crewAvailabilityWindows, crew: partnerCrews }).from(crewAvailabilityWindows).innerJoin(partnerCrews, eq(crewAvailabilityWindows.crewId, partnerCrews.id)).where(and(eq(partnerCrews.moverProfileId, p.id), lte(crewAvailabilityWindows.startsAt, to), gte(crewAvailabilityWindows.endsAt, from))),
