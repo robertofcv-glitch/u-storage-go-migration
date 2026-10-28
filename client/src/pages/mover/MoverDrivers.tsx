@@ -15,6 +15,8 @@ import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 import { resourceRead, type OperationsResourceView } from "@/components/mover/operationsResourceView";
 import { PersonnelWeeklyHours } from "@/components/mover/PersonnelWeeklyHours";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice, OperationalResourceError } from "@/components/mover/OperationalSetupNotice";
 
 type Person = { id: string; name: string; role: "driver" | "helper" | "other"; identityKind?: "individual" | "team" | string; phone?: string | null; email?: string | null; licenseClass?: string | null; licenseExpiresOn?: string | null; operationalNotes?: string | null; weeklyHours?: Array<{ day: number; start: string; end: string }> | null; isActive: boolean };
 type WindowRow = { window: { id: string; crewId: string; startsAt: string; endsAt: string; isAvailable: boolean; label?: string | null; removedAt?: string | null }; crew: Pick<Person, "id" | "name" | "role"> };
@@ -30,8 +32,9 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const membership = usePartnerCompany();
+  const access = useOperationalSetup(!!operationsView);
   const active = operationsView || membership.active;
-  const can = operationsView ? () => false : membership.can;
+  const can = access.can;
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
   const companyId = active?.company.id || "";
   const accessKey = operationsView ? `${companyId}:${operationsView.scope}` : `${companyId}:${membership.active?.membership.id || ""}:${membership.active?.membership.role || ""}:${[...(membership.active?.permissions || [])].sort().join(",")}`;
@@ -54,20 +57,20 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const [allocationPreview, setAllocationPreview] = useState<{ commitments: string[]; signature: string } | null>(null);
   const [allocationError, setAllocationError] = useState("");
   const legacyPresentation = (rows: Person[]) => rows.map(person => ({ ...person, identityKind: person.identityKind === "individual" ? "individual" : "team" }));
-  const crewQuery = useQuery({ queryKey: ["partner-crews", companyId, accessKey], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<Person[]>(resourceRead(operationsView, "crews"), { signal }), select: legacyPresentation });
-  const peopleQuery = useQuery({ queryKey: ["partner-personnel", companyId, accessKey], enabled: !!active && can("fleet:manage") && !operationsView, queryFn: ({ signal }) => dispatchRequest<Person[]>("/api/partner/dispatch/personnel", { signal }), select: legacyPresentation });
-  const windowsQuery = useQuery({ queryKey: ["partner-crew-availability", companyId, accessKey], enabled: !!active, queryFn: ({ signal }) => dispatchRequest<WindowRow[]>(resourceRead(operationsView, "crew-availability"), { signal }) });
-  const weeklySchedules = useQuery({ queryKey: ["partner-personnel-schedules", companyId, accessKey], enabled: !!active && can("availability:manage") && !operationsView, queryFn: ({ signal }) => dispatchRequest<Array<{ id: string; weeklyHours: Array<{ day: number; start: string; end: string }> | null }>>("/api/partner/dispatch/personnel-schedules", { signal }) });
-  const allocationsQuery = useQuery({ queryKey: ["partner-personnel-allocations", companyId, accessKey], enabled: !!active && !operationsView, queryFn: ({ signal }) => dispatchRequest<Allocation[]>("/api/partner/dispatch/personnel-allocations", { signal }) });
-  const fleetQuery = useQuery({ queryKey: ["partner-personnel-fleet", companyId, accessKey], enabled: !!active && !operationsView,
+  const crewQuery = useQuery({ queryKey: ["partner-crews", companyId, accessKey], enabled: !!active && access.canRead, retry: false, queryFn: ({ signal }) => dispatchRequest<Person[]>(resourceRead(operationsView, "crews"), { signal }), select: legacyPresentation });
+  const peopleQuery = useQuery({ queryKey: ["partner-personnel", companyId, accessKey], enabled: !!active && can("fleet:manage") && tab === "personal" && !operationsView, retry: false, queryFn: ({ signal }) => dispatchRequest<Person[]>("/api/partner/dispatch/personnel", { signal }), select: legacyPresentation });
+  const windowsQuery = useQuery({ queryKey: ["partner-crew-availability", companyId, accessKey], enabled: !!active && access.canRead && tab === "availability", retry: false, queryFn: ({ signal }) => dispatchRequest<WindowRow[]>(resourceRead(operationsView, "crew-availability"), { signal }) });
+  const weeklySchedules = useQuery({ queryKey: ["partner-personnel-schedules", companyId, accessKey], enabled: !!active && can("availability:manage") && tab === "availability" && !operationsView, retry: false, queryFn: ({ signal }) => dispatchRequest<Array<{ id: string; weeklyHours: Array<{ day: number; start: string; end: string }> | null }>>("/api/partner/dispatch/personnel-schedules", { signal }) });
+  const allocationsQuery = useQuery({ queryKey: ["partner-personnel-allocations", companyId, accessKey], enabled: !!active && access.canRead && tab === "allocations" && !operationsView, retry: false, queryFn: ({ signal }) => dispatchRequest<Allocation[]>("/api/partner/dispatch/personnel-allocations", { signal }) });
+  const fleetQuery = useQuery({ queryKey: ["partner-personnel-fleet", companyId, accessKey], enabled: !!active && access.canRead && tab === "allocations" && !operationsView, retry: false,
     queryFn: async ({ signal }) => (await dispatchRequest<FleetRow["vehicle"][]>("/api/partner/dispatch/fleet", { signal })).map(vehicle => ({ vehicle })) });
-  const people = peopleQuery.data || crewQuery.data || [];
+  const people = (can("fleet:manage") ? peopleQuery.data : undefined) || crewQuery.data || [];
   const selectedPerson = people.find(person => person.id === selectedId);
-  const visiblePeople = useMemo(() => (peopleQuery.data || crewQuery.data || []).filter(person => roleFilter === "all" || person.role === roleFilter), [peopleQuery.data, crewQuery.data, roleFilter]);
-  const canManage = can("fleet:manage") && !operationsView;
-  const canAvailability = can("availability:manage") && !operationsView;
-  const canAllocate = can("fleet:manage") && !operationsView;
-  const canViewPersonnelDocuments = can("company:manage") && !operationsView;
+  const visiblePeople = useMemo(() => people.filter(person => roleFilter === "all" || person.role === roleFilter), [people, roleFilter]);
+  const canManage = can("fleet:manage") && peopleQuery.isSuccess && !operationsView;
+  const canAvailability = can("availability:manage") && windowsQuery.isSuccess && weeklySchedules.isSuccess && !operationsView;
+  const canAllocate = can("fleet:manage") && allocationsQuery.isSuccess && fleetQuery.isSuccess && !operationsView;
+  const canViewPersonnelDocuments = access.hasRole("company:manage") && !operationsView;
   const allocationSignature = JSON.stringify(allocationForm);
   const allocationSignatureRef = useRef(allocationSignature);
   allocationSignatureRef.current = allocationSignature;
@@ -152,12 +155,23 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const dayLabels = es ? ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const sidebarLinks = [{ href: "/mover/dashboard/drivers", label: es ? "Personal operativo" : "Operational personnel", icon: Users }, { href: "/mover/dashboard/calendar", label: es ? "Calendario operativo" : "Operations calendar", icon: CalendarDays }];
   const title = es ? "Personal operativo" : "Operational personnel";
-  const loading = crewQuery.isLoading || windowsQuery.isLoading || (canManage && peopleQuery.isLoading) || (tab === "availability" && canAvailability && weeklySchedules.isLoading) || (tab === "allocations" && (allocationsQuery.isLoading || fleetQuery.isLoading));
-  const error = crewQuery.error || windowsQuery.error || (canManage && peopleQuery.error) || (tab === "availability" && canAvailability && weeklySchedules.error) || (tab === "allocations" && (allocationsQuery.error || fleetQuery.error));
+   const loading = crewQuery.isLoading || (tab === "availability" && windowsQuery.isLoading) || (tab === "allocations" && (allocationsQuery.isLoading || fleetQuery.isLoading));
+   const error = crewQuery.error || (tab === "availability" && windowsQuery.error) || (tab === "allocations" && (allocationsQuery.error || fleetQuery.error));
+   const managementError = tab === "personal" ? peopleQuery.error : tab === "availability" ? weeklySchedules.error : undefined;
+   const retryVisible = () => {
+     if (access.canRead) void crewQuery.refetch();
+     if (tab === "personal" && can("fleet:manage")) void peopleQuery.refetch();
+     if (tab === "availability" && access.canRead) void windowsQuery.refetch();
+     if (tab === "availability" && can("availability:manage")) void weeklySchedules.refetch();
+     if (tab === "allocations" && access.canRead) { void allocationsQuery.refetch(); void fleetQuery.refetch(); }
+   };
   const content = <div className="mx-auto w-full max-w-6xl space-y-5">
     <header className="rounded-2xl bg-[#382443] px-5 py-6 text-white sm:px-7"><p className="text-[11px] font-bold uppercase tracking-[.22em] text-[#ffb26e]">{es ? "Operación · equipo humano" : "Operations · people"}</p><div className="mt-2 flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-3xl font-semibold">{title}</h1><p className="mt-1 max-w-2xl text-sm text-white/70">{es ? "Personas, horarios y unidad habitual. Una asignación de unidad no reserva un servicio." : "People, working hours and usual unit. A unit allocation is not a booked job."}</p>{!operationsView && <Link href="/mover/dashboard/company" className="mt-3 inline-flex h-9 items-center rounded-md border border-white/20 px-3 text-sm font-medium text-white hover:bg-white/10">{es ? "Volver a Empresa y equipo" : "Back to Company & team"}</Link>}</div><Badge className="border-white/20 bg-white/10 text-white">{timezone}</Badge></div></header>
     <nav aria-label={es ? "Secciones de personal operativo" : "Personnel sections"} className="flex flex-wrap gap-2 border-b pb-3">{([["personal", es ? "Personal" : "People", UserRound], ["availability", es ? "Disponibilidad" : "Availability", Clock], ["allocations", es ? "Asignación a unidades" : "Unit allocations", Truck]] as const).map(([key, label, Icon]) => <Button key={key} variant={tab === key ? "default" : "outline"} aria-current={tab === key ? "page" : undefined} onClick={() => updateUrl(key)}><Icon className="mr-2 h-4 w-4" />{label}</Button>)}</nav>
-    {loading ? <div role="status" className="space-y-3">{[0, 1, 2].map(n => <div key={n} className="h-20 animate-pulse rounded-xl bg-[#f2edf3]" />)}</div> : error ? <Card><CardContent className="py-8 text-center"><p role="alert" className="text-sm text-rose-800">{es ? "No se pudo cargar el personal operativo." : "Could not load operational personnel."}</p><Button className="mt-3" variant="outline" onClick={() => { void crewQuery.refetch(); void peopleQuery.refetch(); void windowsQuery.refetch(); void weeklySchedules.refetch(); void allocationsQuery.refetch(); }}>{es ? "Reintentar" : "Retry"}</Button></CardContent></Card> :
+    <OperationalSetupNotice access={access} destination="drivers" />
+    {managementError && <OperationalResourceError error={managementError} retry={retryVisible} />}
+    {!operationsView && tab === "personal" && !canManage && <Button disabled>{es ? "Agregar persona" : "Add a person"}</Button>}
+    {!access.canRead ? null : loading ? <div role="status" className="space-y-3">{[0, 1, 2].map(n => <div key={n} className="h-20 animate-pulse rounded-xl bg-[#f2edf3]" />)}</div> : error ? <OperationalResourceError error={error} retry={retryVisible} /> :
       tab === "personal" ? <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(300px,.85fr)]">
         <Card className="border-[#e9dfeb]"><CardHeader><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle className="flex items-center gap-2"><Users className="h-5 w-5 text-[#824b85]" />{es ? "Directorio de personas" : "People directory"}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{es ? "Conductor y auxiliar de carga son funciones, no cuentas." : "Driver and moving assistant are functions, not account types."}</p></div><PlatformSelect aria-label={es ? "Filtrar por rol" : "Filter by role"} className="h-10 rounded-md border bg-background px-3 text-sm" value={roleFilter} onChange={event => setRoleFilter(event.target.value)}><option value="all">{es ? "Todos los roles" : "All roles"}</option><option value="driver">{es ? "Conductores" : "Drivers"}</option><option value="helper">{es ? "Auxiliares de carga" : "Moving assistants"}</option><option value="other">{es ? "Otro" : "Other"}</option></PlatformSelect></div></CardHeader><CardContent className="space-y-2">
            {visiblePeople.map(person => <article key={person.id} className={`rounded-xl border p-3 ${selectedId === person.id ? "border-[#824b85] bg-[#faf6fb]" : "border-[#eee7ef]"}`}><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><button className="text-left font-semibold text-[#382443] underline-offset-4 hover:underline" onClick={() => updateUrl(tab, person.id)}>{person.name}</button><div className="mt-1 flex flex-wrap gap-2"><Badge variant="outline">{person.role === "driver" ? (es ? "Conductor" : "Driver") : person.role === "helper" ? (es ? "Auxiliar de carga" : "Moving assistant") : (es ? "Otro" : "Other")}</Badge><Badge variant="outline" className={person.isActive ? "border-emerald-300 bg-emerald-50 text-emerald-800" : ""}>{person.isActive ? (es ? "Activo" : "Active") : (es ? "Inactivo" : "Inactive")}</Badge>{person.identityKind === "team" && <Badge className="bg-amber-100 text-amber-900">{es ? "Identidad heredada · revisar" : "Legacy identity · review"}</Badge>}</div>{person.identityKind === "team" && <p className="mt-2 text-xs text-amber-900">{es ? "No se dividirá automáticamente: confirma qué persona representa este registro." : "Not split automatically. Review which person this record represents."}</p>}</div><div className="flex gap-1">{canManage && <><Button size="sm" variant="outline" onClick={() => loadPerson(person)}><Pencil className="mr-1 h-3.5 w-3.5" />{es ? "Editar" : "Edit"}</Button><Button size="icon" variant="ghost" aria-label={person.isActive ? (es ? "Desactivar" : "Deactivate") : (es ? "Activar" : "Activate")} onClick={() => setActive.mutate(person)}><Power className="h-4 w-4" /></Button></>}</div></div><div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">{canManage && <>{person.phone && <span>{person.phone}</span>}{person.email && <span>{person.email}</span>}</>}<span>{(person.weeklyHours || []).length ? (es ? `${person.weeklyHours?.length} bloques semanales` : `${person.weeklyHours?.length} weekly blocks`) : (es ? "Sin horario semanal configurado" : "No weekly hours configured")}</span></div><div className="mt-3 flex flex-wrap gap-2">{canViewPersonnelDocuments && <Link href={`/mover/dashboard/documents?crewId=${encodeURIComponent(person.id)}`} className="inline-flex items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold text-[#824b85] hover:bg-[#f8f3f9]"><FileText className="mr-1.5 h-3.5 w-3.5" />{es ? "Documentos" : "Documents"}</Link>}<Button size="sm" variant="ghost" onClick={() => { setWindowForm(v => ({ ...v, crewId: person.id })); setAllocationForm(v => ({ ...v, crewId: person.id })); updateUrl("availability", person.id); }}>{es ? "Horario" : "Schedule"}</Button></div></article>)}

@@ -742,7 +742,7 @@ export function registerCompanyRouter() {
     await new Promise<void>((resolve, reject) => req.session.save((e: any) => e ? reject(e) : resolve()));
     res.json({ activeCompanyId: companyId });
   });
-  r.get("/partner/company", requirePermission("company:read"), (req: any, res) => res.json({ company: safeCompany(req.company), membership: membershipView(req.companyMembership), permissions: req.companyPermissions }));
+  r.get("/partner/company", requirePermission("company:read"), (req: any, res) => res.json({ company: safeCompany(req.company), membership: membershipView(req.companyMembership), permissions: req.companyPermissions, setup: companyProfileSetup(req.company) }));
   r.patch("/partner/company", requirePermission("company:manage"), validateCompanyName("companyName"), async (req: any, res) => {
     if ((req.get("X-Partner-Company") || req.body?.expectedCompanyId) !== req.company.id ||
         req.body?.expectedCompanyId && req.body.expectedCompanyId !== req.company.id)

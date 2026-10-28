@@ -1,7 +1,7 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
 import type { Disambiguation } from "@shared/cityTime";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -15,6 +15,8 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice, OperationalResourceError } from "./OperationalSetupNotice";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 
 type TruckType = { id: string; name: string; nameEs: string; capacityKg: number; capacityM3?: string | null };
@@ -41,19 +43,18 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const es = i18n.language.startsWith("es");
   const qc = useQueryClient();
   const membership = usePartnerCompany();
+  const access = useOperationalSetup(!!operationsView);
   const active = operationsView || membership.active;
-  const can = operationsView ? () => false : membership.can;
+  const can = access.can;
   const companyId = active?.company.id || "";
   const accessKey = operationsView ? `${companyId}:${operationsView.scope}` : `${companyId}:${membership.active?.membership.id || ""}:${membership.active?.membership.role || ""}:${[...(membership.active?.permissions || [])].sort().join(",")}`;
   const resourceRead = (resource: string) => operationsView ? `/api/admin/operations/partners/${encodeURIComponent(companyId)}/resources/${resource}` : `/api/partner/dispatch/${resource}`;
-  const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId];
+  const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId, accessKey];
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
   const [clockOccurrence, setClockOccurrence] = useState<Disambiguation | undefined>();
   const localStamp = (date: string, time: string, zone: string) => wallClockToUTC(`${date}T${time}`, zone, clockOccurrence).toISOString();
   // Today/highlights follow the company, not the browser's current timezone.
   const isoDate = (instant: Date) => dateInZone(instant.toISOString(), timezone);
-  const canMutate = can("fleet:manage");
-  const canAvailability = can("availability:manage");
   const [tab, setTab] = useState<"fleet" | "availability">("fleet");
   const [selectedId, setSelectedId] = useState("");
   const [date, setDate] = useState(() => isoDate(new Date()));
@@ -84,8 +85,10 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const restoreHelp = es
     ? "Al quitar una ventana se restaura la regla habitual; las excepciones negativas y reglas heredadas pueden seguir teniendo prioridad."
     : "Removing a window restores the regular rule; negative exceptions and legacy rules may still take precedence.";
-  const fleet = useQuery({ queryKey: readKey("partner-fleet"), enabled: !!companyId, queryFn: ({ signal }) => dispatchRequest<Vehicle[]>(resourceRead("fleet"), { signal }) });
-  const truckTypes = useQuery({ queryKey: readKey("partner-truck-types"), queryFn: ({ signal }) => dispatchRequest<TruckType[]>(resourceRead("truck-types"), { signal }) });
+  const fleet = useQuery({ queryKey: readKey("partner-fleet"), enabled: !!companyId && access.canRead, retry: false, queryFn: ({ signal }) => dispatchRequest<Vehicle[]>(resourceRead("fleet"), { signal }) });
+  const truckTypes = useQuery({ queryKey: readKey("partner-truck-types"), enabled: !!companyId && access.canRead, retry: false, queryFn: ({ signal }) => dispatchRequest<TruckType[]>(resourceRead("truck-types"), { signal }) });
+  const canMutate = can("fleet:manage") && fleet.isSuccess && truckTypes.isSuccess;
+  const fleetEditable = canMutate;
   const selected = fleet.data?.find(v => v.id === selectedId) || fleet.data?.[0];
   const committedPattern: Pattern = selected?.availabilityPattern || { baseline: "unavailable", weekdays: [1, 2, 3, 4, 5], blockCount: 1, closingTime: "17:00", effectiveFrom: date };
   const patternDirty = !!selected && JSON.stringify({ ...pattern, weekdays: [...pattern.weekdays].sort() }) !== JSON.stringify(selected.availabilityPattern ? { ...selected.availabilityPattern, weekdays: [...selected.availabilityPattern.weekdays].sort() } : { baseline: "unavailable", weekdays: [1, 2, 3, 4, 5], blockCount: 1, closingTime: "17:00", effectiveFrom: pattern.effectiveFrom });
@@ -95,7 +98,12 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const calendarEnd = calendarMode === "week" ? shiftDate(start, 7) : shiftDate(calendarStart, 42);
   const from = localStamp(calendarStart, "00:00", timezone);
   const to = localStamp(calendarEnd, "00:00", timezone);
-  const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && tab === "availability", queryFn: ({ signal }) => dispatchRequest<Effective>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
+  const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && access.canRead && tab === "availability", retry: false, queryFn: ({ signal }) => dispatchRequest<Effective>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
+  const canAvailability = can("availability:manage") && fleet.isSuccess && effective.isSuccess;
+  const editorScope = `${accessKey}:${access.setup?.complete}:${access.approved}`;
+  const currentScope = useRef(editorScope);
+  currentScope.current = editorScope;
+  useEffect(() => { currentScope.current = editorScope; return () => { currentScope.current = ""; }; }, [editorScope]);
   const selectedEffective = effective.data?.vehicles.find(row => row.vehicle.id === selected?.id);
   const invalidate = () => {
     for (const key of ["partner-fleet", "partner-effective-availability", "partner-calendar", "partner-availability", "admin-availability-search"]) void qc.invalidateQueries({ queryKey: [key] });
@@ -108,7 +116,13 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     setPreview(null);
     setSelectedId("");
     setVehicleForm({ name: "", make: "", model: "", registration: "", truckTypeId: "" });
-  }, [accessKey]);
+    setEditing(null);
+    setConfirmOverride(false);
+    setOverrideError("");
+    setWindowError("");
+    setPatternError("");
+    setClockOccurrence(undefined);
+  }, [editorScope]);
   useEffect(() => {
     if (!fleet.data?.length) return;
     if (!selectedId || !fleet.data.some(v => v.id === selectedId)) setSelectedId(fleet.data[0].id);
@@ -147,11 +161,13 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   };
   const vehicleMutation = useMutation({
     mutationFn: () => dispatchRequest(`/api/partner/dispatch/fleet${editing ? `/${editing.id}` : ""}`, { method: editing ? "PATCH" : "POST", body: JSON.stringify({ ...vehicleForm, truckTypeId: vehicleForm.truckTypeId || null, expectedCompanyId: companyId }) }),
-    onSuccess: () => { invalidate(); setVehicleOpen(false); toast.success(labels.save); }, onError: (e: Error) => toast.error(e.message || labels.saveError),
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); setVehicleOpen(false); toast.success(labels.save); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message || labels.saveError); },
   });
   const toggleVehicle = useMutation({
     mutationFn: (v: Vehicle) => dispatchRequest(`/api/partner/dispatch/fleet/${v.id}`, { method: v.isActive ? "DELETE" : "PATCH", body: JSON.stringify({ ...(v.isActive ? {} : { isActive: true }), expectedCompanyId: companyId }) }),
-    onSuccess: invalidate, onError: (e: Error) => toast.error(e.message),
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope === currentScope.current) invalidate(); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message); },
   });
   const previewMutation = useMutation({
     mutationFn: () => {
@@ -159,7 +175,8 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
       const fromDate = pattern.effectiveFrom;
       return dispatchRequest<Preview>(`/api/partner/dispatch/fleet/${selected.id}/schedule/preview`, { method: "POST", body: JSON.stringify({ pattern, from: localStamp(fromDate, "00:00", timezone), to: localStamp(shiftDate(fromDate, 31), "00:00", timezone), expectedCompanyId: companyId }) });
     },
-    onSuccess: setPreview, onError: (e: Error) => toast.error(e.message || labels.saveError),
+    onMutate: () => editorScope,
+    onSuccess: (result, _, scope) => { if (scope === currentScope.current) setPreview(result); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message || labels.saveError); },
   });
   const patternMutation = useMutation({
     mutationFn: () => {
@@ -167,8 +184,9 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
       if (preview.commitments.length) throw new Error(labels.blocked);
       return dispatchRequest<Vehicle>(`/api/partner/dispatch/fleet/${selected.id}/schedule`, { method: "PUT", body: JSON.stringify({ pattern, expectedRevision: preview.revision, confirmed: true, expectedCompanyId: companyId }) });
     },
-    onSuccess: (updated) => { invalidate(); setPreview(null); setPatternError(""); if (updated.availabilityPattern) setPattern(updated.availabilityPattern); toast.success(labels.save); },
-    onError: (e: Error & { status?: number }) => { const message = e.message || (e.status === 409 ? labels.conflict : labels.saveError); setPatternError(message); toast.error(message); },
+    onMutate: () => editorScope,
+    onSuccess: (updated, _, scope) => { if (scope !== currentScope.current) return; invalidate(); setPreview(null); setPatternError(""); if (updated.availabilityPattern) setPattern(updated.availabilityPattern); toast.success(labels.save); },
+    onError: (e: Error & { status?: number }, _, scope) => { if (scope !== currentScope.current) return; const message = e.message || (e.status === 409 ? labels.conflict : labels.saveError); setPatternError(message); toast.error(message); },
   });
   const overrideMutation = useMutation({
     mutationFn: () => {
@@ -178,8 +196,9 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
       const blockIndex = override.blockIndex === "all" ? null : Number(override.blockIndex);
       return dispatchRequest<{ success: true }>(`/api/partner/dispatch/fleet/${selected.id}/overrides`, { method: "POST", body: JSON.stringify({ fromDate: override.fromDate, toDate: override.toDate, blockIndex, isAvailable: override.isAvailable, expectedRevision: selected.availabilityRevision, confirmed: true, expectedCompanyId: companyId }) });
     },
-    onSuccess: () => { invalidate(); setOverrideOpen(false); setConfirmOverride(false); setOverrideError(""); toast.success(labels.save); },
-    onError: (e: Error & { status?: number }) => { const message = e.message || labels.saveError; setOverrideError(message); toast.error(message); },
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); setOverrideOpen(false); setConfirmOverride(false); setOverrideError(""); toast.success(labels.save); },
+    onError: (e: Error & { status?: number }, _, scope) => { if (scope !== currentScope.current) return; const message = e.message || labels.saveError; setOverrideError(message); toast.error(message); },
   });
   const updateWindowMutation = useMutation({
     mutationFn: () => {
@@ -189,13 +208,15 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
       if (startsAt >= endsAt) throw new Error(es ? "Revisa el rango horario." : "Check the time range.");
       return dispatchRequest(`/api/partner/dispatch/availability/${editingWindow.id}`, { method: "PATCH", body: JSON.stringify({ startsAt, endsAt, label: windowForm.label, isAvailable: windowForm.isAvailable, expectedCompanyId: companyId }) });
     },
-    onSuccess: () => { invalidate(); setWindowOpen(false); setEditingWindow(null); setWindowError(""); toast.success(labels.save); },
-    onError: (e: Error & { status?: number }) => { const message = e.message || labels.saveError; setWindowError(message); toast.error(message); },
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); setWindowOpen(false); setEditingWindow(null); setWindowError(""); toast.success(labels.save); },
+    onError: (e: Error & { status?: number }, _, scope) => { if (scope !== currentScope.current) return; const message = e.message || labels.saveError; setWindowError(message); toast.error(message); },
   });
   const deleteWindowMutation = useMutation({
     mutationFn: (id: string) => dispatchRequest(`/api/partner/dispatch/availability/${id}`, { method: "DELETE", body: JSON.stringify({ expectedCompanyId: companyId }) }),
-    onSuccess: invalidate,
-    onError: (e: Error & { status?: number }) => { const message = e.message || labels.saveError; setWindowError(message); toast.error(message); },
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope === currentScope.current) invalidate(); },
+    onError: (e: Error & { status?: number }, _, scope) => { if (scope !== currentScope.current) return; const message = e.message || labels.saveError; setWindowError(message); toast.error(message); },
   });
   const openVehicle = (v?: Vehicle) => {
     setEditing(v || null);
@@ -245,10 +266,16 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     setOverrideOpen(true);
   };
 
-  if (fleet.isLoading || truckTypes.isLoading) return <div className="space-y-5" aria-label={es ? "Cargando flota" : "Loading fleet"}><div className="h-24 animate-pulse rounded-2xl bg-muted" /><div className="h-56 animate-pulse rounded-2xl bg-muted" /></div>;
-  if (fleet.isError || truckTypes.isError) return <Card className="border-rose-200"><CardContent className="flex flex-col items-center gap-3 py-12 text-center"><ShieldAlert className="h-8 w-8 text-rose-600" /><p>{labels.loadError}</p><Button variant="outline" onClick={() => { void fleet.refetch(); void truckTypes.refetch(); }}>{labels.retry}</Button></CardContent></Card>;
+  const notice = <OperationalSetupNotice access={access} destination="fleet" />;
+  if (!access.canRead) return notice;
+  if (fleet.isLoading) return <div className="space-y-5">{notice}<div role="status" aria-label={es ? "Cargando flota" : "Loading fleet"} className="h-56 animate-pulse rounded-2xl bg-muted" /></div>;
+  if (fleet.isError) return <div className="space-y-5">{notice}<OperationalResourceError error={fleet.error} retry={() => void fleet.refetch()} /></div>;
 
   return <div className="w-full min-w-0 max-w-full space-y-5 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full [&_button]:whitespace-normal">
+    {notice}
+    {truckTypes.isError && <OperationalResourceError error={truckTypes.error} retry={() => void truckTypes.refetch()} />}
+    {!fleetEditable && !operationsView && <Button disabled>{labels.add}</Button>}
+    {tab === "availability" && !canAvailability && !operationsView && <div className="flex flex-wrap gap-2"><Button disabled>{labels.preview}</Button><Button disabled>{labels.addOverride}</Button></div>}
     {canAvailability && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     <header className="relative overflow-hidden rounded-2xl bg-[#382443] px-5 py-6 text-white shadow-sm sm:px-7">
       <div className="absolute -right-10 -top-16 h-56 w-56 rounded-full border-[32px] border-white/5" /><div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-end">

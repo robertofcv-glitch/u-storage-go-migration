@@ -4,7 +4,7 @@ export function PersonnelCompanyFixture({ children }: { children: React.ReactNod
   const [companyId, setCompanyId] = useState("company-a");
   const [role, setRole] = useState("owner");
   useEffect(() => {
-    const listener = (e: any) => { if (e.detail.companyId) setCompanyId(e.detail.companyId); if (e.detail.role) setRole(e.detail.role); };
+    const listener = (e: any) => { if (e.detail.companyId) setCompanyId(e.detail.companyId); if (e.detail.role) { setRole(e.detail.role); (window as any).__personnelRole = e.detail.role; } };
     window.addEventListener("personnel-company", listener);
     return () => window.removeEventListener("personnel-company", listener);
   }, []);

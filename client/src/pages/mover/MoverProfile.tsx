@@ -48,7 +48,9 @@ export default function MoverProfile() {
   const [saveError, setSaveError] = useState("");
   const [, navigate] = useLocation();
   const search = useSearch();
-  const fromTeam = new URLSearchParams(search).get("completeSetup") === "team";
+  const setupSource = new URLSearchParams(search).get("completeSetup") || "";
+  const fromTeam = setupSource === "team";
+  const returnPage = ({ team: "company", fleet: "fleet", drivers: "drivers", calendar: "calendar", jobs: "jobs" } as Record<string, string>)[setupSource];
   const openedSetup = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -56,6 +58,9 @@ export default function MoverProfile() {
     return () => { mounted.current = false; };
   }, []);
   const { active, can } = usePartnerCompany();
+  const scope = JSON.stringify([active?.company.id, active?.membership.id, active?.membership.role, active?.membership.status]);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
 
   const { data: details, isLoading } = usePartnerDetails();
   const profileData = details?.company;
@@ -77,6 +82,13 @@ export default function MoverProfile() {
     travelBufferMinutes: "60",
     turnaroundBufferMinutes: "30",
   });
+  const blankEditForm = useRef(editForm);
+  useEffect(() => {
+    setEditDialogOpen(false);
+    setEditForm(blankEditForm.current);
+    setSaveError("");
+    openedSetup.current = false;
+  }, [scope]);
 
   const updateMutation = useMutation({
     mutationFn: async (data: typeof editForm) => {
@@ -105,23 +117,25 @@ export default function MoverProfile() {
       if (!response.ok) throw new Error((await response.json()).message || 'Failed to update profile');
       return response.json();
     },
-    onSuccess: async () => {
+    onMutate: () => ({ scope }),
+    onSuccess: async (_, __, context) => {
+      if (!mounted.current || context?.scope !== scopeRef.current) return;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['partner-company'] }),
         queryClient.invalidateQueries({ queryKey: ['partner-companies'] }),
         queryClient.invalidateQueries({ queryKey: ['partner-company-team'] }),
       ]);
-      if (!mounted.current) return;
+      if (!mounted.current || context?.scope !== scopeRef.current) return;
       setSaveError("");
       setEditDialogOpen(false);
       toast({
         title: t('common.success'),
         description: t('dashboard.mover.profile.updateSuccess'),
       });
-      if (fromTeam) navigate(`/mover/dashboard/company?partnerCompany=${encodeURIComponent(active!.company.id)}`);
+      if (returnPage) navigate(`/mover/dashboard/${returnPage}?partnerCompany=${encodeURIComponent(active!.company.id)}`);
     },
-    onError: () => {
-      if (!mounted.current) return;
+    onError: (_, __, context) => {
+      if (!mounted.current || context?.scope !== scopeRef.current) return;
       setSaveError(i18n.language.startsWith("es") ? "No se guardó el perfil. Revisa el nombre (1–200 caracteres), la zona horaria y los valores numéricos e inténtalo de nuevo." : "The profile was not saved. Check the company name (1–200 characters), time zone and numeric values, then try again.");
       toast({
         title: t('common.error'),
@@ -155,11 +169,11 @@ export default function MoverProfile() {
     setEditDialogOpen(true);
   };
   useEffect(() => {
-    if (fromTeam && profileData && can("company:manage") && !openedSetup.current) {
+    if (returnPage && profileData && can("company:manage") && !openedSetup.current) {
       openedSetup.current = true;
       openEditDialog();
     }
-  }, [fromTeam, profileData, can]);
+  }, [returnPage, profileData, can]);
 
   const updateEditField = (field: string, value: string | string[]) => {
     setEditForm(prev => ({ ...prev, [field]: value }));
@@ -300,6 +314,7 @@ export default function MoverProfile() {
           </Dialog>
         </div>
         {fromTeam && <Button variant="outline" onClick={() => navigate(`/mover/dashboard/company?partnerCompany=${encodeURIComponent(active!.company.id)}`)}>{isSpanish ? "Volver a Empresa y equipo" : "Return to Company & team"}</Button>}
+        {returnPage && !fromTeam && <Button variant="outline" onClick={() => navigate(`/mover/dashboard/${returnPage}?partnerCompany=${encodeURIComponent(active!.company.id)}`)}>{isSpanish ? "Volver sin guardar" : "Return without saving"}</Button>}
 
         {profileData ? (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">

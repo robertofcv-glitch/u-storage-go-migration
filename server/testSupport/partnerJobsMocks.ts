@@ -1,7 +1,8 @@
 import React from "react";
 
 export function usePartnerCompany() {
-  return { active: { company: { id: "fixture-company" } }, can: (permission: string) => permission === "dispatch:manage" && !new URLSearchParams(window.location.search).has("readonly") };
+  const readonly = new URLSearchParams(window.location.search).has("readonly");
+  return { active: { company: { id: "fixture-company" }, membership: { id: "fixture-membership", role: readonly ? "viewer" : "admin", status: "active" } }, can: (permission: string) => permission === "company:read" || permission === "dispatch:manage" && !readonly };
 }
 export function useCurrentIdentity() {
   return { data: { user: { effectivePermissions: ["capability:services:operations_prepare", "capability:services:operations_execute"] }, isImpersonated: false } };

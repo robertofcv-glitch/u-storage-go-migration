@@ -25,7 +25,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
     load(id: string) {
       if (id !== "\0synthetic-sourcing-company") return;
       return `export function usePartnerCompany() { const p = new URLSearchParams(location.search); return {
-        active:{company:{id:p.get("company")||"partner-a"}}, can:()=>p.get("readonly")!=="1" }; }`;
+        active:{company:{id:p.get("company")||"partner-a"},membership:{id:"synthetic",role:p.get("readonly")==="1"?"viewer":"admin",status:"active"}}, can:(permission)=>permission==="company:read"||p.get("readonly")!=="1" }; }`;
     },
   };
   const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [fixtureContext, react(), tailwindcss()],
@@ -55,6 +55,12 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         validityEvidence: "Explicit synthetic validity", issue: null });
       await page.route("**/api/**", async route => {
         const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (p === "/api/partner/company") {
+          const readonly = new URL(page.url()).searchParams.get("readonly") === "1";
+          return route.fulfill({ json: { company: { id: request.headers()["x-partner-company"], companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true },
+            membership: { id: "synthetic", role: readonly ? "viewer" : "admin", status: "active" },
+            permissions: readonly ? ["company:read"] : ["company:read", "dispatch:manage"] } });
+        }
         if (p.endsWith("/sourcing/bidding")) return route.fulfill({ json: p.startsWith("/api/partner")
           ? { invitations: [] } : { enabled: false, rounds: [] } });
         if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [

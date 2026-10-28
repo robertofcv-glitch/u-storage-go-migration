@@ -17,6 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice } from "./OperationalSetupNotice";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { PartnerIncidentSummary } from "./PartnerIncidentSummary";
 
@@ -94,8 +96,9 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
   const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
-  const { active, can } = usePartnerCompany();
-  const canManage = can("dispatch:manage");
+  const { active } = usePartnerCompany();
+  const access = useOperationalSetup();
+  const canManage = access.can("dispatch:manage");
   const qc = useQueryClient();
   const [, setLocation] = useLocation();
   const search = useSearch();
@@ -120,13 +123,13 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
   useEffect(() => { if (serviceId) setView(requestedView); }, [requestedView, serviceId]);
   const activeList = useQuery({
     queryKey: ["partner-jobs", active?.company.id, view],
-    enabled: !!active && !serviceId,
+    enabled: !!active && access.canRead && !serviceId,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
     queryFn: ({ signal }) => dispatchRequest<{ jobs: PartnerJob[]; counts: { active: number; history: number }; policy: unknown }>(`/api/partner/services?view=${view}`, { signal }),
   });
   const detail = useQuery({
     queryKey: ["partner-job", active?.company.id, serviceId],
-    enabled: !!active && !!serviceId,
+    enabled: !!active && access.canRead && !!serviceId,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
     queryFn: ({ signal }) => dispatchRequest<PartnerJob>(`/api/partner/services/${encodeURIComponent(serviceId!)}`, { signal }),
   });
@@ -211,6 +214,7 @@ export function PartnerJobsWorkspace({ serviceId }: { serviceId?: string }) {
   const [localError, setLocalError] = useState("");
   const t = (esText: string, enText: string) => es ? esText : enText;
   const fileInput = (id: string, onChange: (f?: File) => void) => <Input id={id} type="file" accept="image/jpeg,image/png" onChange={e => onChange(e.target.files?.[0])} className="h-auto py-2" />;
+  if (!access.canRead) return <OperationalSetupNotice access={access} destination="jobs" />;
   if (!serviceId) {
     if (activeList.isLoading) return <div className="space-y-3" aria-label={t("Cargando servicios", "Loading jobs")}><div className="h-36 animate-pulse rounded-xl bg-muted" /><div className="h-28 animate-pulse rounded-xl bg-muted" /></div>;
     if (activeList.isError) return <Card><CardContent className="py-10 text-center"><p role="alert">{t("No se pudieron cargar los servicios activos.", "Active jobs could not be loaded.")}</p><Button className="mt-4" variant="outline" onClick={() => activeList.refetch()}><RefreshCw />{t("Reintentar", "Retry")}</Button></CardContent></Card>;

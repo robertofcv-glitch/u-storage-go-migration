@@ -87,7 +87,8 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
       if (method !== "GET" && p.startsWith("/api/")) writes.push({ path: p, method, body, company });
       const vehicles = vehiclesFor(company);
       let response: any = {};
-      if (p === "/api/partner/dispatch/fleet" && method === "GET") response = vehicles;
+      if (p === "/api/partner/company") response = { company: { id: company, companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true }, membership: { id: `membership-${company}`, role: "owner", status: "active" }, permissions: ["*"] };
+      else if (p === "/api/partner/dispatch/fleet" && method === "GET") response = vehicles;
       else if (p === "/api/partner/dispatch/truck-types") response = [{ id: "box", name: "Box truck", nameEs: "Camión caja", capacityKg: 3200, capacityM3: "20" }];
       else if (p === "/api/partner/dispatch/effective-availability") {
         effectiveReads++;

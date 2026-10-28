@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { PartnerDirectProposals } from "@/components/mover/PartnerDirectProposals";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice, OperationalResourceError } from "./OperationalSetupNotice";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import type { StorageMoveQuoteLike } from "@shared/storageMoveContext";
 import { intervalLabel } from "@shared/quoteDateDisplay";
@@ -32,14 +34,15 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
   const es = i18n.language.startsWith("es");
   const t = (a: string, b: string) => es ? a : b;
   const qc = useQueryClient();
-  const { can, active } = usePartnerCompany();
-  const canRespond = can("dispatch:manage");
+  const { active } = usePartnerCompany();
+  const access = useOperationalSetup();
+  const canRespond = access.can("dispatch:manage");
   const selectedAssignmentId = new URLSearchParams(useSearch()).get("assignmentId");
   const [declineId, setDeclineId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const assignments = useQuery({
     queryKey: ["partner-assignments", active?.company.id, selectedAssignmentId, pendingOnly],
-    enabled: !!active,
+    enabled: !!active && access.canRead,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
     queryFn: async ({ signal }) => {
       const base = await dispatchRequest<Assignment[]>("/api/partner/dispatch/assignments", { signal });
@@ -61,8 +64,9 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  if (!access.canRead) return <OperationalSetupNotice access={access} destination="jobs" />;
+  if (assignments.isError) return <OperationalResourceError error={assignments.error} retry={() => void assignments.refetch()} />;
   if (assignments.isLoading) return <div className="space-y-6"><PartnerDirectProposals /><div aria-label={t("Cargando solicitudes", "Loading requests")} className="h-32 animate-pulse rounded-xl bg-muted" /></div>;
-  if (assignments.isError) return <div className="space-y-6"><PartnerDirectProposals /><Card><CardContent className="py-8 text-center"><p role="alert">{t("No se pudieron cargar las solicitudes.", "Requests could not be loaded.")}</p><Button variant="outline" onClick={() => assignments.refetch()}>{t("Reintentar", "Retry")}</Button></CardContent></Card></div>;
   return <div className="space-y-6"><PartnerDirectProposals /><section className="space-y-4 border-t pt-6" aria-label={t("Solicitudes de asignación", "Assignment requests")}>
     <header><h2 className="text-xl font-semibold">{t("Solicitudes de asignación", "Assignment requests")} <Badge variant="secondary">{assignments.data?.length || 0}</Badge></h2>
       <p className="text-sm text-muted-foreground">{t("Aceptar una propuesta no confirma el servicio ni autoriza la salida.", "Accepting a proposal does not confirm the service or authorize departure.")}{!canRespond && t(" Acceso de solo lectura.", " Read-only access.")}</p></header>

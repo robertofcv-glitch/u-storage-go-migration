@@ -63,6 +63,12 @@ test("partner check/report and admin configure/review workflows retain chronolog
     const url = new URL(route.request().url());
     const pathname = url.pathname;
     try {
+      if (pathname === "/api/partner/company") {
+        const readonly = new URL(browserPage.url()).searchParams.has("readonly");
+        return route.fulfill({ json: { company: { id: "fixture-company", companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true },
+          membership: { id: "fixture-membership", role: readonly ? "viewer" : "admin", status: "active" },
+          permissions: readonly ? ["company:read"] : ["company:read", "dispatch:manage"] } });
+      }
       if (pathname === "/api/partner/services/fixture-job" && route.request().method() === "GET")
         return route.fulfill(denied ? { status: 403, json: { message: "Current membership was revoked" } } : { json: makeJob() });
       if (pathname === "/api/partner/services") return route.fulfill({ json: {

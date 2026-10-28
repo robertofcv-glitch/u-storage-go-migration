@@ -56,6 +56,16 @@ real page before its controls render, misleadingly appearing as missing actions.
 synthetic network responses contract-shaped, and capture page errors before
 interpreting a locator timeout as a product regression.
 
+Synthetic company contexts and API fixtures must agree on membership identity,
+role and selected company, including after a full-page reload.
+
+**Why:** A context that resets to one company while its test server retains
+another produces misleading access failures once authoritative readiness is
+checked. Do not loosen application identity checks to accommodate that mismatch.
+
+**How to apply:** Keep one coherent selection across fixture navigation and
+reloads; model real membership evidence rather than role-only placeholders.
+
 Distinguish browser layout notifications from JavaScript exceptions in
 interactive synthetic fixtures, without disabling the real app's diagnostics.
 

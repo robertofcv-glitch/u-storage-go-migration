@@ -4,8 +4,11 @@ import { useTranslation } from "react-i18next";
 import { PartnerAssignments } from "@/components/mover/PartnerAssignments";
 import { PartnerJobsWorkspace } from "@/components/mover/PartnerJobsWorkspace";
 import { useRoute } from "wouter";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice } from "@/components/mover/OperationalSetupNotice";
 
 export default function MoverJobs() {
+  const access = useOperationalSetup();
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language === 'es';
   const [, detailParams] = useRoute("/mover/dashboard/jobs/:serviceId");
@@ -28,6 +31,7 @@ export default function MoverJobs() {
           <p className="text-muted-foreground">{isSpanish ? "Decisiones de despacho, sin ambigüedad." : "Dispatch decisions, without ambiguity."}</p>
         </div>
 
+        {access.canRead && <OperationalSetupNotice access={access} destination="jobs" />}
         {detailParams?.serviceId ? <PartnerJobsWorkspace serviceId={detailParams.serviceId} /> : <>
           <PartnerJobsWorkspace />
           <PartnerAssignments pendingOnly />

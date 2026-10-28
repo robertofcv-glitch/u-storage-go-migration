@@ -65,6 +65,19 @@ test("profile completion is validated, audited and independent of approval/perso
     assert.deepEqual(team.body.setup.unmetRequirements.map((r: any) => r.field), ["companyName"]);
     assert.match(team.body.setup.unmetRequirements[0].en, /Company name/);
     assert.match(team.body.setup.unmetRequirements[0].es, /Nombre/);
+    const initialSetup = await request("company");
+    assert.equal(initialSetup.body.setup.complete, false);
+    assert.equal(initialSetup.body.setup.needsReconciliation, false);
+    assert.deepEqual(initialSetup.body.setup.unmetRequirements.map((item: any) => item.field), ["companyName"]);
+    assert.equal((await request("dispatch/fleet", "GET", undefined, viewer)).status, 200, "Incomplete setup does not block basic fleet viewing");
+    assert.equal((await request("dispatch/crews", "GET", undefined, viewer)).status, 200);
+    for (const [path, body] of [
+      ["dispatch/fleet", { name: "Blocked" }],
+      ["dispatch/crew-availability", {}],
+      [`dispatch/assignments/${randomUUID()}/respond`, { response: "accepted" }],
+    ] as const) {
+      assert.equal((await request(path, "POST", body, admin)).status, 403, "An administrator's role alone cannot bypass setup");
+    }
     assert.equal((await invite()).status, 403);
     for (const body of [{ onboardingComplete: true }, { companyName: " ", onboardingComplete: true },
       { companyName: "x".repeat(201), onboardingComplete: true }, { companyName: "Valid", yearsInBusiness: -1, onboardingComplete: true },
@@ -100,6 +113,8 @@ test("profile completion is validated, audited and independent of approval/perso
     // Recheck stale-but-valid setup with the optional protected schema absent.
     await db.execute(sql`ALTER TABLE partner_company_memberships RENAME COLUMN personnel_id TO fixture_personnel_id`);
     await db.update(moverProfiles).set({ onboardingComplete: false }).where(eq(moverProfiles.id, company));
+    assert.equal((await request("company")).body.setup.needsReconciliation, true);
+    assert.equal((await profile()).onboardingComplete, false, "A readiness read cannot reconcile completion");
     team = await request("company/team");
     assert.equal(team.body.setup.needsReconciliation, true);
     assert.deepEqual(team.body.setup.unmetRequirements, []);
@@ -107,9 +122,13 @@ test("profile completion is validated, audited and independent of approval/perso
     assert.equal((await request("company", "PATCH", { onboardingComplete: true })).status, 400, "Flag-only repair is refused even if the stored name is valid");
     assert.equal((await request("company", "PATCH", { description: "Partial" })).status, 200);
     assert.equal((await profile()).onboardingComplete, false);
-    assert.equal((await request("company", "PATCH", { companyName: "Valid Mover", onboardingComplete: true })).status, 200);
+    assert.equal((await request("company", "PATCH", { companyName: "Valid Mover", onboardingComplete: true }, viewer)).status, 403);
+    assert.equal((await request("company", "PATCH", { companyName: "Valid Mover", onboardingComplete: true }, admin)).status, 200);
+    assert.equal((await request("company")).body.setup.complete, true);
+    assert.equal((await request("dispatch/fleet", "POST", { name: "Still denied" }, viewer)).status, 403, "Completion cannot add role permissions");
+    assert.equal((await request("dispatch/fleet", "POST", { name: "Invalid body" }, admin)).status, 400, "Authorized complete company reaches resource validation");
     const history = await db.select().from(activityLogs).where(eq(activityLogs.companyId, company));
-    assert.ok(history.some(r => r.userId === owner && !!r.membershipId && (r.details as any)?.profileSetup?.reconciled === true));
+    assert.ok(history.some(r => r.userId === admin && !!r.membershipId && (r.details as any)?.profileSetup?.reconciled === true));
     assert.ok(history.some(r => (r.details as any)?.profileSetup?.reconciled === false && (r.details as any)?.profileSetup?.after === true));
     const coreInvite = await request("company/invitations", "POST", { email: "new-admin@example.test", role: "admin" });
     assert.equal(coreInvite.status, 201);
@@ -120,6 +139,8 @@ test("profile completion is validated, audited and independent of approval/perso
       await db.update(moverProfiles).set({ partnerStatus: status }).where(eq(moverProfiles.id, company));
       assert.equal((await request("company/invitations", "POST", { email: `${status}@example.test`, role: "admin" })).status, 403);
       if (status === "pending" || status === "documents_review") {
+        assert.equal((await request("dispatch/fleet")).status, 200, "Pending approval still permits basic reads");
+        assert.equal((await request("dispatch/fleet", "POST", { name: "Denied" })).status, 403, "Approval remains independent of complete setup");
         assert.equal((await request("company/team")).body.setup.approved, false);
         assert.equal((await request("company", "PATCH", { companyName: "Valid Mover", onboardingComplete: true })).status, 200);
         assert.equal((await profile()).partnerStatus, status, "Saving never approves");

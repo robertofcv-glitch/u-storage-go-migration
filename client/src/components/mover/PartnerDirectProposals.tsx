@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { PartnerBidInvitations } from "./PartnerBidInvitations";
 
@@ -28,9 +29,10 @@ export function PartnerDirectProposals() {
 function PartnerSourcingCommitments() {
   const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
-  const { active, can } = usePartnerCompany();
+  const { active } = usePartnerCompany();
+  const access = useOperationalSetup();
   const companyId = active?.company.id;
-  const canRespond = can("dispatch:manage");
+  const canRespond = access.can("dispatch:manage");
   const es = i18n.language.startsWith("es");
   const t = (esText: string, enText: string) => es ? esText : enText;
   const locale = es ? "es-MX" : "en-US";
@@ -40,7 +42,7 @@ function PartnerSourcingCommitments() {
   useEffect(() => { setCommands({}); setNotes({}); }, [companyId]);
   const proposals = useQuery({
     queryKey: ["partner-direct-sourcing-proposals", companyId],
-    enabled: !!companyId,
+    enabled: !!companyId && access.canRead,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
     queryFn: ({ signal }) => dispatchRequest<{ proposals: DirectProposal[] }>("/api/partner/sourcing/proposals", { signal }),
   });

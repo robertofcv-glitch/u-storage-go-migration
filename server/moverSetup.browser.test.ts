@@ -21,9 +21,9 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
   process.env.FRESH_LAUNCH_MODE = "false";
   process.env.APP_URL = "https://company.example.test";
   await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
-  const owner = randomUUID(), recipient = randomUUID();
+  const owner = randomUUID(), recipient = randomUUID(), viewer = randomUUID();
   const company = randomUUID(), other = randomUUID();
-  for (const id of [owner, recipient]) {
+  for (const id of [owner, recipient, viewer]) {
     await db.insert(users).values({ id, email: `${id}@example.test`, isActive: true });
     await db.insert(authIdentities).values({ userId: id, subject: `fixture-${id}`, initialVerifiedEmail: `${id}@example.test` });
   }
@@ -33,6 +33,9 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     const row = { id: randomUUID(), companyId: id, userId: owner, role: "owner", status: "active" };
     await db.insert(companyMemberships).values(row);
     await db.insert(partnerCompanyMemberships).values(row);
+    const viewerRow = { id: randomUUID(), companyId: id, userId: viewer, role: "viewer", status: "active" };
+    await db.insert(companyMemberships).values(viewerRow);
+    await db.insert(partnerCompanyMemberships).values(viewerRow);
   }
   await db.execute(sql`ALTER TABLE partner_company_memberships RENAME COLUMN personnel_id TO fixture_personnel_id`);
   let sendAttempts = 0;
@@ -47,6 +50,20 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     next();
   });
   app.use(enforcePartnerSurface);
+  // Bounded resource fixtures; company readiness and profile writes use real APIs.
+  const resourceReads: string[] = [];
+  let resourceUnavailable = false;
+  let managementUnavailable = false;
+  app.get("/api/partner/dispatch/:resource", (req, res) => {
+    resourceReads.push(req.params.resource);
+    if (resourceUnavailable || managementUnavailable && req.params.resource === "personnel")
+      return res.status(503).json({ message: "Technical prerequisite unavailable", code: "DISPATCH_SCHEMA_UNAVAILABLE" });
+    if (req.params.resource === "fleet") return res.json([{ id: "fixture-truck", name: "Synthetic visible truck", isActive: true, availabilityRevision: 1 }]);
+    if (req.params.resource === "crews") return res.json([{ id: "fixture-person", name: "Synthetic visible person", role: "driver", identityKind: "individual", isActive: true }]);
+    if (req.params.resource === "effective-availability") return res.json({ vehicles: [] });
+    if (req.params.resource === "calendar") return res.json({ crews: [], assignments: [], exceptions: [] });
+    return res.json([]);
+  });
   app.use("/api", registerCompanyRouter());
   const { createServer: createVite } = await import("vite");
   const context = path.resolve("client/src/pages/mover/MoverSetup.browser.context.tsx");
@@ -65,7 +82,9 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
   });
   app.use(async (req, res, next) => {
     if (!req.headers.accept?.includes("text/html")) return next();
-    res.type("html").send(await vite.transformIndexHtml(req.originalUrl, `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script>window.setupTestCompany=${JSON.stringify(company)}</script><script type="module" src="/@fs/${path.resolve("client/src/pages/mover/MoverSetup.browser.fixture.tsx")}"></script></body></html>`));
+    const memberships = await db.select(partnerMembershipAccountColumns).from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.userId, String(req.headers["x-test-user"] || owner)));
+    const ids = Object.fromEntries(memberships.map(row => [row.companyId, row.id]));
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl, `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script>window.setupTestCompany=${JSON.stringify(company)};window.setupTestMembershipIds=${JSON.stringify(ids)}</script><script type="module" src="/@fs/${path.resolve("client/src/pages/mover/MoverSetup.browser.fixture.tsx")}"></script></body></html>`));
   });
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -75,6 +94,99 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(15000);
+    // Basic views survive incomplete setup; management queries do not run.
+    for (const [language, width, id] of [["en", 1280, company], ["es", 390, other]] as const) {
+      const es = language === "es";
+      await page.setViewportSize({ width, height: 850 });
+      for (const route of ["fleet", "drivers", "calendar"]) {
+        resourceReads.length = 0;
+        await page.goto(`${base}/mover/dashboard/${route}?language=${language}&partnerCompany=${id}`);
+        await page.getByRole("link", { name: es ? "Completar perfil de empresa" : "Complete company profile" }).waitFor();
+        if (route === "fleet") {
+          await page.getByText("Synthetic visible truck", { exact: true }).waitFor();
+          assert.equal(await page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).isDisabled(), true);
+        }
+        if (route === "drivers") {
+          await page.getByText("Synthetic visible person", { exact: true }).waitFor();
+          assert.equal(resourceReads.includes("personnel"), false);
+          assert.equal(resourceReads.includes("personnel-schedules"), false);
+        }
+        assert.equal(await page.locator("body").evaluate(node => node.scrollWidth <= window.innerWidth), true);
+        const [profile] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, id));
+        assert.equal(profile.onboardingComplete, false, "Viewing never reconciles setup");
+      }
+      // Simultaneous setup and technical failures remain independently explained.
+      resourceUnavailable = true;
+      await page.goto(`${base}/mover/dashboard/fleet?language=${language}&partnerCompany=${id}`);
+      await page.getByRole("link", { name: es ? "Completar perfil de empresa" : "Complete company profile" }).waitFor();
+      await page.getByRole("alert").filter({ hasText: es ? "problema técnico" : "technical or database" }).waitFor();
+      resourceUnavailable = false;
+      // Explicit authorized save returns to the same company and restores only eligible controls.
+      await page.getByRole("link", { name: es ? "Completar perfil de empresa" : "Complete company profile" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      await dialog.locator("input").first().fill(es ? "Mover válido" : "Valid Mover");
+      await dialog.getByRole("button", { name: es ? "Guardar" : "Save", exact: true }).click();
+      await page.getByText("Synthetic visible truck", { exact: true }).waitFor();
+      assert.equal(new URL(page.url()).pathname, "/mover/dashboard/fleet");
+      assert.equal(new URL(page.url()).searchParams.get("partnerCompany"), id);
+      await page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).isEnabled(), true);
+      // Management-only failure must not suppress the safe directory.
+      managementUnavailable = true;
+      await page.goto(`${base}/mover/dashboard/drivers?language=${language}&partnerCompany=${id}`);
+      await page.getByRole("alert").filter({ hasText: es ? "problema técnico" : "technical or database" }).waitFor();
+      await page.getByText("Synthetic visible person", { exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: es ? "Agregar persona" : "Add a person", exact: true }).isDisabled(), true);
+      managementUnavailable = false;
+      await db.update(moverProfiles).set({ onboardingComplete: false, companyName: id === company ? "" : "Stale valid Mover" }).where(eq(moverProfiles.id, id));
+    }
+    // Changing company while editing retires the unsaved profile and readiness.
+    await page.goto(`${base}/mover/dashboard/profile?partnerCompany=${company}&completeSetup=fleet`);
+    await page.getByRole("dialog").waitFor();
+    await page.getByRole("dialog").locator("input").first().fill("Unsent company A draft");
+    await page.evaluate(id => {
+      window.history.pushState(null, "", `/mover/dashboard/profile?partnerCompany=${id}&completeSetup=fleet`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }, other);
+    await page.waitForFunction(() => document.querySelector('[role="dialog"] input')?.getAttribute("value") === "Stale valid Mover");
+    assert.equal(await page.getByRole("dialog").locator("input").first().inputValue(), "Stale valid Mover");
+    await page.evaluate(id => {
+      window.history.pushState(null, "", `/mover/dashboard/fleet?partnerCompany=${id}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }, other);
+    await page.getByText(/The profile meets the requirements/).waitFor();
+    const colleagueSave = await page.request.patch(`${base}/api/partner/company`, {
+      headers: { "X-Partner-Company": other }, data: { expectedCompanyId: other, companyName: "Stale valid Mover", onboardingComplete: true },
+    });
+    assert.equal(colleagueSave.status(), 200);
+    await page.getByRole("button", { name: "Refresh requirements", exact: true }).click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(button => button.textContent?.trim() === "Add vehicle" && !button.disabled));
+    await db.update(moverProfiles).set({ onboardingComplete: false }).where(eq(moverProfiles.id, other));
+    // A member without profile-edit authority sees colleague guidance, not an unusable link.
+    await page.setExtraHTTPHeaders({ "x-test-user": viewer });
+    await page.goto(`${base}/mover/dashboard/fleet?partnerCompany=${company}&role=viewer`);
+    await page.getByText("Synthetic visible truck", { exact: true }).waitFor();
+    await page.getByText("Ask an owner or administrator with profile editing permission to complete setup.", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Complete company profile" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Add vehicle", exact: true }).isDisabled(), true);
+    await page.setExtraHTTPHeaders({ "x-test-user": owner });
+    for (const status of ["pending", "documents_review", "suspended"]) {
+      await db.update(moverProfiles).set({ partnerStatus: status }).where(eq(moverProfiles.id, company));
+      resourceReads.length = 0;
+      await page.goto(`${base}/mover/dashboard/fleet?partnerCompany=${company}`);
+      await page.getByRole("button", { name: "Refresh requirements", exact: true }).waitFor();
+      await page.getByText(status === "suspended" ? /Access denied. An authorized active membership/ : /The company needs active platform approval/).waitFor();
+      if (status === "suspended") {
+        assert.deepEqual(resourceReads, []);
+        assert.equal(await page.getByText("Synthetic visible truck", { exact: true }).count(), 0);
+      } else {
+        await page.getByText("Synthetic visible truck", { exact: true }).waitFor();
+        assert.equal(await page.getByRole("button", { name: "Add vehicle", exact: true }).isDisabled(), true);
+      }
+    }
+    await db.update(moverProfiles).set({ partnerStatus: "active" }).where(eq(moverProfiles.id, company));
     for (const [language, width, id] of [["en", 1280, company], ["es", 390, other]] as const) {
       await page.setViewportSize({ width, height: 850 });
       await page.goto(`${base}/mover/dashboard/company?language=${language}&partnerCompany=${id}`, { waitUntil: "domcontentloaded", timeout: 60_000 });

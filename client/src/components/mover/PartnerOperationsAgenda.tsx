@@ -1,5 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
+import { useOperationalSetup } from "@/hooks/useOperationalSetup";
+import { OperationalSetupNotice, OperationalResourceError } from "./OperationalSetupNotice";
 import { formatDateTime, formatTime, wallClockToUTC as resolveClock } from "@shared/timezone";
 import type { Disambiguation } from "@shared/cityTime";
 import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
@@ -42,16 +44,20 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const membership = usePartnerCompany();
+  const access = useOperationalSetup(!!operationsView);
   const active = operationsView || membership.active;
-  const can = operationsView ? () => false : membership.can;
+  const can = access.can;
   const companyId = active?.company.id || "";
   const accessKey = operationsView ? `${companyId}:${operationsView.scope}` : `${companyId}:${membership.active?.membership.id || ""}:${membership.active?.membership.role || ""}:${[...(membership.active?.permissions || [])].sort().join(",")}`;
+  const editorScope = `${accessKey}:${access.setup?.complete}:${access.approved}`;
+  const currentScope = useRef(editorScope);
+  currentScope.current = editorScope;
+  useEffect(() => { currentScope.current = editorScope; return () => { currentScope.current = ""; }; }, [editorScope]);
   const resourceRead = (resource: string) => operationsView ? `/api/admin/operations/partners/${encodeURIComponent(companyId)}/resources/${resource}` : `/api/partner/dispatch/${resource}`;
-  const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId];
+  const readKey = (key: string) => operationsView ? ["/api/admin/operations/partners", companyId, operationsView.scope, key] : [key, companyId, accessKey];
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
   const [clockOccurrence, setClockOccurrence] = useState<Disambiguation | undefined>();
   const wallClockToUTC = (value: string, zone: string) => resolveClock(value, zone, clockOccurrence);
-  const canManage = can("availability:manage");
   const qc = useQueryClient();
   const today = dateInZone(new Date().toISOString(), timezone);
   const [fromDate, setFromDate] = useState(today);
@@ -72,14 +78,16 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
     setPersonId("all");
     setEditingClosure(null);
     setClosure({ date: today, startsAt: "00:00", endsAt: "23:59", label: "" });
-  }, [accessKey]);
+    setClockOccurrence(undefined);
+  }, [editorScope]);
   const datesValid = /^\d{4}-\d{2}-\d{2}$/.test(fromDate) && /^\d{4}-\d{2}-\d{2}$/.test(toDate);
   const from = datesValid ? wallClockToUTC(`${fromDate}T00:00`, timezone).toISOString() : "";
   const to = datesValid ? wallClockToUTC(`${toDate}T00:00`, timezone).toISOString() : "";
   const rangeDays = datesValid ? Math.floor((Date.parse(`${toDate}T12:00:00Z`) - Date.parse(`${fromDate}T12:00:00Z`)) / 86400000) : 0;
   const rangeValid = datesValid && rangeDays >= 1 && rangeDays <= 62;
-  const calendar = useQuery({ queryKey: [...readKey("partner-calendar"), from, to], enabled: !!companyId && rangeValid, queryFn: ({ signal }) => dispatchRequest<CalendarPayload>(`${resourceRead("calendar")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
-  const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && rangeValid, queryFn: ({ signal }) => dispatchRequest<Availability>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
+  const calendar = useQuery({ queryKey: [...readKey("partner-calendar"), from, to], enabled: !!companyId && access.canRead && rangeValid, retry: false, queryFn: ({ signal }) => dispatchRequest<CalendarPayload>(`${resourceRead("calendar")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
+  const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && access.canRead && rangeValid, retry: false, queryFn: ({ signal }) => dispatchRequest<Availability>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
+  const canManage = can("availability:manage") && calendar.isSuccess && effective.isSuccess && rangeValid;
   const invalidate = () => {
     for (const key of ["partner-calendar", "partner-effective-availability", "partner-fleet", "partner-availability", "admin-availability-search"]) void qc.invalidateQueries({ queryKey: [key] });
   };
@@ -91,10 +99,11 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
       const body = { startsAt, endsAt, kind: "blackout" as const, label: closure.label.trim() || (es ? "Cierre de empresa" : "Company closure"), timezone, expectedCompanyId: companyId };
       return dispatchRequest(editingClosure ? `/api/partner/dispatch/calendar/exceptions/${editingClosure}` : "/api/partner/dispatch/calendar/exceptions", { method: editingClosure ? "PATCH" : "POST", body: JSON.stringify(body) });
     },
-    onSuccess: () => { invalidate(); setConfirmClosure(false); setEditingClosure(null); setClosure({ ...closure, label: "" }); toast.success(es ? "Cierre guardado" : "Closure saved"); },
-    onError: (error: Error) => { setClosureError(error.message); toast.error(error.message); },
+    onMutate: () => editorScope,
+    onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); setConfirmClosure(false); setEditingClosure(null); setClosure({ ...closure, label: "" }); toast.success(es ? "Cierre guardado" : "Closure saved"); },
+    onError: (error: Error, _, scope) => { if (scope !== currentScope.current) return; setClosureError(error.message); toast.error(error.message); },
   });
-  const deleteClosure = useMutation({ mutationFn: (id: string) => dispatchRequest(`/api/partner/dispatch/calendar/exceptions/${id}`, { method: "DELETE", body: JSON.stringify({ expectedCompanyId: companyId }) }), onSuccess: () => { invalidate(); toast.success(es ? "Cierre eliminado" : "Closure removed"); }, onError: (error: Error) => toast.error(error.message) });
+  const deleteClosure = useMutation({ mutationFn: (id: string) => dispatchRequest(`/api/partner/dispatch/calendar/exceptions/${id}`, { method: "DELETE", body: JSON.stringify({ expectedCompanyId: companyId }) }), onMutate: () => editorScope, onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); toast.success(es ? "Cierre eliminado" : "Closure removed"); }, onError: (error: Error, _, scope) => { if (scope === currentScope.current) toast.error(error.message); } });
   const vehicles = effective.data?.vehicles || [];
   const vehicleRows = vehicles.flatMap(row => [
     ...row.intervals.map((interval, i) => ({ id: `${row.vehicle.id}-effective-${i}`, kind: "vehicle", name: row.vehicle.name, start: interval.startsAt, end: interval.endsAt, status: "available", vehicleId: row.vehicle.id })),
@@ -186,7 +195,12 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
     setClosure({ date, startsAt: new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(row.startsAt)), endsAt: new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(row.endsAt)), label: row.label || "" });
     setEditingClosure(row.id);
   };
+  const notice = <OperationalSetupNotice access={access} destination="calendar" />;
+  if (!access.canRead) return notice;
   return <div className="min-w-0 space-y-5 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full [&_button]:whitespace-normal">
+    {notice}
+    {!canManage && !operationsView && <Button disabled>{copy.add}</Button>}
+    {(calendar.isError || effective.isError) && <OperationalResourceError error={calendar.error || effective.error} retry={() => { void calendar.refetch(); void effective.refetch(); }} />}
     {canManage && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     {closureError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{closureError}</p>}
     {!!calendar.data?.schedules?.length && <details className="rounded-lg border bg-muted/20 p-3 text-sm">
