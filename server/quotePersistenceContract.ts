@@ -41,6 +41,9 @@ export const prospectObjectIdentifier = (kind: string, component: string, name: 
 };
 
 export const quotePersistenceIdentifiers = new Set<string>([
+  // Optional for base capture, but explicitly reported if requested history
+  // cannot be persisted. Never silently acknowledge dropped origin evidence.
+  "quotes.acquisition",
   ...Object.entries(prospectReadColumns).flatMap(([table, columns]) => columns.map(column => `${table}.${column}`)),
   ...Object.entries({ quotes, guest_quote_submissions: guestQuoteSubmissions, quote_access_rate_limits: quoteAccessRateLimits })
     .flatMap(([name, table]) => Object.values(getTableColumns(table)).map(column => `${name}.${column.name}`)),

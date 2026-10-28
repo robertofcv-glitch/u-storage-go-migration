@@ -1,3 +1,4 @@
+import * as React from "react";
 import { Activity } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Quote } from "@shared/schema";
@@ -6,7 +7,7 @@ import { AcquisitionEvidence } from "./AcquisitionEvidence";
 
 export type LeadOriginDetails = Partial<Pick<Quote,
   "partner" | "utmSource" | "utmMedium" | "utmCampaign" |
-  "utmTerm" | "utmContent" | "landingPage" | "referrerUrl" | "acquisition"
+  "utmTerm" | "utmContent" | "landingPage" | "referrerUrl" | "acquisition" | "acquisitionAvailable"
 >> & {
   quoteOrigin?: string | null;
   creator?: { fullName?: string | null; email?: string | null } | null;
@@ -51,8 +52,8 @@ export function AdminLeadOrigin({ quote, lang }: { quote: LeadOriginDetails; lan
       <CardContent className="space-y-4">
         <dl className="grid min-w-0 gap-4 md:grid-cols-2">
           <div className="min-w-0">
-            <dt className="text-sm text-muted-foreground">{es ? "Canal de adquisición registrado" : "Recorded acquisition channel"}</dt>
-            <dd className="mt-1 font-medium [overflow-wrap:anywhere]" data-testid="lead-channel">{primary ? `${primary.source} · ${primary.channel}` : channel}</dd>
+            <dt className="text-sm text-muted-foreground">{assisted ? (es ? "Origen registrado" : "Recorded origin") : (es ? "Canal de adquisición registrado" : "Recorded acquisition channel")}</dt>
+            <dd className="mt-1 font-medium [overflow-wrap:anywhere]" data-testid="lead-channel">{primary ? `${primary.source} · ${primary.channel}` : assisted && channel === missing ? capture : channel}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-sm text-muted-foreground">{es ? "Tipo de captura" : "Capture type"}</dt>
@@ -63,9 +64,10 @@ export function AdminLeadOrigin({ quote, lang }: { quote: LeadOriginDetails; lan
             <dd className="mt-1 font-medium [overflow-wrap:anywhere]" data-testid="lead-creator">
               {text(quote.creator?.fullName) || text(quote.creator?.email) || missing}
             </dd>
+            {text(quote.creator?.fullName) && text(quote.creator?.email) && <dd className="text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="lead-creator-email">{text(quote.creator?.email)}</dd>}
           </div>}
         </dl>
-        <AcquisitionEvidence acquisition={quote.acquisition} es={es} />
+        <AcquisitionEvidence acquisition={quote.acquisition} available={quote.acquisitionAvailable} es={es} />
         {fields.some(([, value]) => value) && <dl className="grid min-w-0 gap-4 border-t pt-4 md:grid-cols-2 lg:grid-cols-4">
           {fields.filter(([, value]) => value).map(([label, value]) => (
             <div key={label} className="min-w-0">

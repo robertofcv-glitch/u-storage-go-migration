@@ -518,7 +518,6 @@ export const quotes = pgTable("quotes", {
   utmContent: text("utm_content"), // Ad variation
   landingPage: text("landing_page"), // URL path where user landed
   referrerUrl: text("referrer_url"), // Where the user came from
-  acquisition: jsonb("acquisition").$type<QuoteAcquisition>(), // Coherent first/latest, client-supplied; no historical backfill
   // Distance calculation from Google Maps
   estimatedDistanceKm: decimal("estimated_distance_km", { precision: 10, scale: 2 }), // Actual route distance from Google
   distanceCalculatedAt: timestamp("distance_calculated_at"), // When distance was calculated
@@ -2402,7 +2401,11 @@ export type ExistingStorageMetadata = {
   storageExistingHeightM?: string | null;
   storageExistingMeasurementsAvailable?: boolean;
 };
-export type Quote = typeof quotes.$inferSelect & ExistingStorageMetadata;
+export type Quote = typeof quotes.$inferSelect & ExistingStorageMetadata & {
+  // Optional rollout: never include this in base SELECT/INSERT/readiness.
+  acquisition?: QuoteAcquisition | null;
+  acquisitionAvailable?: boolean;
+};
 
 export type InsertInventoryItem = z.infer<typeof insertInventoryItemSchema>;
 export type InventoryItem = typeof inventoryItems.$inferSelect;

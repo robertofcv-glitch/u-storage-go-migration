@@ -474,7 +474,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     const longCampaign = "Campaign".repeat(40);
     const longUrl = `https://example.test/${"long-path".repeat(40)}`;
     const originCases = [
-      { data: { quoteOrigin: "assisted", creator: { fullName: "Original creator" }, followUpOwner: { fullName: "Replacement owner" } }, capture: ["Assisted sale", "Venta asistida"], creator: "Original creator" },
+      { data: { quoteOrigin: "assisted", creator: { fullName: "Original creator", email: "original@example.test" }, followUpOwner: { fullName: "Replacement owner" } }, capture: ["Assisted sale", "Venta asistida"], creator: "Original creator" },
       { data: { quoteOrigin: "assisted", creator: { fullName: longName }, utmSource: "google", utmMedium: "cpc", partner: "partner".repeat(40), utmCampaign: longCampaign, utmTerm: "term-fixture", utmContent: "content-fixture", landingPage: longUrl, referrerUrl: longUrl }, capture: ["Assisted sale", "Venta asistida"], creator: longName, channel: "google" },
       { data: { quoteOrigin: "assisted", creator: { fullName: " ", email: "creator@example.test" } }, capture: ["Assisted sale", "Venta asistida"], creator: "creator@example.test" },
       { data: { quoteOrigin: "assisted", creator: null, createdBy: { fullName: "Not the creator" }, actingEmployeeId: "acting", followUpOwner: { fullName: "Not the creator" } }, capture: ["Assisted sale", "Venta asistida"], creator: null },
@@ -501,9 +501,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           assert.equal(await card.getByTestId("lead-capture").textContent(), scenario.capture?.[index] || missing);
           const channel = await card.getByTestId("lead-channel").textContent();
           if (scenario.channel) assert.ok(channel?.includes(scenario.channel));
-          else assert.equal(channel, missing, "missing tags never prove direct traffic or a contact channel");
+          else assert.equal(channel, scenario.data.quoteOrigin === "assisted" ? scenario.capture?.[index] : missing,
+            "assisted capture is explicit; missing tags never prove a marketing channel");
           if ("creator" in scenario) {
             assert.equal((await card.getByTestId("lead-creator").textContent())?.trim(), scenario.creator || missing);
+            if (scenario.data.creator?.fullName === "Original creator") {
+              assert.equal((await card.getByTestId("lead-creator-email").textContent())?.trim(), "original@example.test");
+            }
             assert.equal(await card.getByText("Replacement owner", { exact: true }).count(), 0);
             assert.equal(await card.getByText("Not the creator", { exact: true }).count(), 0);
           } else {

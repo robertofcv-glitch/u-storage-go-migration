@@ -112,6 +112,7 @@ import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { quoteBidReadProjection, quoteInvitationReadProjection } from "./quoteBiddingReadProjection";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
+import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
 import {
   users,
   quotes,
@@ -1060,12 +1061,12 @@ export class DatabaseStorage implements IStorage {
   // Quote operations
   async getQuote(id: string): Promise<Quote | undefined> {
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id));
-    return quote ? readExistingStorageMetadata(quote) : undefined;
+    return quote ? readExistingStorageMetadata(await readQuoteAcquisition(quote)) : undefined;
   }
 
   async getQuoteBySessionId(quoteSessionId: string): Promise<Quote | undefined> {
     const [quote] = await db.select().from(quotes).where(eq(quotes.quoteSessionId, quoteSessionId));
-    return quote ? readExistingStorageMetadata(quote) : undefined;
+    return quote ? readExistingStorageMetadata(await readQuoteAcquisition(quote)) : undefined;
   }
 
   async getQuotesByUser(userId: string): Promise<Quote[]> {
@@ -1085,7 +1086,7 @@ export class DatabaseStorage implements IStorage {
     // Read-only preflight before consuming a sequence value or opening writes.
     await assertProspectWriteReady();
     const { base, metadata } = splitExistingStorageMetadata(quote);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base;
+    const { acquisition, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base as typeof base & Pick<Quote, "acquisition" | "acquisitionAvailable">;
     // Generate a sequential quote number
     const quoteNumber = await this.generateQuoteNumber();
     const companyId = persistableQuote.companyId || null;
@@ -1108,7 +1109,11 @@ export class DatabaseStorage implements IStorage {
       if (!eligibility.serviceMode) throw new Error("Canonical service mode required");
       const { directLaunchEnabled } = await import("./services/quoteSourcing");
       const sourcingRequired = (persistableQuote.workflowMode || "dispatch") === "dispatch" && await directLaunchEnabled(tx);
-      const [newQuote] = await tx.insert(quotes).values({
+      // Origin evidence must be set while the new row is still a draft.
+      // For legacy one-step creation, finalize inside this same transaction,
+      // before prospect capture or exposing the row to another request.
+      const finalizeNewQuote = acquisition !== undefined && persistableQuote.isPartial !== true;
+      const [insertedQuote] = await tx.insert(quotes).values({
         ...persistableQuote,
         ...ancillary,
         ...eligibility,
@@ -1118,12 +1123,17 @@ export class DatabaseStorage implements IStorage {
         sourcingRequired,
         sourcingVersion: 0,
         quoteNumber,
+        ...(finalizeNewQuote ? { isPartial: true } : {}),
       }).returning();
+      await writeQuoteAcquisition(insertedQuote.id, acquisition, tx);
+      const newQuote = finalizeNewQuote
+        ? (await tx.update(quotes).set({ isPartial: false }).where(eq(quotes.id, insertedQuote.id)).returning())[0]
+        : insertedQuote;
       await captureQuoteProspect(tx, newQuote);
       if (options.customerReturn) await registerProspectReturn(tx, newQuote);
       await persistAncillaryLinks(tx, newQuote);
       await writeExistingStorageMetadata(newQuote.id, metadata, tx);
-      return readExistingStorageMetadata(newQuote, tx);
+      return readExistingStorageMetadata(await readQuoteAcquisition(newQuote, tx), tx);
     });
   }
 
@@ -1142,7 +1152,7 @@ export class DatabaseStorage implements IStorage {
       throw Object.assign(new Error("Sourcing fields require versioned sourcing commands"), { status: 409 });
     assertNoDerivedEligibilityFields(data);
     const { base, metadata } = splitExistingStorageMetadata(data);
-    const { fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableData } = base;
+    const { acquisition, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableData } = base;
     return db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
       const [existing] = await tx
@@ -1182,6 +1192,7 @@ export class DatabaseStorage implements IStorage {
         metadata.storageExistingAreaM2 = null;
         metadata.storageExistingHeightM = null;
       }
+      await writeQuoteAcquisition(id, acquisition, tx);
       const [quote] = await tx
         .update(quotes)
         .set({ ...persistableData, ...ancillary, ...eligibility,
@@ -1197,7 +1208,7 @@ export class DatabaseStorage implements IStorage {
         await validateAncillarySubmission(tx, quote);
       }
       await writeExistingStorageMetadata(id, metadata, tx);
-      return readExistingStorageMetadata(quote, tx);
+      return readExistingStorageMetadata(await readQuoteAcquisition(quote, tx), tx);
     });
   }
 
@@ -1895,7 +1906,7 @@ export class DatabaseStorage implements IStorage {
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     const inventoryLoad = await quoteReadStage("quote-inventory", () => quoteInventoryLoad(result.quote, inventoryList));
     return {
-      ...await quoteReadStage("quote-storage-metadata", () => readExistingStorageMetadata(result.quote)),
+      ...await quoteReadStage("quote-storage-metadata", async () => readExistingStorageMetadata(await readQuoteAcquisition(result.quote))),
       ...await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(result.quote)),
       user: result.user,
       creator,

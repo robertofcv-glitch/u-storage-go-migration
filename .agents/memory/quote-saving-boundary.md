@@ -64,6 +64,18 @@ reads or block quote saving, even when only a new staff action needs it.
 independent capability check. Install its database guards explicitly; an ORM
 schema push alone is not feature readiness. Read-only safeguards still apply.
 
+When moving optional metadata outside the base ORM table, inspect every direct
+insert/update path, especially final submission. Explicitly hydrate and persist
+that evidence inside the same transaction before freezing the draft.
+
+**Why:** An ORM update can silently omit properties absent from its table mapping.
+Checking draft saves alone does not prove the final submission's latest origin
+was persisted.
+
+**How to apply:** Test new evidence that arrives only at final submission and
+verify the stored row, not merely a successful response. Missing prerequisites
+must not acknowledge requested detailed origin evidence as saved.
+
 Do not extend an earlier hash-approved startup repair to install newly required
 capture dependencies. Reconcile new schema gaps only through a separately
 approved, non-destructive supported Publish flow.

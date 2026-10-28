@@ -78,7 +78,50 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
     return { id: quote.id as string, input };
   }
   try {
+    await t.test("base capture, resume and submission work before the optional origin rollout", async () => {
+      const first = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/",
+        utmSource: "google", utmMedium: "cpc", utmCampaign: "first" })!;
+      const input = { ...fields(undefined, "optional-origin@example.test"),
+        utmSource: "google", utmMedium: "cpc", utmCampaign: "first" };
+      const denied = await request("/api/quotes/partial", { ...input,
+        quoteSessionId: randomUUID(), acquisition: { version: 1, first, latest: first } });
+      assert.equal(denied.status, 503, "detailed history must not be acknowledged without persistence");
+      const created = await request("/api/quotes/partial", input);
+      assert.equal(created.status, 200, await created.clone().text());
+      const quote = (await created.json()).quote;
+      // Public responses deliberately expose only the bounded draft receipt.
+      const stored = (await storage.getQuote(quote.id))!;
+      assert.equal(stored.acquisitionAvailable, false);
+      assert.equal(stored.acquisition, null);
+      assert.equal(stored.utmSource, "google");
+      const resumed = await request("/api/quotes/partial", { ...input, id: quote.id });
+      assert.equal(resumed.status, 200, await resumed.clone().text());
+      const submitted = await request(`/api/quotes/${quote.id}/submit`, input);
+      assert.equal(submitted.status, 200, await submitted.clone().text());
+      assert.equal((await storage.getQuote(quote.id))!.isPartial, false);
+      assert.equal((await storage.getQuote(quote.id))!.utmCampaign, "first");
+      await db.execute("ALTER TABLE quotes ADD COLUMN acquisition jsonb");
+      assert.equal((await storage.getQuote(quote.id))!.acquisitionAvailable, false,
+        "a bare column is not ready history without its immutable-evidence guard");
+      const unguarded = await request("/api/quotes/partial", { ...input,
+        quoteSessionId: randomUUID(), acquisition: { version: 1, first, latest: first } });
+      assert.equal(unguarded.status, 503, "a bare column is not permission to save unprotected history");
+    });
     await db.execute(await readFile("migrations/0068_quote_acquisition.sql", "utf8"));
+    await t.test("one-step authenticated creation initializes and freezes optional history atomically", async () => {
+      const first = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/",
+        utmSource: "google", utmMedium: "cpc" })!;
+      const acquisition = { version: 1 as const, first, latest: first };
+      const response = await request("/api/quotes", {
+        fromAddress: "Synthetic one-step origin", toAddress: "Synthetic one-step destination",
+        homeSize: "medium", acquisition,
+      }, "origin");
+      assert.equal(response.status, 200, await response.clone().text());
+      const quote = (await response.json()).quote;
+      assert.equal(quote.isPartial, false);
+      assert.deepEqual(quote.acquisition, acquisition);
+      await assert.rejects(() => storage.updateQuote(quote.id, { acquisition: null }), /immutable|Failed query/);
+    });
     await t.test("guest and signed-in snapshots freeze at submission without campaign mixing or ownership changes", async () => {
       for (const subject of [undefined, "origin"]) {
         const now = Date.now();
@@ -97,6 +140,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
         const stale = await request("/api/quotes/partial", { ...input, id }, subject);
         assert.equal(stale.status, 200);
         const before = (await storage.getQuote(id))!;
+        assert.equal(before.acquisitionAvailable, true);
         assert.deepEqual(before.acquisition, { version: 1, first, latest });
         assert.equal(before.utmSource, "instagram");
         assert.equal(before.utmCampaign, null);
@@ -106,10 +150,17 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
         const malformed = await request("/api/quotes/partial", { ...input, id, acquisition: { first: "malformed" } }, subject);
         assert.equal(malformed.status, 200);
         assert.deepEqual((await storage.getQuote(id))!.acquisition, before.acquisition);
-        const submitted = await request(`/api/quotes/${id}/submit`, { ...input, acquisition: newer }, subject);
+        const atSubmission = makeAcquisitionTouch({ capturedAt: now + 1, landingPage: "/quote",
+          utmSource: "newsletter", utmMedium: "email", utmCampaign: "submission" })!;
+        const submitted = await request(`/api/quotes/${id}/submit`, { ...input,
+          acquisition: { version: 1, first: latest, latest: atSubmission } }, subject);
         assert.equal(submitted.status, 200, await submitted.clone().text());
         const after = (await storage.getQuote(id))!;
         assert.equal(after.isPartial, false);
+        assert.deepEqual(after.acquisition, { version: 1, first, latest: atSubmission });
+        assert.equal(after.utmSource, "tagged_other");
+        assert.equal(after.acquisition?.latest?.utmSource, "newsletter");
+        assert.equal(after.utmCampaign, "submission");
         const staleAfterSubmit = await request("/api/quotes/partial", { ...input, id }, subject);
         assert.equal(staleAfterSubmit.status, 200);
         assert.deepEqual((await storage.getQuote(id))!.acquisition, after.acquisition);

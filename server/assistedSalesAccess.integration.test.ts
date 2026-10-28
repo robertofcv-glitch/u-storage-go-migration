@@ -72,11 +72,16 @@ test("assisted sales follows active-role quotes access without a separate capabi
       for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
         const created = await request(`${prefix}/drafts`, "POST", {
           customerName: "Synthetic sales lead", customerPhone: "+525555555555", confirmNewLead: true,
+          quoteOrigin: "public", createdByAdminId: identities.root,
+          actingEmployeeId: identities.root, utmSource: "google",
         }, "sales");
         assert.equal(created.status, 201, await created.clone().text());
         const { quote } = await created.json();
         assert.equal(quote.quoteOrigin, "assisted");
+        assert.equal(quote.acquisitionAvailable, false, "uninstalled optional origin history does not block an assisted start");
         assert.equal(quote.actingEmployeeId, identities.sales);
+        assert.equal(quote.createdByAdminId, identities.sales, "creator comes from the authenticated staff account");
+        assert.equal(quote.utmSource, null, "assisted capture must not fabricate a marketing source");
         assert.equal((await request(`${prefix}/drafts/${quote.id}`, "GET", undefined, "sales")).status, 200);
         const updated = await request(`${prefix}/drafts/${quote.id}`, "PATCH", {
           customerName: "Updated synthetic sales lead", customerPhone: "+525555555555",
