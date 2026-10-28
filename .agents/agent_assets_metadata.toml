@@ -168,3 +168,31 @@ mtime_ms = 1793063586770
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/b592898e-99ae-44b9-b839-f8dc396bb303/ca53e5c1-3c8a-402c-9ea3-946b97f84bdd"
 storage_version_token = "1793063996612844"
 content_type = "image/png"
+
+[[outputs]]
+id = "nKdQsP2Hbyg4L53QPjAE-"
+uri = "file://generated-artifacts/storage-size-cards/move-in-es-assisted-desktop.png"
+type = "image"
+title = "Storage size cards — desktop"
+description = "Isolated Spanish assisted move-in fixture: equal cards, distinct variants, unavailable measurements and selected keyboard focus."
+logical_id = "0f5b0d7f-8b6c-4e7a-9feb-6cefcb37a2dc"
+content_hash = "sha256:ee66fd1ea41bb7182e6ede8cd310b8b0505186b40ff708a8852d826e2a98c739"
+size = 69813
+mtime_ms = 1793215375119
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/0f5b0d7f-8b6c-4e7a-9feb-6cefcb37a2dc/d98d87bd-aff7-40de-a96a-0112a7dcfd57"
+storage_version_token = "1793215411277183"
+content_type = "image/png"
+
+[[outputs]]
+id = "G9JGTv2UlmHM5Mf7sS5d7"
+uri = "file://generated-artifacts/storage-size-cards/move-out-en-customer-mobile-detail.png"
+type = "image"
+title = "Storage size cards — mobile"
+description = "Isolated English customer move-out fixture at 320px: long decimal values, unavailable measurements, selected checkmark and keyboard focus."
+logical_id = "99a81e82-b0e6-4db2-9774-07e730f34386"
+content_hash = "sha256:5167fc1c24cd6ab5cdd6cdecb43897f7b7cf23b87e51916212a2d853fe9576be"
+size = 55527
+mtime_ms = 1793215397511
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/99a81e82-b0e6-4db2-9774-07e730f34386/d6ffb645-760c-43af-84dc-188b1f99c241"
+storage_version_token = "1793215411963392"
+content_type = "image/png"

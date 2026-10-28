@@ -144,6 +144,16 @@ the app. Verify mobile and desktop zoom separately; do not model a viewport
 below an existing global minimum and attribute that unrelated constraint to
 the component being tested.
 
+Include fixture-only controls when diagnosing enlarged-text overflow.
+
+**Why:** An unstyled inventory input's intrinsic character width overflowed a
+narrow fixture at doubled root text size before the redesigned component did.
+Existing nearby retry and comparison controls also overflowed independently.
+
+**How to apply:** Identify the actual overflowing elements before changing the
+component. Constrain fixture-only inputs, check the component's own geometry and
+contents, and report surrounding product overflow separately rather than hiding it.
+
 Do not assume opposite horizontal-scroll commands return to an exact starting
 pixel when CSS scroll snapping is active.
 

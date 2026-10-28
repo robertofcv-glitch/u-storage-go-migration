@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { StorageReferenceSizeGrid } from "./StorageReferenceSizeGrid";
 import {
   assessExistingStorage,
   normalizeReportedStorageSizes,
@@ -147,14 +148,6 @@ export function ExistingStorageAssessment({
                 ? (es ? "Confirma espacio útil, distribución y artículos ya guardados. La comparación no garantiza que todo quepa." : "Confirm usable space, layout and items already stored. This comparison does not guarantee everything will fit.")
                 : (es ? "Revisa el espacio útil, la distribución y los artículos ya guardados. Esta comparación no garantiza que todo quepa." : "Review usable space, layout and items already stored. This comparison does not guarantee everything will fit."));
 
-  const variantLabel = (option: { usableSizeM2: number; heightM: number | null; capacityM3: number | null }) => {
-    const areaText = `${formatter.format(option.usableSizeM2)} m²`;
-    if (option.heightM !== null && option.capacityM3 !== null) return `${areaText} · ${formatter.format(option.heightM)} m · ${formatter.format(option.capacityM3)} m³`;
-    if (option.heightM !== null) return `${areaText} · ${formatter.format(option.heightM)} m`;
-    if (option.capacityM3 !== null) return `${areaText} · ${formatter.format(option.capacityM3)} m³`;
-    return `${areaText} · ${es ? "altura no indicada" : "height not listed"}`;
-  };
-
   return (
     <section className="space-y-3 rounded-xl border border-[#4E2069]/20 bg-[#F7F1FA] p-3 sm:p-4" data-testid="existing-storage-assessment">
       <div className="flex items-start gap-3">
@@ -168,22 +161,15 @@ export function ExistingStorageAssessment({
       </div>
 
       {!readOnly && <>
-        {sizes.length > 0 && <div className="flex flex-wrap gap-2" aria-label={es ? "Tamaños reportados" : "Reported sizes"}>
-          {sizes.map((option, index) => {
-            const matches = areaValue === option.usableSizeM2 && heightValue === option.heightM;
-            const key = JSON.stringify(option);
-            const selected = matches && (selectedVariant === key || (selectedVariant === null
-              && sizes.filter(size => size.usableSizeM2 === areaValue && size.heightM === heightValue).length === 1));
-            const label = variantLabel(option);
-            return <Button key={`${option.usableSizeM2}-${option.heightM}-${option.capacityM3}`} type="button" variant="outline" size="sm"
-              className="h-auto min-h-9 whitespace-normal text-left" aria-pressed={selected}
-              aria-label={`${label}${option.heightM === null && option.capacityM3 === null ? `, ${es ? "sin altura reportada" : "no height reported"}` : ""}`}
-              data-testid={`existing-storage-size-${index}`}
-              onClick={() => { setSelectedVariant(key); onChange(String(option.usableSizeM2), option.heightM === null ? "" : String(option.heightM)); }}>
-              {label}
-            </Button>;
-          })}
-        </div>}
+        {sizes.length > 0 && <StorageReferenceSizeGrid
+          isSpanish={es}
+          options={sizes}
+          area={areaValue}
+          height={heightValue}
+          testIdPrefix="existing-storage-size"
+          selectedVariant={selectedVariant}
+          onSelect={(area, height, key) => { setSelectedVariant(key); onChange(area, height); }}
+        />}
         {loading ? <p role="status" className="text-sm text-[#514659]">{copy.loading}</p>
           : failed ? <p role="alert" className="text-sm text-rose-800">{copy.failed}</p>
             : sizes.length === 0 ? <p className="text-sm text-[#514659]">{copy.empty}</p> : null}
