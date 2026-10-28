@@ -73,3 +73,15 @@ ran or why its local state differed.
 evidence. Inspect the actual reported workspace after merge; require its own
 target-specific approval if needed. Never transfer private approval receipts or
 claim signed-in success from disposable tests or capability calculations.
+
+Verify the destination screen after navigation, not just the URL and text that
+also exists on the source screen. Browser fixtures must route reactively and
+answer the destination's real authorization-read contract.
+
+**Why:** A quote test's URL changed while its static fixture kept rendering the
+list, so old assertions appeared to cover detail navigation without ever
+mounting its authorization boundary or origin evidence.
+
+**How to apply:** Assert a destination-specific control and its rendered content
+after clicking. Preserve application access checks; supply explicit synthetic
+authority in the isolated fixture rather than bypassing the boundary.

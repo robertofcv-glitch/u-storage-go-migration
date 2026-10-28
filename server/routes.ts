@@ -1448,7 +1448,7 @@ export async function registerRoutes(
       // Only pass fields that are part of InsertQuote schema
       const newQuote = await storage.createQuote({
         userId,
-        ...quoteAcquisitionUpdate(null, req.body),
+        ...await quoteAcquisitionUpdate(null, req.body),
         contactName: req.body.contactName, contactEmail: req.body.contactEmail, contactPhone: req.body.contactPhone,
         companyId: (await clientWorkspace(req, true)).companyId,
         isPartial: true,
@@ -2415,7 +2415,7 @@ export async function registerRoutes(
       const context = await clientWorkspace(req, true);
       const quote = await storage.createQuote({
         ...result.data, ...branchSelection, userId: getActiveUserId(req), companyId: context.companyId,
-        ...quoteAcquisitionUpdate(null, req.body),
+        ...await quoteAcquisitionUpdate(null, req.body),
         addOnIds: req.body.addOnIds,
         addOnQuantities: req.body.addOnQuantities,
       });
@@ -2642,7 +2642,7 @@ export async function registerRoutes(
         
         // Partner identity is separate from acquisition evidence.
         if (partner !== undefined) updateData.partner = partner;
-        Object.assign(updateData, quoteAcquisitionUpdate(existingQuote, req.body));
+        Object.assign(updateData, await quoteAcquisitionUpdate(existingQuote, req.body));
         
         const quote = await inDatabaseTransaction(async () => {
           const saved = await storage.updateQuote(id, updateData);
@@ -2935,7 +2935,7 @@ export async function registerRoutes(
           storageAvailabilityCheckedAt: storageCheckedAtOrNull(storageAvailabilityCheckedAt),
           clientNotes: clientNotes || null,
           partner: partner || null,
-          ...quoteAcquisitionUpdate(null, req.body),
+          ...await quoteAcquisitionUpdate(null, req.body),
           ...branchSelection,
         });
         // Set workflow status after creation

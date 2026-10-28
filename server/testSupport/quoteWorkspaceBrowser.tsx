@@ -35,9 +35,15 @@ const queryClient = new QueryClient({ defaultOptions: { queries: {
     return response.json();
   },
 } } });
+function AdminQuoteRoutes() {
+  return <>
+    <Route path="/admin/dashboard/quotes"><AdminQuotes /></Route>
+    <Route path="/admin/dashboard/quotes/:quoteId"><AdminQuoteDetails /></Route>
+    <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
+  </>;
+}
 const Page = location.pathname === "/__quote-status-hooks" ? StatusOptionsFixture
-  : location.pathname === "/admin/dashboard/quotes" ? AdminQuotes
-  : location.pathname.startsWith("/admin/dashboard/quotes/assisted/") ? () => <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
+  : location.pathname.startsWith("/admin/dashboard/quotes") ? AdminQuoteRoutes
   : location.pathname.startsWith("/admin") ? AdminQuoteDetails
     : location.pathname === "/dashboard/quotes" ? ClientQuotes : ClientQuoteDetails;
 createRoot(document.getElementById("root")!).render(

@@ -1074,11 +1074,13 @@ export class DatabaseStorage implements IStorage {
     const discarded = await discardedDraftIds();
     return db.select({ quote: quotes }).from(quotes).leftJoin(companies, eq(quotes.companyId, companies.id))
       .where(and(eq(quotes.userId, userId), or(isNull(quotes.companyId), eq(companies.classification, "client"), eq(companies.classification, "both"))))
-      .orderBy(desc(quotes.createdAt)).then(rows => rows.filter(row => !discarded.has(row.quote.id)).map(row => row.quote));
+      .orderBy(desc(quotes.createdAt)).then(rows => Promise.all(
+        rows.filter(row => !discarded.has(row.quote.id)).map(row => readQuoteAcquisition(row.quote))));
   }
 
   async getAllQuotes(): Promise<Quote[]> {
-    return db.select().from(quotes).orderBy(desc(quotes.createdAt));
+    const rows = await db.select().from(quotes).orderBy(desc(quotes.createdAt));
+    return Promise.all(rows.map(row => readQuoteAcquisition(row)));
   }
 
   async createQuote(quote: QuoteCreateInput, options: { deferEligibility?: boolean; customerReturn?: boolean } = {}): Promise<Quote> {
@@ -1848,7 +1850,7 @@ export class DatabaseStorage implements IStorage {
       }
       
       quotesWithDetails.push({
-        ...r.quote,
+        ...await quoteReadStage("quote-acquisition", () => readQuoteAcquisition(r.quote)),
         ...projection,
         user: r.user,
         creator,
@@ -1906,7 +1908,8 @@ export class DatabaseStorage implements IStorage {
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     const inventoryLoad = await quoteReadStage("quote-inventory", () => quoteInventoryLoad(result.quote, inventoryList));
     return {
-      ...await quoteReadStage("quote-storage-metadata", async () => readExistingStorageMetadata(await readQuoteAcquisition(result.quote))),
+      ...await quoteReadStage("quote-storage-metadata", async () => readExistingStorageMetadata(
+        await quoteReadStage("quote-acquisition", () => readQuoteAcquisition(result.quote)))),
       ...await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(result.quote)),
       user: result.user,
       creator,
@@ -3746,9 +3749,9 @@ export class DatabaseStorage implements IStorage {
     await db.delete(inventoryCatalogItems).where(eq(inventoryCatalogItems.id, id));
   }
 
-  // ===========================================
+  // -------------------------------------------
   // RATING SYSTEM OPERATIONS
-  // ===========================================
+  // -------------------------------------------
 
   // Rating operations
   async getRating(id: string): Promise<Rating | undefined> {
@@ -4557,7 +4560,7 @@ export class DatabaseStorage implements IStorage {
     return result.filter(r => r.categoryEs || r.categoryEn) as { categoryEs: string; categoryEn: string; count: number }[];
   }
 
-  // ========== Mover Profile by Phone ==========
+  // Mover Profile by Phone
   async getMoverProfileByPhone(phone: string): Promise<MoverProfile | undefined> {
     if (!phone) return undefined;
     const [profile] = await db.select().from(moverProfiles)
@@ -4567,7 +4570,7 @@ export class DatabaseStorage implements IStorage {
     return profile || undefined;
   }
 
-  // ========== WhatsApp Config ==========
+  // WhatsApp Config
   async getWhatsappConfig(): Promise<WhatsappConfig | undefined> {
     const [config] = await db.select().from(whatsappConfig);
     return config || undefined;
@@ -4595,7 +4598,7 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  // ========== Conversations (Twilio) ==========
+  // Conversations (Twilio)
   async getConversation(id: string): Promise<Conversation | undefined> {
     const [conv] = await db.select().from(conversations).where(eq(conversations.id, id));
     return conv || undefined;
@@ -4630,7 +4633,7 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  // ========== Messages (Twilio) ==========
+  // Messages (Twilio)
   async getMessage(id: string): Promise<Message | undefined> {
     const [msg] = await db.select().from(messagesTable).where(eq(messagesTable.id, id));
     return msg || undefined;
@@ -4675,7 +4678,7 @@ export class DatabaseStorage implements IStorage {
     return updated || undefined;
   }
 
-  // ========== Conversation Assignments ==========
+  // Conversation Assignments
   async getConversationAssignments(conversationId: string): Promise<ConversationAssignment[]> {
     return db.select().from(conversationAssignments)
       .where(eq(conversationAssignments.conversationId, conversationId))
@@ -4695,7 +4698,7 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  // ========== WhatsApp Admin Inbox Conversations ==========
+  // WhatsApp Admin Inbox Conversations
   async getWhatsappConversations(filters?: { status?: string; assignedAgentId?: string; unassigned?: boolean }): Promise<WhatsappConversation[]> {
     const conditions = [];
     if (filters?.status) {
@@ -4746,7 +4749,7 @@ export class DatabaseStorage implements IStorage {
     return result?.total || 0;
   }
 
-  // ========== WhatsApp Admin Inbox Messages ==========
+  // WhatsApp Admin Inbox Messages
   async getWhatsappMessages(conversationId: string): Promise<WhatsappMessage[]> {
     return db.select().from(whatsappMessages)
       .where(eq(whatsappMessages.conversationId, conversationId))
@@ -4765,7 +4768,7 @@ export class DatabaseStorage implements IStorage {
     return msg;
   }
 
-  // ========== CRM Outbox (Salesforce lead mirroring) ==========
+  // CRM Outbox (Salesforce lead mirroring)
   async createCrmOutboxEntry(data: InsertCrmOutbox): Promise<CrmOutbox> {
     const [entry] = await db.insert(crmOutbox).values(data).returning();
     return entry;
@@ -4853,7 +4856,7 @@ export class DatabaseStorage implements IStorage {
     return stats;
   }
 
-  // ========== U-Storage branches ==========
+  // U-Storage branches
 
   async getUstorageBranches(): Promise<UstorageBranch[]> {
     return db.select().from(ustorageBranches).orderBy(asc(ustorageBranches.region), asc(ustorageBranches.name));

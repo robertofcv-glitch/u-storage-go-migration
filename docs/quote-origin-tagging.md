@@ -1,5 +1,40 @@
 # Quote origin tagging
 
+## Optional rollout and retained-schema compatibility
+
+Basic quote viewing, assisted metrics, capture, resume and submission do **not**
+require `quotes.acquisition`. The base ORM intentionally excludes this staged
+column. Migration `0068_quote_acquisition.sql` remains its explicit schema and
+immutable-evidence authority; this repair does not execute it on any managed
+target or add build/startup/request DDL.
+
+Reads extract this field through whole-row JSON and report
+`acquisitionAvailable=false` when the column is absent. This means **unavailable
+detailed evidence**, not recorded-null history. Existing bounded flat origin
+fields remain visible separately. An installed column reports true even when
+null; existing detailed evidence stays visible even if write guards are absent.
+Read availability is never permission to write.
+
+Protected metadata persistence requires the JSONB column and the enabled,
+unconditional, row-level BEFORE UPDATE OF acquisition trigger connected to the
+reviewed PL/pgSQL function body. Column-only, disabled/missing, wrong-event or
+same-named no-op guards fail this capability check. Unexpected catalog/query
+errors propagate; they are not interpreted as absent metadata. There is no
+capability cache, so a retry can observe a separately approved completed rollout.
+
+Before full readiness, a new public capture retains the bounded flat projection;
+later autosaves/submission preserve that existing legacy attribution and do not
+acknowledge detailed history as saved. Once fully installed, public drafts retain
+their immutable first arrival, advance only a coherent newer latest referral,
+and write final submitted metadata in the same transaction **before** setting
+the quote nonpartial. Submission must explicitly read/write this optional
+metadata, not spread it into a base ORM UPDATE that cannot persist it.
+
+Do not use broad schema push/reconciliation to remove an already-installed
+optional column or assume an ORM diff installs its SQL guard. Any complete
+rollout needs separate target-specific approval and preservation of existing
+evidence. See `docs/quote-loading-release-handoff.md` for verification boundaries.
+
 ## What is recorded
 
 This is bounded first-party, browser-supplied evidence, not an advertising-platform

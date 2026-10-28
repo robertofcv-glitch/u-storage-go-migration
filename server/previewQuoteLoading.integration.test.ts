@@ -9,6 +9,10 @@ import { freshLaunchState } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { installPrivateConsole } from "./privateLogging";
+import { readFile } from "node:fs/promises";
+import { storage } from "./storage";
+import { quoteAcquisitionReady } from "./services/quoteAcquisitionMetadata";
+import { makeAcquisitionTouch } from "@shared/quoteAttribution";
 
 test("admin HTTP list/detail retry, denied access and retained closures with missing optional schema", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -38,7 +42,9 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address(); assert.ok(address && typeof address !== "string");
     const request = (path: string) => fetch(`http://127.0.0.1:${address.port}${path}`);
-    assert.equal((await request("/api/impersonate/current")).status, 200);
+    const session = await request("/api/impersonate/current");
+    assert.equal(session.status, 200);
+    const actor = (await session.json()).user.id;
     await db.execute(sql`INSERT INTO users(id,email,full_name) VALUES ('fixture-customer','customer@example.test','Synthetic customer')`);
     await db.execute(sql`INSERT INTO quotes(id,user_id,from_address,to_address,home_size,service_mode,is_partial,quote_origin)
       VALUES ('fixture-saved','fixture-customer','Synthetic origin','Synthetic destination','studio','general_move',false,'public'),
@@ -56,6 +62,63 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
       return body.quotes[0];
     };
     assert.equal((await read()).commercialEvidenceUnavailable, false);
+    const first = makeAcquisitionTouch({ landingPage: "/", capturedAt: Date.now() - 1000, utmSource: "google" })!;
+    const latest = makeAcquisitionTouch({ landingPage: "/quote", capturedAt: Date.now(), utmSource: "instagram" })!;
+    const acquisition = { version: 1 as const, first, latest };
+    await db.execute(sql`INSERT INTO quotes(id,from_address,to_address,home_size,service_mode,is_partial,quote_origin,created_by_admin_id,acting_employee_id,utm_source)
+      VALUES ('fixture-open','Synthetic origin','Synthetic destination','studio','general_point_to_point',true,'assisted',${actor},${actor},'legacy')`);
+    const optionalReads = async (available: boolean, evidence: unknown) => {
+      const list = await request(path);
+      assert.equal(list.status, 200);
+      const saved = (await list.json()).quotes.find((q: any) => q.id === "fixture-saved");
+      assert.equal(saved.acquisitionAvailable, available);
+      assert.deepEqual(saved.acquisition, evidence);
+      const detail = await request(`${path}/fixture-saved`);
+      assert.equal(detail.status, 200);
+      assert.deepEqual((await detail.json()).quote.acquisition, evidence);
+      for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
+        const drafts = await request(`${prefix}/drafts`);
+        assert.equal(drafts.status, 200);
+        const open = (await drafts.json()).drafts.find((q: any) => q.id === "fixture-open");
+        assert.ok(open);
+        assert.equal(open.acquisitionAvailable, available);
+        assert.equal(open.utmSource, "legacy");
+        const resumed = await request(`${prefix}/drafts/fixture-open`);
+        assert.equal(resumed.status, 200);
+        assert.equal((await resumed.json()).quote.acquisitionAvailable, available);
+        const metrics = await request(`${prefix}/metrics`);
+        assert.equal(metrics.status, 200);
+        assert.ok((await metrics.json()).startedCount >= 1);
+      }
+    };
+    await optionalReads(false, null);
+    await db.execute(sql`ALTER TABLE quotes ADD COLUMN acquisition jsonb`);
+    await db.execute(sql`UPDATE quotes SET acquisition=${JSON.stringify(acquisition)}::jsonb WHERE id='fixture-saved'`);
+    await optionalReads(true, acquisition); // Installed history remains visible without write authority.
+    assert.equal(await quoteAcquisitionReady(), false);
+    await assert.rejects(storage.updateQuote("fixture-open", { acquisition, contactName: "Must roll back" }),
+      (error: any) => error.code === "QUOTE_ACQUISITION_UNAVAILABLE");
+    assert.equal((await storage.getQuote("fixture-open"))!.contactName, null);
+    const migration = await readFile("migrations/0068_quote_acquisition.sql", "utf8");
+    await db.execute(sql.raw(migration));
+    assert.equal(await quoteAcquisitionReady(), true);
+    await optionalReads(true, acquisition);
+    await storage.updateQuote("fixture-open", { acquisition });
+    await assert.rejects(storage.updateQuote("fixture-saved", { acquisition: { ...acquisition, latest: first } }));
+    for (const damage of [
+      "ALTER TABLE quotes DISABLE TRIGGER quote_acquisition_guard",
+      "DROP TRIGGER quote_acquisition_guard ON quotes",
+      "CREATE OR REPLACE FUNCTION guard_quote_acquisition() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+      "DROP TRIGGER quote_acquisition_guard ON quotes; CREATE TRIGGER quote_acquisition_guard AFTER UPDATE OF acquisition ON quotes FOR EACH ROW EXECUTE FUNCTION guard_quote_acquisition()",
+    ]) {
+      await db.execute(sql.raw(damage));
+      assert.equal(await quoteAcquisitionReady(), false);
+      await optionalReads(true, acquisition);
+      await assert.rejects(storage.updateQuote("fixture-open", { acquisition }),
+        (error: any) => error.code === "QUOTE_ACQUISITION_UNAVAILABLE");
+      await db.execute(sql.raw(migration));
+    }
+    await db.execute(sql`DELETE FROM quotes WHERE id='fixture-open'`);
     await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name)
       VALUES ('fixture-mover','fixture-customer','Historical Mover')`);
     await db.execute(sql`INSERT INTO quote_invitations(id,quote_id,mover_profile_id,status,email_status,message)
@@ -103,19 +166,27 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
     assert.equal((await request(`${path}/fixture-closed`)).status, 410);
     await db.execute(sql`ALTER TABLE quotes RENAME COLUMN commercial_stage TO fixture_retained_stage`);
     assert.equal((await request(path)).status, 503);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts")).status, 503);
+    assert.equal((await request("/api/admin/assisted-quotes/metrics")).status, 500);
     const failedDetail = await request(`${path}/fixture-saved`);
     assert.equal(failedDetail.status, 503);
     assert.deepEqual(await failedDetail.json(), {
-      code: "QUOTE_DETAIL_UNAVAILABLE", message: "Quote could not be loaded. Please retry.",
+      code: "QUOTE_VIEW_UNAVAILABLE", message: "Quote viewing authority could not be verified. Please retry.",
     });
     await db.execute(sql`ALTER TABLE quotes RENAME COLUMN fixture_retained_stage TO commercial_stage`);
     await read(); // Retry after actual required-schema recovery, not an empty success.
+    assert.equal((await request("/api/admin/assisted-quotes/drafts")).status, 200);
+    assert.equal((await request("/api/admin/assisted-quotes/metrics")).status, 200);
     identity = "";
     assert.equal((await request(path)).status, 401);
     assert.equal((await request(`${path}/fixture-saved`)).status, 401);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts")).status, 401);
+    assert.equal((await request("/api/admin/assisted-quotes/metrics")).status, 401);
     identity = "fixture-client";
     assert.equal((await request(path)).status, 403);
     assert.equal((await request(`${path}/fixture-saved`)).status, 403);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts")).status, 403);
+    assert.equal((await request("/api/admin/assisted-quotes/metrics")).status, 403);
     const client = await (await request("/api/impersonate/current")).json();
     await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES (${client.user.id},'client')`);
     await db.execute(sql`INSERT INTO quotes(id,user_id,from_address,to_address,home_size,service_mode,is_partial)

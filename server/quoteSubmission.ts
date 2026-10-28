@@ -115,11 +115,12 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const { quoteInventoryLoad } = await import("./services/inventoryLoad");
       const inventoryLoad = await quoteInventoryLoad(quote, inventory, tx, true);
       const submittedAt = new Date();
-      const { acquisition, ...originFields } = quoteAcquisitionUpdate(await readQuoteAcquisition(quote, tx), req.body);
+      const { acquisition, ...legacyAttribution } = await quoteAcquisitionUpdate(
+        await readQuoteAcquisition(quote, tx), req.body, tx);
       await writeQuoteAcquisition(quote.id, acquisition, tx);
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
-        ...originFields,
+        ...legacyAttribution,
         finalReview: { ...quote.finalReview, inventoryLoad },
         // Unverified intake must not trigger partner solicitation.
         workflowStatus: ownerId ? "solicited" : "intake",

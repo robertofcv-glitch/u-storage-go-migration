@@ -1,4 +1,152 @@
-## Current handoff: retained bidding schema (2026-10-26)
+## Current handoff: optional acquisition compatibility (2026-10-28)
+
+**Status: source/build compatibility and disposable authenticated regressions;
+published recovery is not claimed. No managed database mutation, backfill,
+publication or production restart was performed.**
+
+### Incident and target evidence
+
+The supplied incident at 17:46:44 UTC correlates quote/draft HTTP 503 with
+PostgreSQL 42703 and the authored identifier `quotes.acquisition`. Available
+published logs corroborate the same `quote-base` failure on assisted drafts at
+17:49:00 / 17:49:06 UTC, and `quote-schema-not-ready` on assisted start at
+17:49:21 UTC. The serving build still expects this optional column in its base
+shape. Existing local uncommitted corrections were preserved and completed;
+their presence in the workspace is **not** deployment evidence.
+
+Read-only deployment metadata reports a successful public Autoscale deployment
+at `https://u-storage-go.com.mx`; it does not establish that this patch is live.
+Production catalog inspection was attempted but rejected because the session
+lacks authenticated production-database access. No production schema inventory
+or signed-in production recovery is asserted.
+
+The fork initially had no running application process. The existing
+`Start application` launcher was started and reported `server.started`, port
+5000, at 17:53:45 UTC. Its selected target is a marker-verified loopback
+rehearsal on port 55439, dataset fingerprint `4cd868e2692dd9c2`, **not** the
+managed development target or production. Read-only catalog inspection of that
+actual target found `utm_source` and `commercial_stage` present, with both
+`acquisition` and its guard absent. No acquisition migration was applied there.
+The existing launcher was not modified or given new schema authority.
+
+Read-only source storage calls against that actual rehearsal loaded four
+retained quotes, their unavailable-history markers, a retained detail, and the
+metrics source collection (five assisted records). These are actual target
+reads, not synthetic HTTP authentication or a claim of a real signed-in UI
+session. Requests through the development proxy to quote list, assisted drafts
+and assisted metrics returned 401 without a session. The screenshot of
+`/admin/dashboard/quotes` reached the public landing page; the protected preview
+UI was **not visually verified with real authentication**. No bypass was added.
+
+### Compatibility and evidence boundary
+
+* Base quote ORM queries/default inserts/readiness no longer require acquisition.
+  List/detail/draft reads recover optional installed evidence explicitly, with
+  `acquisitionAvailable` distinguishing missing schema from installed-null data.
+* Basic public and assisted capture/resume and public submission keep working
+  without the optional rollout. First-capture flat attribution is retained;
+  subsequent saves never manufacture detailed history or rewrite that legacy
+  evidence while the rollout is unavailable.
+* Complete installation requires the JSONB column plus the exact reviewed,
+  enabled row BEFORE UPDATE guard and function body, not matching names alone.
+  Partial installation remains readable but never authorizes protected writes.
+  Explicit unavailable metadata writes fail atomically; unexpected DB failures
+  remain failures.
+* Submission reads saved optional evidence under the row lock, preserves first
+  arrival, persists a newer latest referral and its coherent flat projection,
+  then freezes submission in the same transaction. This closes the dropped
+  Promise/ORM-excluded-property paths in the initial local correction.
+* A base-list failure is never described as an available base list. Both failures
+  show both retry controls and unknown totals, not a successful empty state.
+  Either usable collection remains reachable in list and Kanban when the other
+  fails. Required-schema/authority failures remain errors.
+* Permissions, staff credit, draft privacy/discard, audit, frozen offers,
+  payments, dispatch, bidding and outbound safety are unchanged.
+
+### Verification packet
+
+Disposable marker-verified databases use only synthetic records and synthetic
+provider sessions. Coverage includes absent, column-only, complete and damaged
+guard installations; nonempty authorized list/detail/draft/metrics; ordinary
+capture/resume/submission; installed evidence fidelity; submission-only referral
+updates; first/latest immutability; atomic rejected writes; missing required
+schema/retry; unexpected error propagation; and denied anonymous/client access.
+Browser coverage uses controlled fixture responses, not the rehearsal database:
+Spanish/English list/Kanban, both failures, either partial failure, both retry
+controls, retained rows, no false empty state, and opening retained details.
+
+**Result:** after synchronizing the overlapping main-branch correction, all 13
+files listed below passed together in one disposable run, including routed
+detail/unavailable-history checks and the retained one-step authenticated
+creation/freeze regression. The merged result preserves atomic origin
+initialization before finalizing a new one-step quote, without making optional
+history mandatory for ordinary capture. Typecheck/dropdown audit and the normal
+production build passed again against this same integrated source. The preview
+workflow restarted cleanly at 18:26:02 UTC.
+Earlier failed fixture runs are not counted as passing evidence; required-schema
+failures still occur at their original authority/read boundaries.
+
+Completion validation also passed typecheck, ancillary services, direct
+allocation, sourcing/bidding, organization management and code review. The first
+`mover-setup` run timed out after 15 seconds waiting for the browser `load` event
+on its fleet page; the other five files in that packet passed. The exact complete
+six-file command then passed in isolation without source changes or relaxed
+product/test rules. This unrelated navigation timeout is disclosed rather than
+treated as an acquisition compatibility failure.
+
+```sh
+node scripts/run-isolated-tests.mjs \
+  server/previewQuoteLoading.integration.test.ts \
+  server/quoteSubmission.integration.test.ts \
+  server/services/quoteAttribution.test.ts \
+  server/assistedSalesAccess.integration.test.ts \
+  server/assistedSalesAccess.browser.test.ts \
+  server/previewQuoteLoading.browser.test.ts \
+  server/quoteAttribution.browser.test.ts \
+  server/assistedQuoteStart.integration.test.ts \
+  server/adminQuoteVisibility.integration.test.ts \
+  server/services/finalOffers.db.test.ts \
+  server/services/quoteFinance.db.test.ts \
+  shared/quoteAttribution.test.ts client/src/lib/attribution.test.ts
+npm run check
+npm run build
+```
+
+The normal build was run without installing optional schema or adding build
+hooks. Existing bundle-size/import.meta warnings are not proof of runtime
+failure or a compiled-release functional test; broad compiled-release
+validation remains its separate existing work item.
+
+Early runs exposed fixture/assertion issues, not reasons to relax the product:
+synthetic rows must include the required canonical service mode; guest capture
+must still return only an ID; required-schema failures can occur in the viewing
+authority guard before the detail handler. The browser harness also now routes
+list-to-detail navigation reactively and checks the actual details tab rather
+than accepting a changed URL while still rendering the list.
+
+### Separately authorized release checklist
+
+1. Approve a bounded current-code release and identify its source/build and actual
+   database target. **Do not apply acquisition migration merely to fix viewing.**
+   Review any publishing schema diff and reject destructive removal of already
+   installed optional evidence; a code compatibility release is not approval of
+   broad schema push, backfill or guard/feature activation.
+2. Refresh read-only catalog metadata on the actual published target when access
+   is authorized. Preserve all existing optional values and guards. A complete
+   origin rollout is a separate decision with target-specific approval.
+3. With real authorized Ventas/Commercial/superadmin sessions, read saved quotes,
+   started drafts, detail and assisted metrics; switch list/Kanban and retry.
+   Check safe request diagnostics for absence of the old acquisition failures.
+   Verify forbidden roles still receive 401/403 and unavailable history is
+   labeled accurately. Do not create live records, submit, deliver or charge as
+   part of this read-only recovery check.
+4. Only report published recovery after those real signed-in reads succeed.
+   Local source tests, a successful build, a task merge, startup logs or the
+   public landing screenshot alone do not establish that outcome.
+
+---
+
+## Historical handoff: retained bidding schema (2026-10-26)
 
 **Status: code compatibility is tested in disposable fixtures; published recovery
 is pending a separately approved release and real authorized list/detail reads.**

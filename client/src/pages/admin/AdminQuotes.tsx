@@ -162,8 +162,8 @@ export default function AdminQuotes() {
 
   const quotes = useMemo(() => {
     const raw = quotesQuery.data;
-    return (Array.isArray(raw) ? raw : raw?.quotes) || [];
-  }, [quotesQuery.data]);
+    return quotesQuery.isError ? [] : (Array.isArray(raw) ? raw : raw?.quotes) || [];
+  }, [quotesQuery.data, quotesQuery.isError]);
   // Filtering uses only owners already disclosed by the permitted collection.
   // The eligible-owners endpoint is for assigning an owner, not for viewing.
   const owners = useMemo(() => [...new Map(quotes.flatMap(quote =>
@@ -424,11 +424,15 @@ export default function AdminQuotes() {
                   : submitted.some(quote => quote.commercialEvidenceUnavailable) && <div role="status" data-testid="commercial-evidence-unavailable" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{spanish ? "Las cotizaciones sin etapa formal aparecen en Nueva. La verificación de evidencia sigue pendiente para algunas; no se confirman pagos ni se eliminan obligaciones." : "Quotes without a formal stage appear in New. Evidence verification remains pending for some; no payments are confirmed or obligations removed."} <Button variant="outline" size="sm" onClick={() => quotesQuery.refetch()}>{spanish ? "Reintentar verificación" : "Retry verification"}</Button></div>}
                 {assistedAccess && assistedQuery.isLoading && <p role="status" className="mb-3 rounded-lg border border-[#4e2069]/15 bg-[#f7f3f8] p-3 text-sm text-muted-foreground">{spanish ? "Cargando cotizaciones iniciadas para completar la lista del equipo…" : "Loading Started quotes to complete the team worklist…"}</p>}
                 {assistedAccess && assistedQuery.isError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                  <span>{spanish ? "La lista base sigue disponible, pero algunas cotizaciones iniciadas no se pudieron cargar; los totales de trabajo pueden estar incompletos." : "The base list is available, but some Started quotes could not be loaded; team work totals may be incomplete."}</span>
+                  <span>{quotesQuery.isError
+                    ? spanish ? "No se pudieron cargar la lista base ni las cotizaciones iniciadas. Reintenta ambas consultas; no se pueden verificar los totales." : "Neither the base list nor Started quotes could be loaded. Retry both requests; totals cannot be verified."
+                    : quotesQuery.isLoading
+                      ? spanish ? "Las cotizaciones iniciadas no se pudieron cargar; la lista base aún se está cargando." : "Started quotes could not be loaded; the base list is still loading."
+                      : spanish ? "La lista base sigue disponible, pero algunas cotizaciones iniciadas no se pudieron cargar; los totales de trabajo pueden estar incompletos." : "The base list is available, but some Started quotes could not be loaded; team work totals may be incomplete."}</span>
                   <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
                 </div>}
-                {!quotesQuery.isError && <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />}
-                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={(id, quote) => {
+                <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />
+                {!(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading || quotesQuery.isError || quotesQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={(id, quote) => {
                   const origin = (quote?.quoteOrigin || "").toLowerCase();
                   const isDraft = quote ? salesStage(quote) === "draft" : false;
                   const route = isDraft && (origin === "public" || origin === "assisted")
@@ -436,7 +440,7 @@ export default function AdminQuotes() {
                     : `/admin/dashboard/quotes/${id}`;
                   setLocation(route);
                 }} onDelete={quote => <SuperAdminDelete key={`delete-${quote.id}`} kind="quotes" id={quote.id} compact />} /> :
-                  <div className="rounded-xl border border-dashed bg-[#fbf9fc] px-5 py-12 text-center">
+                  !quotesQuery.isError && !quotesQuery.isLoading && (!assistedAccess || (!assistedQuery.isError && !assistedQuery.isLoading)) && <div className="rounded-xl border border-dashed bg-[#fbf9fc] px-5 py-12 text-center">
                     <FileText className="mx-auto h-8 w-8 text-[#8d7d96]" />
                     <p className="mt-3 font-semibold">{worklist.length === 0 ? (spanish ? "Aún no hay solicitudes" : "No requests yet") : (spanish ? "No hay coincidencias" : "No matching work")}</p>
                     <p className="mt-1 text-sm text-muted-foreground">{worklist.length === 0 ? (spanish ? "Las solicitudes aparecerán aquí al guardarse o enviarse." : "Requests appear here when saved or submitted.") : (spanish ? "Prueba cambiando la búsqueda o los filtros." : "Try adjusting your search or filters.")}</p>

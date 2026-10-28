@@ -19,6 +19,7 @@ export const quoteReadDependencies = {
   "quote-people": [users],
   "quote-mover": [moverProfiles],
   "quote-storage-metadata": [quotes],
+  "quote-acquisition": [quotes],
 } as const;
 export type QuoteReadStage = keyof typeof quoteReadDependencies;
 export const quoteReadStages = new Set<string>(Object.keys(quoteReadDependencies));

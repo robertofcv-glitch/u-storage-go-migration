@@ -115,3 +115,17 @@ live save.
 **How to apply:** Keep development preparation, publication and verified live
 capture as separate outcomes. Do not replay a customer's failed submission or
 lift outbound safeguards to verify saving.
+
+Treat optional detailed origin history as independent from base quote
+availability; a partial rollout can expose existing history without granting
+protected-write authority.
+
+**Why:** An origin-tracking rollout made saved quotes, assisted drafts, metrics
+and saving depend on an uninstalled optional field. Installing that field merely
+to suppress read failures would conflate incident recovery with feature approval.
+
+**How to apply:** Preserve legacy origin attribution and any installed modern
+history. Keep missing evidence explicit, require the complete reviewed protection
+for new history writes, and separate source/build tests, actual preview reads and
+real signed-in published recovery. Never promote a partial installation into
+write readiness or migrate a target just to restore basic quote visibility.

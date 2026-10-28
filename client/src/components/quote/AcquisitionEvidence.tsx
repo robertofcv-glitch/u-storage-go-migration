@@ -1,10 +1,9 @@
-import * as React from "react";
 import type { AcquisitionTouch, QuoteAcquisition } from "@shared/quoteAttribution";
 
 export function AcquisitionEvidence({ acquisition, available, es }: { acquisition?: QuoteAcquisition | null; available?: boolean; es: boolean }) {
   if (available === false) return <p className="text-xs text-muted-foreground">{es
-    ? "Historial detallado de llegadas no disponible. Los campos de origen disponibles se muestran por separado."
-    : "Detailed arrival history is unavailable. Available origin fields are shown separately."}</p>;
+    ? "Historial detallado de llegadas no disponible. Los campos de origen disponibles se muestran por separado; este historial no es necesario para guardar cotizaciones."
+    : "Detailed arrival history is unavailable. Available origin fields are shown separately; this history is not required to save quotes."}</p>;
   if (!acquisition) return <p className="text-xs text-muted-foreground">{es
     ? "Historial de llegadas: No registrado. Los campos anteriores, si existen, son datos heredados sin historial verificado."
     : "Arrival history: Not recorded. Existing fields, if any, are legacy data without verified touch history."}</p>;
