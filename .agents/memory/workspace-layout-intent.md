@@ -1,0 +1,19 @@
+---
+name: Workspace visible-width intent
+description: User-corrected requirement for fluid dashboard workspaces instead of narrow right-offset pages.
+---
+
+Use the full visible workspace width remaining beside the sidebar, minus normal
+padding. The workspace must expand when the sidebar collapses and resize with the
+window. Do not treat a fixed-width centered or right-indented column as the
+approved layout for this platform.
+
+**Why:** The user rejected the Sales visual refresh as still too narrow and
+offset to the right, clarified "full width of visible space," and explicitly
+warned against using that rejected treatment for the rest of the workspaces.
+
+**How to apply:** Establish actual rendered alignment with the viewport and
+visible sidebar, not width relative to an already-offset parent. Keep ordinary
+top/side gutters and readable content within the full-width page. Fix the Sales
+layout first; this standing design constraint does not authorize unrelated
+workspace changes.

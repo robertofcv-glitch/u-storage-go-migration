@@ -74,3 +74,4 @@
 - [Assisted origin intent](assisted-origin-intent.md) — show assisted capture and its authenticated creator; never fabricate marketing details or acknowledge dropped origin history.
 - [Unified Mover supply workspace](mover-supply-workspace-intent.md) — one onboarding hub; superadmin-only waivers, company approval separate from readiness, finance visibility first.
 - [Quote navigation intent](quote-navigation-intent.md) — separate sidebar pages were explicitly chosen over tabs or stacked panels; capture URLs and commercial authority stay independent.
+- [Workspace visible width](workspace-layout-intent.md) — use the full visible area beside the sidebar; the narrow, right-offset Sales refresh was explicitly rejected.
