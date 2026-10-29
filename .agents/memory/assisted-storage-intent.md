@@ -76,3 +76,16 @@ evidence separate from stale or operational capacity requirements.
 and service policy. Reject unavailable or invalid selections explicitly rather
 than substituting a nearby branch. Report unavailable rental listings honestly
 without treating them as evidence that an otherwise valid branch is invalid.
+
+Support bodega-to-bodega moves, including rental of a destination bodega, and
+compare origin and destination sizes within that experience. Ask for both sizes
+only on the screen where the client chooses whether they want a bodega or
+already have one, not earlier.
+
+**Why:** The user explicitly requested transfers, size comparison and this
+placement of the measurement questions.
+
+**How to apply:** Keep each endpoint's identity and measurements independent;
+the earlier move-out-only rental restriction must not prevent renting a
+destination unit in a two-bodega journey. Preserve optional origin disclosure
+and the post-submission boundary for external rental actions.
