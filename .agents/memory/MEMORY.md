@@ -71,3 +71,4 @@
 - [Submit before storage reservation](storage-submit-first.md) — save moving requests before optional rental exits; receipt authority is narrow and handoff must not mutate frozen evidence.
 - [All-user draft discard](all-user-draft-discard.md) — superadmin scope includes eligible customer drafts; preserve history and ordinary assisted creator-only access.
 - [Assisted origin intent](assisted-origin-intent.md) — show assisted capture and its authenticated creator; never fabricate marketing details or acknowledge dropped origin history.
+- [Unified Mover supply workspace](mover-supply-workspace-intent.md) — one onboarding hub; superadmin-only waivers, company approval separate from readiness, finance visibility first.
