@@ -1,6 +1,6 @@
 export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-overview", label: { en: "Overview", es: "Resumen" }, routes: ["/admin/dashboard", "/admin/dashboard/analytics", "/admin/dashboard/activity"] },
-  { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"] },
+  { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/commercial-overview", "/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"] },
   { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/partner-documents", "/admin/dashboard/partners", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
   { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/services", "/admin/dashboard/ratings", "/admin/dashboard/communications", "/admin/dashboard/whatsapp-inbox", "/admin/dashboard/ai-agent"] },
   { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/blog"] },
@@ -68,6 +68,19 @@ export function reconcileAdminWorkspaceLayout(
       const index = items.findIndex(item => item.href === "/admin/dashboard/quotes");
       items.splice(index + (after ? 1 : 0), 0, { href, workspaceKey, position: 0 });
       seenRoutes.add(href);
+    }
+  }
+
+  // New overview precedes existing Sales work, including legacy custom groups.
+  // Do not overwrite an explicitly saved placement.
+  const overview = "/admin/dashboard/commercial-overview";
+  if (!seenRoutes.has(overview)) {
+    for (const [workspaceKey, items] of grouped) {
+      const index = items.findIndex(item => ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes"].includes(item.href));
+      if (index < 0) continue;
+      items.splice(index, 0, { href: overview, workspaceKey, position: 0 });
+      seenRoutes.add(overview);
+      break;
     }
   }
 

@@ -36,6 +36,7 @@ export interface SidebarLink {
 export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard", label: "Overview", labelEs: "Resumen", icon: LayoutDashboard, permission: "module:dashboard" },
   { href: "/admin/dashboard/analytics", label: "Analytics", labelEs: "Analíticas", icon: BarChart3, permission: "module:analytics" },
+  { href: "/admin/dashboard/commercial-overview", label: "Commercial overview", labelEs: "Resumen comercial", icon: BarChart3, permission: "module:quotes" },
   { href: "/admin/dashboard/assisted-sales", label: "Assisted sales", labelEs: "Venta asistida", icon: UserRoundPlus, permission: "module:quotes" },
   { href: "/admin/dashboard/quotes", label: "Quotes", labelEs: "Cotizaciones", icon: FileText, permission: "module:quotes" },
   { href: "/admin/dashboard/quote-stages", label: "Quote stages", labelEs: "Etapas de cotización", icon: CalendarClock, permission: "module:quotes" },

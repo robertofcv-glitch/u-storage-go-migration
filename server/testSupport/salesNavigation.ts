@@ -1,7 +1,7 @@
 import type { Page } from "playwright";
 
 // Use the same sidebar links on desktop and in the mobile drawer.
-export async function navigateSalesSection(page: Page, section: "assisted-sales" | "quotes" | "quote-stages") {
+export async function navigateSalesSection(page: Page, section: "commercial-overview" | "assisted-sales" | "quotes" | "quote-stages") {
   const href = `/admin/dashboard/${section}`;
   await page.locator(`nav a[href="${href}"]`).first().waitFor({ state: "attached" });
   let link = page.locator(`nav a[href="${href}"]:visible`);

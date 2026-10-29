@@ -6,7 +6,7 @@ import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "./adminWorkspaces";
 
 test("separate sales pages and unchanged capture URLs require selected-role quote access", () => {
-  for (const path of ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes",
+  for (const path of ["/admin/dashboard/commercial-overview", "/admin/dashboard/assisted-sales", "/admin/dashboard/quotes",
     "/admin/dashboard/quote-stages", "/admin/dashboard/quotes/assisted",
     "/admin/dashboard/quotes/assisted/saved?lang=es", "/admin/dashboard/quotes/saved"]) {
     for (const permissions of [[], ["module:settings"], ["capability:quotes:assisted"]])

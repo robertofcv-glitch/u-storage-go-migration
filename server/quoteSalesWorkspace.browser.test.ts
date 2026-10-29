@@ -20,7 +20,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
     server: { middlewareMode: true, hmr: { server } }, appType: "custom",
   });
-  app.get(["/admin/dashboard/quotes", "/admin/dashboard/assisted-sales", "/admin/dashboard/quote-stages"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+  app.get(["/admin/dashboard/commercial-overview", "/admin/dashboard/quotes", "/admin/dashboard/assisted-sales", "/admin/dashboard/quote-stages"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -29,7 +29,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
   const context = await browser.newContext({ reducedMotion: "reduce" });
   let permission = ["module:quotes"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
-  let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0;
+  let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0, outcomeReads = 0, metricsReads = 0;
+  let failResults = false, denyReport = false;
   let holdAttribution = false, holdQuotes = false, evidenceRecovered = false;
   let releaseAttribution: (() => void) | undefined, releaseQuotes: (() => void) | undefined;
   let contactsOnly = false;
@@ -105,7 +106,10 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         unknown: zero ? [] : ["legacy"], scope: "all_available_history",
       } });
     }
-    if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ json: commercialOutcomeReport({
+    if (p === "/api/admin/quotes/my-sales-results") {
+      outcomeReads++;
+      if (failResults || denyReport) return route.fulfill({ status: denyReport ? 403 : 503, json: {} });
+      return route.fulfill({ json: commercialOutcomeReport({
       quotes: zero ? [] : ["confirmed", "completed", "cancelled"].map(stage => ({
         id: stage, commercialStage: stage, commercialConfirmedAt: "2026-10-01", ownerAtConfirmationId: "admin-fixture",
         priceProposalVersion: 1,
@@ -119,6 +123,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       receipts: [], refunds: [], financeEvents: [],
       cancellations: [{ id: "c", quoteId: "cancelled", status: "cancelled", approvedBy: "admin-fixture", refundAmount: "700.00", calculation: { paid: "1500.00", currency: "MXN" } }],
     }) });
+    }
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ status: failDrafts ? 503 : 200, json: {
       drafts: zero || contactsOnly ? [] : [...Array.from({ length: 7 }, (_, i) => ({
         id: `draft-${i}`, contactName: `Synthetic draft ${i}`, quoteOrigin: "assisted", discard: { allowed: i === 0 },
@@ -126,7 +131,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       { id: "draft-1", contactName: "Duplicated draft" }, { id: "sent", contactName: "Stale submitted cache" }],
       discard: { allowed: true, available: true },
     } });
-    if (p === "/api/admin/assisted-quotes/metrics") return route.fulfill({ json: { submittedCount: 99, firstFollowUpCount: 12 } });
+    if (p === "/api/admin/assisted-quotes/metrics") { metricsReads++; return route.fulfill({ json: { submittedCount: 99, firstFollowUpCount: 12 } }); }
     if (p.endsWith("eligible-owners")) return route.fulfill({ json: { teamMembers: [{ id: "replacement", fullName: "Replacement owner" }] } });
     return route.fulfill({ json: {} });
   };
@@ -148,6 +153,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       const es = lang === "es";
       role = width === 1440 ? "commercial" : "ventas";
       permission = width === 320 ? ["*"] : ["module:quotes"];
+       const reportingReadsBeforeWork = [attributionReads, outcomeReads, metricsReads];
       await page.setViewportSize({ width, height: 900 }); await visit(lang);
       await page.getByTestId("quote-row-team").waitFor();
       const canvas = await page.locator(".sales-workspace").boundingBox();
@@ -157,6 +163,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       const headingBounds = await page.getByRole("heading", { level: 1 }).boundingBox();
       assert.ok(headingBounds && headingBounds.y >= 64 && headingBounds.y < 140,
         `${width}/${lang} heading starts directly below the global header`);
+       assert.equal(await page.locator(".sales-summary-grid").count(), 0);
+       assert.deepEqual([attributionReads, outcomeReads, metricsReads], reportingReadsBeforeWork, "team worklist does not request reporting");
+       await navigateSalesSection(page, "commercial-overview");
       const disclosure = page.getByTestId("sales-attribution-details");
       await disclosure.locator("summary").focus();
       await page.keyboard.press("Enter");
@@ -181,6 +190,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: `generated-artifacts/sales-quotes-${width}.png` });
       }
+       await navigateSalesSection(page, "quotes");
       assert.equal(await page.getByRole("tab", { name: /drafts|borradores/i }).count(), 0, "Iniciada replaces the former visible draft category");
       assert.match(await page.getByTestId("quote-row-team").innerText(), /USD/, "a missing proposal must not relabel a final/estimated price with its unrelated default currency");
       assert.equal(await page.locator('nav a[href="/admin/dashboard/quotes"][aria-current="page"]').count(), 1);
@@ -239,6 +249,11 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), ["legacy", "team"], "follow-up assignment differs from personal attribution");
       await navigateSalesSection(page, "assisted-sales");
       assert.equal(await page.getByRole("button", { name: /^(Resume draft|Continuar borrador|Discard draft|Descartar borrador)$/ }).count(), 0);
+       await page.getByTestId("assisted-draft-draft-6").waitFor();
+       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "all assisted drafts remain reachable and deduplicated");
+       assert.equal(await page.getByText(es ? "Iniciada" : "Started", { exact: true }).count(), 8);
+       assert.equal(await page.locator(".sales-summary-grid").count(), 0);
+       await navigateSalesSection(page, "commercial-overview");
       await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
       const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 8/ : /^My submitted quotes: 8/ });
       await total.waitFor();
@@ -254,17 +269,16 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         es ? /^Reservas confirmadas: 1/ : /^Confirmed bookings: 1/,
         es ? /^Canceladas \/ perdidas: 2/ : /^Cancelled \/ lost: 2/, es ? /^Requieren revisión: 0/ : /^Needs review: 0/])
         await page.getByRole("button", { name }).waitFor();
-      assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7, "all assisted drafts remain reachable and deduplicated");
-      assert.equal(await page.getByText(es ? "Iniciada" : "Started", { exact: true }).count(), 8);
       await page.getByText(es ? /1 cotización.*no tienen atribución/ : /1 submitted quote.*no verifiable/).waitFor();
       await total.focus(); await page.keyboard.press("Enter");
+       assert.equal(new URL(page.url()).searchParams.get("cohort"), "mine");
       assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort(), "personal total excludes team assignment-only records");
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
       assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort());
-      await navigateSalesSection(page, "assisted-sales");
+       await navigateSalesSection(page, "commercial-overview");
       await page.getByRole("button", { name: es ? /^Activas: 4/ : /^Active: 4/ }).click();
       assert.deepEqual(await ids(), ["review", "sent", "submitted_new", "under_review"]);
-      await navigateSalesSection(page, "assisted-sales");
+       await navigateSalesSection(page, "commercial-overview");
       await page.getByRole("button", { name: `${COMMERCIAL_LABELS.cancelled[lang]} 1`, exact: true }).click();
       assert.deepEqual(await ids(), ["cancelled"]);
       const readsBeforeGuide = [listReads, attributionReads];
@@ -289,7 +303,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), ["cancelled"], "drilldown filters survive refresh");
       await page.goForward();
       await page.getByRole("heading", { name: es ? "Etapas de cotización" : "Quote stages", level: 1, exact: true }).waitFor();
-      await navigateSalesSection(page, "assisted-sales");
+       await navigateSalesSection(page, "commercial-overview");
       await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
       if (width === 1440 && lang === "en") {
         await mkdir("generated-artifacts", { recursive: true });
@@ -305,7 +319,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     const zoomPage = await zoomContext.newPage();
     zoomPage.on("pageerror", error => errors.push(error.message));
     try {
-      for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+      for (const section of ["commercial-overview", "assisted-sales", "quotes", "quote-stages"]) {
         await zoomPage.goto(`${base}/admin/dashboard/${section}?lang=es`);
         await zoomPage.locator(".sales-workspace h1").waitFor();
         assert.deepEqual(await zoomPage.evaluate(() => [innerWidth, devicePixelRatio]), [720, 2]);
@@ -371,6 +385,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     assert.equal(mutations.length, 0, "Started uses the same deletion preview, never an immediate deletion");
     await page.keyboard.press("Escape");
     role = "commercial"; permission = ["module:quotes"]; await visit(); await navigateSalesSection(page, "assisted-sales");
+    await page.getByRole("button", { name: "New assisted sale", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted", "creation keeps the established capture URL");
+    await visit(); await navigateSalesSection(page, "assisted-sales");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/public-draft", "public started requests continue the same saved quote, not a new assisted start");
     await visit(); await navigateSalesSection(page, "assisted-sales");
@@ -385,13 +402,15 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByRole("alertdialog").getByRole("button", { name: "Discard quote", exact: true }).click();
     await page.getByTestId("assisted-draft-draft-0").waitFor({ state: "detached" });
     await page.getByText("Quote discarded. Its history is retained.", { exact: true }).waitFor();
-    assert.ok(listReads > beforeDiscard[0] && attributionReads > beforeDiscard[1], "discard invalidates list and personal projection");
+    assert.ok(listReads > beforeDiscard[0], "discard invalidates the operational list");
+    assert.equal(attributionReads, beforeDiscard[1], "discard does not mount summary-only attribution");
     // A submitted draft cannot remain in either capture source.
     submittedDraft = true; await visit();
     await page.getByTestId("quote-row-draft-6").waitFor();
     await navigateSalesSection(page, "assisted-sales");
-    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
+    await navigateSalesSection(page, "commercial-overview");
+    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     // Evidence recovery must retain Nueva placement across list, board and
     // filters, not require another stage change or remove the record.
     for (const lang of ["es", "en"]) {
@@ -417,12 +436,30 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     }
     evidenceRecovered = false;
     // Failure, loading and a real zero have different visible presentations.
-    failAttribution = true; failDrafts = true; await visit(); await navigateSalesSection(page, "assisted-sales");
+    failAttribution = true; failDrafts = true;
+    const beforeOperationalFailure = [attributionReads, outcomeReads, metricsReads];
+    await visit(); await page.getByTestId("quote-row-team").waitFor();
+    await navigateSalesSection(page, "assisted-sales");
+    await page.getByText("Assisted started quotes could not be loaded.", { exact: true }).waitFor();
+    assert.deepEqual([attributionReads, outcomeReads, metricsReads], beforeOperationalFailure, "reporting outages do not trigger reporting reads on operational pages");
+    await navigateSalesSection(page, "commercial-overview");
     await page.getByText("Personal overview unavailable", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
-    await page.getByText("Assisted started quotes could not be loaded.", { exact: true }).waitFor();
     failAttribution = false; failDrafts = false;
     await page.getByRole("button", { name: "Retry both queries" }).click();
+    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
+    failResults = true;
+    await page.getByRole("button", { name: "Refresh overview" }).click();
+    await page.getByText("Your sales results could not be verified. They are not shown as zero.", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("commercial-outcome-results").count(), 0, "failed refetch must not retain stale outcomes as current");
+    denyReport = true; failResults = false;
+    await page.getByRole("button", { name: "Retry results" }).click();
+    await page.getByText("Your active role cannot view sales results.", { exact: true }).waitFor();
+    denyReport = false;
+    await page.getByRole("button", { name: "Retry results" }).click();
+    await page.getByTestId("commercial-outcome-results").waitFor();
+    await page.reload();
+    await page.getByRole("heading", { level: 1, name: "Commercial overview", exact: true }).waitFor();
     await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
     failQuotes = true; await visit(); await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     assert.equal(await page.getByText("No submitted quotes yet", { exact: true }).count(), 0);
@@ -430,21 +467,22 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await page.getByTestId("quote-row-team").waitFor();
     await page.getByTestId("input-search-quotes").fill("no synthetic match anywhere");
     await page.getByText("No matching work", { exact: true }).waitFor();
-    zero = true; holdAttribution = true; holdQuotes = true; await visit();
-    await page.getByLabel("Loading quotes", { exact: true }).waitFor();
-    await navigateSalesSection(page, "assisted-sales");
+    zero = true; holdAttribution = true; holdQuotes = true;
+    await page.goto(`${base}/admin/dashboard/commercial-overview?lang=en`);
     await page.getByLabel("Loading personal overview", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
     assert.equal(await page.getByText("There are no Started quotes right now.", { exact: true }).count(), 0);
     holdAttribution = false; holdQuotes = false; releaseAttribution!(); releaseQuotes!();
     await page.getByRole("button", { name: /^My submitted quotes: 0/ }).waitFor();
+    await page.getByText("You have no verified personal submissions yet.", { exact: true }).waitFor();
+    await navigateSalesSection(page, "assisted-sales");
     await page.getByText("There are no Started quotes right now.", { exact: true }).waitFor();
     await navigateSalesSection(page, "quotes");
     await page.getByText("No requests yet", { exact: true }).waitFor();
     // Without assisted access, no creation/resume action is fabricated.
     permission = []; zero = false;
     const beforeDenied = [listReads, attributionReads];
-    for (const path of ["quotes", "assisted-sales", "quote-stages"]) {
+    for (const path of ["commercial-overview", "quotes", "assisted-sales", "quote-stages"]) {
       await page.goto(`${base}/admin/dashboard/${path}`);
       await page.getByRole("alert").getByText(/Access denied/).waitFor();
       assert.equal(await page.locator("nav a").count(), 0);

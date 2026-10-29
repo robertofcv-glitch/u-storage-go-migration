@@ -29,10 +29,15 @@ const text: Record<string, { en: string; es: string }> = {
 
 export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDrilldown }: Props<T>) {
   const results = useQuery<CommercialOutcomeReport>({ queryKey: ["/api/admin/quotes/my-sales-results"],
-    queryFn: async () => {
-      const response = await fetch("/api/admin/quotes/my-sales-results", { credentials: "include" });
-      if (!response.ok) throw new Error("Sales results unavailable");
-      return response.json();
+    refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/admin/quotes/my-sales-results", { credentials: "include", signal });
+      if (!response.ok) throw Object.assign(new Error("Sales results unavailable"), { status: response.status });
+      const report = await response.json();
+      if (!report || !Array.isArray(report.currencies) || !Array.isArray(report.owners) || !Array.isArray(report.compatibility) ||
+        !["bookings", "completed", "creditedSales", "cancellationPending", "reviewNeeded"].every(key => Number.isFinite(report[key])))
+        throw new Error("Sales results response unavailable");
+      return report;
     },
   });
   const summary = useMemo(() => salesSummary(quotes), [quotes]);
@@ -77,8 +82,9 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
           </button>
         ))}
       </div>
-       {results.isError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">{spanish ? "No se pudieron verificar tus resultados de venta. No se muestran como cero." : "Your sales results could not be verified. They are not shown as zero."}</p>}
-       {results.data && <div className="sales-commercial-results"><CommercialOutcomeResults report={results.data} spanish={spanish} /></div>}
+       {results.isLoading && <div role="status" className="workspace-skeleton h-24">{spanish ? "Cargando resultados de venta…" : "Loading sales results…"}</div>}
+       {results.isError && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"><p>{(results.error as { status?: number })?.status === 403 ? (spanish ? "Tu rol activo no permite consultar resultados de venta." : "Your active role cannot view sales results.") : (spanish ? "No se pudieron verificar tus resultados de venta. No se muestran como cero." : "Your sales results could not be verified. They are not shown as zero.")}</p><Button variant="ghost" size="sm" onClick={() => { void results.refetch(); }}>{spanish ? "Reintentar resultados" : "Retry results"}</Button></div>}
+       {!results.isError && results.data && <div className="sales-commercial-results"><CommercialOutcomeResults report={results.data} spanish={spanish} /></div>}
       <Card className="overflow-hidden border-[#4e2069]/15">
         <CardContent className="grid gap-5 p-4 md:grid-cols-[minmax(0,1.35fr)_minmax(220px,.65fr)] md:p-5">
           <div className="min-w-0">

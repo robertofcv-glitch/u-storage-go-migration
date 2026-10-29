@@ -18,6 +18,7 @@ import { sharedServiceFixture, checkSharedServices } from "./testSupport/sharedS
 import { checkMobileRoutes } from "./testSupport/mobileRouteAudit";
 import { measureMobilePerformance } from "./testSupport/mobilePerformance";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
+import { commercialOutcomeReport } from "../shared/commercialOutcome";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -182,6 +183,12 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           data = { addOn: catalogItems[index] };
         }
         else if (p === "/api/admin/quotes/viewing-access") data = { canManage: true };
+        else if (p === "/api/admin/quotes/sales-attribution") data = { mine: [], unknown: [], scope: "all_available_history" };
+        else if (p === "/api/admin/quotes/my-sales-results") data = commercialOutcomeReport({
+          quotes: [], services: [], completions: [], offers: [], receipts: [], cancellations: [], refunds: [], financeEvents: [],
+        });
+        else if (p === "/api/admin/assisted-quotes/drafts") data = { drafts: [] };
+        else if (p === "/api/admin/assisted-quotes/metrics") data = { submittedCount: 0, firstFollowUpCount: 0 };
         else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
         else if (p === "/api/admin/active-platform-role") {
           identityPermissions = route.request().postDataJSON().role === "full" ? ["*"] : ["module:quotes"];
@@ -234,6 +241,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           for (const spanish of [true, false]) {
             if (!spanish) await page.getByRole("button", { name: "Toggle Language" }).click();
             for (const [section, name] of [
+              ["commercial-overview", spanish ? "Resumen comercial" : "Commercial overview"],
               ["assisted-sales", spanish ? "Venta asistida" : "Assisted sales"],
               ["quotes", spanish ? "Cotizaciones" : "Quotes"],
               ["quote-stages", spanish ? "Etapas de cotización" : "Quote stages"],
@@ -258,19 +266,27 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           await page.goForward();
           await page.getByRole("heading", { name: "Etapas de cotización", level: 1, exact: true }).waitFor();
         }
-        await navigateSalesSection(page, "quotes");
+        await page.goto(origin + "/admin/dashboard/commercial-overview");
+        await page.getByRole("heading", { level: 1, name: /^(Resumen comercial|Commercial overview)$/ }).waitFor();
+        await page.reload();
+        await page.getByRole("heading", { level: 1, name: /^(Resumen comercial|Commercial overview)$/ }).waitFor();
+        await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+        assert.equal(await page.locator('nav a[href="/admin/dashboard/commercial-overview"][aria-current="page"]').count(), 1);
         identityPermissions = ["*"];
         operatorPermissions = ["module:payments"];
         const previousReads = counts["/api/admin/quotes"] || 0;
+        const reportPaths = ["/api/admin/quotes/sales-attribution", "/api/admin/quotes/my-sales-results", "/api/admin/assisted-quotes/metrics"];
+        const previousReportReads = reportPaths.map(path => counts[path] || 0);
         await page.evaluate(() => (window as any).fixtureSession({ sessionId: "denied-operator-session" }));
         await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
         assert.equal(await page.getByRole("heading", { level: 1 }).count(), 0, "a session/context change retires mounted sales content");
-        for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+        for (const section of ["commercial-overview", "assisted-sales", "quotes", "quote-stages"]) {
           await page.goto(origin + "/admin/dashboard/" + section);
           await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
           assert.equal(await page.locator("aside nav").count(), 0);
         }
         assert.equal(counts["/api/admin/quotes"] || 0, previousReads, "impersonated account grants cannot authorize operator reads");
+        assert.deepEqual(reportPaths.map(path => counts[path] || 0), previousReportReads, "denied overview routes do not mount reporting queries");
         assert.deepEqual(errors, [], `${role} sales application exceptions`);
         results.push({ role, salesChecks: "passed" });
         await context.close();

@@ -26,7 +26,7 @@ import {
   salesStageCounts,
   type SalesStage,
 } from "@shared/quoteSalesWorkspace";
-import { SalesOverview } from "@/components/quote/sales/SalesOverview";
+import { useSalesAttribution } from "@/hooks/useSalesAttribution";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 
@@ -41,7 +41,6 @@ type Quote = SalesQuoteRow & {
   createdAt?: string | null;
 };
 
-type Attribution = { mine: string[]; unknown: string[]; scope: "all_available_history" };
 type AssistedPayload = {
   drafts: AssistedDraftCard[];
   scope?: "all" | "own";
@@ -67,17 +66,6 @@ const spanishStages: Record<string, string> = {
   closed: "Canceladas / perdidas",
   needs_review: "Requieren revisión",
 };
-
-function validateAttribution(body: unknown): Attribution {
-  const payload = (body as any)?.data || body;
-  if (!payload || !Array.isArray(payload.mine) || !Array.isArray(payload.unknown) ||
-    !payload.mine.every((id: unknown) => typeof id === "string") ||
-    !payload.unknown.every((id: unknown) => typeof id === "string") ||
-    payload.scope !== "all_available_history") {
-    throw new Error("Sales attribution response is unavailable or malformed");
-  }
-  return { mine: payload.mine, unknown: payload.unknown, scope: payload.scope };
-}
 
 export default function AdminQuotes() {
   return <QuoteSalesWorkspace section="quotes" />;
@@ -145,15 +133,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
     },
     refetchOnMount: "always",
   });
-  const attributionQuery = useQuery<Attribution>({
-    queryKey: ["/api/admin/quotes/sales-attribution"],
-    queryFn: async ({ signal }) => {
-      const response = await fetch("/api/admin/quotes/sales-attribution", { credentials: "include", signal });
-      if (!response.ok) throw new Error("Could not load sales attribution");
-      return validateAttribution(await response.json());
-    },
-    refetchOnMount: "always",
-  });
+  const attributionQuery = useSalesAttribution(section === "quotes" && cohort === "mine");
   const assistedQuery = useQuery<AssistedPayload>({
     queryKey: ["/api/admin/assisted-quotes/drafts"],
     enabled: assistedAccess,
@@ -175,10 +155,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
         discard: payload.discard,
       };
     },
-  });
-  const teamMetricsQuery = useQuery<{ submittedCount?: number; firstFollowUpCount?: number; submittedToFirstFollowUp?: { averageMs?: number | null } }>({
-    queryKey: ["/api/admin/assisted-quotes/metrics"],
-    enabled: assistedAccess && section === "assisted",
   });
 
   const quotes = useMemo(() => {
@@ -220,23 +196,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
     return [...unique.values()];
   }, [submitted, partition.drafts, assistedDrafts]);
   const mineIds = useMemo(() => new Set(attributionQuery.data?.mine || []), [attributionQuery.data?.mine]);
-  const unknownAttributionCount = useMemo(() => new Set(attributionQuery.data?.unknown || []).size, [attributionQuery.data?.unknown]);
-  const personalQuotes = useMemo(() => submitted.filter(quote => mineIds.has(quote.id)), [submitted, mineIds]);
-
-  const retryDashboard = () => {
-    void Promise.all([quotesQuery.refetch(), attributionQuery.refetch()]);
-  };
-  const setDashboardFilter = (filter: string) => {
-    const next = new URLSearchParams(query);
-    for (const key of ["search", "owner", "view"]) next.delete(key);
-    next.set("cohort", "mine");
-    next.set("stage", filter);
-    if (section === "assisted") setLocation(`/admin/dashboard/quotes?${next}`);
-    else {
-      setLocation(`/admin/dashboard/quotes?${next}`);
-      requestAnimationFrame(() => searchInput.current?.focus());
-    }
-  };
 
   const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
     const customer = [quote.contactName, quote.contactEmail, quote.contactPhone, quote.user?.fullName, quote.user?.email, quote.user?.phone].filter(Boolean).join(" ").toLocaleLowerCase();
@@ -295,23 +254,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
               </Button>}
             </section>}
 
-            {quotesQuery.isError || attributionQuery.isError ? (
-              <div role="alert" className="flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div><p className="font-semibold">{spanish ? "Resumen personal no disponible" : "Personal overview unavailable"}</p><p className="text-sm text-muted-foreground">{spanish ? "No se mostrarán totales hasta cargar cotizaciones y atribución verificadas." : "Totals stay hidden until quotes and verified attribution load."}</p></div>
-                <Button variant="outline" onClick={retryDashboard}>{spanish ? "Reintentar ambas consultas" : "Retry both queries"}</Button>
-              </div>
-            ) : quotesQuery.isLoading || attributionQuery.isLoading ? (
-              <div className="grid gap-3 sm:grid-cols-3" aria-label={spanish ? "Cargando resumen personal" : "Loading personal overview"}>
-                <div className="workspace-skeleton h-24" /><div className="workspace-skeleton h-24" /><div className="workspace-skeleton h-24" />
-              </div>
-            ) : <>
-              <SalesOverview quotes={personalQuotes} spanish={spanish} onDrilldown={setDashboardFilter} />
-              {unknownAttributionCount ? <div role="status" className="rounded-lg border border-amber-400/60 bg-[#fff8eb] p-3 text-sm text-amber-950">
-                {spanish
-                  ? `${unknownAttributionCount} cotización(es) enviada(s) no tienen atribución de personal verificable. Se mantienen en el equipo y no se asignan a tu resumen.`
-                  : `${unknownAttributionCount} submitted quote(s) have no verifiable staff attribution. They remain in the team collection and are not assigned to your overview.`}
-              </div> : null}
-            </>}
             {section === "assisted" && <div className="sales-panel rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                  <div><h3 className="font-semibold">{spanish ? "Cotizaciones iniciadas" : "Started quotes"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Son las mismas cotizaciones de la lista y el Kanban, en etapa Iniciada. El equipo puede continuarlas; descartar conserva su historial y requiere autorización." : "These are the same quotes shown in the list and Kanban, at Started. The team can continue them; discarding retains their history and requires authorization."}</p></div>
@@ -354,17 +296,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
                    <SuperAdminDelete kind="quotes" id={draft.id} compact />
                 </div>)}
                 {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay cotizaciones en Iniciada por ahora." : "There are no Started quotes right now."}</p>}
-            </div>}
-            {section === "assisted" && assistedAccess && <div className="sales-team-metrics rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#4e2069]">{spanish ? "Métricas del equipo · ventas asistidas" : "Team metrics · assisted sales"}</p>
-              {teamMetricsQuery.isError ? <div role="alert" className="flex items-center justify-between gap-2 text-sm"><span>{spanish ? "Métricas de equipo no disponibles." : "Team metrics unavailable."}</span><Button variant="ghost" size="sm" onClick={() => teamMetricsQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button></div> : teamMetricsQuery.isLoading ? <div className="workspace-skeleton h-8" /> : <div className="flex flex-wrap gap-2 text-xs">
-                {teamMetricsQuery.data?.submittedCount != null && <Badge variant="outline">{teamMetricsQuery.data.submittedCount} {spanish ? "enviadas por el equipo" : "team submitted"}</Badge>}
-                {teamMetricsQuery.data?.firstFollowUpCount != null && <Badge variant="outline">{teamMetricsQuery.data.firstFollowUpCount} {spanish ? "primeras atenciones" : "first follow-ups"}</Badge>}
-                {teamMetricsQuery.data?.submittedToFirstFollowUp?.averageMs != null && <Badge variant="outline">{spanish ? "Promedio" : "Average"} · {Math.round(teamMetricsQuery.data.submittedToFirstFollowUp.averageMs / 60000)}m</Badge>}
-                {assistedQuery.data?.summary?.assisted != null && <Badge variant="outline">{assistedQuery.data.summary.assisted} {spanish ? "asistidas" : "assisted"}</Badge>}
-                {assistedQuery.data?.summary?.drafts != null && <Badge variant="outline">{assistedQuery.data.summary.drafts} {spanish ? "cotizaciones iniciadas por venta asistida" : "assisted Started quotes"}</Badge>}
-                {assistedQuery.data?.summary?.averageMinutesToFirstFollowUp != null && <Badge variant="outline">{spanish ? "Primera atención promedio" : "Avg. first follow-up"} · {Math.round(assistedQuery.data.summary.averageMinutesToFirstFollowUp)}m</Badge>}
-              </div>}
             </div>}
           </div>
 

@@ -2,6 +2,7 @@ import { canReadServices, hasPlatformPermission, PLATFORM_CAPABILITIES } from ".
 
 // Most specific pages first. Unknown administration pages fail closed.
 export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
+  ["/admin/dashboard/commercial-overview", ["module:quotes"]],
   ["/admin/dashboard/assisted-sales", ["module:quotes"]],
   ["/admin/dashboard/quote-stages", ["module:quotes"]],
   ["/admin/dashboard/quotes/assisted", ["module:quotes"]],
