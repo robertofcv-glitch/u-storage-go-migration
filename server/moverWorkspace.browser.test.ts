@@ -68,6 +68,10 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       let lifecycleVersion = 0;
       let optionalUnavailable = false, profileDenied = false, pendingRead: (() => void) | undefined;
       let holdNext = false, readStarted: (() => void) | undefined, writes = 0;
+      let resourceDenied = false, resourceSaveFails = false, resourceUnavailable = false, resourceVersion = 0;
+      const resources: Record<string, Record<string, any[]>> = {
+        a: { personnel: [], fleet: [] }, b: { personnel: [], fleet: [] },
+      };
       await page.route("**/api/**", async route => {
         const url = new URL(route.request().url()), method = route.request().method();
         const root = "/api/admin/operations/partners";
@@ -77,6 +81,32 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
         const [id, feature] = url.pathname.slice(root.length + 1).split("/");
         const partner = partners.find(row => row.id === id);
         if (!partner) return route.fulfill({ status: 404, json: {} });
+        if (feature === "resources") {
+          const [, , kind, resourceId, action] = url.pathname.slice(root.length + 1).split("/");
+          if (kind === "capabilities") return route.fulfill({ json: { canManage: !resourceDenied } });
+          if (kind === "truck-types") return route.fulfill({ json: [{ id: "truck", name: "Synthetic truck", nameEs: "Camión sintético", capacityKg: 1500, capacityM3: "15", isActive: true }] });
+          if (!["fleet", "personnel"].includes(kind)) return route.fulfill({ status: 404, json: {} });
+          if (resourceUnavailable) return route.fulfill({ status: 503, json: { message: "Synthetic setup unavailable" } });
+          if (action === "context") return route.fulfill({ json: {
+            documents: { available: true, requirements: [{ id: "license", nameEn: "License evidence", nameEs: "Evidencia de licencia", status: "missing" }] },
+            history: { available: true, jobs: [{ id: "synthetic-job", status: "accepted", startsAt: "2040-06-04T14:00Z", endsAt: "2040-06-04T18:00Z" }], allocations: [] },
+          } });
+          if (method === "GET") return route.fulfill({ json: resources[id][kind] });
+          if (resourceSaveFails) return route.fulfill({ status: 409, json: { message: "Concurrent resource update / Cambio concurrente" } });
+          const body = route.request().postDataJSON();
+          assert.equal(body.expectedCompanyId, id, "use Mover identity, not generalized company");
+          assert.equal(Object.hasOwn(body, "memberUserId"), false);
+          if (method === "POST") {
+            const row = { id: `${kind}-${id}`, ...body, identityKind: "individual", linkedAccount: { id: "account", fullName: "Linked account", email: "linked@example.test" }, retiredIdentity: false,
+              updatedAt: `2040-01-01T00:00:${String(++resourceVersion).padStart(2, "0")}.000Z` };
+            resources[id][kind].push(row);
+            return route.fulfill({ status: 201, json: row });
+          }
+          const row = resources[id][kind].find(row => row.id === resourceId);
+          assert.equal(body.expectedUpdatedAt, row.updatedAt);
+          Object.assign(row, body, { updatedAt: `2040-01-01T00:00:${String(++resourceVersion).padStart(2, "0")}.000Z` });
+          return route.fulfill({ json: row });
+        }
         if (feature === "lifecycle") {
           if (method === "POST") {
             const body = route.request().postDataJSON();
@@ -168,11 +198,55 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
           await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).waitFor();
         }
       }
-      for (const [resource, text] of [["fleet", "vehicles"], ["personnel", "personnel"], ["calendar", "calendar"]]) {
-        await page.goto(`${base}${path}/b?lang=${lang}&resource=${resource}`);
-        await page.getByText(`Scoped ${text}: Synthetic Mover B`, { exact: true }).waitFor();
+      for (const resource of ["fleet", "personnel"]) {
+        const fleet = resource === "fleet";
+        const addLabel = es ? `Añadir ${fleet ? "vehículo" : "persona"}` : `Add ${fleet ? "vehicle" : "person"}`;
+        await page.goto(`${base}${path}/b?lang=${lang}&section=${resource}`);
+        await page.getByRole("button", { name: addLabel, exact: true }).click();
+        await page.reload();
+        const name = page.getByLabel(es ? "Nombre" : "Name", { exact: false }).filter({ visible: true });
+        await name.fill(`Synthetic ${resource}`);
+        if (fleet) {
+          const typeSelector = page.getByRole("combobox");
+          await typeSelector.click();
+          await page.getByRole("option", { name: /sintético|Synthetic truck/ }).click();
+        }
+        await page.getByRole("button", { name: es ? "Guardar" : "Save", exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get(fleet ? "vehicleId" : "crewId") === `${resource}-b` && !url.searchParams.has("resourceMode"));
+        await page.reload();
+        await page.getByText(`Synthetic ${resource}`, { exact: true }).first().waitFor();
+        await page.getByRole("button", { name: es ? "Editar" : "Edit", exact: true }).click();
+        resourceSaveFails = true;
+        await name.fill(`Edited ${resource}`);
+        await page.getByRole("button", { name: es ? "Guardar" : "Save", exact: true }).click();
+        await page.getByText(/Concurrent resource update/).waitFor();
+        assert.equal(await name.inputValue(), `Edited ${resource}`, "failed save retains draft");
+        resourceSaveFails = false;
+        await page.getByRole("button", { name: es ? "Guardar" : "Save", exact: true }).click();
+        await page.waitForURL(url => !url.searchParams.has("resourceMode"));
+        await page.getByRole("link", { name: es ? "Documentos" : "Documents", exact: true }).last().click();
+        await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).click();
+        assert.equal(new URL(page.url()).searchParams.get(fleet ? "vehicleId" : "personnel"), `${resource}-b`);
+        await page.goto(`${base}${path}/b?lang=${lang}&section=${resource}&${fleet ? "vehicleId" : "crewId"}=${resource}-b`);
+        await page.getByRole("button", { name: es ? "Editar" : "Edit", exact: true }).click();
+        await name.fill("RETIRED RESOURCE DRAFT");
+        resourceDenied = true;
+        await page.evaluate(() => (window as any).setMoverTestScope());
+        await page.getByRole("button", { name: addLabel, exact: true }).waitFor();
+        assert.equal(await page.getByRole("button", { name: addLabel, exact: true }).isDisabled(), true);
+        assert.equal(await name.count(), 0);
+        resourceDenied = false;
+        resourceUnavailable = true;
+        await page.reload();
+        await page.getByText(es ? "No se pudo cargar esta información" : "This information could not be loaded", { exact: true }).first().waitFor();
+        assert.equal(await page.getByRole("button", { name: addLabel, exact: true }).isDisabled(), true);
+        resourceUnavailable = false;
+        await page.getByRole("button", { name: es ? "Reintentar" : "Retry", exact: true }).first().click();
+        await page.getByText(`Edited ${resource}`, { exact: true }).first().waitFor();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, "mobile workspace fits viewport");
       }
+      await page.goto(`${base}${path}/b?lang=${lang}&resource=calendar`);
+      await page.getByText("Scoped calendar: Synthetic Mover B", { exact: true }).waitFor();
       optionalUnavailable = true;
       await page.goto(`${base}${path}/a?lang=${lang}`);
       await page.getByRole("heading", { name: "Saved canonical Mover", exact: true }).waitFor();

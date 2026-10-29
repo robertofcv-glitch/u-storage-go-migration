@@ -18,7 +18,7 @@ import { PersonnelWeeklyHours } from "@/components/mover/PersonnelWeeklyHours";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { OperationalSetupNotice, OperationalResourceError } from "@/components/mover/OperationalSetupNotice";
 
-type Person = { id: string; name: string; role: "driver" | "helper" | "other"; identityKind?: "individual" | "team" | string; phone?: string | null; email?: string | null; licenseClass?: string | null; licenseExpiresOn?: string | null; operationalNotes?: string | null; weeklyHours?: Array<{ day: number; start: string; end: string }> | null; isActive: boolean };
+type Person = { id: string; name: string; role: "driver" | "helper" | "other"; identityKind?: "individual" | "team" | string; phone?: string | null; email?: string | null; licenseClass?: string | null; licenseExpiresOn?: string | null; operationalNotes?: string | null; weeklyHours?: Array<{ day: number; start: string; end: string }> | null; isActive: boolean; updatedAt?: string };
 type WindowRow = { window: { id: string; crewId: string; startsAt: string; endsAt: string; isAvailable: boolean; label?: string | null; removedAt?: string | null }; crew: Pick<Person, "id" | "name" | "role"> };
 type Allocation = { id: string; crewId: string; vehicleId: string; kind: "regular" | "temporary"; startsAt: string; endsAt: string | null; replacesCrewId: string | null; reason: string; removedAt: string | null; createdAt: string };
 type FleetRow = { vehicle: { id: string; name: string; isActive: boolean } };
@@ -49,6 +49,7 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const [roleFilter, setRoleFilter] = useState("all");
   const [form, setForm] = useState<ProfileForm>(blankForm);
   const [editingId, setEditingId] = useState("");
+  const [editingVersion, setEditingVersion] = useState<string>();
   const [formError, setFormError] = useState("");
   const today = dateOnly(new Date());
   const [windowForm, setWindowForm] = useState({ crewId: selectedId, date: today, endDate: today, startsAt: "08:00", endsAt: "17:00", isAvailable: true, allDay: false, label: "" });
@@ -91,14 +92,14 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
       if (!canManage) throw new Error(es ? "No tienes permiso para administrar perfiles." : "You cannot manage personnel profiles.");
       return dispatchRequest(editingId ? `/api/partner/dispatch/crews/${editingId}` : "/api/partner/dispatch/crews", {
         method: editingId ? "PATCH" : "POST",
-        body: JSON.stringify({ ...form, identityKind: "individual", phone: form.phone.trim() || null, email: form.email.trim() || null, licenseClass: form.licenseClass.trim() || null, licenseExpiresOn: form.licenseExpiresOn || null, operationalNotes: form.operationalNotes.trim() || null, expectedCompanyId: companyId, ...(editingId ? { reason: es ? "Actualización de perfil operativo" : "Operational profile update" } : {}) }),
+        body: JSON.stringify({ ...form, identityKind: "individual", phone: form.phone.trim() || null, email: form.email.trim() || null, licenseClass: form.licenseClass.trim() || null, licenseExpiresOn: form.licenseExpiresOn || null, operationalNotes: form.operationalNotes.trim() || null, expectedCompanyId: companyId, ...(editingId ? { expectedUpdatedAt: editingVersion, reason: es ? "Actualización de perfil operativo" : "Operational profile update" } : {}) }),
       });
     },
     onMutate: () => ({ accessKey }),
     onSuccess: (_, __, context) => { if (context?.accessKey !== accessKeyRef.current) return; refresh(); setEditingId(""); setForm(blankForm); setFormError(""); },
     onError: (error: Error, _, context) => { if (context?.accessKey === accessKeyRef.current) setFormError(error.message); },
   });
-  const setActive = useMutation({ mutationFn: (person: Person) => dispatchRequest(`/api/partner/dispatch/crews/${person.id}`, { method: "PATCH", body: JSON.stringify({ isActive: !person.isActive, expectedCompanyId: companyId, reason: es ? "Cambio de estado operativo" : "Operational status change" }) }), onMutate: () => ({ accessKey }), onSuccess: (_, __, context) => { if (context?.accessKey === accessKeyRef.current) refresh(); }, onError: (error: Error, _, context) => { if (context?.accessKey === accessKeyRef.current) setFormError(error.message); } });
+   const setActive = useMutation({ mutationFn: (person: Person) => dispatchRequest(`/api/partner/dispatch/crews/${person.id}`, { method: "PATCH", body: JSON.stringify({ isActive: !person.isActive, expectedUpdatedAt: person.updatedAt, expectedCompanyId: companyId, reason: es ? "Cambio de estado operativo" : "Operational status change" }) }), onMutate: () => ({ accessKey }), onSuccess: (_, __, context) => { if (context?.accessKey === accessKeyRef.current) refresh(); }, onError: (error: Error, _, context) => { if (context?.accessKey === accessKeyRef.current) setFormError(error.message); } });
   const scheduleMutation = useMutation({
     mutationFn: () => {
       const inclusiveLastDate = windowForm.endDate || windowForm.date;
@@ -149,6 +150,7 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
       ? "Este registro puede representar una cuadrilla. Confirma que representa exactamente a una persona antes de revisarlo. No se dividirá ni se cambiarán las reservas existentes."
       : "This legacy record may represent a team. Confirm it represents exactly one person before reviewing it. It will not be split and existing reservations will not change.")) return;
     setEditingId(person.id);
+    setEditingVersion(person.updatedAt);
     setForm({ name: person.name, role: person.role, phone: person.phone || "", email: person.email || "", licenseClass: person.licenseClass || "", licenseExpiresOn: person.licenseExpiresOn || "", operationalNotes: person.operationalNotes || "", isActive: person.isActive });
     updateUrl("personal", person.id);
   };

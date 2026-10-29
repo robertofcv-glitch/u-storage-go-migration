@@ -66,6 +66,7 @@ export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: a
 }
 
 export function profileBody(body: any) {
-  const { expectedCompanyId: _company, reason = "Personnel profile edit", ...fields } = body;
-  return { fields, reason: z.string().trim().min(1).max(1000).parse(reason) };
+  const { expectedCompanyId: _company, expectedUpdatedAt, reason = "Personnel profile edit", ...fields } = body;
+  return { fields, expectedUpdatedAt: expectedUpdatedAt === undefined ? undefined : z.string().datetime().parse(expectedUpdatedAt),
+    reason: z.string().trim().min(1).max(1000).parse(reason) };
 }

@@ -63,16 +63,22 @@ export async function validateRoster(tx: any, input: { moverProfileId: string; v
   return { roster, personnel: available.map((p: any) => p.crew), conflicts,
     staffingStatus: roster.length && !conflicts.length ? "staffed" : "pending" };
 }
-export async function savePerson(companyId: string, actorId: string, id: string | undefined, input: unknown, reason: string) {
+export async function savePerson(companyId: string, actorId: string, id: string | undefined, input: unknown, reason: string, expectedUpdatedAt?: string, reviewedIndividualOnly = false) {
   const parsed = id ? personnelProfileSchema.partial().parse(input) : personnelProfileSchema.parse(input);
   return getAccountDatabase().transaction(async tx => {
     await lockCompany(tx, companyId);
     const old = id ? await tx.query.partnerCrews.findFirst({ where: and(eq(partnerCrews.id, id), eq(partnerCrews.moverProfileId, companyId)) }) : undefined;
     if (id && !old) throw new PersonnelError("Personnel not found", 404);
+    if (old && expectedUpdatedAt !== undefined && old.updatedAt.toISOString() !== expectedUpdatedAt)
+      throw new PersonnelError("Personnel changed. Reload before saving / El perfil cambió. Recarga antes de guardar", 409);
+    if (old?.accountBindingId && !old.memberUserId)
+      throw new PersonnelError("Retired personnel identity is read-only / La identidad retirada es de solo lectura", 409);
+    if (old && reviewedIndividualOnly && (old.identityKind !== "individual" || old.accountBindingId && !old.memberUserId))
+      throw new PersonnelError("Historical identity is read-only. Create a new individual / La identidad histórica es de solo lectura. Crea otra persona", 409);
     const commitments = id ? await personnelCommitments(tx, id) : [];
     if (commitments.length && (parsed.isActive === false || parsed.identityKind && old?.identityKind !== parsed.identityKind))
       throw new PersonnelError("Resolve existing commitments before deactivation or identity review / Resuelve los servicios reservados antes de desactivar o reclasificar", 409, commitments);
-    const [row] = id ? await tx.update(partnerCrews).set({ ...parsed, updatedAt: new Date() }).where(eq(partnerCrews.id, id)).returning()
+    const [row] = id ? await tx.update(partnerCrews).set({ ...parsed, updatedAt: new Date(Math.max(Date.now(), old!.updatedAt.getTime() + 1)) }).where(eq(partnerCrews.id, id)).returning()
       : await tx.insert(partnerCrews).values({ ...parsed, name: parsed.name!, moverProfileId: companyId }).returning();
     if (parsed.weeklyHours !== undefined && commitments.length) {
       for (const c of commitments) {

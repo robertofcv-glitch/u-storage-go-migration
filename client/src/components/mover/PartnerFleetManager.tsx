@@ -22,7 +22,7 @@ import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 
 type TruckType = { id: string; name: string; nameEs: string; capacityKg: number; capacityM3?: string | null };
 type Pattern = { baseline: "available" | "unavailable"; weekdays: number[]; blockCount: 1 | 2 | 3; closingTime: string; effectiveFrom: string };
-type Vehicle = { id: string; name: string; make?: string | null; model?: string | null; registration?: string | null; vehicleType?: string | null; capacity?: string | null; truckTypeId?: string | null; legacyCapacityNeedsReview?: boolean; legacyCapacityNote?: string | null; truckType?: TruckType | null; isActive: boolean; availabilityRevision: number; availabilityPattern: Pattern | null };
+type Vehicle = { id: string; name: string; make?: string | null; model?: string | null; registration?: string | null; vehicleType?: string | null; capacity?: string | null; truckTypeId?: string | null; legacyCapacityNeedsReview?: boolean; legacyCapacityNote?: string | null; truckType?: TruckType | null; isActive: boolean; availabilityRevision: number; availabilityPattern: Pattern | null; updatedAt?: string };
 type Interval = { startsAt: string; endsAt: string };
 type Reservation = { id: string; assignmentId: string; vehicleId: string; startsAt: string; endsAt: string; status: "tentative" | "confirmed" };
 type Window = { id: string; vehicleId: string; startsAt: string; endsAt: string; label?: string | null; isAvailable: boolean };
@@ -163,12 +163,12 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     setMonthCursor(nextDate.slice(0, 7));
   };
   const vehicleMutation = useMutation({
-    mutationFn: () => dispatchRequest(`/api/partner/dispatch/fleet${editing ? `/${editing.id}` : ""}`, { method: editing ? "PATCH" : "POST", body: JSON.stringify({ ...vehicleForm, truckTypeId: vehicleForm.truckTypeId || null, expectedCompanyId: companyId }) }),
+    mutationFn: () => dispatchRequest(`/api/partner/dispatch/fleet${editing ? `/${editing.id}` : ""}`, { method: editing ? "PATCH" : "POST", body: JSON.stringify({ ...vehicleForm, truckTypeId: vehicleForm.truckTypeId || null, expectedUpdatedAt: editing?.updatedAt, expectedCompanyId: companyId }) }),
     onMutate: () => { setVehicleError(""); return editorScope; },
     onSuccess: (_, __, scope) => { if (scope !== currentScope.current) return; invalidate(); setVehicleOpen(false); toast.success(labels.save); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) { setVehicleError(e.message || labels.saveError); toast.error(e.message || labels.saveError); } },
   });
   const toggleVehicle = useMutation({
-    mutationFn: (v: Vehicle) => dispatchRequest(`/api/partner/dispatch/fleet/${v.id}`, { method: v.isActive ? "DELETE" : "PATCH", body: JSON.stringify({ ...(v.isActive ? {} : { isActive: true }), expectedCompanyId: companyId }) }),
+    mutationFn: (v: Vehicle) => dispatchRequest(`/api/partner/dispatch/fleet/${v.id}`, { method: v.isActive ? "DELETE" : "PATCH", body: JSON.stringify({ ...(v.isActive ? {} : { isActive: true }), expectedUpdatedAt: v.updatedAt, expectedCompanyId: companyId }) }),
     onMutate: () => editorScope,
     onSuccess: (_, __, scope) => { if (scope === currentScope.current) invalidate(); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message); },
   });

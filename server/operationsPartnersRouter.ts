@@ -15,6 +15,7 @@ import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
 import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
 import { registerMoverFinanceRouter } from "./moverFinanceRouter";
+import { operationsResourcesRouter } from "./operationsResourcesRouter";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -28,6 +29,7 @@ export function registerOperationsPartnersRouter() {
     throw error;
   };
   router.use("/admin/operations/partners", requireAdmin, requirePlatformPermission("module:companies"));
+  router.use("/admin/operations/partners/:id/resources", operationsResourcesRouter());
   router.get("/admin/operations/partners/:id/readiness", async (req, res) => {
     try { res.json(await moverReadiness(req.params.id)); }
     catch (error) { lifecycleError(res, error); }

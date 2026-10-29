@@ -70,6 +70,10 @@ args = "mover-lifecycle"
 task = "workflow.run"
 args = "mover-workspace"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "mover-resources"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -169,6 +173,17 @@ isValidation = true
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock bash -c 'node scripts/run-isolated-tests.mjs server/moverWorkspace.integration.test.ts server/operationsPartners.integration.test.ts server/moverWorkspace.browser.test.ts server/partnerParticipationHealth.browser.test.ts server/moverFinance.integration.test.ts server/moverFinance.browser.test.ts && NAV_PARTNERS_ONLY=1 node --import tsx --test server/dashboardNavigation.browser.test.ts'"
+
+[[workflows.workflow]]
+name = "mover-resources"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/operationsResources.integration.test.ts server/moverWorkspace.browser.test.ts server/operationsPartners.integration.test.ts server/services/personnel.db.test.ts server/services/vehicleAvailability.db.test.ts server/partnerTeam.integration.test.ts server/fleetVehicleCreation.integration.test.ts server/partnerDocuments.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 mockupState = "FULLSTACK"

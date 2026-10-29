@@ -18,7 +18,10 @@ export function operationsPartnerFixture() {
       const [, id, suffix] = path.slice(base.length).split("/");
       const partner = partners.find(p => p.id === id);
       if (!partner) return {};
-      if (suffix === "resources") return path.endsWith("calendar") ? { vehicles: [], crews: [], schedules: [], exceptions: [], assignments: [] } : [];
+      if (suffix === "resources") {
+        if (path.endsWith("/capabilities")) return { canManage: false };
+        return path.endsWith("calendar") ? { vehicles: [], crews: [], schedules: [], exceptions: [], assignments: [] } : [];
+      }
       if (suffix === "readiness") return { dimensions: {}, dispatchable: false, resources: { available: false, activeVehicles: null, activeStaff: null } };
       if (suffix === "commitments") return { bids: [{ id: "historical-bid", quoteId: "historical-quote", status: "submitted" }], assignments: [{ id: "accepted", quoteId: "historical-quote", status: "accepted" }], services: [] };
       if (method === "PUT") {
@@ -68,10 +71,10 @@ export async function checkOperationsPartners(page: Page, origin: string, fixtur
   assert.equal(await direct.isChecked(), true, "saved settings survive reload");
   assert.equal(await bidding.isChecked(), false, "independent bidding flag survives reload");
   await page.getByRole("link", { name: /Vehículos|Vehicles/, exact: true }).click();
-  await page.getByRole("heading", { name: /Flotilla operativa|Operating fleet/, exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: /Agregar vehículo|Add vehicle/ }).count(), 0, "Operations reused resource views are read-only");
+   await page.getByRole("heading", { name: /Vehículos|Vehicles/, exact: true }).waitFor();
+   assert.equal(await page.getByRole("button", { name: /Añadir vehículo|Add vehicle/, exact: true }).isDisabled(), true, "company-module access alone does not grant resource commands");
   await page.getByRole("link", { name: /Conductores y personal|Drivers & staff/, exact: true }).click();
-  await page.getByRole("heading", { name: /Personal operativo|Operational personnel/, exact: true }).waitFor();
+   await page.getByRole("heading", { name: /Personal y conductores|People & crew/, exact: true }).waitFor();
   await page.getByRole("link", { name: /Disponibilidad|Availability/, exact: true }).click();
   await page.getByRole("heading", { name: /Calendario operativo|Operations calendar/ }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

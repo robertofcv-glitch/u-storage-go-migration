@@ -20,6 +20,7 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
     css: { postcss: { plugins: [] } },
     resolve: { alias: {
       "@/components/layout/DashboardLayout": contextPath, "@/contexts/PartnerCompanyContext": contextPath,
+      "@/hooks/useAuth": contextPath,
       "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets"),
     } },
     cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom",

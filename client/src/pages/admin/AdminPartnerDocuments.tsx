@@ -43,6 +43,7 @@ function DocumentWorkspace({ scope }: { scope: string }) {
   const client = useQueryClient();
   const search = new URLSearchParams(useSearch());
   const partnerId = search.get("partner");
+  const vehicleIdFilter = search.get("vehicleId");
   const profilePath = partnerId ? `/admin/dashboard/partners/${encodeURIComponent(partnerId)}` : "/admin/dashboard/partners";
   const proposedReturn = search.get("returnTo");
   const profileHref = proposedReturn?.startsWith(`${profilePath}?`) && !proposedReturn.includes("#") ? proposedReturn : partnerId ? `${profilePath}?section=documents` : profilePath;
@@ -112,11 +113,12 @@ function DocumentWorkspace({ scope }: { scope: string }) {
       && (scopeFilter === "all" || docScope === scopeFilter)
       && (vehicle === "all" || doc.vehicleName === vehicle)
       && (personnelFilter === "all" || (docScope === "personnel" && doc.crewId === personnelFilter))
+      && (!vehicleIdFilter || doc.vehicleId === vehicleIdFilter)
       && (type === "all" || doc.documentTypeId === type)
       && (status === "all" || doc.status === status)
       && (expiry === "all" || (expiry === "expired" ? expiryState === "expired" : expiry === "expiring" ? expiryState === "expiring" : expiryState === "none"))
       && searchText.includes(query.toLowerCase());
-  }), [docs, partnerId, company, vehicle, personnelFilter, type, status, expiry, query, es, scopeFilter]);
+  }), [docs, partnerId, company, vehicle, vehicleIdFilter, personnelFilter, type, status, expiry, query, es, scopeFilter]);
   const editType = (item: DocumentType) => setDraft({ ...item });
   const isLoading = tab === "catalogue" ? typesQuery.isLoading : docsQuery.isLoading;
   const isError = tab === "catalogue" ? typesQuery.isError : docsQuery.isError;

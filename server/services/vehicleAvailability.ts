@@ -72,8 +72,10 @@ export async function mutateVehicle<T>(vehicleId: string, companyId: string | un
     return callback(tx, await ownedVehicle(tx, vehicleId, companyId));
   });
 }
-export async function updateVehicle(vehicleId: string, companyId: string | undefined, data: Partial<typeof partnerVehicles.$inferInsert>) {
+export async function updateVehicle(vehicleId: string, companyId: string | undefined, data: Partial<typeof partnerVehicles.$inferInsert>, expectedUpdatedAt?: string) {
   return mutateVehicle(vehicleId, companyId, async (tx, vehicle) => {
+    if (expectedUpdatedAt !== undefined && vehicle.updatedAt.toISOString() !== expectedUpdatedAt)
+      throw new AvailabilityError("Vehicle changed. Reload before saving / El vehículo cambió. Recarga antes de guardar", 409);
     if ((data.isActive === false && vehicle.isActive) || (data.truckTypeId !== undefined && data.truckTypeId !== vehicle.truckTypeId))
       conflict(await commitments(tx, vehicle.id));
     if (data.truckTypeId !== undefined) {
@@ -81,7 +83,7 @@ export async function updateVehicle(vehicleId: string, companyId: string | undef
       if (!type) throw new AvailabilityError("An active canonical truck type is required");
     }
     await record(tx, vehicle, "vehicle", { before: vehicle, change: data });
-    const [row] = await tx.update(partnerVehicles).set({ ...data, updatedAt: new Date() }).where(eq(partnerVehicles.id, vehicleId)).returning();
+    const [row] = await tx.update(partnerVehicles).set({ ...data, updatedAt: new Date(Math.max(Date.now(), vehicle.updatedAt.getTime() + 1)) }).where(eq(partnerVehicles.id, vehicleId)).returning();
     return row;
   });
 }
