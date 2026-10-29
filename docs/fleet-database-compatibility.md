@@ -1,5 +1,9 @@
 # Fleet database compatibility and release handoff
 
+The [unified supply validation packet](mover-supply-verification.md) reconciles
+this historical inventory with the later approved vehicle-only development
+preparation. It keeps broader fleet, document and release approvals separate.
+
 See [vehicle creation recovery evidence](fleet-vehicle-recovery.md) for the
 2026-10-29 target checks, vehicle/document workflow verification and remaining
 target-specific approval blockers. This does not supersede the installation

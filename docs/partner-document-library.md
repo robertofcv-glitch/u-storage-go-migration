@@ -1,5 +1,9 @@
 # Partner document library: verification and rollout
 
+The [unified supply validation packet](mover-supply-verification.md) connects
+document review/waivers to lifecycle, resources, sourcing and retained work.
+Its target checklist preserves document preparation as a separate approval.
+
 ## Policy
 
 ### Unified onboarding review and requirement waivers

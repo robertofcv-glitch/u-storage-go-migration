@@ -160,12 +160,12 @@ args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-
 name = "mover-lifecycle"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/moverLifecycle.test.ts server/services/moverLifecycle.db.test.ts server/partnerDocuments.integration.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/moverLifecycle.test.ts server/services/moverLifecycle.db.test.ts server/partnerDocuments.integration.test.ts server/moverSupply.integration.test.ts"
 
 [[workflows.workflow]]
 name = "mover-workspace"

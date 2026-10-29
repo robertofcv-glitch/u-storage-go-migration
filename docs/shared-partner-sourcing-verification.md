@@ -1,5 +1,9 @@
 # Shared partner sourcing: verification and release handoff
 
+For the cross-feature supply validation and reconciled target-specific approval
+checklist, see [Unified Mover supply verification](mover-supply-verification.md).
+Its current execution results are separate from the historical packet below.
+
 Verified against the task workspace on 2026-10-25. This is synthetic technical
 evidence, **not production activation, financial-policy approval or proof of live
 provider delivery**. Direct allocation and bidding have separate release gates.
