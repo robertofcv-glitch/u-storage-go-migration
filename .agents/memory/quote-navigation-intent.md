@@ -31,3 +31,14 @@ workspace or the quote capture/detail workflows.
 
 **How to apply:** Keep Sales presentation changes scoped to its destinations;
 do not generalize them across the shared dashboard shell without separate scope.
+
+Venta asistida is only for starting a new assisted quote and displaying the
+capture flow after starting. Do not restore draft/started-quote management,
+discard-availability checks or diagnostics to that section.
+
+**Why:** The user said that functionality was replaced by Cotizaciones under
+Iniciada and asked to "loose the rest" from Venta asistida.
+
+**How to apply:** Keep existing quote management and continuation in
+Cotizaciones → Iniciada. Removing the duplicate interface does not mean
+deleting saved quotes or disabling capture persistence.
