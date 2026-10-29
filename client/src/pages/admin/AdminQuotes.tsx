@@ -269,7 +269,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
 
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
-      <div className="workspace-page flex flex-col gap-5 pb-8">
+      <div className="workspace-page sales-workspace sales-workspace-page flex flex-col gap-5 pb-8">
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
@@ -284,7 +284,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
         </header>
 
         <div className="space-y-6">
-            {section === "assisted" && <section className="workspace-hero flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            {section === "assisted" && <section className="workspace-hero sales-hero flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="relative z-10">
                 <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ffb37a]">{spanish ? "Captura y preparación" : "Capture & preparation"}</p>
                 <h2 className="mt-1 text-2xl text-white">{spanish ? "Deja lista la siguiente oportunidad." : "Get the next opportunity ready."}</h2>
@@ -312,7 +312,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
                   : `${unknownAttributionCount} submitted quote(s) have no verifiable staff attribution. They remain in the team collection and are not assigned to your overview.`}
               </div> : null}
             </>}
-            {section === "assisted" && <div className="rounded-xl border bg-card p-4">
+            {section === "assisted" && <div className="sales-panel rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                  <div><h3 className="font-semibold">{spanish ? "Cotizaciones iniciadas" : "Started quotes"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Son las mismas cotizaciones de la lista y el Kanban, en etapa Iniciada. El equipo puede continuarlas; descartar conserva su historial y requiere autorización." : "These are the same quotes shown in the list and Kanban, at Started. The team can continue them; discarding retains their history and requires authorization."}</p></div>
                 <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
@@ -355,7 +355,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
                 </div>)}
                 {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay cotizaciones en Iniciada por ahora." : "There are no Started quotes right now."}</p>}
             </div>}
-            {section === "assisted" && assistedAccess && <div className="rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
+            {section === "assisted" && assistedAccess && <div className="sales-team-metrics rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#4e2069]">{spanish ? "Métricas del equipo · ventas asistidas" : "Team metrics · assisted sales"}</p>
               {teamMetricsQuery.isError ? <div role="alert" className="flex items-center justify-between gap-2 text-sm"><span>{spanish ? "Métricas de equipo no disponibles." : "Team metrics unavailable."}</span><Button variant="ghost" size="sm" onClick={() => teamMetricsQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button></div> : teamMetricsQuery.isLoading ? <div className="workspace-skeleton h-8" /> : <div className="flex flex-wrap gap-2 text-xs">
                 {teamMetricsQuery.data?.submittedCount != null && <Badge variant="outline">{teamMetricsQuery.data.submittedCount} {spanish ? "enviadas por el equipo" : "team submitted"}</Badge>}
@@ -368,7 +368,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
             </div>}
           </div>
 
-          {section === "quotes" && <section id="received-quotes-panel" className="space-y-4">
+          {section === "quotes" && <section id="received-quotes-panel" className="sales-worklist space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="workspace-kicker">{spanish ? "Trabajo comercial del equipo" : "Team sales worklist"}</p>

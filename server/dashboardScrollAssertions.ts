@@ -16,9 +16,13 @@ export async function checkDashboardScroll(page: Page, role: string) {
       window.scrollTo(0, 0);
       const fixture = document.createElement("section");
       fixture.id = "scroll-regression";
+      // Wide data owns a local scroll region; the document owns vertical
+      // scrolling. An unbounded child would violate the page contract itself.
       fixture.innerHTML = `
         <div class="sticky top-0 z-40 bg-background" data-scroll-sticky>Page toolbar</div>
-        <div style="width:2400px">Deliberately wide content</div>
+        <div data-scroll-wide style="max-width:100%;overflow-x:auto">
+          <div style="width:2400px">Deliberately wide content</div>
+        </div>
         <div style="height:1100px"></div>
         <button data-scroll-focus>Keyboard target</button>
         <div style="height:1600px"></div>`;
@@ -42,6 +46,8 @@ export async function checkDashboardScroll(page: Page, role: string) {
         assert.equal(Math.round(geometry.x), state === "expanded" ? 256 : state === "collapsed" ? 64 : 0);
         assert.ok(Math.abs(geometry.x + geometry.width - width) < 1, "header fills available width");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "wide content does not overflow viewport");
+        assert.equal(await page.locator("[data-scroll-wide]").evaluate(element =>
+          element.scrollWidth > element.clientWidth), true, "wide data remains reachable in its own scroll region");
         assert.equal(await header.evaluate(el => el.contains(document.elementFromPoint(el.getBoundingClientRect().right - 20, 32))), true, "page sticky content cannot cover header controls");
         if (y >= 900) {
           assert.equal(Math.round((await page.locator("[data-scroll-sticky]").boundingBox())!.y), 64, "page toolbar sticks below global header");

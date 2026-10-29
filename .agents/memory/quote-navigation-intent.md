@@ -23,3 +23,11 @@ embedding the commercial overview in the operational Sales pages.
 **How to apply:** Keep commercial summaries together and retain working actions,
 lists and filters on the other Sales pages. This does not request a redesign of
 other workspace families or changes to commercial calculations.
+
+Visual refreshes are Sales-first, not approval to redesign every internal
+workspace or the quote capture/detail workflows.
+
+**Why:** The user explicitly chose Sales first and excluded other dashboards.
+
+**How to apply:** Keep Sales presentation changes scoped to its destinations;
+do not generalize them across the shared dashboard shell without separate scope.

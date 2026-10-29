@@ -96,6 +96,9 @@ export function DashboardLayout({ children, links, userType }: DashboardLayoutPr
 function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProps) {
   useNoIndex();
   const [location, setLocation] = useLocation();
+  const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/assisted-sales" ||
+    location === "/admin/dashboard/quotes" ||
+    location === "/admin/dashboard/quote-stages");
   const search = useSearch();
   const { t, i18n } = useTranslation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -592,13 +595,13 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className="dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background isolate">
+        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background isolate", isSalesWorkspace && "sales-dashboard-content")}>
            {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
              </a>
            </div>}
-           <div className="workspace-page min-w-0">{children}</div>
+           <div className={cn("workspace-page min-w-0", isSalesWorkspace && "sales-dashboard-shell")}>{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

@@ -84,7 +84,7 @@ function QuoteCard<T extends SalesQuoteRow>({
   return (
     <article
       data-testid={`quote-row-${quote.id}`}
-      className="group min-w-0 rounded-xl border border-[#4e2069]/15 bg-card p-3.5 shadow-[0_2px_8px_rgba(36,21,46,0.035)] transition-[transform,opacity] duration-200 hover:-translate-y-0.5 hover:border-[#4e2069]/35 hover:shadow-[0_8px_20px_rgba(36,21,46,0.08)] focus-within:border-[#4e2069]/45 motion-reduce:transform-none motion-reduce:transition-none"
+      className="sales-quote-card group min-w-0 rounded-xl border border-[#4e2069]/15 bg-card p-3.5 shadow-[0_2px_8px_rgba(36,21,46,0.035)] transition-[transform,opacity] duration-200 hover:-translate-y-0.5 hover:border-[#4e2069]/35 hover:shadow-[0_8px_20px_rgba(36,21,46,0.08)] focus-within:border-[#4e2069]/45 motion-reduce:transform-none motion-reduce:transition-none"
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-2">
         <span className="min-w-0 max-w-full break-all font-mono text-[11px] font-semibold leading-5 text-[#4e2069]" title={identifier}>
@@ -203,7 +203,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
   const emptyLabel = spanish ? "Sin cotizaciones en esta etapa" : "No quotes in this stage";
   if (view === "list") {
     return (
-      <div className="min-w-0 space-y-2.5" aria-label={spanish ? "Lista de cotizaciones" : "Quote list"}>
+      <div className="sales-quote-list min-w-0" aria-label={spanish ? "Lista de cotizaciones" : "Quote list"}>
         {quotes.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} />)}
       </div>
     );
@@ -237,12 +237,12 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
         role="region"
         aria-label={spanish ? "Etapas comerciales, desplazamiento horizontal" : "Commercial stages, horizontal scrolling"}
       >
-        <div className="flex w-max min-w-full items-stretch gap-3 px-0.5 pb-1">
+        <div className="sales-kanban-columns flex w-max min-w-full items-stretch gap-3 px-0.5 pb-1">
           {columns.map(({ stage, quotes: rows }) => (
             <section
               key={stage}
               aria-labelledby={`sales-column-${stage}`}
-              className="flex w-[min(84vw,312px)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[#4e2069]/15 bg-[#f7f4f8] shadow-[0_2px_10px_rgba(36,21,46,0.035)] sm:w-[304px]"
+              className="sales-kanban-column flex w-[min(84vw,312px)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[#4e2069]/15 bg-[#f7f4f8] shadow-[0_2px_10px_rgba(36,21,46,0.035)] sm:w-[304px]"
             >
               <header className="flex min-h-[62px] items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: SALES_STAGE_COLORS[stage] }}>
                 <h3 id={`sales-column-${stage}`} className="min-w-0 break-words text-sm font-bold leading-snug text-[#24152e]">

@@ -16,6 +16,15 @@ failures from application regressions. Type checking can run independently.
 
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 
+For zoom-equivalent screenshots, configure the browser context's layout viewport
+and device scale together rather than overriding device metrics only through CDP.
+
+**Why:** Playwright screenshot capture restored the context's original viewport,
+so direct metric overrides produced images at a different size than intended.
+
+**How to apply:** Assert both `innerWidth` and `devicePixelRatio` in the fixture,
+and distinguish viewport/scale emulation from a real browser zoom interaction.
+
 Use explicit response gates when asserting a pending browser request, not a
 fixed short transport delay.
 

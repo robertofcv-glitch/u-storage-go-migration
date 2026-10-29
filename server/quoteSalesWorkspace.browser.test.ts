@@ -6,7 +6,7 @@ import path from "node:path";
 import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { chromium } from "playwright";
+import { chromium, type Route } from "playwright";
 import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
@@ -72,7 +72,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     ...(submittedDraft ? [quote("draft-6", "submitted_new", { isPartial: false })] : []),
     quote("sent", "sent"),
   ];
-  await context.route("**/*", async route => {
+  const fixtureRoute = async (route: Route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
     if (!p.startsWith("/api/")) {
@@ -129,7 +129,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     if (p === "/api/admin/assisted-quotes/metrics") return route.fulfill({ json: { submittedCount: 99, firstFollowUpCount: 12 } });
     if (p.endsWith("eligible-owners")) return route.fulfill({ json: { teamMembers: [{ id: "replacement", fullName: "Replacement owner" }] } });
     return route.fulfill({ json: {} });
-  });
+  };
+  await context.route("**/*", fixtureRoute);
   const page = await context.newPage(); page.setDefaultTimeout(12_000);
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   const ids = async () => (await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes =>
@@ -143,12 +144,43 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     if (permission.length) await page.getByRole("heading", { level: 1, name: lang === "es" ? "Cotizaciones" : "Quotes", exact: true }).waitFor();
   };
   try {
-    for (const width of [1440, 1024, 390, 320]) for (const lang of ["es", "en"] as const) {
+    for (const width of [1440, 1280, 1024, 768, 390, 320]) for (const lang of ["es", "en"] as const) {
       const es = lang === "es";
       role = width === 1440 ? "commercial" : "ventas";
       permission = width === 320 ? ["*"] : ["module:quotes"];
       await page.setViewportSize({ width, height: 900 }); await visit(lang);
       await page.getByTestId("quote-row-team").waitFor();
+      const canvas = await page.locator(".sales-workspace").boundingBox();
+      const sidebarWidth = width >= 1024 ? 256 : 0;
+      assert.ok(canvas && canvas.x >= sidebarWidth + 10 && canvas.x <= sidebarWidth + 40 &&
+        canvas.width >= width - sidebarWidth - 80, `${width}/${lang} Sales uses the available working width`);
+      const headingBounds = await page.getByRole("heading", { level: 1 }).boundingBox();
+      assert.ok(headingBounds && headingBounds.y >= 64 && headingBounds.y < 140,
+        `${width}/${lang} heading starts directly below the global header`);
+      const disclosure = page.getByTestId("sales-attribution-details");
+      await disclosure.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await disclosure.getAttribute("open"), "", "attribution qualifications open with keyboard");
+      assert.match(await disclosure.innerText(), es ? /no a tu asignación de seguimiento/ : /not follow-up assignment/);
+      await page.keyboard.press("Enter");
+      assert.equal(await disclosure.getAttribute("open"), null);
+      const gridRows = await page.locator(".sales-summary-grid > button").evaluateAll(nodes => {
+        const rows = new Map<number, number>();
+        for (const node of nodes) {
+          // Layout position ignores the deliberate hover translate on a tile.
+          const y = (node as HTMLElement).offsetTop;
+          rows.set(y, (rows.get(y) || 0) + 1);
+        }
+        return [...rows.values()];
+      });
+      assert.equal(new Set(gridRows).size, 1, `${width}/${lang} summary rows have no orphan cards`);
+      assert.ok(await page.locator(".sales-summary-grid > button").evaluateAll(nodes =>
+        nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), `${width}/${lang} summary labels do not clip`);
+      if (lang === "es" && [1440, 768, 390].includes(width)) {
+        await mkdir("generated-artifacts", { recursive: true });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `generated-artifacts/sales-quotes-${width}.png` });
+      }
       assert.equal(await page.getByRole("tab", { name: /drafts|borradores/i }).count(), 0, "Iniciada replaces the former visible draft category");
       assert.match(await page.getByTestId("quote-row-team").innerText(), /USD/, "a missing proposal must not relabel a final/estimated price with its unrelated default currency");
       assert.equal(await page.locator('nav a[href="/admin/dashboard/quotes"][aria-current="page"]').count(), 1);
@@ -210,6 +242,10 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
       const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 8/ : /^My submitted quotes: 8/ });
       await total.waitFor();
+      if (lang === "es" && [1440, 768, 390].includes(width)) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `generated-artifacts/sales-assisted-${width}.png` });
+      }
       const outcomeResults = page.getByTestId("commercial-outcome-results");
       await outcomeResults.getByRole("heading", { name: es ? "Resultados de venta · cohorte de solicitudes" : "Sales results · submission cohort" }).waitFor();
       await outcomeResults.getByRole("status").getByText(es ? /pendiente de aprobación del propietario/ : /pending owner approval/).waitFor();
@@ -234,6 +270,10 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       const readsBeforeGuide = [listReads, attributionReads];
       await navigateSalesSection(page, "quote-stages");
       await page.getByText(es ? /pago completo verificado/ : /verified full payment tied/).waitFor();
+      if (lang === "es" && [1440, 768, 390].includes(width)) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `generated-artifacts/sales-stages-${width}.png` });
+      }
       assert.equal(await page.getByTestId("button-add-status").count(), 0);
       assert.equal(await page.locator("[draggable=true]").count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} guide fits viewport`);
@@ -255,6 +295,31 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         await mkdir("generated-artifacts", { recursive: true });
         await page.screenshot({ path: "generated-artifacts/quote-sales-overview.png", fullPage: true });
       }
+    }
+    // A 1440px desktop at 200% browser zoom has a 720 CSS-pixel viewport.
+    // Match both its layout viewport and device scale without altering app CSS.
+    const zoomContext = await browser.newContext({
+      viewport: { width: 720, height: 450 }, deviceScaleFactor: 2, reducedMotion: "reduce",
+    });
+    await zoomContext.route("**/*", fixtureRoute);
+    const zoomPage = await zoomContext.newPage();
+    zoomPage.on("pageerror", error => errors.push(error.message));
+    try {
+      for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+        await zoomPage.goto(`${base}/admin/dashboard/${section}?lang=es`);
+        await zoomPage.locator(".sales-workspace h1").waitFor();
+        assert.deepEqual(await zoomPage.evaluate(() => [innerWidth, devicePixelRatio]), [720, 2]);
+        assert.ok(await zoomPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+          `${section} reflows at 200% desktop zoom`);
+        await zoomPage.getByRole("button", { name: "Toggle navigation menu" }).focus();
+        await zoomPage.keyboard.press("Enter");
+        await zoomPage.getByRole("dialog").waitFor();
+        await zoomPage.keyboard.press("Escape");
+        await zoomPage.getByRole("dialog").waitFor({ state: "detached" });
+        await zoomPage.screenshot({ path: `generated-artifacts/sales-zoom-${section}.png` });
+      }
+    } finally {
+      await zoomContext.close();
     }
     contactsOnly = true;
     for (const width of [1440, 320]) {

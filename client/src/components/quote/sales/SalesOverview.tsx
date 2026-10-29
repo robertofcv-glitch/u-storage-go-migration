@@ -56,26 +56,29 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
   ];
   return (
     <section aria-labelledby="personal-sales-heading" className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ff6c00]">{spanish ? "Tu actividad" : "Your activity"}</p>
+          <p className="workspace-kicker">{spanish ? "Tu actividad" : "Your activity"}</p>
           <h2 id="personal-sales-heading" className="mt-1 text-xl font-semibold">{spanish ? "Mi resumen comercial" : "My sales overview"}</h2>
         </div>
-        <span className="text-xs text-muted-foreground">{labels("scope")}</span>
+         <span className="rounded-full border border-[#4e2069]/15 bg-[#f4eff7] px-3 py-1.5 text-[11px] font-medium text-[#4e2069]">{labels("scope")}</span>
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{spanish
-        ? "Solicitudes distintas atribuidas a tu envío registrado o creación original asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Reservas = Confirmada, pendiente de ejecución. Servicios realizados = Cerrada. Cancelada y Perdida son resultados distintos. Son estados actuales de tus solicitudes, no crédito de ventas ni ingresos; los resultados de venta usan al responsable original de confirmación."
-        : "Distinct requests attributed to your recorded submission or original assisted creation, not follow-up assignment. Active = New + In review + Sent. Bookings = Confirmed, awaiting execution. Completed services = Closed. Cancelled and Lost are distinct outcomes. These are current states of your submissions, not sales credit or earnings; sales results use the original confirmation owner."}</p>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+       <details className="sales-qualifications" data-testid="sales-attribution-details">
+         <summary>{spanish ? "Cómo leer este resumen · atribución y etapas" : "How to read this overview · attribution & stages"}</summary>
+         <p>{spanish
+           ? "Solicitudes distintas atribuidas a tu envío registrado o creación original asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Reservas = Confirmada, pendiente de ejecución. Servicios realizados = Cerrada. Cancelada y Perdida son resultados distintos. Son estados actuales de tus solicitudes, no crédito de ventas ni ingresos; los resultados de venta usan al responsable original de confirmación."
+           : "Distinct requests attributed to your recorded submission or original assisted creation, not follow-up assignment. Active = New + In review + Sent. Bookings = Confirmed, awaiting execution. Completed services = Closed. Cancelled and Lost are distinct outcomes. These are current states of your submissions, not sales credit or earnings; sales results use the original confirmation owner."}</p>
+       </details>
+       <div className="sales-summary-grid grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {metrics.map(item => (
-          <button key={item.key} type="button" onClick={() => onDrilldown(item.filter)} className={`rounded-xl border border-l-4 ${item.accent} bg-card p-4 text-left transition-transform hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} aria-label={`${labels(item.key)}: ${item.value}. ${spanish ? "Ver cotizaciones" : "View quotes"}`}>
-            <span className="block text-2xl font-semibold tabular-nums">{item.value}</span>
-            <span className="mt-1 block text-xs leading-snug text-muted-foreground">{labels(item.key)}</span>
+           <button key={item.key} type="button" onClick={() => onDrilldown(item.filter)} className={`sales-summary-tile rounded-xl border border-l-4 ${item.accent} bg-card p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-4`} aria-label={`${labels(item.key)}: ${item.value}. ${spanish ? "Ver cotizaciones" : "View quotes"}`}>
+             <span className="block text-[1.7rem] font-semibold leading-none tabular-nums">{item.value}</span>
+             <span className="mt-2 block text-xs leading-snug text-muted-foreground">{labels(item.key)}</span>
           </button>
         ))}
       </div>
-      {results.isError && <p role="alert">{spanish ? "No se pudieron verificar tus resultados de venta. No se muestran como cero." : "Your sales results could not be verified. They are not shown as zero."}</p>}
-      {results.data && <CommercialOutcomeResults report={results.data} spanish={spanish} />}
+       {results.isError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">{spanish ? "No se pudieron verificar tus resultados de venta. No se muestran como cero." : "Your sales results could not be verified. They are not shown as zero."}</p>}
+       {results.data && <div className="sales-commercial-results"><CommercialOutcomeResults report={results.data} spanish={spanish} /></div>}
       <Card className="overflow-hidden border-[#4e2069]/15">
         <CardContent className="grid gap-5 p-4 md:grid-cols-[minmax(0,1.35fr)_minmax(220px,.65fr)] md:p-5">
           <div className="min-w-0">

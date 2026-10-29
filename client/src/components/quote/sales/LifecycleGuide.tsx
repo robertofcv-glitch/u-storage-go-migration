@@ -20,13 +20,13 @@ const copy = {
 export function LifecycleGuide({ spanish }: { spanish: boolean }) {
   const lang = spanish ? "es" : "en";
   return (
-    <div className="space-y-5">
+      <div className="sales-lifecycle-guide space-y-5">
       <div className="workspace-hero">
         <p className="relative z-10 text-xs font-bold uppercase tracking-[.16em] text-[#ffb37a]">{spanish ? "Referencia comercial" : "Commercial reference"}</p>
         <h2 className="relative z-10 mt-2 max-w-2xl text-2xl text-white sm:text-3xl">{spanish ? "Un ciclo claro, respaldado por evidencia." : "A clear lifecycle, grounded in evidence."}</h2>
         <p className="relative z-10 mt-2 max-w-2xl text-sm text-white/80">{spanish ? "Estas etapas definen el enfoque del espacio de trabajo de cada cotización. Aquí solo se consultan; las acciones permitidas viven en el detalle." : "These stages shape each quote’s workspace. This page is reference-only; permitted actions live in quote details."}</p>
       </div>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="sales-lifecycle-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {stages.map((stage, index) => {
           const Icon = icons[index];
           const terminal = stage === "cancelled" || stage === "lost";
