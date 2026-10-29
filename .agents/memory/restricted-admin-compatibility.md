@@ -28,3 +28,15 @@ The superadmin must have full access to this and future created sections.
 **How to apply:** Preserve wildcard-based superadmin authorization when adding
 sections; do not replace it with a fixed snapshot of today's module grants.
 Keep restricted-role policies and commercial-launch safeguards separate.
+
+Super Admin must be able to edit, delete and generally manage administrative
+roles, including ordinary built-in roles; verify workspace and section access
+rather than treating permission-editor state as proof of enforcement.
+
+**Why:** The user explicitly requested role management after seeing duplicate
+Operaciones definitions and the Sistema distinction.
+
+**How to apply:** Do not use the system-origin badge alone as a management
+restriction. Preserve the canonical Super Admin recovery and wildcard invariant;
+make destructive role actions explicit and resolve affected access references
+without silently broadening permissions.
