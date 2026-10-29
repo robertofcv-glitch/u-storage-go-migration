@@ -157,7 +157,8 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Saved canonical Mover");
       for (const section of ["finance", "quality", "documents", "jobs"]) {
         await page.goto(`${base}${path}/a?lang=${lang}&section=${section}`);
-        if (section === "finance" || section === "quality") await page.getByText(es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED", { exact: true }).waitFor();
+        if (section === "quality") await page.getByText(es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED", { exact: true }).waitFor();
+        if (section === "finance") await page.getByRole("heading", { name: es ? "Finanzas restringidas" : "Finance access restricted" }).waitFor();
         if (section === "jobs") await page.getByRole("link", { name: /synthetic-quote/ }).waitFor();
         if (section === "documents") {
           await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).click();

@@ -14,9 +14,12 @@ import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse 
 import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
 import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
+import { registerMoverFinanceRouter } from "./moverFinanceRouter";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
+  // Finance authority is independent of company/document/fleet administration.
+  router.use(registerMoverFinanceRouter());
   const actor = (req: any) => ({ userId: getCallerUserId(req)!, role: req.session?.activePlatformRole,
     impersonating: isAdminImpersonating(req) || !!req.session?.impersonatedUser || !!req.session?.originalAdminUser });
   const lifecycleError = (res: any, error: unknown) => {

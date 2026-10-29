@@ -11,6 +11,7 @@ import { NotIntegratedSection } from "./NotIntegratedSection";
 import { OverviewSection } from "./OverviewSection";
 import { ProfileSection } from "./ProfileSection";
 import { ResourcesSection } from "./ResourcesSection";
+import { FinanceSection } from "./FinanceSection";
 import type { MoverSection } from "./types";
 import { lifecycleLabels } from "@shared/moverLifecycle";
 import { DashboardSection } from "@/components/DashboardSection";
@@ -39,7 +40,11 @@ function usePermissions() {
   const identity = useCurrentIdentity().data;
   const access = identity?.isImpersonated ? identity.operatorAccess : identity?.user;
   const permissions = access?.effectivePermissions || [];
-  return { quotes: permissions.includes("*") || permissions.includes("module:quotes"), users: permissions.includes("*") || permissions.includes("module:users") };
+  return {
+    quotes: permissions.includes("*") || permissions.includes("module:quotes"),
+    users: permissions.includes("*") || permissions.includes("module:users"),
+    payments: permissions.includes("*") || permissions.includes("module:payments"),
+  };
 }
 
 export function MoverWorkspace({ partnerId, scope }: { partnerId: string; scope: string }) {
@@ -49,7 +54,7 @@ export function MoverWorkspace({ partnerId, scope }: { partnerId: string; scope:
   const rawSearch = useSearch();
   const params = new URLSearchParams(rawSearch);
   const section = selectedSection(params);
-  const { quotes, users } = usePermissions();
+  const { quotes, users, payments } = usePermissions();
   const detail = useMoverDetail(partnerId, scope);
   const partner = detail.data?.partner;
   const base = `/admin/dashboard/partners/${encodeURIComponent(partnerId)}`;
@@ -96,7 +101,7 @@ export function MoverWorkspace({ partnerId, scope }: { partnerId: string; scope:
       {section === "fleet" && <ResourcesSection type="fleet" partner={partner} scope={scope} es={es}/>}
       {section === "availability" && <ResourcesSection type="availability" partner={partner} scope={scope} es={es}/>}
       {section === "jobs" && <JobsSection id={partnerId} scope={scope} quotes={quotes}/>}
-      {section === "finance" && <NotIntegratedSection title={es ? "Finanzas" : "Finance"} es={es}/>}
+      {section === "finance" && <FinanceSection id={partnerId} scope={scope} allowed={payments} quotes={quotes}/>}
       {section === "quality" && <NotIntegratedSection title={es ? "Calidad e incidentes" : "Quality & incidents"} es={es}/>}
     </DashboardSection></div>
   </main>;

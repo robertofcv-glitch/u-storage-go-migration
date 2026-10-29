@@ -15,6 +15,19 @@ Only superadmins may bypass document requirements. Company approval is separate 
 
 **How to apply:** Enforce waiver authority on the server and keep waived requirements distinct from approved evidence. Do not require a ready fleet merely to approve a company, and do not expose an approved company as dispatchable without job-specific readiness. Do not infer permission to execute payouts or invent compensation/commission formulas.
 
+Customer-payment evidence, selected bids, accepted assignments and completed
+services are not authoritative Mover earnings or settlement evidence. Internal
+fleet accounting must not be converted into an external commission model.
+
+**Why:** Financial visibility was explicitly approved without payout authority
+or new commercial formulas; missing contractual recognition and settlement
+bases are unknown, not zero.
+
+**How to apply:** Require approved recorded contractual bases before calculating
+earned/due compensation, commission or net earnings, and authoritative Mover
+settlement evidence before claiming paid income. Keep customer refunds and
+reversals as separate context rather than automatic Mover deductions.
+
 Do not treat the last participation reviewer as an assigned onboarding-review owner, or the application date as the start of the current lifecycle stage.
 
 **Why:** Recording who last changed sourcing participation proves that action, not responsibility for the application. Historical companies can lack transition timestamps; substituting their creation dates would fabricate stage aging.
