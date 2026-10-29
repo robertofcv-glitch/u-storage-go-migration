@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { moveDatePreferencesSchema } from "./moveDatePreferences";
+import { positiveStorageMeasurement } from "./existingStorageAssessment";
 
 export const quoteContactEmailSchema = z.string().trim().max(254).email().transform(value => value.toLowerCase());
 export const quoteAccessRequestSchema = z.object({
@@ -40,6 +41,7 @@ export function validQuoteSubmission(quote: {
   preferredMoveDates: string[]; blockedMoveDates: string[];
   storageMoveType?: string | null; storageContractStatus?: string | null;
   storageRentalIntent?: string | null;
+  storageExistingAreaM2?: unknown; storageExistingHeightM?: unknown;
 }, inventory: Array<{ quantity: number | null }>, requireEmail: boolean) {
   return [quote.fromAddress, quote.toAddress].every(value => value.trim().length >= 5 && value !== "Pending")
     && Boolean(quote.homeSize && quote.homeSize !== "Pending")
@@ -53,5 +55,8 @@ export function validQuoteSubmission(quote: {
     && inventory.length > 0 && inventory.every(item => Number.isInteger(item.quantity) && (item.quantity ?? 0) > 0)
     && (quote.storageMoveType !== "into_storage" || ["existing", "needs_unit"].includes(quote.storageContractStatus || ""))
     && (quote.storageMoveType !== "out_of_storage" || quote.storageContractStatus === "existing")
+    && (quote.storageMoveType !== "into_storage" || quote.storageContractStatus !== "existing"
+      || (positiveStorageMeasurement(quote.storageExistingAreaM2) !== null
+        && positiveStorageMeasurement(quote.storageExistingHeightM) !== null))
     && (quote.storageContractStatus !== "needs_unit" || ["reserve", "no_reservation"].includes(quote.storageRentalIntent || ""));
 }

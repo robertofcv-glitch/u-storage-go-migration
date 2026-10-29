@@ -20,6 +20,7 @@ import { storageReceipt } from "./services/submittedStorage";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
+import { readExistingStorageMetadata } from "./services/existingStorageMetadata";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -105,7 +106,8 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
         ? storageReceipt(quote) : null;
       await validateAncillarySubmission(tx, quote);
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
-      if (!validQuoteSubmission(quote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
+      const measuredQuote = await readExistingStorageMetadata(quote, tx);
+      if (!validQuoteSubmission(measuredQuote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
       await resolveQuoteEligibility({isPartial:false}, quote, tx, true);
       await chargeGuestSubmission(tx, req, res);
       const contactEmail = quoteContactEmailSchema.safeParse(quote.contactEmail);

@@ -48,7 +48,8 @@
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.
-- [Assisted existing bodega sizes](assisted-storage-intent.md) — offer scraped branch sizes with manual m² and estimated-height overrides, not customer-entered cubic volume.
+- [Existing bodega measurements](assisted-storage-intent.md) — public and assisted destinations require m²/estimated height; move-out remains optional; branch references allow manual overrides.
+- [Quote fresh-entry verification](quote-initialization-verification.md) — restored drafts bypass reservation initialization; verify fresh prefills and scope lookup guards to endpoint identity.
 - [Ancillary commercial boundary](ancillary-commercial-boundary.md) — Spanish-only authoring with automatic English; no sample-price approval; preserve exact IDs and sent offers.
 - [Partner document authority](partner-document-authority.md) — U-Storage defines required review documents; other documents are internal, not a partner-selected destination.
 - [Partner sourcing intent](partner-sourcing-intent.md) — direct allocation launches first; later bidding retains preliminary range, Commercial selection and fallback on the same partner identity.

@@ -1227,9 +1227,17 @@ export async function registerRoutes(
     needsPacking: quote.needsPacking,
     needsUnpacking: quote.needsUnpacking,
     needsBox: quote.needsBox,
-    finalReview: { ancillarySelections: quote.finalReview?.ancillarySelections || [] },
+    finalReview: {
+      ancillarySelections: quote.finalReview?.ancillarySelections || [],
+      inventoryLoad: quote.finalReview?.inventoryLoad || null,
+    },
     serviceMode: quote.serviceMode,
     storageMoveType: quote.storageMoveType,
+    storageBranchId: quote.storageBranchId,
+    storageContractStatus: quote.storageContractStatus,
+    storageExistingAreaM2: quote.storageExistingAreaM2,
+    storageExistingHeightM: quote.storageExistingHeightM,
+    storageExistingMeasurementsAvailable: quote.storageExistingMeasurementsAvailable,
     storageBranchName: quote.storageBranchName,
     storageBranchAddress: quote.storageBranchAddress,
     createdAt: quote.createdAt,
@@ -2569,8 +2577,9 @@ export async function registerRoutes(
         };
         if (hasEnteredMeasurements) {
           const canonical = await resolveQuoteEligibility(updateData, existingQuote);
-          if (canonical.storageMoveType !== "out_of_storage") return res.status(400).json({
-            code: "STORAGE_MEASUREMENTS_INVALID", message: "These optional measurements require a verified storage origin.",
+          if (canonical.storageMoveType !== "out_of_storage" &&
+              !(canonical.storageMoveType === "into_storage" && (storageContractStatus ?? existingQuote.storageContractStatus) === "existing")) return res.status(400).json({
+            code: "STORAGE_MEASUREMENTS_INVALID", message: "Measurements require a verified existing storage unit.",
           });
         }
         Object.assign(updateData, measurementMetadata);
@@ -2892,8 +2901,9 @@ export async function registerRoutes(
         
         if (hasEnteredMeasurements) {
           const canonical = await resolveQuoteEligibility({ fromAddress, toAddress, ...branchSelection });
-          if (canonical.storageMoveType !== "out_of_storage") return res.status(400).json({
-            code: "STORAGE_MEASUREMENTS_INVALID", message: "These optional measurements require a verified storage origin.",
+          if (canonical.storageMoveType !== "out_of_storage" &&
+              !(canonical.storageMoveType === "into_storage" && storageContractStatus === "existing")) return res.status(400).json({
+            code: "STORAGE_MEASUREMENTS_INVALID", message: "Measurements require a verified existing storage unit.",
           });
         }
         const newQuote = await storage.createQuote({
@@ -2974,7 +2984,7 @@ export async function registerRoutes(
       if (error?.code === "ADD_ON_CONFIGURATION") return res.status(error.status || 409).json({ message: error.message, code: error.code });
       if (error?.code === "STORAGE_MEASUREMENTS_UNAVAILABLE") return res.status(503).json({
         code: "STORAGE_MEASUREMENTS_UNAVAILABLE", outcome: "not_saved",
-        message: "Optional storage measurements cannot be saved yet. Retry or continue without measurements.",
+        message: "Storage measurements cannot be saved in this environment yet. Retry after the approved rollout. Only optional origin measurements may be skipped.",
       });
       if (sendQuoteSavingUnavailable(res, error)) return;
       const status = error?.status === 429 ? 429 : 500;

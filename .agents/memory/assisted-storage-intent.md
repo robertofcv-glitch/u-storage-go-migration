@@ -11,6 +11,18 @@ and height entry because those are the measurements salespeople can provide.
 The user requires the rented bodega's size to be recorded whether the client
 selected it or the commercial team entered it; a temporary UI estimate is not enough.
 
+Apply the existing-destination measurement and qualified fit experience to
+public guests, signed-in customers and embedded/partner customer capture as
+well as assisted sales. Require positive area and estimated height at submission,
+while keeping old drafts readable so missing evidence can be supplied.
+
+**Why:** The user now explicitly authorizes customer-facing parity, superseding
+the earlier decision to preserve public capture behavior during assisted work.
+
+**How to apply:** Share capture and persistence, not staff permissions,
+allowance exemptions, creator identity or assisted acquisition tags. An
+unfavorable fit remains guidance, never a moving-quote prohibition.
+
 Existing-bodega completion must be fixed in production; development-only
 readiness is not the requested outcome.
 

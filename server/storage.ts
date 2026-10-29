@@ -1194,6 +1194,12 @@ export class DatabaseStorage implements IStorage {
         metadata.storageExistingAreaM2 = null;
         metadata.storageExistingHeightM = null;
       }
+      if (data.storageContractStatus !== undefined && data.storageContractStatus !== "existing") {
+        // A new-rental/undecided choice retires existing-unit evidence even if
+        // an older client omits the explicit measurement resets.
+        metadata.storageExistingAreaM2 = null;
+        metadata.storageExistingHeightM = null;
+      }
       await writeQuoteAcquisition(id, acquisition, tx);
       const [quote] = await tx
         .update(quotes)

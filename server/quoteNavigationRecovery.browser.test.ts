@@ -33,6 +33,7 @@ test("quote navigation: audience orders, rejected measurements, network recovery
       await t.test(`${audience} ${language}`, async () => {
       console.log(`Navigation fixture: ${audience} ${language}`);
       const assisted = audience === "assisted", contact = audience === "guest" || audience === "legacy";
+      const storageJourney = audience !== "legacy";
       const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
       page.setDefaultTimeout(15_000);
       const writes: any[] = [], estimates: any[] = [], unexpected: string[] = [], errors: string[] = [];
@@ -45,12 +46,12 @@ test("quote navigation: audience orders, rejected measurements, network recovery
         if (p === "/__fixture/storage") return route.fulfill({ json: {
           language, assisted, skipAccountStep: !contact, submitBeforeAccess: audience === "guest",
           draft: {
-            fromAddress: "Synthetic origin", toAddress: assisted ? branch.address : "Synthetic destination",
+            fromAddress: "Synthetic origin", toAddress: storageJourney ? branch.address : "Synthetic destination",
             moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-21",
             preferredMoveDates: ["2035-11-20"], blockedMoveDates: [], homeSize: "medium",
             contactName: contact ? "" : "Synthetic customer", contactEmail: contact ? "" : "synthetic@example.test",
             contactPhone: "5550000011",
-            ...(assisted ? { storageBranchId: branch.id, storageBranchSnapshot: branch, storageMoveType: "into_storage",
+            ...(storageJourney ? { storageBranchId: branch.id, storageBranchSnapshot: branch, storageMoveType: "into_storage",
               storageContractStatus: "existing", storageExistingAreaM2: 10, storageExistingHeightM: 3 } : {}),
             inventoryItems: [{ id: "fixture-chair", itemName: "Chair", room: "living", category: "chairs", quantity: 2 }],
           },
@@ -65,7 +66,7 @@ test("quote navigation: audience orders, rejected measurements, network recovery
         }
         if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (p === "/api/quotes/storage-recommendation") return route.fulfill({ json: {
-          recommendation: assisted ? { moveType: "into_storage", branch, distanceKm: 5,
+          recommendation: storageJourney ? { moveType: "into_storage", branch, distanceKm: 5,
             availability: { status: "available", options: [] } } : null,
         } });
         if (p === "/api/ustorage/reported-sizes") return route.fulfill({ json: {
@@ -166,7 +167,7 @@ test("quote navigation: audience orders, rejected measurements, network recovery
         assert.equal(writes.length, 1);
       }
       // Reproduce the screenshot at inventory with retained required measurements.
-      if (assisted) {
+      if (storageJourney) {
         saveMode = "measurements";
         await next.click(); await saveError.waitFor(); await settled();
         assert.match(await saveError.innerText(), language === "es" ? /no se guardaron/ : /were not saved/);
@@ -175,9 +176,12 @@ test("quote navigation: audience orders, rejected measurements, network recovery
         assert.equal(writes.at(-1).storageExistingHeightM, 3);
         assert.equal(await page.getByRole("button", { name: /Continue without origin|Continuar sin medidas/ }).count(), 0);
         await back.click();
+        if (contact) await back.click();
         assert.equal(await page.getByTestId("input-quote-to-address").inputValue(), branch.address);
         saveMode = "ok";
-        await next.click(); await inventory.waitFor();
+        await next.click();
+        if (contact) await next.click();
+        await inventory.waitFor();
       }
       // Both HTTP failure and offline estimation retain inventory and unlock Back.
       for (const mode of ["http", "network"]) {
@@ -210,7 +214,7 @@ test("quote navigation: audience orders, rejected measurements, network recovery
         console.error("Services destination failure", { language, audience, body: await page.locator("body").innerText(), estimates, writes: writes.slice(-3), errors, unexpected });
         throw error;
       });
-      if (assisted) {
+      if (storageJourney) {
         const area = page.locator("#existing-storage-area");
         await area.waitFor();
         assert.equal(await area.inputValue(), "10");

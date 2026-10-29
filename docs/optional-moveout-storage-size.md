@@ -27,6 +27,10 @@ unit size disclosure. It is not a rental selection and never requires a new unit
   fail explicitly; the optional information can be deliberately skipped, even
   when a resumed save fails before Services.
 
+See `docs/public-assisted-quote-parity.md` for current customer/assisted parity
+and its verification boundary. Existing-destination area and height are required;
+the move-out disclosure described here remains optional for both audiences.
+
 See `docs/assisted-existing-storage.md` for provider investigation, catalog
 limitations, request bounds, heuristic rationale and isolated evidence.
 

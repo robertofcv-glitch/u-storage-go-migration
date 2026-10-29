@@ -395,7 +395,53 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal(records.length, 1);
       assert.equal((await storage.getInventoryByQuote(records[0].id))[0].quantity, 3);
     });
-    await t.test("embedded email-only and phone-only first capture persists locally; exhausted allocation budget fails atomically", async () => {
+     await t.test("guest and signed-in existing destinations require saved evidence, retain precision and never offer rental", async () => {
+       const { ustorageBranches } = await import("@shared/schema");
+       const [branch] = await db.select().from(ustorageBranches);
+       assert.ok(branch);
+       await db.execute(sql.raw(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8")));
+       for (const subject of [undefined, "owner"]) {
+         const input = { ...fields(undefined, subject ? provider.owner.email : "guest-storage@example.test"),
+           toAddress: branch.address, toBranchId: branch.id, fromBranchId: null,
+           storageContractStatus: "existing", storageRentalIntent: "no_reservation" };
+         const saved = await draft(input, subject);
+         assert.equal((await request(`/api/quotes/${saved.id}/submit`, input, subject)).status, 422,
+           "An old readable draft cannot submit without destination measurements");
+         for (const invalid of [0, -1, "Infinity", "NaN"]) {
+           assert.equal((await request("/api/quotes/partial", { ...input, id: saved.id,
+             storageExistingAreaM2: invalid, storageExistingHeightM: 2.75 }, subject)).status, 400);
+         }
+         const measured = { ...input, id: saved.id, storageExistingAreaM2: 5.946, storageExistingHeightM: 2.75 };
+         const response = await request("/api/quotes/partial", measured, subject);
+         assert.equal(response.status, 200, await response.clone().text());
+         const before = (await storage.getQuote(saved.id))!;
+         assert.equal(Number(before.storageExistingAreaM2), 5.946);
+         const endpoint = `/api/quotes/${saved.id}/${subject ? "link-user" : "submit"}`;
+         const submissions = await Promise.all([request(endpoint, input, subject), request(endpoint, input, subject)]);
+         assert.deepEqual(submissions.map(r => r.status), [200, 200]);
+         const receipts = await Promise.all(submissions.map(r => r.json()));
+         assert.equal(receipts[0].reference, receipts[1].reference);
+         const after = (await storage.getQuote(saved.id))!;
+         assert.equal(after.isPartial, false);
+         assert.equal(Number(after.storageExistingAreaM2), 5.946);
+         assert.equal(Number(after.storageExistingHeightM), 2.75);
+         assert.equal(after.storageBranchId, branch.id);
+         assert.equal(after.storageRentalIntent, "no_reservation");
+         assert.equal(after.storageSelectedUnitCode, null);
+         assert.notEqual(after.quoteOrigin, "assisted");
+         if (!subject) assert.equal(after.userId, null, "Guest submit precedes identity access");
+         if (subject) {
+           const detail = await request(`/api/client/quotes/${saved.id}`, undefined, subject);
+           assert.equal(detail.status, 200, await detail.clone().text());
+           const body = await detail.json();
+           assert.equal(Number(body.quote.storageExistingAreaM2), 5.946);
+           assert.equal(Number(body.quote.storageExistingHeightM), 2.75);
+           assert.equal(body.quote.storageContractStatus, "existing");
+           assert.equal(body.quote.storageBranchId, branch.id);
+         }
+       }
+     });
+     await t.test("embedded email-only and phone-only first capture persists locally; exhausted allocation budget fails atomically", async () => {
       for (const contact of [{ contactEmail: "embedded@example.test", contactPhone: undefined },
         { contactEmail: undefined, contactPhone: "5566667777" }]) {
         const input = { ...fields(), ...contact, partner: "u-storage" };

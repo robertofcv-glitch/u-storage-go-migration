@@ -23,6 +23,9 @@ import { customerQuoteStageLabel, customerOfferItemName, quoteWorkspaceStage } f
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { ancillarySummarySelections } from "@shared/ancillaryServices";
 import { useClientFetch, useClientWorkspace } from "@/components/client/ClientWorkspace";
+import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
+import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
+import { savedInventoryLoad } from "@shared/inventoryLoad";
 
 interface QuoteDetails {
   canAct?: boolean;
@@ -46,6 +49,7 @@ interface QuoteDetails {
   storageBranchName?: string | null; storageBranchAddress?: string | null; storageBranchSnapshot?: unknown;
    storageSizeLabel?: string | null; storageReservationStatus?: string | null;
    storageContractStatus?: string | null; storageRentalIntent?: string | null;
+   storageExistingAreaM2?: string | number | null; storageExistingHeightM?: string | number | null;
    storageSelectedUnitSnapshot?: { code?: string; usableSizeM2?: number | string; dimensions?: string; floor?: string | number; priceMxn?: number | string; promotion?: string } | null;
    storageAvailabilityStatus?: string | null; storageAvailabilityCheckedAt?: string | null;
   finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; description?: string; descriptionEs?: string; pricingMode?: "fixed" | "review" | "percentage" | "catalog"; currency?: string; fixedAmount?: string | null; percentageRate?: string | null; itemQuantities?: Record<string, number>; items?: Array<{ id: string; name: string; nameEs: string; unitPrice: string | null; active: boolean }>; legacyFlag?: string | null }> } | null;
@@ -251,9 +255,22 @@ export default function ClientQuoteDetails() {
   const offerPayable = (finalOffer?.payable === true) && !isConfirmed && !serviceOutcomeClosed && !offerCancelled && !offerExpired;
   const canRespondToFinalOffer = canAct && !isConfirmed && !serviceOutcomeClosed && !offerCancelled && !offerExpired;
   const customAncillarySelections = ancillarySummarySelections(quote);
+  const storageInventoryVolume = savedInventoryLoad(
+    (quote.finalReview as any)?.inventoryLoad, quote.inventoryItems || [],
+  )?.volumeM3 ?? null;
 
   return <DashboardLayout links={sidebarLinks} userType="client">
     <div className="mx-auto flex max-w-6xl flex-col gap-5">
+      {quote.storageContractStatus === "existing" && quote.storageMoveType === "into_storage" &&
+        <ExistingStorageAssessment readOnly assistedMode={false} isSpanish={lang === "es"}
+          area={String(quote.storageExistingAreaM2 ?? "")} height={String(quote.storageExistingHeightM ?? "")}
+          volume={storageInventoryVolume} options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
+      {quote.storageMoveType === "out_of_storage" &&
+        <OptionalMoveOutStorageSize readOnly assistedMode={false} isSpanish={lang === "es"}
+          optedIn={quote.storageExistingAreaM2 != null || quote.storageExistingHeightM != null}
+          area={String(quote.storageExistingAreaM2 ?? "")} height={String(quote.storageExistingHeightM ?? "")}
+          inventoryVolume={storageInventoryVolume} options={[]} loading={false} failed={false}
+          onOptInChange={() => {}} onChange={() => {}} onRetry={() => {}} />}
       {!canAct && <p role="status" className="rounded border bg-muted p-4 text-sm">{copy(lang, "Acceso de consulta. Solo el cliente autorizado puede editar, aceptar, pagar, cancelar o calificar esta cotización.", "Read-only access. Only the authorized customer may edit, accept, pay, cancel or rate this quote.")}</p>}
       <header className="flex items-start gap-3"><Button variant="ghost" size="icon" onClick={() => setLocation("/dashboard/quotes")} aria-label={copy(lang, "Volver", "Back")}><ArrowLeft className="h-5 w-5" /></Button><div className="flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8d3f3a]">U-Storage Go</p><Badge className="border-0 bg-[#351d3d] text-[#fff8f2]">{statusLabel}</Badge></div><h1 className="mt-1 text-3xl text-[#241a27]">{quote.quoteNumber || quote.id.slice(0, 8)}</h1>{quote.createdAt && <p className="text-sm text-muted-foreground">{copy(lang, "Creado", "Created")} {formatDistanceToNow(new Date(quote.createdAt), { addSuffix: true, locale })}</p>}</div></header>
 

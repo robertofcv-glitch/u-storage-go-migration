@@ -312,14 +312,14 @@ export function QuoteWizard({
     ? inventoryVolumeEstimate.volume : null;
   const storageContext = useRef<string | null>(initialDraftData?.storageBranchId && initialDraftData?.storageMoveType
     ? `${initialDraftData.storageBranchId}|${initialDraftData.storageMoveType}` : null);
-  const assistedExistingActive = assistedMode && storageContractStatus === "existing"
+  const existingDestinationActive = storageContractStatus === "existing"
     && (storageRec?.moveType || initialDraftData?.storageMoveType) === "into_storage";
   const moveOutSizeActive = moveOutSizeOptedIn &&
     (storageRec?.moveType || initialDraftData?.storageMoveType) === "out_of_storage";
-  const existingMeasurements = assistedMode || (storageRec?.moveType || initialDraftData?.storageMoveType) === "out_of_storage" ? {
-    storageExistingAreaM2: assistedExistingActive || moveOutSizeActive ? positiveStorageMeasurement(existingArea) : null,
-    storageExistingHeightM: assistedExistingActive || moveOutSizeActive ? positiveStorageMeasurement(existingHeight) : null,
-  } : {};
+  const existingMeasurements = {
+    storageExistingAreaM2: existingDestinationActive || moveOutSizeActive ? positiveStorageMeasurement(existingArea) : null,
+    storageExistingHeightM: existingDestinationActive || moveOutSizeActive ? positiveStorageMeasurement(existingHeight) : null,
+  };
   const [selectedStorageOption, setSelectedStorageOption] = useState<any>(() =>
     initialDraftData?.storageContractStatus === "needs_unit" ? initialDraftData.storageSelectedUnitSnapshot || null : null);
   const assistedSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -336,6 +336,7 @@ export function QuoteWizard({
     toBranchId: string | null;
   }>({ fromBranchId: null, toBranchId: null });
   const [selectedBranches, setSelectedBranches] = useState<{ from: UStorageBranch | null; to: UStorageBranch | null }>({ from: null, to: null });
+  const hydrationIdentity = useRef<(side: "from" | "to") => string>(() => "");
   const retireExistingMeasurements = () => {
     setExistingArea("");
     setExistingHeight("");
@@ -343,7 +344,7 @@ export function QuoteWizard({
   };
   const reportedSizes = useReportedStorageSizes(
     selectedBranches.from?.id || selectedBranches.to?.id || null,
-    (skipAccountStep ? step === 3 : step === 4) && (assistedExistingActive || moveOutSizeOptedIn),
+    (skipAccountStep ? step === 3 : step === 4) && (existingDestinationActive || moveOutSizeOptedIn),
   );
   const activeStorageValues = useRef({ existingArea, existingHeight, storageContractStatus, moveOutSizeOptedIn });
   activeStorageValues.current = { existingArea, existingHeight, storageContractStatus, moveOutSizeOptedIn };
@@ -385,12 +386,19 @@ export function QuoteWizard({
 
   useEffect(() => {
     if (!initialFromBranchId && !initialToBranchId) return;
+    const initialFromIdentity = hydrationIdentity.current("from");
+    const initialToIdentity = hydrationIdentity.current("to");
+    let active = true;
     fetch('/api/ustorage/branches', { credentials: 'include' })
       .then((res) => {
         if (!res.ok) throw new Error("branches");
         return res.json();
       })
       .then((data) => {
+        if (!active) return;
+        const hydrateFrom = Boolean(initialFromBranchId && hydrationIdentity.current("from") === initialFromIdentity);
+        const hydrateTo = Boolean(initialToBranchId && hydrationIdentity.current("to") === initialToIdentity);
+        if (!hydrateFrom && !hydrateTo) return;
         const branches = (data.branches || []) as UStorageBranch[];
         const from = initialFromBranchId
           ? branches.find((branch) => branch.id === initialFromBranchId) || null
@@ -398,14 +406,17 @@ export function QuoteWizard({
         const to = initialToBranchId
           ? branches.find((branch) => branch.id === initialToBranchId) || null
           : null;
-        setSelectedBranches({ from, to });
-        setEligibilitySelection({
-          fromBranchId: from?.id || null,
-          toBranchId: to?.id || null,
-        });
-        if (from) form.setValue("fromAddress", from.address);
-        if (to) form.setValue("toAddress", to.address);
-        if ((initialFromBranchId && !from) || (initialToBranchId && !to)) {
+        setSelectedBranches(current => ({
+          from: hydrateFrom ? from : current.from,
+          to: hydrateTo ? to : current.to,
+        }));
+        setEligibilitySelection(current => ({
+          fromBranchId: hydrateFrom ? from?.id || null : current.fromBranchId,
+          toBranchId: hydrateTo ? to?.id || null : current.toBranchId,
+        }));
+        if (hydrateFrom && from) form.setValue("fromAddress", from.address);
+        if (hydrateTo && to) form.setValue("toAddress", to.address);
+        if ((hydrateFrom && !from) || (hydrateTo && !to)) {
           setAddressValidationError({
             message: isSpanish
               ? "Una sucursal seleccionada ya no está disponible. Busca otra sucursal oficial."
@@ -414,14 +425,18 @@ export function QuoteWizard({
           });
         }
       })
-      .catch(() => setAddressValidationError({
+      .catch(() => { if (active && (
+        (initialFromBranchId && hydrationIdentity.current("from") === initialFromIdentity) ||
+        (initialToBranchId && hydrationIdentity.current("to") === initialToIdentity)
+      )) setAddressValidationError({
         message: isSpanish
           ? "No pudimos verificar la sucursal seleccionada. Intenta de nuevo."
           : "We couldn't verify the selected branch. Please try again.",
         retryable: true,
-      }));
+      }); });
     // Initial query-string selections are hydrated only once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { active = false; };
   }, [branchHydrationAttempt]);
 
   useEffect(() => {
@@ -442,7 +457,7 @@ export function QuoteWizard({
     const fromBranchId = selectedBranches.from?.id || null;
     const toBranchId = selectedBranches.to?.id || null;
     const fetchKey = JSON.stringify([fromAddress.trim().toLowerCase(), toAddress.trim().toLowerCase(),
-      fromBranchId, toBranchId, assistedMode ? currentInventoryVolume : null]);
+      fromBranchId, toBranchId, currentInventoryVolume]);
     if (storageRecFetchedFor === fetchKey) return;
     let cancelled = false;
     const controller = new AbortController();
@@ -460,7 +475,7 @@ export function QuoteWizard({
         toAddress,
         fromBranchId,
         toBranchId,
-        volumeM3: assistedMode ? currentInventoryVolume : truckRecommendation?.totalVolumeM3,
+        volumeM3: currentInventoryVolume,
       }),
     })
       .then(async res => {
@@ -497,7 +512,7 @@ export function QuoteWizard({
          const defaultContractStatus = rec?.moveType === 'out_of_storage'
            ? 'existing'
            : rec?.moveType === 'into_storage'
-               ? assistedMode ? (preserveAssistedDecision ? activeStorageValues.current.storageContractStatus : null) : 'needs_unit'
+               ? (preserveAssistedDecision ? activeStorageValues.current.storageContractStatus : null)
              : null;
           const refreshedSelectedOption = preserveAssistedDecision && defaultContractStatus === "needs_unit"
             ? availability?.options?.find((option: any) => option.code === selectedStorageOption?.code) || null
@@ -521,15 +536,15 @@ export function QuoteWizard({
           storageSizeM2: rec.suggestedTier?.m2,
           storageAccepted: null,
             storageContractStatus: defaultContractStatus,
-             ...(assistedMode || rec.moveType === "out_of_storage" ? {
+             ...{
                storageExistingAreaM2: preserveAssistedDecision && defaultContractStatus === "existing" &&
-                 (assistedExistingActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingArea) : null,
+                 (existingDestinationActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingArea) : null,
                storageExistingHeightM: preserveAssistedDecision && defaultContractStatus === "existing" &&
-                 (assistedExistingActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingHeight) : null,
+                 (existingDestinationActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingHeight) : null,
                storageSelectedUnitCode: refreshedSelectedOption?.code || null,
                storageSelectedUnitSnapshot: refreshedSelectedOption,
-             } : {}),
-             storageRentalIntent: assistedMode ? storageRentalIntentForQuote(defaultContractStatus, refreshedSelectedOption) : rec?.moveType === 'into_storage' ? null : 'no_reservation',
+             },
+             storageRentalIntent: storageRentalIntentForQuote(defaultContractStatus, refreshedSelectedOption),
            storageAvailabilityStatus: rec?.moveType === 'into_storage' ? availability?.status || null : null,
            storageAvailabilityCheckedAt: rec?.moveType === 'into_storage' ? availability?.checkedAt || null : null,
         } : {
@@ -542,7 +557,7 @@ export function QuoteWizard({
            storageAvailabilityStatus: null,
            storageAvailabilityCheckedAt: null,
            storageSelectedUnitSnapshot: null,
-           ...(assistedMode ? { storageExistingAreaM2: null, storageExistingHeightM: null } : {}),
+           storageExistingAreaM2: null, storageExistingHeightM: null,
         });
         // A null/mismatched selected branch or a failed save is not a cached
         // verification. Re-entering or retrying must recheck the same identity.
@@ -639,6 +654,13 @@ export function QuoteWizard({
     },
     mode: "onSubmit"
   });
+  // Date/contact initialization must not invalidate an unchanged endpoint.
+  // Each side is independent: editing pickup cannot retire a reserved destination.
+  hydrationIdentity.current = side => JSON.stringify([
+    form.getValues(side === "from" ? "fromAddress" : "toAddress"),
+    selectedBranches[side]?.id || null,
+    side === "from" ? originPlaceId : destinationPlaceId,
+  ]);
 
   useEffect(() => {
     const subscription = form.watch((_values, { name }) => {
@@ -1027,7 +1049,7 @@ export function QuoteWizard({
   const latestSave = useRef(savePartialQuote);
   latestSave.current = savePartialQuote;
   useEffect(() => {
-    if (!(assistedExistingActive || moveOutSizeActive) || !storageRec || !partialQuoteId) return;
+    if (!(existingDestinationActive || moveOutSizeActive) || !storageRec || !partialQuoteId) return;
     const timer = setTimeout(() => {
       // Next already owns persistence for this snapshot. A redundant debounce
       // must not supersede its acknowledgement; actual newer edits still queue.
@@ -1035,7 +1057,7 @@ export function QuoteWizard({
       void latestSave.current();
     }, 500);
     return () => clearTimeout(timer);
-  }, [assistedExistingActive, moveOutSizeActive, existingArea, existingHeight, partialQuoteId, storageRec]);
+  }, [existingDestinationActive, moveOutSizeActive, existingArea, existingHeight, partialQuoteId, storageRec]);
 
   const nextStep = async () => {
     if (routeCalculating) return;
@@ -1305,7 +1327,7 @@ export function QuoteWizard({
       }
       const isValid = await form.trigger(['storage']);
       if (!stillCurrent() || !isValid) return;
-      if (assistedMode && (selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
+      if ((selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
         setShowStepWarning(isSpanish ? "Verifica la sucursal antes de continuar. Intenta de nuevo." : "Verify the branch before continuing. Please retry.");
         return;
       }
@@ -1315,8 +1337,8 @@ export function QuoteWizard({
           : (isSpanish ? 'Selecciona si ya tienes un contrato o necesitas una bodega.' : 'Choose whether you already have a contract or need a storage unit.'));
         return;
       }
-      if (assistedExistingActive && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))) {
-        setShowStepWarning(isSpanish ? "Captura el área de la bodega del cliente en m² y su altura estimada en metros: ambas deben ser números finitos mayores que cero." : "Enter the customer's unit area in m² and estimated height in meters: both must be finite numbers greater than zero.");
+      if (existingDestinationActive && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))) {
+        setShowStepWarning(isSpanish ? "Captura el área de la bodega en m² y su altura estimada en metros: ambas deben ser números finitos mayores que cero." : "Enter the unit area in m² and estimated height in meters: both must be finite numbers greater than zero.");
         return;
       }
       if (storageRec?.moveType === 'out_of_storage') {
@@ -1361,11 +1383,6 @@ export function QuoteWizard({
       setStorageRecLoading(true);
       setStorageRec(null);
       setStorageAvailability(null);
-      if (!assistedMode) {
-        setSelectedStorageOption(null);
-        setStorageContractStatus(null);
-        setStorageDecision(null);
-      }
       setStorageRecFetchedFor(null);
     }
     setStep(newStep);
@@ -1459,9 +1476,9 @@ export function QuoteWizard({
       setStep(stepOrder.indexOf("services") + 1);
       return;
     }
-    if (assistedMode && selectedBranches.to && (!storageContractStatus
+    if (selectedBranches.to && (!storageContractStatus
       || (storageContractStatus === "existing" && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))))) {
-      setShowStepWarning(isSpanish ? "Confirma la bodega del cliente y captura área y altura estimada positivas." : "Confirm the customer's unit and enter positive area and estimated height.");
+      setShowStepWarning(isSpanish ? "Confirma la bodega y captura área y altura estimada positivas." : "Confirm the unit and enter positive area and estimated height.");
       setStep(stepOrder.indexOf("services") + 1);
       return;
     }
@@ -1472,7 +1489,7 @@ export function QuoteWizard({
     }
     // Persist final review edits and inventory before the server-controlled
     // transition. Submission never creates a replacement quote.
-    if (submitBeforeAccess && !await savePartialQuote()) return;
+    if (!await savePartialQuote()) return;
     const legacyMoveDate = values.preferredDates[0] || firstNonBlockedAvailableDate(
       values.availabilityStart,
       values.availabilityEnd,
@@ -2206,7 +2223,7 @@ export function QuoteWizard({
                             storageAccepted: status === 'needs_unit' ? null : false,
                             storageSelectedUnitSnapshot: null,
                             storageSelectedUnitCode: null,
-                            ...(assistedMode ? { storageExistingAreaM2: null, storageExistingHeightM: null } : {}),
+                            storageExistingAreaM2: null, storageExistingHeightM: null,
                           });
                         }} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <label htmlFor="storage-contract-needs-unit" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
@@ -2215,7 +2232,7 @@ export function QuoteWizard({
                           </label>
                           <label htmlFor="storage-contract-existing" className="[&:has([data-state=checked])>div]:border-primary cursor-pointer">
                               <RadioGroupItem id="storage-contract-existing" value="existing" className="sr-only" />
-                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'Sí, el cliente ya cuenta con una bodega' : 'Yes, the customer already has a storage unit') : (isSpanish ? 'Ya tengo una bodega' : 'I already have a storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{assistedMode ? (isSpanish ? 'Captura su área y altura estimada.' : 'Enter its area and estimated height.') : (isSpanish ? 'Continúa a servicios adicionales.' : 'Continue to ancillary services.')}</p></div>
+                              <div className="rounded-lg border-2 border-slate-200 p-4 hover:border-primary/50"><div className="font-semibold">{assistedMode ? (isSpanish ? 'Sí, el cliente ya cuenta con una bodega' : 'Yes, the customer already has a storage unit') : (isSpanish ? 'Ya tengo una bodega' : 'I already have a storage unit')}</div><p className="mt-1 text-xs text-muted-foreground">{assistedMode ? (isSpanish ? 'Captura su área y altura estimada.' : 'Enter its area and estimated height.') : (isSpanish ? 'Indica el área y la altura estimada de tu bodega.' : 'Enter your unit’s area and estimated height.')}</p></div>
                           </label>
                         </RadioGroup>
                       </div>
@@ -2227,14 +2244,14 @@ export function QuoteWizard({
                       </div>
                     )}
 
-                    {assistedExistingActive && !moveOutMeasurementsAvailable && (
+                    {existingDestinationActive && !moveOutMeasurementsAvailable && (
                       <p role="status" className="text-sm text-amber-800">
                         {isSpanish
                           ? "El guardado de medidas de bodega aún no está habilitado. Las medidas ingresadas no se guardarán; el sistema rechazará el intento de guardarlas."
                           : "Saving existing-bodega measurements is not enabled yet. Entered measurements will not be saved; the system will reject attempts to save them."}
                       </p>
                     )}
-                    {assistedExistingActive && <ExistingStorageAssessment isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
+                    {existingDestinationActive && <ExistingStorageAssessment assistedMode={assistedMode} isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
                       referenceScope={storageRec?.branch?.id}
                       options={reportedSizes.options} loading={reportedSizes.loading} failed={reportedSizes.failed}
                       onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}
@@ -2634,7 +2651,7 @@ export function QuoteWizard({
                             <span className="font-semibold">{storageContractStatus === 'existing'
                               ? (assistedMode ? (isSpanish ? 'El cliente ya cuenta con una bodega' : 'The customer already has a storage unit') : (isSpanish ? 'Ya tengo contrato en esta sucursal' : 'I already have a contract at this branch'))
                               : (assistedMode ? (isSpanish ? 'El cliente necesita una bodega' : 'The customer needs a storage unit') : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit'))}</span>
-                            {assistedExistingActive && <ExistingStorageAssessment readOnly isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
+                            {existingDestinationActive && <ExistingStorageAssessment assistedMode={assistedMode} readOnly isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
                               options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
                             {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${storageAreaFormatter.format(selectedStorageOption.priceMxn)} MXN/mes` : ''}</span>}
                           </div>

@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+test("customer saved request shows destination and optional origin evidence without rental actions", { timeout: 90_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "client-storage-evidence-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({
+    cacheDir: path.join(directory, "cache"),
+    plugins: [{ name: "storage-customer-session", enforce: "pre", load(id) {
+      if (id.endsWith("/hooks/useAuth.tsx")) return "export const useAuth=()=>({user:{id:'fixture-customer'},isAuthenticated:true,isLoading:false}); export const useCurrentIdentity=()=>({data:{user:{id:'fixture-customer'}},isLoading:false});";
+      if (id.endsWith("/layout/DashboardLayout.tsx")) return "import React from 'react';export const DashboardLayout=({children})=><main>{children}</main>;";
+    } }],
+    server: { middlewareMode: true, hmr: false }, appType: "custom",
+  });
+  app.get("/dashboard/quotes/:id", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/clientStorageEvidenceBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  try {
+    for (const language of ["es", "en"]) for (const direction of ["into_storage", "out_of_storage"]) {
+      const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+      const errors: string[] = [], writes: string[] = [];
+      page.on("pageerror", e => errors.push(e.message));
+      await page.route("**/*", async route => {
+        const req = route.request(), url = new URL(req.url());
+        if (url.origin !== origin) return route.abort();
+        if (!url.pathname.startsWith("/api/")) return route.continue();
+        if (req.method() !== "GET") { writes.push(url.pathname); return route.abort(); }
+        if (url.pathname === "/api/client/quotes/evidence") return route.fulfill({ json: { quote: {
+          id: "evidence", quoteNumber: "RK-SYNTHETIC", userId: "fixture-customer", canAct: false,
+          fromAddress: "Synthetic origin", toAddress: "Synthetic storage", homeSize: "medium",
+          commercialStage: "under_review", workflowStatus: "intake", isPartial: false,
+          inventoryItems: [], storageMoveType: direction, storageContractStatus: "existing",
+          storageExistingAreaM2: "5.946", storageExistingHeightM: direction === "into_storage" ? "2.75" : null,
+          storageBranchName: "Synthetic branch", finalReview: {},
+        } } });
+        return route.fulfill({ json: [] });
+      });
+      await page.goto(`${origin}/dashboard/quotes/evidence?lang=${language}`);
+      const assessment = page.getByTestId(direction === "into_storage" ? "existing-storage-assessment" : "optional-moveout-size");
+      await assessment.waitFor();
+      assert.match(await assessment.innerText(), /5\.95 m²/);
+      if (direction === "into_storage") {
+        assert.match(await assessment.innerText(), /2\.75 m/);
+        assert.match(await assessment.innerText(), language === "es" ? /Tu bodega actual/ : /Your current unit/);
+        assert.match(await assessment.innerText(), language === "es" ? /No disponible/ : /Unavailable/);
+      } else assert.match(await assessment.innerText(), language === "es" ? /Altura estimada no registrada/ : /Estimated height not recorded/);
+      assert.equal(await assessment.locator("input").count(), 0);
+      assert.equal(await page.getByTestId("button-storage-reserve").count(), 0);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -226,6 +226,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     assert.equal((await request("/api/quotes/partial", "POST", {
       ...moveOutInput, fromAddress: "Synthetic non-storage origin", toAddress: branch.address,
       fromBranchId: null, toBranchId: branch.id,
+      storageContractStatus: "needs_unit",
     })).status, 400, "Rental sizes cannot masquerade as measured origin units");
     await expectOk(await request("/api/quotes/partial", "POST", { ...moveOutInput, id: moveOutId }));
     await expectOk(await request("/api/quotes/partial", "POST", {
@@ -239,7 +240,7 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       storageContractStatus: "existing", storageRentalIntent: "no_reservation",
       inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
     };
-    for (const outOfStorage of [true]) {
+    for (const outOfStorage of [true, false]) {
       const input = { ...publicFields, quoteSessionId: `qs_${crypto.randomUUID()}`,
         contactName: "Synthetic public storage contact", contactEmail: `${crypto.randomUUID()}@example.test`,
         fromAddress: outOfStorage ? branch.address : "Synthetic pickup address",
@@ -250,6 +251,14 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       const reloaded = await storage.getQuote(saved.quote.id);
       assert.equal(Number(reloaded?.storageExistingAreaM2), 7.123);
       assert.equal(Number(reloaded?.storageExistingHeightM), 3.1);
+      if (!outOfStorage) {
+        await expectOk(await request("/api/quotes/partial", "POST", {
+          ...input, id: saved.quote.id, storageContractStatus: "needs_unit",
+          storageExistingAreaM2: undefined, storageExistingHeightM: undefined,
+        }));
+        assert.equal((await storage.getQuote(saved.quote.id))?.storageExistingAreaM2, null,
+          "Ownership change clears evidence even for older clients omitting resets");
+      }
       await expectOk(await request("/api/quotes/partial", "POST", { ...input, id: saved.quote.id }));
       const receipt = await expectOk(await request(`/api/quotes/${saved.quote.id}/submit`, "POST", { quoteSessionId: input.quoteSessionId }));
       assert.equal((await storage.getQuote(saved.quote.id))?.isPartial, false);

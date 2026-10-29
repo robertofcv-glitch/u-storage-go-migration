@@ -311,13 +311,33 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await page.getByTestId("storage-availability-options").waitFor();
       await next.click();
       assert.equal(writes.at(-1).storageRentalIntent, "no_reservation");
-      // Public default and precision are unchanged.
+      // Customers explicitly choose ownership; raw reference precision is unchanged.
       assisted = false; available = true; draft = { ...draft, storageContractStatus: null };
       await services();
+      await page.locator('label[for="storage-contract-needs-unit"]').click();
       await page.getByTestId("storage-option-fixture-unit").click();
       await next.click();
       assert.equal(writes.at(-1).storageSelectedUnitSnapshot.usableSizeM2, 5.946);
-      assert.equal("storageExistingAreaM2" in writes.at(-1), false);
+      assert.equal(writes.at(-1).storageExistingAreaM2, null);
+      // Public existing destination now uses the same assessment and persistence.
+      await back.click();
+      await page.locator('label[for="storage-contract-existing"]').click();
+      await page.getByText(language === "es" ? "Tu bodega actual" : "Your current unit", { exact: true }).waitFor();
+      await next.click();
+      assert.equal(await area.count(), 1, "Old unmeasured drafts request evidence");
+      await page.getByTestId("existing-storage-size-0").click();
+      assert.equal(await area.inputValue(), "5.946");
+      await area.fill("1"); await height.fill("1");
+      await next.click();
+      assert.equal(writes.at(-1).storageExistingAreaM2, 1);
+      assert.equal(writes.at(-1).storageExistingHeightM, 1);
+      await page.getByTestId("existing-storage-assessment").waitFor();
+      submitted = null;
+      await page.getByTestId("button-submit-quote").click();
+      await page.waitForFunction(() => !document.querySelector('[data-testid="button-submit-quote"][disabled]'));
+      assert.equal(submitted.storageExistingAreaM2, 1, "Unfavorable fit does not block moving submission");
+      assert.equal(submitted.storageRentalIntent, "no_reservation");
+      assert.equal(await page.getByTestId("button-storage-reserve").count(), 0);
       // Move-out requires no destination assessment or new rental.
       assisted = true; moveType = "out_of_storage";
       draft = { ...draft, fromAddress: branch.address, toAddress: "Fixture destination address", storageMoveType: moveType,

@@ -1,5 +1,12 @@
 # Assisted existing-unit assessment
 
+> Customer-facing scope update: [Public and assisted quote parity](public-assisted-quote-parity.md)
+> now authorizes and documents the same required existing-destination measurement
+> experience for public, signed-in and embedded customers. Earlier statements
+> below about preserving the public contract describe the original assisted-only
+> work, not the current scope. Provider observations and rollout approval
+> boundaries below remain unchanged.
+
 Persisted measurements require `migrations/0023_assisted_existing_storage.sql`
 through a separately approved schema rollout. The quote-loading compatibility
 repair does not apply or authorize that rollout. Base quote reads and capture
