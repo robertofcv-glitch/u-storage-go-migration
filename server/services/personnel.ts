@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
 import { db, getAccountDatabase } from "../db";
 import { partnerCrews, crewAvailabilityWindows, crewAssignmentReservations, partnerCalendarExceptions, moverProfiles,
   personnelAllocations, personnelEvents, partnerVehicles, assignmentCrews, dispatchAssignments, assignmentReservations, assignmentVehicles,
@@ -25,18 +26,20 @@ export async function effectivePersonnel(tx: any, companyId: string, from: Date,
   if (!company) throw new PersonnelError("Company not found", 404);
   const people = await tx.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, companyId));
   const ids = people.map((p: any) => p.id);
+  const buffers = resourceBuffers(company);
   const windows = ids.length ? await tx.select().from(crewAvailabilityWindows).where(and(
     inArray(crewAvailabilityWindows.crewId, ids), lt(crewAvailabilityWindows.startsAt, to), gt(crewAvailabilityWindows.endsAt, from))) : [];
   const reservations = ids.length ? await tx.select().from(crewAssignmentReservations).where(and(
     inArray(crewAssignmentReservations.crewId, ids), inArray(crewAssignmentReservations.status, activeStatuses),
     excludeAssignment ? sql`${crewAssignmentReservations.assignmentId} <> ${excludeAssignment}` : undefined,
-    lt(crewAssignmentReservations.startsAt, to), gt(crewAssignmentReservations.endsAt, from))) : [];
+    lt(crewAssignmentReservations.startsAt, new Date(+to + (buffers?.before || 0) * 60000)),
+    gt(crewAssignmentReservations.endsAt, new Date(+from - (buffers?.after || 0) * 60000)))) : [];
   const closures = await tx.select().from(partnerCalendarExceptions).where(and(eq(partnerCalendarExceptions.moverProfileId, companyId),
     eq(partnerCalendarExceptions.kind, "blackout"), lt(partnerCalendarExceptions.startsAt, to), gt(partnerCalendarExceptions.endsAt, from)));
   return people.map((p: any) => ({ crew: safePerson(p), intervals: personnelIntervals({ from, to,
     timezone: company.operatingTimezone || "America/Mexico_City", active: p.isActive, weeklyHours: p.weeklyHours,
     windows: windows.filter((w: any) => w.crewId === p.id), closures,
-    reservations: reservations.filter((w: any) => w.crewId === p.id) }) }));
+    reservations: reservations.filter((w: any) => w.crewId === p.id).map((w: any) => bufferedInterval(w, buffers)) }) }));
 }
 export async function validateRoster(tx: any, input: { moverProfileId: string; vehicleIds: string[]; startsAt: Date; endsAt: Date; crewIds?: string[]; requiredCount?: number }, excludeAssignment?: string) {
   checkedRange(input.startsAt, input.endsAt);

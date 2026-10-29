@@ -2,7 +2,7 @@ import { PlatformSelect } from "@/components/ui/platform-select";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { wallClockToUTC } from "@shared/timezone";
+import { utcToWallClockInput, wallClockToUTC } from "@shared/timezone";
 import { sourcingLabel } from "@shared/sourcing";
 import { AlertCircle, ArrowRight, Clock3, MapPin, Package, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { QuoteBiddingPanel } from "./QuoteBiddingPanel";
+import { PartnerCapacityAssessment } from "@/components/mover/PartnerCapacityAssessment";
 
 type Lang = "es" | "en";
 type Commitment = {
@@ -77,6 +78,11 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     },
   });
   const selectedPartner = partners.data?.partners.find(partner => partner.id === partnerId);
+  const assessmentPartnerId = selectedPartner?.id || summary.data?.current?.moverProfileId;
+  const assessmentPartnerName = selectedPartner?.companyName || summary.data?.current?.packet?.partner?.companyName;
+  const assessmentTimezone = timezone || selectedPartner?.operatingTimezone || summary.data?.current?.timezone || "America/Mexico_City";
+  const assessmentStart = selectedPartner ? startsAt : summary.data?.current?.startsAt ? utcToWallClockInput(summary.data.current.startsAt, assessmentTimezone) : "";
+  const assessmentEnd = selectedPartner ? endsAt : summary.data?.current?.endsAt ? utcToWallClockInput(summary.data.current.endsAt, assessmentTimezone) : "";
   useEffect(() => {
     setPartnerId(""); setReason(""); setTerms(""); setCompensation(""); setCurrency("MXN");
     setStartsAt(""); setEndsAt(""); setTimezone(""); setValidUntil(""); setValidityEvidence("");
@@ -170,6 +176,15 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
       </div>
       <Badge variant="outline" className="border-[#d9d0df]">{tr("Sin retenciones", "No holds")}</Badge>
     </header>
+    {assessmentPartnerId && <PartnerCapacityAssessment
+      key={`${quoteId}:${assessmentPartnerId}:${assessmentTimezone}:${assessmentStart}:${assessmentEnd}`}
+      companyId={assessmentPartnerId}
+      companyName={assessmentPartnerName}
+      scope={`quote:${quoteId}`}
+      es={lang === "es"}
+      quoteId={quoteId}
+      initialWindow={{ startsAt: assessmentStart, endsAt: assessmentEnd, timezone: assessmentTimezone }}
+    />}
     {summary.isLoading && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-5" aria-label={tr("Cargando asignación", "Loading sourcing")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /></div>}
     {summary.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(summary.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => summary.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tr("Reintentar", "Retry")}</Button></div>}
     {summary.data && !summary.isError && <>

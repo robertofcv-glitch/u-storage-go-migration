@@ -11,6 +11,9 @@ import { biddingPreview, biddingSummary, openRound, closeRound, respondBid, sele
   partnerBidInvitations, sendBidInvitation, parkBidInvitation } from "./services/sourcingBidding";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
+import { commercialCapacityView, suitabilityInput } from "@shared/partnerCapacity";
+import { assessPartnerCapacity } from "./services/partnerCapacity";
+import { dispatchErrors } from "./dispatchRouter";
 
 export function registerSourcingRouter() {
   const r = Router();
@@ -22,6 +25,16 @@ export function registerSourcingRouter() {
     console.error("Sourcing operation failed");
     return res.status(500).json({ message: "Sourcing could not be verified" });
   };
+  r.post("/admin/quotes/:quoteId/sourcing/suitability", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const input = suitabilityInput.parse(req.body);
+      if (input.vehicleIds !== undefined || input.crewIds !== undefined)
+        return res.status(403).json({ message: "Individual resource selection requires Operations resource access" });
+      res.json(commercialCapacityView(await assessPartnerCapacity({ companyId: input.moverProfileId, quoteId: req.params.quoteId,
+        from: input.startsAt, to: input.endsAt, method: input.method })));
+    } catch (error) { return dispatchErrors(res, error); }
+  });
   r.get("/admin/quotes/:quoteId/sourcing", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try { res.json(await sourcingSummary(req.params.quoteId)); } catch (e) {

@@ -169,7 +169,13 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
     assert.equal(pendingHolds.length, 1);
     assert.equal(pendingHolds[0].status, "tentative");
 
-    // Half-open ranges allow a second assignment to begin exactly when one ends.
+    // Configured turnaround time now constrains all effective readers, including
+    // dispatch. Half-open adjacency is valid only with explicit zero buffers.
+    await assert.rejects(proposeAssignment({
+      quoteId: createdQuotes[2].id, moverProfileId: partner.id, vehicleIds: [vehicles[0].id],
+      startsAt: endsAt, endsAt: new Date("2035-02-01T18:00:00.000Z"), actorId: admin.id,
+    }), /complete window/);
+    await db.update(moverProfiles).set({ travelBufferMinutes: 0, turnaroundBufferMinutes: 0 }).where(eq(moverProfiles.id, partner.id));
     const adjacent = await proposeAssignment({
       quoteId: createdQuotes[2].id,
       moverProfileId: partner.id,

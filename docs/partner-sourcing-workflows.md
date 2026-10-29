@@ -277,6 +277,57 @@ same separation; internal fleet has no invented zero-cost compensation.
 
 ## 7. Resources, internal fleet and availability
 
+### Implemented capacity assessment
+
+The administrative Mover Availability section and Commercial sourcing use the
+same read-only assessment. `GET /api/admin/operations/partners/:id/capacity`
+accepts explicit offset-bearing `from`/`to` instants; the existing quote-management
+authority protects `POST /api/admin/quotes/:quoteId/sourcing/suitability`.
+Quote checks require company ID, explicit start/end and sourcing method, and can
+evaluate a selected group of at most six existing vehicles and an explicit roster
+of at most thirty existing people. Both queries are limited to seven days.
+Individual resource selection and detailed evidence are available only through
+`POST /api/admin/operations/partners/:id/capacity/suitability`, which requires
+both company/resource read and quote-management authority. The Commercial
+quote endpoint rejects resource-selection fields and returns only aggregate
+states, timestamps, scoped city/time context and deduplicated non-identifying
+reason codes; it never returns personnel, rosters, vehicles or document details.
+Single-vehicle candidates are bounded to the first hundred; a limited search
+without a suitable candidate is unknown, not proof of no supply. A selected
+vehicle group is additional evidence, not automatic fleet optimization.
+
+Each result is a repeatable-read, read-only snapshot with its observation time.
+Company approval, direct/bidding eligibility, generic staffed supply and
+quote-specific feasibility have independent ready/blocked/unknown/unavailable
+states. Generic capacity does not imply company approval. UI results are retired
+when scope, company, quote, method, window or resources change; refresh failures
+and in-flight refreshes mark retained evidence stale rather than available.
+The response is not a durable check token and cannot authorize a later write.
+Authorized reservation commands re-read their existing live guards.
+
+Vehicle and personnel calendars use their original effective resolvers. Live
+reservations subtract configured travel-before and turnaround-after buffers
+without rewriting their stored service instants. Assessment additionally checks
+complete buffered schedule coverage, applicable current and service-end
+documents/waivers, reviewed individual staffing and driver-license expiry.
+Regular and temporary vehicle allocations resolve against the requested service
+interval, as in dispatch; they identify the service roster, not travel occupation.
+The resolved people's availability still covers the entire buffered interval.
+Expired documents, changed requirements, revoked waivers, inactive resources,
+closures and released/new reservations affect the next query, not committed
+job history. Missing subsystems are unavailable, never an empty successful
+calendar. Company recurrence metadata never creates positive resource time.
+
+Company coverage is compared only with exact configured reviewed origin and
+destination cities; this does not publish polygons or approve a new route.
+Capability matching uses exact configured service identifiers and explicit
+packing/unpacking/insurance/boxes requirements; free-text special requirements
+without an explicit “none” remain pending human review rather than inferred fit.
+Missing volume, weight, personnel requirements, canonical vehicle capacities or
+buffer configuration are unknown. Company-local calendar time and distinct
+origin/destination zones are displayed; a queried end is not a delivery appointment.
+There are no new holds, durations, assignments or lifecycle activation writes.
+
 Internal fleet uses the normal partner account, membership, `isInternal`, stable
 vehicle/person IDs and direct/bidding eligibility configuration. It receives the
 same capacity, active-status, time, ownership, availability and overlap checks.

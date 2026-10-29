@@ -4,6 +4,7 @@ import { assignmentReservations, moverProfiles, partnerVehicles, partnerCalendar
 import { boundedRange, coversInterval, dailyBlocks, localBoundary, nextDate, resolveVehicleIntervals, schedulePatternSchema, validDate, type VehiclePattern } from "@shared/vehicleAvailability";
 import { formatDateOnly } from "@shared/timezone";
 import { assertFleetReadReady } from "../fleetReadiness";
+import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
 
 type Executor = Pick<typeof db, "select" | "query" | "execute" | "insert" | "update" | "delete">;
 export class AvailabilityError extends Error {
@@ -30,9 +31,12 @@ export async function effectiveAvailability(from: Date, to: Date, companyId?: st
   if (!fleet.length) return { from, to, timezone: "America/Mexico_City", vehicles: [] };
   const ids = fleet.map(x => x.vehicle.id);
   const companies = [...new Set(fleet.map(x => x.company.id))];
+  const paddingBefore = Math.max(0, ...fleet.map(x => resourceBuffers(x.company)?.before || 0)) * 60000;
+  const paddingAfter = Math.max(0, ...fleet.map(x => resourceBuffers(x.company)?.after || 0)) * 60000;
   const [windows, reservations, closures] = await Promise.all([
     tx.select().from(vehicleAvailabilityWindows).where(and(inArray(vehicleAvailabilityWindows.vehicleId, ids), lt(vehicleAvailabilityWindows.startsAt, to), gt(vehicleAvailabilityWindows.endsAt, from))),
-    tx.select().from(assignmentReservations).where(and(inArray(assignmentReservations.vehicleId, ids), liveReservation, lt(assignmentReservations.startsAt, to), gt(assignmentReservations.endsAt, from))),
+    tx.select().from(assignmentReservations).where(and(inArray(assignmentReservations.vehicleId, ids), liveReservation,
+      lt(assignmentReservations.startsAt, new Date(+to + paddingBefore)), gt(assignmentReservations.endsAt, new Date(+from - paddingAfter)))),
     tx.select().from(partnerCalendarExceptions).where(and(inArray(partnerCalendarExceptions.moverProfileId, companies), eq(partnerCalendarExceptions.kind, "blackout"), lt(partnerCalendarExceptions.startsAt, to), gt(partnerCalendarExceptions.endsAt, from))),
   ]);
   return { from, to, timezone: fleet[0].company.operatingTimezone || "America/Mexico_City", vehicles: fleet.map(({ vehicle, company }) => {
@@ -41,7 +45,7 @@ export async function effectiveAvailability(from: Date, to: Date, companyId?: st
     const timezone = company.operatingTimezone || "America/Mexico_City";
     return { vehicle, windows: ownWindows, reservations: ownReservations, intervals: resolveVehicleIntervals({
       active: vehicle.isActive, pattern: vehicle.availabilityPattern, timezone, from, to, windows: ownWindows,
-      reservations: ownReservations, closures: closures.filter(c => c.moverProfileId === company.id),
+      reservations: ownReservations.map(r => bufferedInterval(r, resourceBuffers(company))), closures: closures.filter(c => c.moverProfileId === company.id),
     }) };
   }) };
 }

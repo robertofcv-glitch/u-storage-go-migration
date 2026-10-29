@@ -7,6 +7,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import MoverCalendar from "@/pages/mover/MoverCalendar";
+import { PartnerCapacityAssessment } from "@/components/mover/PartnerCapacityAssessment";
 import type { Partner } from "./types";
 import {
   AlertCircle, ArrowDownLeft, ArrowUpRight, ChevronRight, CircleHelp,
@@ -94,6 +95,7 @@ export function ResourcesSection({ type, partner, scope, es }: { type: "personne
     return <section className="space-y-4">
       <header><p className="workspace-kicker">{es ? "RECURSOS" : "RESOURCES"}</p><h2 className="mt-1 text-2xl">{es ? "Disponibilidad efectiva" : "Effective availability"}</h2><p className="mt-1 text-sm text-muted-foreground">{es ? "Solo lectura · la programación no equivale a aprobación ni acceso a la plataforma." : "Read only · scheduling is separate from approval and platform access."}</p></header>
       <div className="overflow-hidden rounded-xl border bg-card p-3 sm:p-5"><MoverCalendar operationsView={{ company: partner, scope }}/></div>
+      <PartnerCapacityAssessment key={`${scope}:${partner.id}:${partner.operatingTimezone || "America/Mexico_City"}:capacity`} companyId={partner.id} companyName={partner.companyName} scope={scope} es={es} operationsMode initialWindow={{ timezone: partner.operatingTimezone || "America/Mexico_City" }}/>
     </section>;
   }
   return <ResourceManager key={`${scope}:${partner.id}:${type}`} kind={type} partner={partner} scope={scope} es={es}/>;

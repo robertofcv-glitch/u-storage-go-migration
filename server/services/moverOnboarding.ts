@@ -112,7 +112,7 @@ export async function waiverAudit(id: string, actor: MoverActor) {
       .orderBy(desc(moverDocumentWaiverEvents.createdAt), desc(moverDocumentWaiverEvents.version));
   });
 }
-export async function onboardingProjection(id: string, tx: any = db, audit = false) {
+export async function onboardingProjection(id: string, tx: any = db, audit = false, at = new Date()) {
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, id));
   if (!profile) throw new MoverLifecycleError("Mover not found", 404);
   const [owner] = await tx.select({ name: users.fullName, email: users.email }).from(users).where(eq(users.id, profile.userId));
@@ -130,7 +130,10 @@ export async function onboardingProjection(id: string, tx: any = db, audit = fal
   const waiverAvailable = await onboardingSchemaReady(tx, true);
   const policies = waiverAvailable ? await tx.select().from(moverDocumentPolicies).orderBy(desc(moverDocumentPolicies.version)) : [];
   const history = waiverAvailable ? await tx.select().from(moverDocumentWaiverEvents).where(eq(moverDocumentWaiverEvents.moverProfileId, id)).orderBy(desc(moverDocumentWaiverEvents.version)) : [];
-  const today = new Date().toISOString().slice(0, 10);
+  // Resource suitability can assess a future company-local service date without
+  // changing current compliance or the immutable documents attached to old jobs.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.operatingTimezone || "America/Mexico_City",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
   const requirements = types.filter((t: any) => !t.archivedAt).flatMap((type: any) => {
     const targets = type.scope === "company" ? [{ id: "company", name: profile.companyName }] : type.scope === "vehicle" ? vehicles : personnel;
     return targets.map((target: any) => {
@@ -140,7 +143,7 @@ export async function onboardingProjection(id: string, tx: any = db, audit = fal
       const events = history.filter((w: any) => w.documentTypeId === type.id && w.scope === type.scope && w.targetId === target.id);
       const waiver = events[0];
       const approved = Boolean(doc?.status === "approved" && (!type.requiresExpiry || doc.expiresOn) && (!doc.expiresOn || doc.expiresOn >= today));
-      const waived = waiverApplies(waiver, policy, type);
+      const waived = waiverApplies(waiver, policy, type, at);
       const state = approved ? "approved" : waived ? "waived" : doc?.expiresOn && doc.expiresOn < today ? "expired" :
         !doc || type.requiresExpiry && !doc.expiresOn ? "missing" : doc.status;
       return { documentTypeId: type.id, nameEs: type.nameEs, nameEn: type.nameEn, scope: type.scope,

@@ -7,7 +7,7 @@ import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { effectiveAvailability } from "./services/vehicleAvailability";
 import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
-import { getCallerUserId, isAdminImpersonating, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { getCallerUserId, isAdminImpersonating, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { transitionMover, changeDocumentWaiver, moverReadiness, lifecycleHistory, MoverLifecycleError } from "./services/moverLifecycle";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
 import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse } from "./fleetReadiness";
@@ -16,6 +16,8 @@ import type { FleetReadFeature } from "./fleetReadContract";
 import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
 import { registerMoverFinanceRouter } from "./moverFinanceRouter";
 import { operationsResourcesRouter } from "./operationsResourcesRouter";
+import { assessPartnerCapacity } from "./services/partnerCapacity";
+import { capacityWindowInput, suitabilityInput } from "@shared/partnerCapacity";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -30,6 +32,27 @@ export function registerOperationsPartnersRouter() {
   };
   router.use("/admin/operations/partners", requireAdmin, requirePlatformPermission("module:companies"));
   router.use("/admin/operations/partners/:id/resources", operationsResourcesRouter());
+  router.get("/admin/operations/partners/:id/capacity", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { from, to } = capacityWindowInput.parse(req.query);
+      res.json(await assessPartnerCapacity({ companyId: req.params.id, from, to }));
+    } catch (error) { return dispatchErrors(res, error); }
+  });
+  // Resource detail requires company access in addition to quote authority.
+  // Commercial's quote-only route deliberately returns a separate redacted DTO.
+  router.post("/admin/operations/partners/:id/capacity/suitability",
+    requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes"), async (req, res) => {
+      res.set("Cache-Control", "no-store");
+      try {
+        const { quoteId, ...body } = req.body;
+        const parsedQuoteId = z.string().min(1).max(100).parse(quoteId);
+        const input = suitabilityInput.parse(body);
+        if (input.moverProfileId !== req.params.id) return res.status(409).json({ message: "Mover context changed" });
+        res.json(await assessPartnerCapacity({ companyId: req.params.id, quoteId: parsedQuoteId, from: input.startsAt,
+          to: input.endsAt, method: input.method, vehicleIds: input.vehicleIds, crewIds: input.crewIds }));
+      } catch (error) { return dispatchErrors(res, error); }
+    });
   router.get("/admin/operations/partners/:id/readiness", async (req, res) => {
     try { res.json(await moverReadiness(req.params.id)); }
     catch (error) { lifecycleError(res, error); }

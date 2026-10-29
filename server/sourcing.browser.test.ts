@@ -134,9 +134,9 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       assert.equal(await panel.locator("[data-platform-select]").count(), 0, "loading cannot expose a mutation default");
       holdSummary = false; releaseSummary();
       // Labels are tested in both translations, including keyboard-usable form fields.
-      await panel.locator("[data-platform-select]").focus();
-      assert.equal(await panel.locator("[data-platform-select]").evaluate(el => el === document.activeElement), true);
-      await selectPlatformOption(panel.locator("[data-platform-select]"), "partner-a");
+      await panel.locator("#partner-synthetic").focus();
+      assert.equal(await panel.locator("#partner-synthetic").evaluate(el => el === document.activeElement), true);
+      await selectPlatformOption(panel.locator("#partner-synthetic"), "partner-a");
       const labels = lang === "es" ? {
         reason: "Motivo de selección", terms: "Términos acordados", compensation: "Compensación explícita al socio",
         start: "Inicio propuesto", end: "Fin propuesto", valid: "Vigencia explícita hasta", evidence: "Evidencia documentada de vigencia",
@@ -204,7 +204,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       assert.equal(await panel.locator("[data-platform-select]").count(), 0, "a failed read is not an empty editable source");
       failed = false;
       await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
-      await panel.locator("[data-platform-select]").waitFor();
+      await panel.locator("#partner-synthetic").waitFor();
       assert.deepEqual(errors, []);
       await page.close();
     }
