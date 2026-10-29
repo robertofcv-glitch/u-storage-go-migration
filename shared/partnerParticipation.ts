@@ -1,3 +1,4 @@
+import { moverLifecycle } from "./moverLifecycle";
 export type ParticipationSettings = {
   enabled: boolean;
   directAllocation: boolean;
@@ -23,6 +24,6 @@ export function isPartnerEligible(
   method: PartnerSourcingMethod,
   companyActive = true,
 ) {
-  return companyActive && profile.partnerStatus === "active" &&
+  return companyActive && moverLifecycle(profile.partnerStatus) === "active" &&
     !!settings?.enabled && settings[method] === true;
 }

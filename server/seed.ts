@@ -5,6 +5,7 @@ import { sql, eq } from "drizzle-orm";
 import type { AiModel } from "@shared/schema";
 import { moverProfiles } from "@shared/schema";
 import { seedBranchesIfEmpty } from "./services/ustorageBranchService";
+import { recordMoverApplication } from "./services/moverLifecycle";
 
 function refuseStartupSeeding(): void {
   throw new Error("Startup seeding retired. Import the reviewed setup-only dataset; never create convenience accounts.");
@@ -156,10 +157,14 @@ export async function seedDatabase() {
     let [internal] = await db.select().from(moverProfiles)
       .where(eq(moverProfiles.isInternal, true)).limit(1);
     if (!internal) {
-      [internal] = await db.insert(moverProfiles).values({
-        userId: superAdmin.id, companyName: "U-Storage Go", isInternal: true, partnerStatus: "active",
-        verified: true, onboardingComplete: true,
-      }).returning();
+      internal = await db.transaction(async tx => {
+        const [created] = await tx.insert(moverProfiles).values({
+          userId: superAdmin.id, companyName: "U-Storage Go", isInternal: true, partnerStatus: "pending",
+          verified: false, onboardingComplete: true,
+        }).returning();
+        await recordMoverApplication(tx, created.id, superAdmin.id);
+        return created;
+      });
     }
     if (internal) {
       await db.update(moverProfiles).set({
@@ -168,7 +173,6 @@ export async function seedDatabase() {
         travelBufferMinutes: internal.travelBufferMinutes ?? 60,
         turnaroundBufferMinutes: internal.turnaroundBufferMinutes ?? 30,
         onboardingComplete: true,
-        partnerStatus: "active",
         updatedAt: new Date(),
       }).where(eq(moverProfiles.id, internal.id));
       await storage.ensureCompanyOwnerMembership(internal.id, superAdmin.id);

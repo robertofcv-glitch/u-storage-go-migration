@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { getAccountDatabase } from "../db";
 import { activityLogs, companies, companyMemberships, moverProfiles, users } from "@shared/schema";
 import { hasRevokedPartnerProfile } from "../companyAuthorization";
+import { recordMoverApplication } from "./moverLifecycle";
 
 // Shared account lifecycle check. Historical membership maintenance is not
 // permission to designate an unregistered record as a new company owner.
@@ -65,9 +66,10 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
     // for every field in the evolving ORM profile.
     stage = "mover-profile-insert";
     await tx.execute(sql`INSERT INTO mover_profiles (id, user_id, company_name, partner_status)
-      VALUES (${id}, ${ownerUserId}, ${name}, ${self ? "pending" : "active"})`);
+      VALUES (${id}, ${ownerUserId}, ${name}, 'pending')`);
     if (self) await tx.update(moverProfiles).set({
-      ...self.profile, companyName: name, onboardingComplete: true,
+      ...self.profile, userId: ownerUserId, companyName: name, onboardingComplete: true,
+      partnerStatus: "pending", verified: false,
     }).where(eq(moverProfiles.id, id));
     stage = "mover-company-insert";
     const [company] = await tx.insert(companies).values({
@@ -90,6 +92,7 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
       userId: actorId, action: self ? "mover.self.created" : "company.created", entityType: "company", entityId: id,
       companyId: id, details: { classification: "partner", ownerUserId, ...(self ? { requestId: self.requestId, name } : {}) },
     });
+    await recordMoverApplication(tx, id, actorId, !!self);
     return company;
   }).catch(error => {
     if (error instanceof MoverOwnerUnavailable || error instanceof MoverProvisioningError) throw error;

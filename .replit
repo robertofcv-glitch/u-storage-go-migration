@@ -62,6 +62,10 @@ args = "organization-management"
 task = "workflow.run"
 args = "mover-setup"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "mover-lifecycle"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -139,6 +143,17 @@ isValidation = true
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/moverSetup.integration.test.ts server/moverSetup.browser.test.ts server/companyTeamCreation.integration.test.ts server/membershipOnboarding.integration.test.ts server/membershipOnboarding.browser.test.ts client/src/pages/mover/MoverTeam.browser.test.ts"
+
+[[workflows.workflow]]
+name = "mover-lifecycle"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/moverLifecycle.test.ts server/services/moverLifecycle.db.test.ts server/partnerDocuments.integration.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 mockupState = "FULLSTACK"

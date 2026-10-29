@@ -95,3 +95,15 @@ navigation, falsely suggesting the presentation change broke the workflow.
 **How to apply:** Match the real read contract and run the fixture in an isolated
 test server. Keep application readiness checks and React-error assertions intact;
 do not weaken them to compensate for an incomplete fixture.
+
+Company-mismatch tests must pin the request's company scope independently of
+the body's expected company, and supply explicit scope for protected mutations.
+
+**Why:** A dual-company owner can legitimately use a body-scoped request for
+either company. Older fixtures confused that authorized selection with a stale
+editor, or tested missing-context rejection instead of the intended role denial.
+
+**How to apply:** Use a header or query scope that deliberately conflicts with
+the editor expectation when testing conflicts. Keep ordinary requests properly
+scoped before asserting role or foreign-resource denial; never weaken runtime
+authorization to restore a session-only fixture assumption.

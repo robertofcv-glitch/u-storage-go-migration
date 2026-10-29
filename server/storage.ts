@@ -1,4 +1,5 @@
 import { validCompanyName } from "./companyNameValidation";
+import { recordMoverApplication } from "./services/moverLifecycle";
 import { withPartnerEligibility, lockPartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
 import {
   type User,
@@ -814,7 +815,7 @@ export class DatabaseStorage implements IStorage {
   async createMoverProfile(profile: InsertMoverProfile): Promise<MoverProfile> {
     if (!validCompanyName(profile.companyName)) throw new Error("A nonblank company name is required");
     return db.transaction(async tx => {
-      const [moverProfile] = await tx.insert(moverProfiles).values(profile).returning();
+      const [moverProfile] = await tx.insert(moverProfiles).values({ ...profile, partnerStatus: "pending", verified: false }).returning();
       await tx.insert(companies).values({
         id: moverProfile.id, name: moverProfile.companyName, classification: "partner",
         moverProfileId: moverProfile.id, ownerUserId: moverProfile.userId,
@@ -827,6 +828,7 @@ export class DatabaseStorage implements IStorage {
         status: "active", acceptedAt: new Date(), invitedBy: moverProfile.userId,
         updatedBy: moverProfile.userId,
       });
+      await recordMoverApplication(tx, moverProfile.id, moverProfile.userId, true);
       return moverProfile;
     });
   }
@@ -946,6 +948,9 @@ export class DatabaseStorage implements IStorage {
     userId: string,
     data: Partial<MoverProfile>
   ): Promise<MoverProfile> {
+    if (data.partnerStatus !== undefined || data.partnerStatusNote !== undefined ||
+        data.partnerStatusUpdatedAt !== undefined || data.verified !== undefined)
+      throw new Error("Use the versioned Mover lifecycle command");
     if (data.companyName !== undefined && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const [profile] = await db
       .update(moverProfiles)
@@ -959,6 +964,9 @@ export class DatabaseStorage implements IStorage {
     id: string,
     data: Partial<MoverProfile>
   ): Promise<MoverProfile> {
+    if (data.partnerStatus !== undefined || data.partnerStatusNote !== undefined ||
+        data.partnerStatusUpdatedAt !== undefined || data.verified !== undefined)
+      throw new Error("Use the versioned Mover lifecycle command");
     if (data.companyName !== undefined && !validCompanyName(data.companyName)) throw new Error("A nonblank company name is required");
     const [profile] = await db
       .update(moverProfiles)
@@ -976,31 +984,7 @@ export class DatabaseStorage implements IStorage {
     actorName?: string,
     note?: string
   ): Promise<MoverProfile> {
-    const currentProfile = await this.getMoverProfileById(moverProfileId);
-    const fromStatus = currentProfile?.partnerStatus || null;
-    
-    const [updatedProfile] = await db
-      .update(moverProfiles)
-      .set({
-        partnerStatus: status,
-        partnerStatusNote: note || null,
-        partnerStatusUpdatedAt: new Date(),
-        verified: status === 'active',
-      })
-      .where(eq(moverProfiles.id, moverProfileId))
-      .returning();
-    
-    await db.insert(partnerStatusHistory).values({
-      moverProfileId,
-      fromStatus,
-      toStatus: status,
-      actorType,
-      actorId: actorId || null,
-      actorName: actorName || null,
-      note: note || null,
-    });
-    
-    return updatedProfile;
+    throw new Error("Use the versioned Mover lifecycle command; generic status writes are disabled");
   }
 
   async getPartnerStatusHistory(moverProfileId: string): Promise<PartnerStatusHistory[]> {

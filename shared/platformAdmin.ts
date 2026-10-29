@@ -46,6 +46,7 @@ export const PLATFORM_CAPABILITIES = {
   SERVICE_OPERATIONS_EXECUTE: "capability:services:operations_execute",
   SERVICE_CX_PREPARE: "capability:services:cx_prepare",
   SERVICE_CX_CLOSE: "capability:services:cx_close",
+  MOVER_LIFECYCLE_MANAGE: "capability:movers:lifecycle_manage",
 } as const;
 export const SERVICE_CAPABILITIES = Object.values(PLATFORM_CAPABILITIES).filter(key => key.startsWith("capability:services:"));
 
@@ -60,7 +61,7 @@ export function isAssistedQuotesRole(slug: string | null): boolean {
 }
 
 const ALL_MODULES = Object.values(ADMIN_MODULE_PERMISSIONS);
-export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES];
+export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE];
 
 export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
   super_admin: ["*"],

@@ -50,7 +50,7 @@ function eligibleMemberships(userId?: string) {
       eq(partnerCompanyMemberships.status, COMPANY_MEMBER_STATUSES.ACTIVE),
       inArray(partnerCompanyMemberships.role, Object.values(COMPANY_MEMBER_ROLES)),
       eq(companies.isActive, true),
-      notInArray(moverProfiles.partnerStatus, ["suspended", "inactive"]),
+      inArray(moverProfiles.partnerStatus, ["pending", "documents_review", "approved", "active", "applied", "under_review"]),
       or(eq(companies.classification, "partner"), eq(companies.classification, "both")),
     ))
     .orderBy(asc(partnerCompanyMemberships.invitedAt));
@@ -80,12 +80,12 @@ export function requireCompanyPermission(permission: CompanyPermission) {
       if (!active) return res.status(403).json({ message: "An active company membership is required" });
       if (req.method !== "GET" && req.body?.expectedCompanyId && req.body.expectedCompanyId !== active.company.id)
         return res.status(409).json({ message: "Active company changed. Reopen this editor." });
-      if (["suspended", "inactive"].includes(active.company.partnerStatus || "")) {
+      if (["suspended", "inactive", "deactivated"].includes(active.company.partnerStatus || "")) {
         return res.status(403).json({ message: "This company is not active" });
       }
       if (["own:read", "assigned-jobs:read"].includes(permission) && active.company.partnerStatus !== "active")
         return res.status(403).json({ message: "Operational access requires an active approved company" });
-      if (["pending", "documents_review"].includes(active.company.partnerStatus || "") &&
+      if (["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") &&
           !["company:read", "company:manage"].includes(permission)) {
         return res.status(403).json({ message: "This company must be approved before using operational tools" });
       }

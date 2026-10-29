@@ -3,6 +3,8 @@ import { z } from "zod";
 import { db } from "../db";
 import { activityLogs, companies, moverProfiles, partnerParticipation } from "@shared/schema";
 import { isPartnerEligible, participationView, type PartnerSourcingMethod } from "@shared/partnerParticipation";
+import { companyDocumentCompliance } from "./moverLifecycle";
+import { moverLifecycle, lifecycleLabels } from "@shared/moverLifecycle";
 
 export class PartnerParticipationError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -29,6 +31,11 @@ export async function lockPartnerParticipation(executor: any, id: string) {
 
 export async function assertPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any = db) {
   await requireParticipationSchema(executor);
+  // Row locks protect checks even from older writers that do not use the
+  // participation advisory lock. Never lock the nullable side of a LEFT JOIN.
+  await executor.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, id)).for("share");
+  await executor.select({ id: companies.id }).from(companies).where(eq(companies.moverProfileId, id)).for("share");
+  await executor.select().from(partnerParticipation).where(eq(partnerParticipation.moverProfileId, id)).for("share");
   const [row] = await executor.select({ profile: moverProfiles, settings: partnerParticipation, company: companies })
     .from(moverProfiles)
     .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
@@ -38,6 +45,9 @@ export async function assertPartnerEligibility(id: string, method: PartnerSourci
     !row.company || row.company.isActive && ["partner", "both"].includes(row.company.classification))) {
     throw new PartnerParticipationError("Partner is not reviewed and active for this sourcing method");
   }
+  const documents = await companyDocumentCompliance(id, executor);
+  if (documents.compliant !== true)
+    throw new PartnerParticipationError("Required company documents are not compliant or could not be verified");
 }
 
 export async function withPartnerEligibility<T>(id: string, method: PartnerSourcingMethod, command: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>) {
@@ -89,8 +99,10 @@ export async function listOperationsPartners() {
   const settingsByPartner = new Map(settingsRows.map(settings => [settings.moverProfileId, settings]));
   return rows.map(row => {
     const settings = settingsByPartner.get(row.id);
+    const lifecycle = moverLifecycle(row.partnerStatus);
     return {
-      ...row, participationAvailable, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
+      ...row, lifecycle, lifecycleLabel: lifecycleLabels[lifecycle],
+      participationAvailable, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
       eligibleDirectAllocation: isPartnerEligible(row, settings, "directAllocation", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
       eligibleBidding: isPartnerEligible(row, settings, "bidding", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
     };

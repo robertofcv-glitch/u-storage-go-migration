@@ -58,6 +58,11 @@ revenue remains pending under the outcome contract, not a sourcing calculation.
 
 ## 2. Current foundations and required compatibility work
 
+The implemented Mover lifecycle/readiness boundary is documented in
+[Mover lifecycle and readiness](mover-lifecycle-readiness.md). Company approval,
+document compliance, method participation, resource prerequisites and exact job
+fit are independent; directory eligibility is not a resource guarantee.
+
 All findings below are source-level, not verified production behavior.
 
 | Source | Reuse / boundary | Gap for the new sourcing flow |

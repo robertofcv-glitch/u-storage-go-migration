@@ -7,7 +7,8 @@ import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { effectiveAvailability } from "./services/vehicleAvailability";
 import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
-import { getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { getCallerUserId, isAdminImpersonating, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { transitionMover, changeDocumentWaiver, moverReadiness, MoverLifecycleError } from "./services/moverLifecycle";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
 import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse } from "./fleetReadiness";
 import { dispatchErrors } from "./dispatchRouter";
@@ -15,7 +16,26 @@ import type { FleetReadFeature } from "./fleetReadContract";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
+  const actor = (req: any) => ({ userId: getCallerUserId(req)!, role: req.session?.activePlatformRole,
+    impersonating: isAdminImpersonating(req) || !!req.session?.impersonatedUser || !!req.session?.originalAdminUser });
+  const lifecycleError = (res: any, error: unknown) => {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid lifecycle command" });
+    if (error instanceof MoverLifecycleError) return res.status(error.status).json({ message: error.message });
+    throw error;
+  };
   router.use("/admin/operations/partners", requireAdmin, requirePlatformPermission("module:companies"));
+  router.get("/admin/operations/partners/:id/readiness", async (req, res) => {
+    try { res.json(await moverReadiness(req.params.id)); }
+    catch (error) { lifecycleError(res, error); }
+  });
+  router.post("/admin/operations/partners/:id/lifecycle", async (req, res) => {
+    try { res.json(await transitionMover(req.params.id, actor(req), req.body)); }
+    catch (error) { lifecycleError(res, error); }
+  });
+  router.post("/admin/operations/partners/:id/document-waivers", async (req, res) => {
+    try { res.json(await changeDocumentWaiver(req.params.id, actor(req), req.body)); }
+    catch (error) { lifecycleError(res, error); }
+  });
   router.get("/admin/operations/partners", async (_req, res) => {
     res.json({ partners: await listOperationsPartners() });
   });

@@ -24,6 +24,7 @@ import { logEvent, safeErrorMetadata } from "./privateLogging";
 import { companyProfileSetup } from "@shared/companyProfileSetup";
 import { hasRevokedPartnerProfile } from "./companyAuthorization";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
+import { recordMoverApplication } from "./services/moverLifecycle";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -133,8 +134,8 @@ function requirePermission(permission: any) {
   return async (req: any, res: any, next: any) => {
     const active = await resolveActiveCompany(req);
     if (!active) return res.status(403).json({ message: "Active company membership required" });
-    if (["suspended", "inactive"].includes(active.company.partnerStatus || "")) return res.status(403).json({ message: "This company is not active" });
-    if (["pending", "documents_review"].includes(active.company.partnerStatus || "") && !["company:read", "company:manage"].includes(permission)) {
+    if (["suspended", "inactive", "deactivated"].includes(active.company.partnerStatus || "")) return res.status(403).json({ message: "This company is not active" });
+    if (["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") && !["company:read", "company:manage"].includes(permission)) {
       return res.status(403).json({ message: "This company must be approved before managing its team or operations" });
     }
     if (["fleet:manage", "availability:manage", "dispatch:manage"].includes(permission) && active.company.onboardingComplete !== true) {
@@ -568,7 +569,8 @@ export function registerCompanyRouter() {
           eq(companyMemberships.status, "active"),
         ));
         if (!ownerMembership) throw new Error("Mover classification requires an active company owner");
-        const [profile] = await tx.insert(moverProfiles).values({ id: before.id, userId: ownerId, companyName: data.name || before.name, partnerStatus: "active" }).returning();
+        const [profile] = await tx.insert(moverProfiles).values({ id: before.id, userId: ownerId, companyName: data.name || before.name, partnerStatus: "pending" }).returning();
+        await recordMoverApplication(tx, profile.id, actor(req));
         data.moverProfileId = profile.id; data.ownerUserId = ownerId;
         await tx.insert(partnerCompanyMemberships).values({
           id: ownerMembership.id,
@@ -583,11 +585,8 @@ export function registerCompanyRouter() {
       }
       const moverProfileId = data.moverProfileId || before.moverProfileId;
       if (moverProfileId) {
-        const nextClassification = data.classification || before.classification;
-        const nextActive = data.isActive ?? before.isActive;
         await tx.update(moverProfiles).set({
           ...(data.name ? { companyName: data.name } : {}),
-          partnerStatus: nextActive && (nextClassification === "partner" || nextClassification === "both") ? "active" : "suspended",
           updatedAt: new Date(),
         }).where(eq(moverProfiles.id, moverProfileId));
       }
@@ -604,7 +603,8 @@ export function registerCompanyRouter() {
       const [before] = await tx.select().from(companies).where(eq(companies.id, req.params.companyId));
       if (!before) return null;
       if (before.moverProfileId) {
-        await tx.update(moverProfiles).set({ partnerStatus: "suspended", updatedAt: new Date() }).where(eq(moverProfiles.id, before.moverProfileId));
+        // Relationship removal denies new company access/eligibility separately;
+        // it must not fabricate a Mover lifecycle transition.
       }
       const [suspended] = await tx.update(companies).set({ isActive: false, updatedAt: new Date() }).where(eq(companies.id, before.id)).returning();
       await companyAudit(req, "company.suspended", suspended.id, {}, tx);
@@ -877,19 +877,22 @@ export function registerCompanyRouter() {
     const company = await db.transaction(async tx => {
       const [profile] = await tx.insert(moverProfiles).values({
         companyName, userId: initialOwnerUserId, isInternal: Boolean(isInternal),
-        partnerStatus: req.body.partnerStatus || "active", businessEmail: req.body.businessEmail || null,
+        partnerStatus: "pending", businessEmail: req.body.businessEmail || null,
         contactPhone: req.body.contactPhone || null, description: req.body.description || null,
-        verified: Boolean(req.body.verified), onboardingComplete: Boolean(req.body.onboardingComplete),
+        verified: false, onboardingComplete: Boolean(req.body.onboardingComplete),
       }).returning();
       await tx.insert(companies).values({ id: profile.id, name: profile.companyName, classification: "partner", moverProfileId: profile.id, ownerUserId: initialOwnerUserId, isActive: true, createdAt: profile.createdAt, updatedAt: profile.updatedAt });
       await tx.insert(partnerCompanyMemberships).values({ companyId: profile.id, userId: initialOwnerUserId, role: "owner", status: "active", acceptedAt: new Date(), invitedBy: actor(req), updatedBy: actor(req) });
+      await recordMoverApplication(tx, profile.id, actor(req));
       return profile;
     });
     await log(req, "admin.company.created", company.id, { initialOwnerUserId, isInternal: company.isInternal });
     res.status(201).json(company);
   });
   r.patch("/admin/partner/companies/:companyId", ...admin, validateCompanyName("companyName"), async (req: any, res) => {
-    const allowed = ["companyName", "businessEmail", "contactPhone", "contactWhatsApp", "website", "description", "taxId", "insuranceInfo", "serviceAreas", "moveTypes", "vehicleTypes", "fleetSize", "crewSize", "yearsInBusiness", "operatingHours", "verified", "partnerStatus", "partnerStatusNote", "onboardingComplete", "isInternal"];
+    if (["verified", "partnerStatus", "partnerStatusNote"].some(key => req.body[key] !== undefined))
+      return res.status(409).json({ message: "Use the versioned Mover lifecycle command" });
+    const allowed = ["companyName", "businessEmail", "contactPhone", "contactWhatsApp", "website", "description", "taxId", "insuranceInfo", "serviceAreas", "moveTypes", "vehicleTypes", "fleetSize", "crewSize", "yearsInBusiness", "operatingHours", "onboardingComplete", "isInternal"];
     const data: any = { updatedAt: new Date() };
     for (const key of allowed) if (req.body[key] !== undefined) data[key] = req.body[key];
     const [row] = await db.update(moverProfiles).set(data).where(eq(moverProfiles.id, req.params.companyId)).returning(); if (!row) return res.status(404).json({ message: "Company not found" }); res.json(row);

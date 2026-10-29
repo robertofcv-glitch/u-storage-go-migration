@@ -98,6 +98,8 @@ test("real document API: authentication, company roles, private compatibility de
     assert.equal(download.headers.get("x-content-type-options"), "nosniff");
     const sharedBody = { ...body, documentTypeId: sharedType.id, vehicleId: vehicle.id, handlingMode: "private", status: "approved", isRequired: false };
     assert.equal((await request("/api/mover/documents", "POST", { ...sharedBody, vehicleId: foreignVehicle.id }, "owner")).status, 404);
+    // Explicit request scope wins over body/session preferences. Exercise an
+    // actual conflicting editor, not a valid body-scoped switch by a dual owner.
     assert.equal((await request("/api/mover/documents", "POST", { ...body, expectedCompanyId: other.id }, "owner", undefined, company.id)).status, 409);
     assert.equal((await request("/api/mover/documents", "POST", { ...body, fileType: "text/html" }, "owner")).status, 400);
     const original = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));

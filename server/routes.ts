@@ -1806,63 +1806,10 @@ export async function registerRoutes(
   // Supports lookup by either mover profile ID or user ID
   // Creates a profile automatically if the user has mover role but no profile
   app.patch("/api/admin/movers/:moverId/status", isAuthenticated, requireAdmin, requireAdminPermission('canManageMovers'), async (req: Request, res: Response) => {
-    try {
-      const { moverId } = req.params;
-      const { status, note } = req.body;
-      
-      if (!status) {
-        return res.status(400).json({ message: "Status is required" });
-      }
-      
-      const validStatuses = ['pending', 'documents_review', 'approved', 'active', 'suspended', 'inactive'];
-      if (!validStatuses.includes(status)) {
-        return res.status(400).json({ message: "Invalid status" });
-      }
-      
-      // Try to find profile by profile ID first, then by user ID
-      let profile = await storage.getMoverProfileById(moverId);
-      if (!profile) {
-        profile = await storage.getMoverProfile(moverId);
-      }
-      
-      // If no profile exists, try to create one for the user (if they have mover role)
-      if (!profile) {
-        const user = await storage.getUser(moverId);
-        if (user) {
-          const roles = await storage.getUserRoles(moverId);
-          const hasMoverRole = roles.some(r => r.role === 'mover');
-          if (hasMoverRole) {
-            // Create a new mover profile for this user
-            profile = await storage.createMoverProfile({
-              userId: moverId,
-              companyName: user.fullName || user.email || 'Nuevo Socio',
-              partnerStatus: 'pending',
-            });
-            console.log(`[Admin] Created mover profile for user ${moverId}`);
-          }
-        }
-      }
-      
-      if (!profile) {
-        return res.status(404).json({ message: "Mover profile not found and could not be created" });
-      }
-      
-      const actorId = getActiveUserId(req);
-      const actor = actorId ? await storage.getUser(actorId) : null;
-      
-      const updatedProfile = await storage.updatePartnerStatus(
-        profile.id,
-        status,
-        'admin',
-        actorId || undefined,
-        actor?.firstName && actor?.lastName ? `${actor.firstName} ${actor.lastName}` : actor?.email || undefined,
-        note
-      );
-      
-      res.json({ mover: updatedProfile, success: true });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
+    // Old generic status edits have no expected version or narrow authority.
+    // Do not create companies or change approval through this compatibility URL.
+    return res.status(409).json({ message: "Use the versioned Mover lifecycle action with a reason.",
+      code: "mover_lifecycle_command_required" });
   });
 
   // Get partner status history (admin)
