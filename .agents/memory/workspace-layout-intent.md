@@ -17,3 +17,12 @@ visible sidebar, not width relative to an already-offset parent. Keep ordinary
 top/side gutters and readable content within the full-width page. Fix the Sales
 layout first; this standing design constraint does not authorize unrelated
 workspace changes.
+
+The Sales correction applies to every section: Resumen comercial, Venta
+asistida, Cotizaciones and Etapas de cotización, including the new summary
+section rather than only the page shown in the screenshot.
+
+**Why:** The user explicitly confirmed all Sales sections are included.
+
+**How to apply:** Verify the actual available-width behavior on all four
+destinations; a single corrected page is insufficient.
