@@ -90,22 +90,32 @@ async function file(req: Request, res: Response, adminAccess: boolean) {
 }
 partnerDocumentRouter.get("/api/mover/documents/:id/file", read, route((req, res) => file(req, res, false)));
 partnerDocumentRouter.get("/api/admin/documents/:id/file", ...admin, route((req, res) => file(req, res, true)));
-partnerDocumentRouter.use((error: any, _req: Request, res: Response, next: NextFunction) => {
+partnerDocumentRouter.use((error: any, req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(error);
+  res.set("Cache-Control", "no-store");
   if (error instanceof DocumentError) return void res.status(error.status).json({ message: error.message });
   if (error instanceof ZodError) return void res.status(400).json({ message: "Invalid document fields / Campos inválidos", fields: error.issues.map(i => i.path.join(".")) });
   const code = safeErrorMetadata(error).code;
   if (code === "23505") return void res.status(409).json({ message: "Document type key already exists / Clave existente" });
   if (code === "25006") return void res.status(423).json({ code: "DOCUMENT_READ_ONLY",
     message: "Document changes are paused on this read-only database connection. Ask the platform operator to review write authorization for this environment; saving the profile does not enable uploads. / Los cambios de documentos están pausados en esta conexión de solo lectura. Solicita revisar la autorización de escritura de este entorno; guardar el perfil no habilita las cargas." });
-  if (code === "42703" || code === "42P01") {
-    const supportReference = randomUUID();
-    logEvent("partner.document_operation_failed", { error, status: 503, supportReference }, "error");
+  // The matched route is authored by this router; never log URL parameters,
+  // query strings, filenames, document IDs or user-supplied operation names.
+  const stage = req.method === "GET" && req.route?.path === "/api/admin/document-types"
+    ? "document-catalogue" : req.method === "GET" && [
+      "/api/admin/partner-documents", "/api/admin/movers/:moverId/documents",
+    ].includes(req.route?.path) ? "document-review-library" : "document-operation";
+  const supportReference = randomUUID();
+  const schemaUnavailable = code === "42703" || code === "42P01";
+  logEvent("partner.document_operation_failed", {
+    error, stage, supportReference, status: schemaUnavailable ? 503 : 500, result: "failed",
+  }, "error");
+  if (schemaUnavailable) {
     return void res.status(503).json({
       code: "DOCUMENT_SCHEMA_UNAVAILABLE", supportReference,
       message: "The document library needs database preparation. Ask support to verify the reviewed document prerequisites for this environment, then retry. / La biblioteca requiere preparación de base de datos. Solicita verificar los requisitos de documentos de este entorno y reintenta.",
     });
   }
-  // Never log payloads, filenames, private identifiers or database error details.
-  res.status(500).json({ message: "Document operation failed / No se pudo completar la operación" });
+  res.status(500).json({ code: "DOCUMENT_OPERATION_UNAVAILABLE", supportReference,
+    message: "Document operation failed. Use the support reference for review. / No se pudo completar la operación. Usa la referencia de soporte para revisión." });
 });

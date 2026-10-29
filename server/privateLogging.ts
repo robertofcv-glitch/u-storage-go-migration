@@ -106,7 +106,8 @@ export function logEvent(event: Event, metadata: {
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
        || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
-       || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage)))) record.stage = metadata.stage;
+       || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage))
+       || (event === "partner.document_operation_failed" && ["document-catalogue", "document-review-library", "document-operation"].includes(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event === "dispatch.schema_unavailable" ? fleetReadIdentifiers : event.startsWith("auth.") || event === "partner.team_schema"
       ? accountSchemaLogIdentifiers

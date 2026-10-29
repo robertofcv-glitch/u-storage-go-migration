@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { db, pool } from "./db";
-import { freshLaunchState, moverProfiles, companies, partnerCompanyMemberships, partnerVehicles, platformRoles, platformRoleModules, userRoles } from "@shared/schema";
+import { freshLaunchState, moverProfiles, companies, partnerCompanyMemberships, partnerVehicles, platformRoles, platformRoleModules, userRoles, documentTypes, partnerDocuments } from "@shared/schema";
+import { installPrivateConsole } from "./privateLogging";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { eq } from "drizzle-orm";
@@ -158,6 +159,47 @@ test("real document API: authentication, company roles, private compatibility de
     }
     assert.equal((await request(`/api/mover/documents/${personDoc.id}/file?download=1`, "GET", undefined, "owner")).status, 200);
     assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { ...personBody, expectedCompanyId: other.id }, "owner", undefined, company.id)).status, 409);
+    // Exercise the actual two failed read routes with synthetic persistence
+    // failures, without changing permissions or revealing provider/SQL content.
+    const lines: string[] = [];
+    const restoreConsole = installPrivateConsole(line => lines.push(line));
+    try {
+      const select = db.select.bind(db);
+      for (const [path, table, stage] of [
+        ["/api/admin/document-types", documentTypes, "document-catalogue"],
+        ["/api/admin/partner-documents", partnerDocuments, "document-review-library"],
+      ] as const) {
+        for (const code of ["ECONNRESET", "42501", "42P01", "42703", undefined]) {
+          const error = new Error("private fixture SQL", { cause: {
+            code, message: "private fixture customer", query: "private fixture SELECT", parameters: ["private fixture token"],
+          } });
+          const patch = mock.method(db, "select", ((...args: any[]) => {
+            const builder = (select as any)(...args);
+            const from = builder.from.bind(builder);
+            builder.from = (target: unknown) => { if (target === table) throw error; return from(target); };
+            return builder;
+          }) as any);
+          try {
+            const response = await request(path, "GET", undefined, "operations");
+            const body = await response.json();
+            assert.equal(response.status, code === "42P01" || code === "42703" ? 503 : 500);
+            assert.equal(response.headers.get("cache-control"), "no-store");
+            assert.equal(body.code, code === "42P01" || code === "42703" ? "DOCUMENT_SCHEMA_UNAVAILABLE" : "DOCUMENT_OPERATION_UNAVAILABLE");
+            assert.match(body.supportReference, /^[0-9a-f-]{36}$/);
+            const record = lines.map(line => JSON.parse(line)).find(row => row.supportReference === body.supportReference);
+            assert.ok(record);
+            assert.equal(record.event, "partner.document_operation_failed");
+            assert.equal(record.stage, stage);
+            assert.equal(record.code, code);
+            assert.equal(record.status, response.status);
+            assert.ok(!JSON.stringify(body).includes("private fixture"));
+          } finally { patch.mock.restore(); }
+        }
+        assert.equal((await request(path, "GET", undefined, "operations")).status, 200);
+        assert.equal((await request(path, "GET", undefined, "sales")).status, 403);
+      }
+      assert.ok(!lines.join("\n").includes("private fixture"));
+    } finally { restoreConsole(); }
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll(); await pool.end();
