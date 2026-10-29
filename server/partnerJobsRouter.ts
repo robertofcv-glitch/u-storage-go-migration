@@ -4,10 +4,12 @@ import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin } from "./a
 import { requireCompanyPermission } from "./companyAuthorization";
 import { PartnerJobError, partnerJobList, partnerJobDetail, partnerJobCommand,
   partnerJobUpload, partnerJobEvidence, type PartnerJobActor } from "./services/partnerJobs";
+import { moverWork } from "./services/moverWork";
+import { SourcingError } from "./services/quoteSourcing";
 
 export function registerPartnerJobsRouter() {
   const r = Router();
-  r.use(["/partner/services", "/admin/services/:serviceId/partner-workspace"], (_req, res, next) => {
+  r.use(["/partner/work", "/partner/services", "/admin/services/:serviceId/partner-workspace"], (_req, res, next) => {
     res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
     next();
   });
@@ -17,12 +19,15 @@ export function registerPartnerJobsRouter() {
     internal, adminRole: req.session?.activePlatformRole,
   });
   const error = (res: any, e: unknown) => {
-    if (e instanceof PartnerJobError) return res.status(e.status).json({ message: e.message });
+    if (e instanceof PartnerJobError || e instanceof SourcingError) return res.status(e.status).json({ message: e.message });
     if (e instanceof z.ZodError) return res.status(400).json({ message: "Invalid partner service request" });
     // Never log notes, attachment bytes, customer snapshots or raw SQL errors.
     console.error("Partner service request failed");
     return res.status(500).json({ message: "Partner service operation failed" });
   };
+  r.get("/partner/work", requireAuth, requireCompanyPermission("company:read"), async (req: any, res) => {
+    try { res.json(await moverWork(req.company.id)); } catch (e) { error(res, e); }
+  });
   r.get("/partner/services", requireAuth, requireCompanyPermission("company:read"), async (req, res) => {
     try { res.json(await partnerJobList(actor(req), z.enum(["active", "history"]).default("active").parse(req.query.view))); }
     catch (e) { error(res, e); }

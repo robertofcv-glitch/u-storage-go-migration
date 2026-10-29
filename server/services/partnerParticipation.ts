@@ -26,6 +26,11 @@ async function requireParticipationSchema(executor: any) {
 
 // Match the settings write lock so new commitments cannot race deactivation.
 export async function lockPartnerParticipation(executor: any, id: string) {
+  // Catalogue writers can add/remove a requirement as well as edit a row.
+  // Lock the policy table before company participation, matching document
+  // upload/waiver ordering. This also covers new requirements (row locks alone
+  // cannot protect a row that does not exist yet).
+  await executor.execute(sql`LOCK TABLE document_types IN SHARE MODE`);
   await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"partner-participation:" + id}, 0))`);
 }
 
@@ -41,7 +46,7 @@ export async function assertPartnerEligibility(id: string, method: PartnerSourci
     .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
     .leftJoin(companies, eq(companies.moverProfileId, moverProfiles.id))
     .where(eq(moverProfiles.id, id));
-  if (!row || !isPartnerEligible(row.profile, row.settings, method,
+  if (!row || !row.profile.onboardingComplete || !isPartnerEligible(row.profile, row.settings, method,
     !row.company || row.company.isActive && ["partner", "both"].includes(row.company.classification))) {
     throw new PartnerParticipationError("Partner is not reviewed and active for this sourcing method");
   }

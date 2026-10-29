@@ -542,7 +542,7 @@ test("partner acceptance after quote-ledger confirmation cannot rewrite financia
   await f.verify(await f.receive());
   await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, expectedProposalVersion: 1 });
   const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
-  const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner", partnerStatus: "active" }).returning();
+  const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner", partnerStatus: "active", onboardingComplete: true }).returning();
   await db.insert(partnerParticipation).values({ moverProfileId: profile.id, enabled: true, directAllocation: true, bidding: false, reviewedBy: f.admin.id });
   const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: profile.id,
     status: "proposed", startsAt: f.start, endsAt: new Date(f.start.getTime() + 3600_000) }).returning();

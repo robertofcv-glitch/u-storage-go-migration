@@ -10,15 +10,17 @@ import { BiddingJobPacket } from "@/components/quote/BiddingJobPacket";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useSearch } from "wouter";
 
 export function PartnerBidInvitations() {
   const { active, can } = usePartnerCompany();
   const companyId = active?.company.id, allowed = can("dispatch:manage");
   const { i18n } = useTranslation(), request = usePartnerRequest();
   const lang = i18n.language.startsWith("es") ? "es" : "en";
+  const invitationFilter = new URLSearchParams(useSearch()).get("invitationId");
   const t = (es: string, en: string) => lang === "es" ? es : en;
   const invitations = useQuery({
-    queryKey: ["partner-bidding-invitations", companyId], enabled: !!companyId && allowed,
+    queryKey: ["partner-bidding-invitations", companyId, invitationFilter], enabled: !!companyId && allowed,
     staleTime: 0, gcTime: 0, refetchInterval: 15000,
     queryFn: async ({ signal }) => {
       const result = await request<{ invitations: any[] }>("/api/partner/sourcing/bidding", { signal });
@@ -33,7 +35,7 @@ export function PartnerBidInvitations() {
     {invitations.isLoading && <p>{t("Cargando…", "Loading…")}</p>}
     {invitations.isError && <div role="alert"><p>{invitations.error.message}</p><Button onClick={() => invitations.refetch()}>{t("Reintentar", "Retry")}</Button></div>}
     {invitations.data?.invitations.length === 0 && <p>{t("No tienes invitaciones a licitar.", "You have no bid invitations.")}</p>}
-    {invitations.data?.invitations.map(i => <PartnerBidForm key={`${companyId}:${i.id}`} invitation={i} companyId={companyId!} lang={lang} />)}
+    {invitations.data?.invitations.filter(i => !invitationFilter || i.id === invitationFilter).map(i => <PartnerBidForm key={`${companyId}:${i.id}`} invitation={i} companyId={companyId!} lang={lang} />)}
   </section>;
 }
 function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; companyId: string; lang: "es" | "en" }) {
@@ -50,7 +52,11 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
   const [pending, setPending] = useState<any>(null);
   const submit = useMutation({
     mutationFn: (body: any) => request(`/api/partner/sourcing/bidding/${i.quoteId}/respond`, { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: () => { setPending(null); qc.invalidateQueries({ queryKey: ["partner-bidding-invitations", companyId] }); },
+    onSuccess: () => {
+      setPending(null);
+      qc.invalidateQueries({ queryKey: ["partner-bidding-invitations", companyId] });
+      qc.invalidateQueries({ queryKey: ["mover-work", companyId] });
+    },
     onError: (e: Error & { status?: number }) => {
       if (e.status && e.status < 500) { setPending(null); qc.invalidateQueries({ queryKey: ["partner-bidding-invitations", companyId] }); }
     },

@@ -17,9 +17,13 @@ import { proposeAssignment, respondToAssignment } from "./services/dispatchServi
 import { financeCommand } from "./services/quoteFinance";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { currentPaidReservation, promotePaidReservations } from "./services/paidServiceReservations";
+import { moverWork } from "./services/moverWork";
+import { registerPartnerJobsRouter } from "./partnerJobsRouter";
+import { documentTypes } from "@shared/schema";
+import { setWaiverPolicy, scopedDocumentWaiver } from "./services/moverOnboarding";
 
 before(async () => {
-  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql"])
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
 after(() => pool.end());
@@ -199,6 +203,14 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   assert.equal((await db.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id))).length, 1);
   const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
   assert.equal(linked.id, service[0].id); assert.equal(linked.assignmentId, assignment.id);
+  const work = await moverWork(f.partner.id);
+  assert.equal(work.items.length, 1, "invitation/commitment/assignment do not duplicate the paid service");
+  assert.equal(work.items[0].id, linked.id);
+  assert.equal(work.items[0].assignmentStatus, "accepted");
+  assert.equal(work.items[0].paidBooking, true);
+  assert.equal(work.counts.upcoming, 1);
+  assert.equal(work.facts.paidBookings, 1);
+  assert.equal(work.items[0].href, `/mover/dashboard/jobs/${linked.id}`);
   assert.equal((await sourcingSummary(q.id)).resourceReadiness, "pending_operations", "vehicle only does not invent personnel or claim secured");
   const [person] = await db.insert(partnerCrews).values({ moverProfileId: f.partner.id,
     name: "Synthetic committed driver", role: "driver", identityKind: "individual" }).returning();
@@ -238,6 +250,14 @@ test("final-offer gate requires selected accepted source; sent finance identity 
       }
     }
   });
+  for (const [stage, group] of [["in_progress", "in_progress"], ["closed", "history"], ["cancelled", "history"]] as const) {
+    await db.update(operationalServices).set({ stage }).where(eq(operationalServices.id, linked.id));
+    const work = await moverWork(f.partner.id);
+    assert.equal(work.items.length, 1);
+    assert.equal(work.items[0].group, group);
+    assert.equal(work.counts[group], 1);
+    assert.equal(work.items[0].serviceId, linked.id);
+  }
 });
 
 test("API scopes reads/responses to company, rejects viewer/outsider and revoked membership", async () => {
@@ -247,6 +267,7 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
   app.use((req: any, _res, next) => { req.clerkLocalUserId = actors[req.header("x-actor") || ""];
     req.session = { activePartnerCompanyId: req.header("x-company") || f.partner.id }; next(); });
   app.use("/api", registerSourcingRouter());
+  app.use("/api", registerPartnerJobsRouter());
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -265,6 +286,13 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
     }
     const other = await (await request("/partner/sourcing/proposals", "outsider", undefined, f.other.id)).json();
     assert.equal(other.proposals.length, 0);
+    const work = await (await request("/partner/work", "owner")).json();
+    assert.equal(work.companyId, f.partner.id);
+    assert.equal(work.counts.direct, 1);
+    assert.equal(work.facts.paidBookings, 0);
+    assert.equal(JSON.stringify(work).includes("private-customer"), false);
+    assert.equal((await request("/partner/work", "outsider", undefined, f.partner.id)).status, 403);
+    assert.equal((await request("/partner/work", "missing")).status, 401);
     assert.equal((await request(`/partner/sourcing/proposals/${c.id}/respond`, "outsider",
       f.response(c, { expectedCompanyId: f.other.id }), f.other.id)).status, 404);
     assert.equal((await request(`/partner/sourcing/proposals/${c.id}/respond`, "viewer", f.response(c))).status, 403);
@@ -273,4 +301,85 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
     await db.update(partnerCompanyMemberships).set({ status: "revoked" }).where(eq(partnerCompanyMemberships.id, f.members[0].id));
     assert.equal((await request("/partner/sourcing/proposals", "owner")).status, 403);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("unified work retains deactivated and expired obligations with deliberate resolution, not job inflation", async () => {
+  const f = await fixture(true), c = await f.select();
+  let work = await moverWork(f.partner.id, true);
+  assert.deepEqual(work.counts, { bidding: 0, direct: 1, upcoming: 0, in_progress: 0, history: 0 });
+  assert.equal(work.items[0].resolution, "respond_proposal");
+  assert.equal(work.items[0].selected, true);
+  assert.equal(work.items[0].sourcingAccepted, false);
+  assert.equal(work.facts.acceptedAssignments, 0);
+  assert.equal(work.items[0].href, `/admin/dashboard/quotes/${f.q.id}`);
+  await respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id);
+  work = await moverWork(f.partner.id);
+  assert.equal(work.counts.upcoming, 1);
+  assert.equal(work.facts.acceptedCommitments, 1);
+  assert.equal(work.facts.paidBookings, 0);
+  assert.equal(work.facts.acceptedAssignments, 0);
+  await db.update(partnerParticipation).set({ enabled: false }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+  work = await moverWork(f.partner.id, true);
+  assert.equal(work.eligibility.directAllocation, false);
+  assert.equal(work.counts.upcoming, 1);
+  assert.equal(work.impact.length, 1);
+  assert.equal(work.impact[0].resolution, "operations_review");
+  assert.equal(work.impact[0].issue, "partner_ineligible");
+  assert.equal((await db.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, c.id) }))?.status, "accepted");
+  assert.equal((await moverWork(f.other.id)).items.length, 0);
+  const pending = await fixture(), proposal = await pending.select();
+  await db.update(partnerParticipation).set({ directAllocation: false }).where(eq(partnerParticipation.moverProfileId, pending.partner.id));
+  const impact = (await moverWork(pending.partner.id)).impact;
+  assert.equal(impact[0].resolution, "commercial_review");
+  await assert.rejects(() => respondDirect(pending.q.id, pending.response(proposal), pending.owner.id, pending.partner.id, pending.members[0].id), /not reviewed and active/);
+  assert.equal((await db.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, proposal.id) }))?.status, "pending");
+});
+
+test("selection and acceptance recheck participation after waiting for deactivation", async () => {
+  for (const response of [false, true]) {
+    const f = await fixture(), c = response ? await f.select() : null;
+    let ready!: () => void, release!: () => void;
+    const locked = new Promise<void>(resolve => { ready = resolve; });
+    const unlock = new Promise<void>(resolve => { release = resolve; });
+    const blocker = db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"partner-participation:" + f.partner.id}, 0))`);
+      ready(); await unlock;
+      await tx.update(partnerParticipation).set({ enabled: false }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+    });
+    await locked;
+    const command = response
+      ? respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id)
+      : f.select();
+    const rejected = assert.rejects(command, /not reviewed and active/);
+    release(); await blocker; await rejected;
+    const rows = await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, f.q.id));
+    assert.equal(rows.length, response ? 1 : 0);
+    if (response) assert.equal(rows[0].status, "pending");
+    assert.equal((await moverWork(f.partner.id)).facts.paidBookings, 0);
+  }
+});
+
+test("expired scoped document exceptions block new acceptance but retain the proposal and review link", async t => {
+  const f = await fixture(), c = await f.select();
+  for (const file of ["0069_mover_lifecycle.sql", "0070_mover_document_review.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
+  const [type] = await db.insert(documentTypes).values({ key: `sourcing-required-${randomUUID()}`,
+    nameEs: "Documento obligatorio", nameEn: "Required company document", isRequired: true,
+    scope: "company", requiresExpiry: true }).returning();
+  const actor = { userId: f.admin.id, role: "super_admin" };
+  await setWaiverPolicy(type.id, actor, { expectedVersion: 0, waivability: "allowed", reason: "Synthetic explicit policy" });
+  const expiresAt = new Date(Date.now() + 60_000);
+  await scopedDocumentWaiver(f.partner.id, actor, { documentTypeId: type.id, scope: "company", targetId: "company",
+    action: "grant", expectedVersion: 0, reason: "Synthetic time-bounded exception", policyVersion: 1,
+    effectiveAt: new Date(Date.now() - 1000).toISOString(), expiresAt: expiresAt.toISOString() });
+  assert.equal((await moverWork(f.partner.id)).eligibility.directAllocation, true);
+  await t.test("the exact expiry boundary is no longer approval", async clock => {
+    clock.mock.timers.enable({ apis: ["Date"], now: +expiresAt });
+    const work = await moverWork(f.partner.id);
+    assert.equal(work.eligibility.directAllocation, false);
+    assert.equal(work.impact[0].id, c.id);
+    assert.equal(work.impact[0].resolution, "commercial_review");
+    await assert.rejects(() => respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id), /documents/);
+    assert.equal((await db.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, c.id) }))?.status, "pending");
+  });
 });

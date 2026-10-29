@@ -136,6 +136,15 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
           return route.fulfill({ json: { profile: profiles[id], companyId: partner.companyId, unavailableFields: ["operatingTimezone"],
             owner: { id: `owner-${id}`, fullName: `Synthetic owner ${id}`, email: `owner-${id}@example.test` } } }).catch(() => {});
         }
+        if (feature === "work") return route.fulfill({ json: {
+          companyId: id, counts: { bidding: 0, direct: 0, upcoming: 1, in_progress: 0, history: 0 },
+          facts: { invitations: 0, selectedCommitments: 0, acceptedCommitments: 0, paidBookings: 0, acceptedAssignments: 1 },
+          eligibility: { directAllocation: true, bidding: false, issues: [] }, impact: [],
+          items: [{ id: "assignment", kind: "assignment", quoteId: "synthetic-quote", folio: "synthetic-quote",
+            group: "upcoming", status: "accepted", method: null, selected: false, sourcingAccepted: false,
+            paidBooking: false, assignmentStatus: "accepted", issue: null, resolution: "operations_review",
+            href: "/admin/dashboard/quotes/synthetic-quote" }],
+        } });
         if (feature === "readiness" || feature === "commitments") {
           if (optionalUnavailable) return route.fulfill({ status: 503, json: {} });
           return route.fulfill({ json: feature === "commitments" ? { bids: [], assignments: [{ id: "assignment", quoteId: "synthetic-quote", status: "accepted" }], services: [] }
@@ -189,7 +198,10 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
         await page.goto(`${base}${path}/a?lang=${lang}&section=${section}`);
         if (section === "quality") await page.getByText(es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED", { exact: true }).waitFor();
         if (section === "finance") await page.getByRole("heading", { name: es ? "Finanzas restringidas" : "Finance access restricted" }).waitFor();
-        if (section === "jobs") await page.getByRole("link", { name: /synthetic-quote/ }).waitFor();
+        if (section === "jobs") {
+          await page.getByText("synthetic-quote", { exact: true }).waitFor();
+          await page.locator('a[href="/admin/dashboard/quotes/synthetic-quote"]').waitFor();
+        }
         if (section === "documents") {
           await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).click();
           assert.equal(new URL(page.url()).searchParams.get("partner"), "a");

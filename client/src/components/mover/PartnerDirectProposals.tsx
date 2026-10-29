@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { useSearch } from "wouter";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
@@ -24,8 +25,8 @@ type DirectProposal = {
 type Command = { key: string; body: Record<string, unknown>; choice: "accepted" | "declined"; note: string };
 const keyForCommand = () => crypto.randomUUID();
 
-export function PartnerDirectProposals() {
-  return <div className="space-y-6"><PartnerBidInvitations /><PartnerSourcingCommitments /></div>;
+export function PartnerDirectProposals({ showBids = true }: { showBids?: boolean } = {}) {
+  return <div className="space-y-6">{showBids && <PartnerBidInvitations />}<PartnerSourcingCommitments /></div>;
 }
 function PartnerSourcingCommitments() {
   const dispatchRequest = usePartnerRequest();
@@ -38,14 +39,15 @@ function PartnerSourcingCommitments() {
   const t = (esText: string, enText: string) => es ? esText : enText;
   const locale = es ? "es-MX" : "en-US";
   const qc = useQueryClient();
+  const commitmentFilter = new URLSearchParams(useSearch()).get("commitmentId");
   const [commands, setCommands] = useState<Record<string, Command>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   useEffect(() => { setCommands({}); setNotes({}); }, [companyId]);
   const proposals = useQuery({
-    queryKey: ["partner-direct-sourcing-proposals", companyId],
+     queryKey: ["partner-direct-sourcing-proposals", companyId, commitmentFilter],
     enabled: !!companyId && access.canRead,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
-    queryFn: ({ signal }) => dispatchRequest<{ proposals: DirectProposal[] }>("/api/partner/sourcing/proposals", { signal }),
+     queryFn: ({ signal }) => dispatchRequest<{ proposals: DirectProposal[] }>("/api/partner/sourcing/proposals", { signal }),
   });
   const respond = useMutation({
     mutationFn: ({ proposalId, command }: { proposalId: string; command: Command }) =>
@@ -56,6 +58,7 @@ function PartnerSourcingCommitments() {
       setCommands(current => { const next = { ...current }; delete next[variables.proposalId]; return next; });
       qc.invalidateQueries({ queryKey: ["partner-direct-sourcing-proposals", companyId] });
       qc.invalidateQueries({ queryKey: ["partner-assignments"] });
+      qc.invalidateQueries({ queryKey: ["mover-work", companyId] });
     },
   });
   const createCommand = (proposal: DirectProposal, choice: "accepted" | "declined") => {
@@ -73,8 +76,9 @@ function PartnerSourcingCommitments() {
     const command = commands[proposal.id];
     if (command) respond.mutate({ proposalId: proposal.id, command });
   };
-  const actionable = (proposals.data?.proposals || []).filter(item => item.status === "pending" && item.current !== false);
-  const history = (proposals.data?.proposals || []).filter(item => item.status !== "pending" || item.current === false);
+  const filtered = (proposals.data?.proposals || []).filter(item => !commitmentFilter || item.id === commitmentFilter);
+  const actionable = filtered.filter(item => item.status === "pending" && item.current !== false);
+  const history = filtered.filter(item => item.status !== "pending" || item.current === false);
 
   return <section className="space-y-4" aria-label={t("Propuestas de compromiso de mudanza", "Mover commitment proposals")} data-testid="partner-direct-proposals">
     <header className="flex flex-wrap items-start justify-between gap-3 border-l-4 border-[#ff6c00] pl-4">

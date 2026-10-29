@@ -5,6 +5,45 @@ Reconciled against repository source and queued contracts on 2026-10-24.
 No schema, permission grant, partner account, invitation, payment, reservation,
 backfill or production deployment is created by this document.
 
+### Implemented unified work projection
+
+The reviewable specification below remains a policy boundary, not activation.
+The current Mover Jobs and administrative Mover Jobs section share the read-only
+`server/services/moverWork.ts` projection. It groups bidding opportunities, direct
+proposals, upcoming work, in-progress services and retained history. Invitations,
+selected commitments, accepted commitments, paid bookings and accepted assignments
+have independent evidence counts; they must never be summed into “confirmed jobs.”
+An invitation represented by its selected commitment and a commitment/assignment
+represented by its service are not repeated as extra current jobs. Standalone
+historical bids remain read-only; no modern invitation, range or selection is
+inferred from them.
+
+Company scope comes from active membership for `/api/partner/work`; the independent
+company-administration permission protects
+`/api/admin/operations/partners/:id/work`. The response is an explicit reference
+DTO, without customer contacts, financial packets, competing bids or personnel
+details. Quote and service drill-downs retain their own authorization. Partner
+drill-downs reuse existing invitation, commitment and assignment response commands.
+Changed company context retires queries; failed reads hide stale counts rather
+than showing zero. Missing read schema reports unavailable, while disabled launch
+controls and absent write guards do not prevent reading retained installed data.
+
+The impact view retains affected proposals, accepted commitments and paid/assigned
+obligations. Unprotected proposal issues direct staff to Commercial; accepted,
+sent/unresolved-customer-offer and paid/assignment obligations require Operations
+and the existing financial/customer safeguards. A review link is not permission
+to cancel or replace accepted work. No new protected replacement command is
+introduced. Eligibility changes never delete evidence, release resources, cancel
+services or change the commercial payment outcome.
+
+New authority checks retain the quote → document-policy → participation/company
+lock order. Document-policy table locking also prevents a new required document
+from appearing between eligibility validation and commit. Membership response
+authority is row-locked and rechecked after waiting for participation changes.
+Profile completion, current method eligibility and current company document
+compliance remain prerequisites; exact resource fit stays on the existing
+Operations assignment boundary.
+
 ## 1. Authority and commercial outcome compatibility
 
 Commercial chooses **direct allocation or bidding per quote**. Operations manages

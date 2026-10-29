@@ -14,6 +14,17 @@ accepted assignments and paid services for deliberate resolution. Internal
 fleet uses the normal partner account model; its internal designation is not
 automatic acceptance or permission to invent accounts or resources.
 
+Mover work reporting must distinguish a bid invitation, selected bid, accepted
+sourcing commitment, paid booking and actual assignment. They are not
+interchangeable job totals.
+
+**Why:** The owner explicitly requires the supply-side Jobs experience to keep
+these commercial and operational states distinct.
+
+**How to apply:** Preserve each stage's meaning in counts, summaries and future
+reporting; eligibility changes require deliberate resolution without erasing
+accepted, frozen or paid obligations.
+
 **Why:** The owner explicitly scoped Operations partner management to reviewed
 participation on existing identities, without launch activation or backfill.
 

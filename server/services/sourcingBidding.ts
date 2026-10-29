@@ -12,6 +12,7 @@ import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { DefinitiveRejection } from "./durableDelivery";
 import { setAuditActor } from "./quoteLifecycle";
+import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { SourcingError, commandFields, directSelectionInput, sourcingHash as hash, lockedQuote,
   versions, protect, replay, record, sourcingJob, currentSourcing } from "./quoteSourcing";
 
@@ -85,7 +86,8 @@ async function roundCurrent(tx: any, q: any, r: any) {
     fail("Reviewed job or preliminary range changed; resolve the round");
 }
 function reviewStage(q: any) {
-  if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review")
+  if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
+      normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW)
     fail("Open the submitted dispatch quote in Review first");
 }
 export async function biddingPreview(quoteId: string) {
@@ -177,7 +179,7 @@ async function partnerAuthority(tx: any, actorId: string, companyId: string, mem
     .from(partnerCompanyMemberships).innerJoin(companies, eq(companies.id, partnerCompanyMemberships.companyId))
     .innerJoin(users, eq(users.id, partnerCompanyMemberships.userId))
     .where(and(eq(partnerCompanyMemberships.id, membershipId), eq(partnerCompanyMemberships.userId, actorId),
-      eq(partnerCompanyMemberships.companyId, companyId)));
+      eq(partnerCompanyMemberships.companyId, companyId))).for("share");
   if (!row || row.m.status !== "active" || !row.c.isActive || !row.u.isActive ||
     !["partner", "both"].includes(row.c.classification) || !companyPermission(row.m.role, "dispatch:manage"))
     throw new SourcingError("Active company bidding authority required", 403);
@@ -189,6 +191,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
   return db.transaction(async tx => {
     await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
+    await lockPartnerParticipation(tx, companyId);
     await partnerAuthority(tx, actorId, companyId, membershipId);
     const invitation = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.quoteId, quoteId),
       eq(quoteInvitations.roundId, b.roundId), eq(quoteInvitations.moverProfileId, companyId)) });
@@ -350,6 +353,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
     if (!i?.roundId) fail("New round invitation not found");
     const r = await matchingRound(tx, q, i!.roundId!);
     if (r.status !== "open" || r.deadline <= new Date()) fail("Round no longer open");
+    reviewStage(q); await protect(tx, q);
     await roundCurrent(tx, q, r);
     await lockPartnerParticipation(tx, i!.moverProfileId); await assertPartnerEligibility(i!.moverProfileId, "bidding", tx);
     if (!["queued", "failed"].includes(i!.emailStatus || "")) fail("Invitation is suppressed, accepted or unresolved; do not replay");
@@ -369,6 +373,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
       if (delivery?.emailStatus !== "sending") fail("Interrupted dispatch was retired; do not send");
       const r = await matchingRound(tx, q, claim.roundId);
       if (r.status !== "open" || r.deadline <= new Date()) fail("Round closed before dispatch");
+      reviewStage(q); await protect(tx, q);
       await roundCurrent(tx, q, r);
       await lockPartnerParticipation(tx, claim.moverProfileId); await assertPartnerEligibility(claim.moverProfileId, "bidding", tx);
       if (r.deadline <= await nowAtDatabase(tx)) fail("Deadline passed before invitation transport");

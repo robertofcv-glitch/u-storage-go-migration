@@ -28,7 +28,7 @@ type Assignment = {
   vehicles?: Array<{ vehicle: { id: string; name: string } }>;
 };
 
-export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: boolean } = {}) {
+export function PartnerAssignments({ pendingOnly = false, includeSourcing = true }: { pendingOnly?: boolean; includeSourcing?: boolean } = {}) {
   const dispatchRequest = usePartnerRequest();
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
@@ -59,6 +59,7 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["partner-assignments"] });
       qc.invalidateQueries({ queryKey: ["partner-jobs"] });
+      qc.invalidateQueries({ queryKey: ["mover-work", active?.company.id] });
       setDeclineId(null); setReason("");
       toast.success(t("Respuesta registrada.", "Response recorded."));
     },
@@ -66,8 +67,8 @@ export function PartnerAssignments({ pendingOnly = false }: { pendingOnly?: bool
   });
   if (!access.canRead) return <OperationalSetupNotice access={access} destination="jobs" />;
   if (assignments.isError) return <OperationalResourceError error={assignments.error} retry={() => void assignments.refetch()} />;
-  if (assignments.isLoading) return <div className="space-y-6"><PartnerDirectProposals /><div aria-label={t("Cargando solicitudes", "Loading requests")} className="h-32 animate-pulse rounded-xl bg-muted" /></div>;
-  return <div className="space-y-6"><PartnerDirectProposals /><section className="space-y-4 border-t pt-6" aria-label={t("Solicitudes de asignación", "Assignment requests")}>
+  if (assignments.isLoading) return <div className="space-y-6">{includeSourcing && <PartnerDirectProposals />}<div aria-label={t("Cargando solicitudes", "Loading requests")} className="h-32 animate-pulse rounded-xl bg-muted" /></div>;
+  return <div className="space-y-6">{includeSourcing && <PartnerDirectProposals />}<section className="space-y-4 border-t pt-6" aria-label={t("Solicitudes de asignación", "Assignment requests")}>
     <header><h2 className="text-xl font-semibold">{t("Solicitudes de asignación", "Assignment requests")} <Badge variant="secondary">{assignments.data?.length || 0}</Badge></h2>
       <p className="text-sm text-muted-foreground">{t("Aceptar una propuesta no confirma el servicio ni autoriza la salida.", "Accepting a proposal does not confirm the service or authorize departure.")}{!canRespond && t(" Acceso de solo lectura.", " Read-only access.")}</p></header>
     {assignments.data?.length ? assignments.data.map(a => {

@@ -57,6 +57,16 @@ test("unavailable participation setup is explicit and read-only in ES/EN, with d
         if (route.request().method() !== "GET") { writes++; return route.fulfill({ status: 409, json: { message: "Blocked" } }); }
         const path = new URL(route.request().url()).pathname;
         if (path.endsWith("/readiness")) return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+         if (path.endsWith("/work")) return route.fulfill({ json: {
+           companyId: "fixture-partner", counts: { bidding: 0, direct: 0, upcoming: 1, in_progress: 0, history: 0 },
+           facts: { invitations: 0, selectedCommitments: 0, acceptedCommitments: 0, paidBookings: 0, acceptedAssignments: 1 },
+           eligibility: { directAllocation: false, bidding: false, issues: ["Participation setup unavailable"] },
+           items: [{ id: "fixture-assignment", kind: "assignment", quoteId: "fixture-quote", folio: "fixture-quote",
+             group: "upcoming", status: "accepted", method: null, selected: false, sourcingAccepted: false,
+             paidBooking: false, assignmentStatus: "accepted", issue: "partner_ineligible", resolution: "operations_review",
+             href: "/admin/dashboard/quotes/fixture-quote" }],
+           impact: [],
+         } });
         if (path.endsWith("/commitments")) return route.fulfill({ json: { bids: [], services: [], assignments: [{ id: "fixture-assignment", quoteId: "fixture-quote", status: "accepted" }] } });
         const detail = path.endsWith("/fixture-partner");
         return route.fulfill({ json: detail ? { partner: partner(), legacyProfileAccess: false,
@@ -74,7 +84,8 @@ test("unavailable participation setup is explicit and read-only in ES/EN, with d
       assert.equal(await page.getByRole("switch").count(), 4);
       for (const control of await page.getByRole("switch").all()) assert.equal(await control.isDisabled(), true);
       await page.getByRole("link", { name: lang === "es" ? "Trabajos" : "Jobs", exact: true }).click();
-      await page.getByRole("link", { name: /fixture-quote/ }).waitFor();
+       await page.getByText("fixture-quote", { exact: true }).waitFor();
+       await page.locator('a[href="/admin/dashboard/quotes/fixture-quote"]').waitFor();
       assert.equal(writes, 0);
       unavailable = false;
       await page.goto(`${base}/fixture-partner?lang=${lang}`);

@@ -20,6 +20,7 @@ import { lockPartnerParticipation } from "./services/partnerParticipation";
 import { commercialEvidence } from "./services/quoteLifecycle";
 import { financeCommand } from "./services/quoteFinance";
 import { recordCustomerDecision } from "./services/serviceOperations";
+import { moverWork } from "./services/moverWork";
 import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
 import { operationalServices, quotePaymentReceipts, partnerVehicles, partnerCrews,
   vehicleAvailabilityWindows, crewAvailabilityWindows, crewAssignmentReservations } from "@shared/schema";
@@ -33,6 +34,45 @@ before(async () => {
 after(() => pool.end());
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const dbError = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+test("unified work separates invitations, bids, selection, acceptance and retained fallback history", async () => {
+  const f = await fixture(1), r = await f.open(1600);
+  let work = await moverWork(f.partners[0].id);
+  assert.equal(work.counts.bidding, 1);
+  assert.equal(work.facts.selectedCommitments, 0);
+  assert.equal(work.facts.paidBookings, 0);
+  const bid = await f.bid(r);
+  work = await moverWork(f.partners[0].id);
+  assert.equal(work.items.length, 1);
+  assert.equal(work.items[0].bidId, bid.id);
+  assert.equal(work.items[0].selected, false);
+  await f.expire(r);
+  work = await moverWork(f.partners[0].id);
+  assert.equal(work.counts.bidding, 1, "deadline closure requires Commercial resolution, not completed-job history");
+  const c = await selectBid(f.q.id, await f.selectBody(r, bid), f.admin.id);
+  work = await moverWork(f.partners[0].id);
+  assert.equal(work.items.length, 1);
+  assert.equal(work.items[0].kind, "commitment");
+  assert.equal(work.items[0].selected, true);
+  assert.equal(work.items[0].sourcingAccepted, false);
+  assert.equal(work.facts.invitations, 1);
+  assert.equal(work.facts.acceptedAssignments, 0);
+  await respondDirect(f.q.id, { ...await f.versions(), commitmentId: c.id,
+    response: "accepted", expectedCompanyId: f.partners[0].id }, f.owner.id, f.partners[0].id, f.members[0].id);
+  work = await moverWork(f.partners[0].id);
+  assert.equal(work.counts.upcoming, 1);
+  assert.equal(work.facts.acceptedCommitments, 1);
+  assert.equal(work.facts.paidBookings, 0);
+  const g = await fixture(1), round = await g.open(), submitted = await g.bid(round);
+  await fallbackToDirect(g.q.id, { ...await g.versions(), roundId: round.id, reasonType: "other",
+    reason: "Reviewed direct allocation fallback" }, g.admin.id);
+  const retired = await moverWork(g.partners[0].id);
+  assert.equal(retired.counts.history, 1);
+  assert.equal(retired.counts.bidding, 0);
+  assert.equal(retired.items[0].status, "switched_direct");
+  assert.equal(retired.items[0].bidId, submitted.id);
+  assert.equal(retired.items[0].resolution, "read_only");
+  assert.equal((await moverWork(g.partners[1].id)).items.length, 0);
+});
 async function fixture(count = 2) {
   const [admin, owner, other, viewer] = await db.insert(users).values(["admin", "owner", "other", "viewer"].map(name =>
     ({ email: `${name}-${randomUUID()}@example.test`, fullName: name }))).returning();

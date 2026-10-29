@@ -4,6 +4,68 @@ Verified against the task workspace on 2026-10-25. This is synthetic technical
 evidence, **not production activation, financial-policy approval or proof of live
 provider delivery**. Direct allocation and bidding have separate release gates.
 
+## Unified Mover work verification
+
+The unified projection and partner/admin Jobs board add synthetic coverage in
+`server/moverWork.integration.test.ts` and `server/moverWork.browser.test.ts`.
+The direct and bidding integration suites also assert the new projection:
+
+- Company-scoped stage counts and independent invitation, selection, acceptance,
+  paid-booking and assignment facts; one paid service is not three extra jobs.
+- Bid submission versus selection versus acceptance; overdue current rounds stay
+  actionable rather than becoming completed history. Fallback retains the bid
+  and retired invitation with a read-only link.
+- Deactivated method participation retains pending and accepted evidence, with
+  Commercial versus Operations resolution; selection and acceptance revalidate
+  after a concurrent deactivation lock is released.
+- A scoped company document exception stops authorizing acceptance at the exact
+  expiry boundary. The proposal remains pending and appears in the impact view.
+- Actual service identity drives upcoming, in-progress and terminal history;
+  historical standalone bids never acquire fabricated modern sourcing evidence.
+- ES/EN desktop/mobile browser checks cover all five groups, independent facts,
+  retained obligations, links, company switching, failed-refetch suppression of
+  stale counts, and retry. Existing Mover workspace tests use the canonical work
+  endpoint rather than a second assignment-only Jobs list.
+
+All database checks use disposable databases and blocked upstream transports.
+The browser checks use synthetic API responses, not real signed-in accounts.
+No production migration, launch setting, outbound activation, payment authority,
+pre-payment hold or accepted-work replacement policy is changed.
+
+Reproduce the focused unified-work packet:
+
+```sh
+npm run check
+npm run build
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/moverWork.integration.test.ts server/sourcing.integration.test.ts \
+  server/sourcingBidding.integration.test.ts server/partnerJobs.integration.test.ts \
+  server/operationsPartners.integration.test.ts server/companyAuthorization.test.ts \
+  server/services/moverLifecycle.db.test.ts server/services/dispatchService.integration.test.ts \
+  server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts \
+  server/moverWork.browser.test.ts server/moverWorkspace.browser.test.ts \
+  server/sourcing.browser.test.ts server/sourcingBidding.browser.test.ts \
+  server/partnerJobs.browser.test.ts
+```
+
+Workspace results: **15 files / 137 tests passed** across the focused packet and
+the final targeted rerun of affected files. The first broad run exposed two
+dispatch/finance fixtures that omitted completed onboarding, plus an admin board
+that incorrectly required a partner-only provider. The fixtures now establish
+the real prerequisite without relaxing eligibility. Admin and partner rendering
+are separated, and the admin browser fixture throws if it touches partner-only
+hooks. The seven-file affected packet passed after these corrections.
+Typecheck, dropdown audit and build passed. The application restarted cleanly on
+port 5000. An unauthenticated preview capture rendered the public page; real
+signed-in UI was not verified. Existing build-size/CommonJS warnings remain
+unrelated to launch authorization.
+
+The broader `mover-workspace` check also passes, including the existing
+participation-unavailable history fixture and dashboard navigation. That fixture
+now serves the canonical work DTO and checks the quote destination independently
+of the translated action label. The new projection integration and board browser
+tests are registered in `mover-workspace` for subsequent completion checks.
+
 ## Evidence boundaries
 
 - Database/API tests run through `scripts/run-isolated-tests.mjs`: disposable

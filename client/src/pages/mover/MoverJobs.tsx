@@ -6,12 +6,20 @@ import { PartnerJobsWorkspace } from "@/components/mover/PartnerJobsWorkspace";
 import { useRoute } from "wouter";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { OperationalSetupNotice } from "@/components/mover/OperationalSetupNotice";
+import { MoverWorkBoard } from "@/components/mover/MoverWorkBoard";
+import { PartnerBidInvitations } from "@/components/mover/PartnerBidInvitations";
+import { PartnerDirectProposals } from "@/components/mover/PartnerDirectProposals";
+import { useSearch } from "wouter";
 
 export default function MoverJobs() {
   const access = useOperationalSetup();
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language === 'es';
   const [, detailParams] = useRoute("/mover/dashboard/jobs/:serviceId");
+  const search = new URLSearchParams(useSearch());
+  const invitationId = search.get("invitationId");
+  const commitmentId = search.get("commitmentId");
+  const assignmentId = search.get("assignmentId");
 
   const sidebarLinks = [
     { href: "/mover/dashboard", label: t('dashboard.mover.nav.overview'), icon: LayoutDashboard },
@@ -32,10 +40,11 @@ export default function MoverJobs() {
         </div>
 
         {access.canRead && <OperationalSetupNotice access={access} destination="jobs" />}
-        {detailParams?.serviceId ? <PartnerJobsWorkspace serviceId={detailParams.serviceId} /> : <>
-          <PartnerJobsWorkspace />
-          <PartnerAssignments pendingOnly />
-        </>}
+        {detailParams?.serviceId ? <PartnerJobsWorkspace serviceId={detailParams.serviceId} /> :
+          invitationId ? <PartnerBidInvitations /> :
+          commitmentId ? <PartnerDirectProposals showBids={false} /> :
+          assignmentId ? <PartnerAssignments includeSourcing={false} /> :
+          <MoverWorkBoard />}
       </div>
     </DashboardLayout>
   );

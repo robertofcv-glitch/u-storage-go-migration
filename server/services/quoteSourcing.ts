@@ -153,12 +153,13 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
   const payloadHash = hash({ b, actorId, companyId, membershipId, kind: "respond" });
   return db.transaction(async tx => {
     const q = await lockedQuote(tx, quoteId);
+    await lockPartnerParticipation(tx, companyId);
     const [member] = await tx.select({ membership: partnerCompanyMemberships, company: companies, profile: moverProfiles, user: users })
       .from(partnerCompanyMemberships).innerJoin(companies, eq(companies.id, partnerCompanyMemberships.companyId))
       .innerJoin(moverProfiles, eq(moverProfiles.id, partnerCompanyMemberships.companyId))
       .innerJoin(users, eq(users.id, partnerCompanyMemberships.userId))
       .where(and(eq(partnerCompanyMemberships.id, membershipId), eq(partnerCompanyMemberships.userId, actorId),
-        eq(partnerCompanyMemberships.companyId, companyId)));
+        eq(partnerCompanyMemberships.companyId, companyId))).for("share");
     if (!member || member.membership.status !== "active" || !member.user.isActive || !member.company.isActive ||
       !["partner", "both"].includes(member.company.classification) || member.profile.partnerStatus !== "active" ||
       !member.profile.onboardingComplete || !companyPermission(member.membership.role, "dispatch:manage"))
@@ -170,7 +171,9 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b);
     if (!c.current || c.status !== "pending") fail("Proposal is no longer awaiting a response");
-    if (q.commercialStage !== "under_review" || c.validUntil <= new Date() || c.jobHash !== hash(await sourcingJob(tx, q)) || c.reviewVersion !== q.quoteReviewVersion)
+    if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
+      normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW ||
+      c.validUntil <= new Date() || c.jobHash !== hash(await sourcingJob(tx, q)) || c.reviewVersion !== q.quoteReviewVersion)
       fail("Proposal expired or job changed. Ask Commercial for a new proposal.");
     await protect(tx, q);
     if (b.response === "accepted") {
@@ -214,6 +217,7 @@ export async function sourcingIssue(tx: any, q: any, c: any) {
 export async function requireSourcingForOffer(tx: any, q: any, expectedId?: string) {
   if (!q.sourcingRequired) return null;
   const c = await currentSourcing(tx, q.id);
+  if (c && tx !== db) await lockPartnerParticipation(tx, c.moverProfileId);
   const issue = await sourcingIssue(tx, q, c);
   if (issue || !c || c.status !== "accepted") fail(`Resolve partner sourcing before preparing/sending: ${issue || "partner_acceptance_pending"}`);
   if (expectedId && c.id !== expectedId) fail("Prepared offer references another selection. Prepare a new revision.");

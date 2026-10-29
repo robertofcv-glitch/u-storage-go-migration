@@ -100,7 +100,7 @@ export function MoverWorkspace({ partnerId, scope }: { partnerId: string; scope:
       {section === "personnel" && <ResourcesSection type="personnel" partner={partner} scope={scope} es={es}/>}
       {section === "fleet" && <ResourcesSection type="fleet" partner={partner} scope={scope} es={es}/>}
       {section === "availability" && <ResourcesSection type="availability" partner={partner} scope={scope} es={es}/>}
-      {section === "jobs" && <JobsSection id={partnerId} scope={scope} quotes={quotes}/>}
+      {section === "jobs" && <JobsSection id={partnerId} scope={scope}/>}
       {section === "finance" && <FinanceSection id={partnerId} scope={scope} allowed={payments} quotes={quotes}/>}
       {section === "quality" && <NotIntegratedSection title={es ? "Calidad e incidentes" : "Quality & incidents"} es={es}/>}
     </DashboardSection></div>

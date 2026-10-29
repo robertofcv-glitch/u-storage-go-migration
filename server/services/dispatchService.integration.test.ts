@@ -70,6 +70,7 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
       userId: mover.id,
       companyName: `Dispatch test partner ${suffix}`,
       partnerStatus: "active",
+      onboardingComplete: true,
     }).returning();
     await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     const vehicles = await db.insert(partnerVehicles).values([

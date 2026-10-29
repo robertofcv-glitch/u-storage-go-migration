@@ -18,6 +18,8 @@ import { registerMoverFinanceRouter } from "./moverFinanceRouter";
 import { operationsResourcesRouter } from "./operationsResourcesRouter";
 import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { capacityWindowInput, suitabilityInput } from "@shared/partnerCapacity";
+import { moverWork } from "./services/moverWork";
+import { SourcingError } from "./services/quoteSourcing";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -101,6 +103,14 @@ export function registerOperationsPartnersRouter() {
     const legacy = await storage.getAdminPermissions(getCallerUserId(req)!);
     const legacyProfileAccess = (req as any).platformAdminAccess?.effectivePermissions?.includes("*") === true || legacy?.canManageMovers === true;
     res.json({ partner, legacyProfileAccess });
+  });
+  router.get("/admin/operations/partners/:id/work", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try { res.json(await moverWork(req.params.id, true)); }
+    catch (error) {
+      if (error instanceof SourcingError) return res.status(error.status).json({ message: error.message });
+      throw error;
+    }
   });
   router.get("/admin/operations/partners/:id/commitments", async (req, res) => {
     const [partner] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.id));

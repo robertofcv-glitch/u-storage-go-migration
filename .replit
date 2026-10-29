@@ -172,7 +172,7 @@ isValidation = true
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock bash -c 'node scripts/run-isolated-tests.mjs server/moverWorkspace.integration.test.ts server/operationsPartners.integration.test.ts server/moverWorkspace.browser.test.ts server/partnerParticipationHealth.browser.test.ts server/moverFinance.integration.test.ts server/moverFinance.browser.test.ts && NAV_PARTNERS_ONLY=1 node --import tsx --test server/dashboardNavigation.browser.test.ts'"
+args = "flock -x .local/state/browser-validation.lock bash -c 'node scripts/run-isolated-tests.mjs server/moverWorkspace.integration.test.ts server/operationsPartners.integration.test.ts server/moverWork.integration.test.ts server/moverWork.browser.test.ts server/moverWorkspace.browser.test.ts server/partnerParticipationHealth.browser.test.ts server/moverFinance.integration.test.ts server/moverFinance.browser.test.ts && NAV_PARTNERS_ONLY=1 node --import tsx --test server/dashboardNavigation.browser.test.ts'"
 
 [[workflows.workflow]]
 name = "mover-resources"
