@@ -1,5 +1,7 @@
 import type { IStorage } from "../storage";
 import { logEvent } from "../privateLogging";
+import { loadClaraAncillary } from "./claraAncillary";
+import type { AncillaryService } from "@shared/ancillaryServices";
 
 export type ClaraStage = "clara-config" | "clara-context" | "clara-primary" | "clara-recovery";
 
@@ -21,16 +23,19 @@ type ClaraReferenceStorage = Pick<IStorage, "getResolvedPricing" | "getActiveAiP
 
 /** These reads have no dependencies on one another. No caching is used, so
  * admin pricing/catalog edits remain visible on the very next chat request. */
-export async function loadClaraContext(database: ClaraReferenceStorage, city?: string, country?: string) {
+export async function loadClaraContext(database: ClaraReferenceStorage, city?: string, country?: string,
+  readAncillary: () => Promise<{ ready: boolean; addOns: AncillaryService[] }> = async () => ({ ready: false, addOns: [] }),
+  currency = "MXN", selectedIds: string[] = []) {
   return timeClaraStage("clara-context", async () => {
-    const [pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems] = await Promise.all([
+    const [pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems, ancillary] = await Promise.all([
       database.getResolvedPricing(city, country),
       database.getActiveAiPricingPrompt("global"),
       database.getInventoryCategories(),
       database.getInventoryRooms(),
       database.getTruckTypes(),
       database.getCatalogItems(),
+      loadClaraAncillary(readAncillary, currency, selectedIds),
     ]);
-    return { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems };
+    return { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems, ancillary };
   });
 }

@@ -428,6 +428,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       // Configure the live catalog before testing a fresh selection. The
       // original quote snapshot still points at the old unpriced object.
       items[0] = { ...items[0], pricingMode: "fixed", fixedAmount: "15.00", active: true, customerVisible: true };
+      ready = true;
       await visit();
        const insurance = lang === "en" ? "Additional insurance" : "Seguro adicional";
       await page.getByRole("checkbox", { name: new RegExp(insurance) }).check();

@@ -5,6 +5,7 @@ export type ClaraInventoryItem = {
   estimatedWeightKg?: number; estimatedVolumeM3?: number;
 };
 export type ClaraReply = {
+  ancillaryChanges?: unknown;
   message?: string;
   newItems?: ClaraInventoryItem[];
   removeItems?: "all" | Array<{ name: string }>;

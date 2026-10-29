@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import type { AncillaryService as SharedAncillaryService } from "@shared/ancillaryServices";
 import { canonicalAncillaryIds, hasAncillaryPrice, needsAncillaryActivationPrice } from "@shared/ancillaryServices";
+import { customerAncillaryChoices } from "@shared/claraAncillary";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent } from "@dnd-kit/core";
@@ -30,7 +31,8 @@ const blank = (): Omit<AncillaryService, "id" | "version"> => ({
   active: false, customerVisible: false, sortOrder: 0, pricingMode: "review",
   currency: "MXN", fixedAmount: null, legacyFlag: null, percentageRate: null, items: [],
 });
-export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, onAvailabilityChange, onCatalogLoaded, retainedLabels = {}, quantities = {}, onQuantitiesChange }: {
+export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, onAvailabilityChange, onCatalogLoaded, retainedLabels = {}, quantities = {}, onQuantitiesChange, currency }: {
+  currency?: string;
   retainedLabels?: Record<string, { name: string; nameEs: string }>;
   quantities?: Record<string, Record<string, number>>;
   onQuantitiesChange?: (quantities: Record<string, Record<string, number>>) => void;
@@ -60,7 +62,7 @@ export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, 
     retry: 1,
   });
   const items = catalog.data?.addOns || [];
-  const visibleItems = items.filter(item => item.active && item.customerVisible);
+   const visibleItems = customerAncillaryChoices({ ready: catalog.data?.ready === true, addOns: items }, currency);
   const unavailableItemServiceIds = ids.filter(id => {
     const service = items.find(item => item.id === id);
     if (!service || service.pricingMode !== "catalog") return false;
@@ -169,6 +171,9 @@ export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, 
              </span>
            </div>
            {selected && item.pricingMode === "catalog" && <div className="mt-3 space-y-2">
+              {selectedQuantities === 0 && <p role="status" className="text-sm font-medium text-amber-900">
+                {isSpanish ? "Falta elegir artículos y cantidades para completar este servicio." : "Choose items and quantities to complete this service."}
+              </p>}
              {(item.items || []).filter(row => row.active).map(row => {
                const quantity = Math.min(9999, Math.max(0, quantities[item.id]?.[row.id] || 0));
                const lineAmount = itemAmount(item, row, quantity);

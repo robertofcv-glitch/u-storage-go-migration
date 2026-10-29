@@ -120,6 +120,8 @@ import { anthropicSourceService } from "./services/anthropicSourceService";
 import { configureAnthropicCredentialSource, refreshAnthropicCredentialSource } from "./aiProvider";
 import { createClaraReply } from "./services/claraRecovery";
 import { loadClaraContext, timeClaraStage } from "./services/claraContext";
+import { claraAncillaryStateInput, customerAncillaryChoices } from "@shared/claraAncillary";
+import { claraAncillaryPrompt, loadClaraAncillary, validateClaraAncillaryChanges } from "./services/claraAncillary";
 import { logEvent } from "./privateLogging";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
@@ -6225,7 +6227,7 @@ export async function registerRoutes(
     try {
       const catalog = await ancillaryCatalog();
       res.setHeader("Cache-Control", "no-store");
-      res.json({ ...catalog, addOns: catalog.addOns.filter(a => a.active && a.customerVisible) });
+      res.json({ ...catalog, addOns: customerAncillaryChoices(catalog) });
     } catch (error: any) {
       res.status(503).json({ message: "Additional services could not be loaded. Please retry." });
     }
@@ -8058,6 +8060,11 @@ ONLY return valid JSON, no explanations.`;
       if (typeof message !== "string" || !message.trim()) {
         return res.status(400).json({ message: "Message is required" });
       }
+      const ancillaryState = claraAncillaryStateInput.safeParse(req.body.ancillarySelection ?? { ids: [], quantities: {} });
+      if (!ancillaryState.success || (req.body.estimatedCurrency !== undefined &&
+        !["MXN", "USD"].includes(req.body.estimatedCurrency)))
+        return res.status(400).json({ message: "Invalid additional-service selections or currency" });
+      const ancillaryCurrency = req.body.estimatedCurrency || "MXN";
       if ((inventory !== undefined && !Array.isArray(inventory)) ||
           (conversationHistory !== undefined && !Array.isArray(conversationHistory))) {
         return res.status(400).json({ message: "Inventory and conversation history must be arrays" });
@@ -8079,8 +8086,8 @@ ONLY return valid JSON, no explanations.`;
 
       // Load independent reference reads together, only after the existing
       // configuration/provider gate. Never cache authorization or quote data.
-      const { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems } =
-        await loadClaraContext(storage, originCity, originCountry);
+      const { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems, ancillary } =
+        await loadClaraContext(storage, originCity, originCountry, () => ancillaryCatalog(), ancillaryCurrency, ancillaryState.data.ids);
 
       const openai = boundedQuoteAi(createAiClient());
 
@@ -8339,6 +8346,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       }
 
       // Add current message
+      messages.push({ role: "system", content: claraAncillaryPrompt(ancillary, ancillaryState.data) });
       messages.push({ role: 'user', content: message });
 
       let providerCalls = 0;
@@ -8388,7 +8396,33 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       }
 
       // Response message from AI (inventory summary instructions are now in the system prompt)
-      const responseMessage = parsed.message || "";
+      let responseMessage = parsed.message || "";
+      // Re-read after the provider reply: Finance may have changed while Clara was thinking.
+      const currentAncillary = await loadClaraAncillary(() => ancillaryCatalog(), ancillaryCurrency, ancillaryState.data.ids);
+      let ancillaryChanges: ReturnType<typeof validateClaraAncillaryChanges> = [];
+      let ancillarySelectionError = false;
+      try {
+        const lastEntry = conversationHistory?.at(-1);
+        const lastAgent = lastEntry?.role === "agent" ? lastEntry : undefined;
+        ancillaryChanges = validateClaraAncillaryChanges(parsed.ancillaryChanges, message, ancillaryState.data, currentAncillary, lastAgent?.content || "");
+      } catch {
+        ancillarySelectionError = true;
+        responseMessage = isSpanish
+          ? "No cambié tus servicios adicionales: no pude verificar la aceptación, las cantidades o la disponibilidad. Revísalos en Servicios. Los cambios de inventario válidos se conservan."
+          : "I did not change your additional services: acceptance, quantities or availability could not be verified. Review them on Services. Valid inventory changes are preserved.";
+      }
+      const removedAncillaryIds = new Set(ancillaryChanges.filter(change => change.action === "remove").map(change => change.serviceId));
+      const unavailableAncillaryIds = ancillaryState.data.ids.filter(id => {
+        if (removedAncillaryIds.has(id)) return false;
+        const service = currentAncillary.services.find(service => service.id === id || service.legacyAliases?.includes(id));
+        return !service || Object.keys(ancillaryState.data.quantities[id] || {}).some(itemId =>
+          !service.items?.some(item => item.id === itemId && item.active));
+      });
+      if (unavailableAncillaryIds.length && !ancillarySelectionError) {
+        responseMessage += isSpanish
+          ? "\n\nNo pude verificar la disponibilidad de uno o más servicios o artículos seleccionados. Se conservan sin cargos nuevos; revísalos y retíralos en Servicios antes de continuar."
+          : "\n\nAvailability could not be verified for one or more selected services or items. They are preserved without new charges; review and remove them on Services before continuing.";
+      }
 
       // Calculate real estimate using actual inventory, not AI's mental math
       // Build the final inventory list by applying AI's changes to current inventory
@@ -8563,6 +8597,10 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
 
       res.json({
         response: responseMessage,
+        ancillaryChanges,
+        ancillaryCatalog: { status: currentAncillary.status, services: currentAncillary.services },
+        ancillarySelectionError,
+        unavailableAncillaryIds,
         newItems: validatedItems,
         removeItems: parsed.removeItems || null,
         truckRecommendation: realTruckRecommendation,

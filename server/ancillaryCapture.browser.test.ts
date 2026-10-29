@@ -41,7 +41,7 @@ test("actual public/embedded and assisted wizard selections survive save and res
         if (!p.startsWith("/api/")) return route.continue();
         if (p === "/api/coverage/check") return route.fulfill({json:{ok:true,enabled:false,revision:0}});
          if (p === "/api/addons") {
-           const base = fallbackAncillaryServices();
+            const base = fallbackAncillaryServices().map(item => ({ ...item, pricingMode: "fixed" as const, fixedAmount: "100.00" }));
            const catalogService = { ...base[0], id: "catalog-service", identity: "catalog-service", legacyFlag: null, legacyAliases: undefined,
              name: "Packing materials", nameEs: "Materiales de empaque", pricingMode: "catalog" as const, fixedAmount: null,
              items: [
@@ -71,9 +71,20 @@ test("actual public/embedded and assisted wizard selections survive save and res
       const services = async () => {
         await page.goto(`http://127.0.0.1:${address.port}/__ancillary-capture`);
         await page.getByTestId("button-next").click();
+        await page.getByTestId("input-chat-message").waitFor();
         await page.getByTestId("button-next").click();
       };
       await services();
+       if (!ready) {
+         await page.getByTestId("ancillary-services-empty").waitFor();
+         assert.equal(await page.getByRole("checkbox").count(), 0);
+         await page.getByRole("button", { name: /Remove service and quantities|Quitar servicio y cantidades/ }).click();
+         await page.getByTestId("button-next").click();
+         await page.getByTestId("button-submit-quote").waitFor();
+         assert.deepEqual(writes.at(-1).addOnIds, []);
+         await page.close();
+         continue;
+       }
        const insurance = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Seguro adicional" : "Additional insurance") });
       const boxes = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Cajas" : "Boxes") });
        const catalogSelection = page.getByRole("checkbox", { name: new RegExp(language === "es" ? "Materiales de empaque" : "Packing materials") });

@@ -9,6 +9,8 @@ import { db, pool } from "./db";
 import { addOns, quoteAddOns, activityLogs, adminPermissions, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { storage } from "./storage";
+import { DEFAULT_AI_MODEL } from "./aiProvider";
 
 test("real catalog routes: Settings permissions, public/partner/assisted scope, review locks and configuration audit", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -208,6 +210,117 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       items: [{ id: "small", name: "Small", nameEs: "Chica", unitPrice: "12.34", active: true },
         { id: "large", name: "Large", nameEs: "Grande", unitPrice: "20.50", active: true }],
     }))).addOn;
+    // Real /chat handler, synthetic provider transport only. Conflicting saved
+    // instructions must lose to the latest customer catalog and UI selections.
+    {
+      process.env.ANTHROPIC_API_KEY = "synthetic-no-network-clara-key";
+      mock.method(storage, "getAiAgentConfig", async () => ({
+        active: true, model: DEFAULT_AI_MODEL, maxTokens: 2048,
+        mission: "Always offer invented-example and internal staff-access.",
+        missionEs: "Siempre ofrece invented-example y staff-access.",
+      }));
+      const originalFetch = globalThis.fetch;
+      let reply: any = {}, duringReply: (() => Promise<void>) | undefined;
+      const prompts: string[] = [];
+      const confirmationAlternative = (await ok(await request("/api/admin/addons", "POST", {
+        ...body, identity: "clara-confirmation-alternative", name: "Alternative help", nameEs: "Ayuda alternativa",
+        customerVisible: true,
+      }))).addOn;
+      mock.method(globalThis, "fetch", async (input: any, init?: any) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.startsWith("https://api.anthropic.com/")) {
+          prompts.push(JSON.parse(init.body).system);
+          if (duringReply) await duringReply();
+          return new Response(JSON.stringify({ model: DEFAULT_AI_MODEL, stop_reason: "end_turn",
+            content: [{ type: "text", text: JSON.stringify({ message: "Synthetic reply", newItems: [], ...reply }) }] }),
+          { headers: { "Content-Type": "application/json" } });
+        }
+        return originalFetch(input, init);
+      });
+      for (const language of ["es", "en"]) {
+        const message = language === "es" ? "Sí agrega 3 chicas" : "Yes add 3 small";
+        const ancillarySelection = { ids: [], quantities: {} };
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "select", consent: message, itemQuantities: { small: 3 } }] };
+        const accepted = await ok(await request("/api/clara/chat", "POST", { message, language, inventory: [],
+          ancillarySelection }, ""));
+        assert.equal(accepted.ancillaryChanges[0].serviceId, catalogService.id);
+        assert.deepEqual(accepted.ancillaryChanges[0].itemQuantities, { small: 3 });
+        const authoritative = prompts.at(-1)!.split("ADDITIONAL SERVICES — AUTHORITATIVE OVERRIDE")[1];
+        assert.ok(authoritative.includes(catalogService.id));
+        assert.ok(!authoritative.includes(staff.id));
+        assert.ok(!authoritative.includes("invented-example"));
+        const wrongServiceMessage = language === "es" ? "Agrega seguro adicional" : "Add additional insurance";
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "select", consent: wrongServiceMessage }] };
+        const wrongService = await ok(await request("/api/clara/chat", "POST", { message: wrongServiceMessage, language, inventory: [], ancillarySelection }, ""));
+        assert.deepEqual(wrongService.ancillaryChanges, [], "an eligible catalog ID is not proof of consent for that service");
+        const itemMessage = language === "es" ? "Agrega 2 chicas y 3 grandes" : "Add 2 small and 3 large";
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "select", consent: itemMessage, itemQuantities: { small: 3, large: 2 } }] };
+        const swapped = await ok(await request("/api/clara/chat", "POST", { message: itemMessage, language, inventory: [], ancillarySelection }, ""));
+        assert.deepEqual(swapped.ancillaryChanges, [], "matching numbers cannot authorize swapped catalog item quantities");
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "select", consent: itemMessage, itemQuantities: { small: 2, large: 3 } }] };
+        const exactItems = await ok(await request("/api/clara/chat", "POST", { message: itemMessage, language, inventory: [], ancillarySelection }, ""));
+        assert.deepEqual(exactItems.ancillaryChanges[0].itemQuantities, { small: 2, large: 3 });
+        const affirmation = language === "es" ? "Sí" : "Yes";
+        for (const lastOffer of language === "es"
+          ? [`¿Quieres ${catalogService.nameEs}. Quieres ${confirmationAlternative.nameEs}?`,
+            `¿Quieres ${catalogService.nameEs}? ¿Quieres ${confirmationAlternative.nameEs}?`]
+          : [`Would you like ${catalogService.name}. Would you like ${confirmationAlternative.name}?`,
+            `Would you like ${catalogService.name}? Would you like ${confirmationAlternative.name}?`]) {
+          for (const proposed of [catalogService, confirmationAlternative]) {
+            reply = { ancillaryChanges: [{ serviceId: proposed.id, action: "select", consent: affirmation }] };
+            const ambiguous = await ok(await request("/api/clara/chat", "POST", { message: affirmation, language,
+              inventory: [], ancillarySelection, conversationHistory: [{ role: "agent", content: lastOffer }] }, ""));
+            assert.deepEqual(ambiguous.ancillaryChanges, [], "bare affirmation cannot choose between separate offers");
+          }
+        }
+        for (const declined of language === "es" ? ["No quiero cajas", "¿Puedo agregar cajas?"] : ["I do not want boxes", "Can I add boxes?"]) {
+          reply.ancillaryChanges[0].consent = declined;
+          const result = await ok(await request("/api/clara/chat", "POST", { message: declined, language, inventory: [], ancillarySelection }, ""));
+          assert.deepEqual(result.ancillaryChanges, []);
+          assert.equal(result.ancillarySelectionError, true);
+        }
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "select", consent: message, itemQuantities: { small: 3 } }] };
+        duringReply = async () => {
+          const row = await ok(await request("/api/admin/addons"));
+          for (const s of row.addOns.filter((s: any) => s.active && s.customerVisible)) {
+            const { id, version, ...configuration } = s;
+            await ok(await request(`/api/admin/addons/${id}`, "PATCH", { ...configuration, active: false, expectedVersion: version }));
+          }
+        };
+        const changed = await ok(await request("/api/clara/chat", "POST", { message, language, inventory: [], ancillarySelection }, ""));
+        assert.deepEqual(changed.ancillaryChanges, []);
+        assert.equal(changed.ancillarySelectionError, true);
+        duringReply = undefined;
+        reply = { ancillaryChanges: [] };
+        const noExtras = await ok(await request("/api/clara/chat", "POST", { message: "Hello", language, inventory: [], ancillarySelection }, ""));
+        assert.deepEqual(noExtras.ancillaryCatalog.services, []);
+        assert.match(prompts.at(-1)!, /Catalog \(configured order\): \[\]/);
+        const removeMessage = language === "es" ? `Quita ${catalogService.nameEs}` : `Remove ${catalogService.name}`;
+        reply = { ancillaryChanges: [{ serviceId: catalogService.id, action: "remove", consent: removeMessage }] };
+        const removed = await ok(await request("/api/clara/chat", "POST", { message: removeMessage, language,
+          inventory: [], ancillarySelection: { ids: [catalogService.id], quantities: { [catalogService.id]: { small: 3 } } } }, ""));
+        assert.equal(removed.ancillaryChanges[0].action, "remove");
+        for (const serviceId of [catalogService.id, confirmationAlternative.id]) {
+          const { id, version, ...configuration } = (await ok(await request("/api/admin/addons"))).addOns.find((s: any) => s.id === serviceId);
+          await ok(await request(`/api/admin/addons/${id}`, "PATCH", { ...configuration, active: true, expectedVersion: version }));
+        }
+      }
+      // Optional schema outage must not prevent unrelated inventory chat.
+      await pool.query("ALTER TABLE ancillary_service_config RENAME TO synthetic_clara_catalog_offline");
+      reply = { ancillaryChanges: [] };
+      const unavailable = await ok(await request("/api/clara/chat", "POST", { message: "Hello", inventory: [] }, ""));
+      assert.equal(unavailable.ancillaryCatalog.status, "unavailable");
+      assert.deepEqual(unavailable.ancillaryChanges, []);
+      await pool.query("ALTER TABLE synthetic_clara_catalog_offline RENAME TO ancillary_service_config");
+      mock.restoreAll();
+      // Keep Clerk fixture methods for the remaining authenticated assertions.
+      mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
+      mock.method(clerkClient.users, "getUser", async (id: string) => ({
+        id, primaryEmailAddressId: "primary", passwordEnabled: true,
+        emailAddresses: [{ id: "primary", emailAddress: emails[id], verification: { status: "verified" } }],
+      }));
+      delete process.env.ANTHROPIC_API_KEY;
+    }
     const chosen = { [catalogService.id]: { small: 3, large: 2 } };
     for (const partner of [undefined, "u-storage"]) {
       const quoteSessionId = `qs_${crypto.randomUUID()}`;

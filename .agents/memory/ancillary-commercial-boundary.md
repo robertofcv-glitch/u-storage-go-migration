@@ -139,3 +139,13 @@ conversation to the next quote page.
 
 **How to apply:** Share the quote's existing editable ancillary selections rather
 than maintaining independent chat intent; a suggestion alone is not consent.
+
+Prefer asking for clarification or directing customers to Services over
+automatically accepting an ambiguous paraphrase. Agreement must identify the
+service and bind each quantity to its item; a bare “yes” requires one clear offer
+across the entire preceding reply, not one offer per sentence.
+
+**Why:** A general acceptance verb, a number elsewhere in a message, or multiple
+separate offers can otherwise authorize a different paid extra. Conservative
+matching is an intentional financial-consent tradeoff, not a reason to broaden
+automatic selection for conversational convenience.

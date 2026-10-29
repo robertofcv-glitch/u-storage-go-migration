@@ -1,3 +1,4 @@
+import { claraAncillaryChangesInput } from "@shared/claraAncillary";
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -55,6 +56,7 @@ function isEstimatedCost(value: unknown): boolean {
 
 export function isClaraResponse(value: unknown): boolean {
   if (!isRecord(value)) return false;
+  if (!claraAncillaryChangesInput.safeParse(value.ancillaryChanges ?? []).success) return false;
   if (!isNonEmptyString(value.message)) return false;
   if (!optional(value.newItems, (candidate) =>
     Array.isArray(candidate) && candidate.every(item =>

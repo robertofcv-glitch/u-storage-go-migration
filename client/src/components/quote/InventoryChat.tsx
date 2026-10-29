@@ -1,7 +1,9 @@
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { claraAncillaryChangesInput, type ClaraAncillaryChange, type ClaraAncillaryState } from "@shared/claraAncillary";
+import type { AncillaryService } from "@shared/ancillaryServices";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,6 +67,9 @@ interface TruckRecommendation {
 }
 
 interface InventoryChatProps {
+  ancillarySelection?: ClaraAncillaryState;
+  estimatedCurrency?: string;
+  onAncillaryChanges?: (changes: ClaraAncillaryChange[], before: ClaraAncillaryState, catalog: AncillaryService[]) => void;
   onComplete: (items: InventoryItem[], estimatedCost?: EstimatedCost) => void;
   onItemsChange?: (items: InventoryItem[]) => void;
   onEstimateChange?: (estimatedCost: EstimatedCost | null, truckRecommendation: TruckRecommendation | null) => void;
@@ -73,7 +78,11 @@ interface InventoryChatProps {
   originCountry?: string;
 }
 
-export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, externalItems, originCity, originCountry }: InventoryChatProps) {
+export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, externalItems, originCity, originCountry,
+  ancillarySelection = { ids: [], quantities: {} }, estimatedCurrency = "MXN", onAncillaryChanges }: InventoryChatProps) {
+  const queryClient = useQueryClient();
+  const ancillaryCallback = useRef(onAncillaryChanges);
+  ancillaryCallback.current = onAncillaryChanges;
   const { t, i18n } = useTranslation();
   const isSpanish = i18n.language.startsWith("es");
   
@@ -459,6 +468,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const handleSendMessage = async () => {
     if (!inputValue.trim() || isTyping || !chatAvailable) return;
     const submittedMessage = inputValue.trim();
+    const before = ancillarySelection;
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -483,7 +493,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
           inventory: items,
           language: i18n.language,
           originCity,
-          originCountry
+          originCountry,
+          ancillarySelection: before,
+          estimatedCurrency,
         })
       });
 
@@ -507,6 +519,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       }
 
       const data = await response.json();
+      const changes = claraAncillaryChangesInput.parse(data.ancillaryChanges ?? []);
+      ancillaryCallback.current?.(changes, before, data.ancillaryCatalog?.services || []);
+      void queryClient.invalidateQueries({ queryKey: ["/api/addons"] });
 
       // Add agent response
       setMessages(prev => [...prev, {

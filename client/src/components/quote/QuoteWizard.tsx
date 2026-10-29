@@ -37,6 +37,7 @@ import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecov
 import { quoteRequest } from "@/lib/quoteRequest";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
+import { applyClaraAncillaryChanges } from "@shared/claraAncillary";
 import {
   firstNonBlockedAvailableDate,
   moveDatePreferencesSchema,
@@ -371,6 +372,7 @@ export function QuoteWizard({
   } | null>(null);
   const [ancillaryState, setAncillaryState] = useState({ loading: true, error: false, missing: false });
   const [ancillaryCatalog, setAncillaryCatalog] = useState<AncillaryService[]>([]);
+  const ancillaryRevision = useRef(0);
   const restorationAncillaryCatalog = useMemo(() => [...legacyAncillaryServices(), ...fallbackAncillaryServices()], []);
   const [addOnQuantities, setAddOnQuantities] = useState<Record<string, Record<string, number>>>(() =>
     initialDraftData?.addOnQuantities || Object.fromEntries((initialDraftData?.finalReview?.ancillarySelections || [])
@@ -2140,6 +2142,22 @@ export function QuoteWizard({
                           </h3>
                         </div>
                         <Suspense fallback={<p role="status">{isSpanish ? "Cargando Clara…" : "Loading Clara…"}</p>}><InventoryChat
+                          ancillarySelection={{ ids: form.watch("addOnIds") || [], quantities: normalizedAddOnQuantities, revision: ancillaryRevision.current }}
+                          estimatedCurrency={estimatedCost?.currency || initialDraftData?.estimatedCurrency || "MXN"}
+                          onAncillaryChanges={(changes, before, catalog) => {
+                            const next = applyClaraAncillaryChanges({
+                              ids: form.getValues("addOnIds") || [], quantities: addOnQuantities, revision: ancillaryRevision.current,
+                            }, before, changes);
+                            ++ancillaryRevision.current;
+                            form.setValue("addOnIds", next.ids, { shouldDirty: true });
+                            setAddOnQuantities(next.quantities);
+                            setAncillaryLabels(previous => ({ ...previous, ...Object.fromEntries(catalog.map(item => [item.id, { name: item.name, nameEs: item.nameEs }])) }));
+                            for (const flag of ["needsInsurance", "needsBox", "needsPacking", "needsUnpacking"] as const) {
+                              // Unknown retained selections keep their exact IDs; never guess aliases by name.
+                              const known = [...restorationAncillaryCatalog, ...catalog];
+                              form.setValue(flag, known.some(item => item.legacyFlag === flag && next.ids.includes(item.id)), { shouldDirty: true });
+                            }
+                          }}
                           onComplete={(items, cost) => {
                             setInventoryItems(items);
                             if (cost) setEstimatedCost(cost);
@@ -2519,10 +2537,14 @@ export function QuoteWizard({
                     <div className="space-y-4">
                       <h3 className="text-lg font-bold" style={{ color: primaryColor }}>{t('quote.form.addons.title')}</h3>
                       <AncillaryServicePicker
+                        currency={estimatedCost?.currency || initialDraftData?.estimatedCurrency || "MXN"}
                         retainedLabels={ancillaryLabels}
                         ids={form.watch("addOnIds") || []}
                         quantities={addOnQuantities}
-                        onQuantitiesChange={setAddOnQuantities}
+                        onQuantitiesChange={quantities => {
+                          ++ancillaryRevision.current;
+                          setAddOnQuantities(quantities);
+                        }}
                         isSpanish={isSpanish}
                         onAvailabilityChange={setAncillaryState}
                         onCatalogLoaded={(catalog) => {
@@ -2535,6 +2557,7 @@ export function QuoteWizard({
                           form.setValue("needsUnpacking", chosen.some(item => item.legacyFlag === "needsUnpacking"));
                         }}
                         onChange={(ids: string[], catalog: AncillaryService[]) => {
+                          ++ancillaryRevision.current;
                           form.setValue("addOnIds", ids, { shouldDirty: true });
                           setAddOnQuantities(current => Object.fromEntries(Object.entries(current).filter(([id]) => ids.includes(id))));
                           const chosen = catalog.filter(item => ids.includes(item.id));

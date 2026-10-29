@@ -30,6 +30,7 @@ export function QuoteSubmissionConfirmation({
           />
         </Link>
 
+        <SubmittedStorage key={reference} reference={reference} isSpanish={isSpanish} />
         <section
           aria-labelledby="quote-confirmation-title"
           className="relative mt-10 grid overflow-hidden rounded-[28px] border border-[#D9D0DF] bg-[#FFFDFB] shadow-[0_22px_70px_rgba(78,32,105,0.09)] sm:mt-14 md:grid-cols-[1.08fr_0.92fr]"
@@ -71,7 +72,7 @@ export function QuoteSubmissionConfirmation({
                 {isSpanish ? "Solicitar otra cotización" : "Create another quote"}
               </button>}
               <div className="mt-8 rounded-2xl border border-dashed border-[#CBBBD3] bg-[#F8F4FA] px-5 py-4 sm:px-6">
-                <p className="m-0 text-[11px] font-bold uppercase tracking-[0.16em] text-[#6D6075]">
+                <p data-testid="quote-reference-access" className="m-0 text-[11px] font-bold uppercase tracking-[0.16em] text-[#6D6075]">
                   {isSpanish ? "Tu número de referencia" : "Your reference number"}
                 </p>
                 <p className="mb-0 mt-2 break-all font-mono text-xl font-semibold tracking-[0.04em] text-[#4E2069] sm:text-2xl">
@@ -146,7 +147,6 @@ export function QuoteSubmissionConfirmation({
           </aside>
         </section>
 
-        <SubmittedStorage key={reference} reference={reference} isSpanish={isSpanish} />
         <div className="mt-5"><QuotePreviousReferences isSpanish={isSpanish} exclude={reference} /></div>
         <section
           aria-labelledby="contact-recovery-title"

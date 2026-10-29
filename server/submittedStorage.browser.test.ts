@@ -66,6 +66,14 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
       await button.waitFor();
       const receiptSummary = page.getByTestId("submitted-storage");
       assert.ok((await receiptSummary.innerText()).includes("6.6 m²"));
+      const receiptText = await receiptSummary.innerText();
+      assert.ok(receiptText.includes(lang === "es" ? "Enviamos tu solicitud de cotización de mudanza." : "Your moving quote request has been sent."));
+      assert.ok(receiptText.includes(lang === "es" ? "Nuestro equipo se pondrá en contacto contigo." : "Our team will contact you."));
+      assert.ok(receiptText.includes(lang === "es" ? "no olvides reservar tu bodega en U-Storage." : "don’t forget to reserve your storage unit with U-Storage."));
+      assert.ok(receiptText.includes("Official selected branch") && receiptText.includes("chosen"));
+      if (surface === "public") assert.equal(await page.getByTestId("submitted-storage").evaluate(storage =>
+        !!(storage.compareDocumentPosition(document.querySelector('[data-testid="quote-reference-access"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)), true,
+      "The selected storage reservation must appear before quote reference/access information");
       for (const [raw, display] of [[6.678, "6.68"], ["6.678", "6.68"], [9.999, "10"], [0, "0"], [6, "6"], [null, null], ["bad", null]] as const) {
         area = raw;
         await page.reload(); await button.waitFor();

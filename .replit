@@ -110,7 +110,7 @@ isValidation = true
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts server/services/ancillaryServices.db.test.ts server/ancillaryServices.integration.test.ts server/ancillaryServices.browser.test.ts server/ancillaryCapture.browser.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/ancillaryServices.test.ts server/services/claraAncillary.test.ts server/services/claraContext.test.ts server/services/claraRecovery.test.ts server/claraAncillary.browser.test.ts server/services/ancillaryServices.db.test.ts server/ancillaryServices.integration.test.ts server/ancillaryServices.browser.test.ts server/ancillaryCapture.browser.test.ts server/submittedStorage.browser.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts"
 
 [[workflows.workflow]]
 name = "direct-allocation"

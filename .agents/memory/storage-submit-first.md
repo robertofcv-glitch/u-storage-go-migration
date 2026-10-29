@@ -26,3 +26,13 @@ authorized operation outside ordinary draft editing.
 
 **How to apply:** Preserve saved quote and offer evidence when availability checks,
 popups or external navigation fail.
+
+On the customer submission receipt, show the selected bodega and external
+reservation action first, prominently, with the moving-request confirmation and
+staff-contact message. Quote reference and access guidance belong below.
+
+**Why:** The owner explicitly requested that customers understand they should
+now go to U-Storage to reserve their bodega, rather than miss a link at the bottom.
+
+**How to apply:** Preserve the optional, separate nature of storage rental while
+making the next action visually clear; keep existing-storage and move-out guards.
