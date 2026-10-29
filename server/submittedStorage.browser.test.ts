@@ -181,16 +181,22 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
     await page.reload();
     await page.getByTestId("button-storage-reserve").waitFor();
     assert.equal(finalizations, 2);
-    await page.getByRole("button", { name: "Volver a Cotizaciones" }).click();
-    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
+    await page.getByRole("button", { name: "Volver", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/assisted-sales");
     assert.equal(await page.evaluate(() => history.state?.assistedStorageReceipt ?? null), null);
     saved = false; immediateSuccess = true;
     await page.goto(`${base}/admin/dashboard/quotes/assisted/saved-id?surface=assisted-flow&lang=es&cacheFailure=1`);
+    const filteredOrigin = "/admin/dashboard/quotes?stage=draft&view=board&search=SYN-SAVED";
+    await page.evaluate(returnTo => history.replaceState({ ...history.state, assistedCaptureReturn: returnTo }, ""), filteredOrigin);
     await page.getByTestId("fixture-submit").click();
     await page.getByTestId("button-storage-reserve").waitFor();
     await page.getByText("La cotización está guardada. Actualiza Cotizaciones para ver la lista vigente.").waitFor();
     assert.equal(finalizations, 3, "A cache refresh error does not repeat finalization");
     assert.equal(await page.getByTestId("fixture-submit").count(), 0);
+    await page.reload();
+    await page.getByTestId("button-storage-reserve").waitFor();
+    await page.getByRole("button", { name: "Volver", exact: true }).click();
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, filteredOrigin, "submission receipt and refresh retain the actual filtered origin");
     await page.close();
     for (const surface of ["client-new", "client-dashboard"]) {
       const clientPage = await browser.newPage();

@@ -141,6 +141,24 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         assert.equal(state.requests.some(request => /finalize|register|sign-up/.test(request)), false);
       } finally { await context.close(); }
     });
+    await t.test("new creation keeps its canonical identity, origin URL and Back destination after refresh", async () => {
+      const { context, page, state, fields: f } = await open();
+      try {
+        const originUrl = "/admin/dashboard/assisted-sales?lang=en&source=synthetic";
+        await page.goto(origin + originUrl);
+        await page.getByRole("button", { name: "New assisted sale", exact: true }).click();
+        await f.name.fill("Canonical synthetic lead"); await f.email.fill("canonical@example.test");
+        await f.start.click();
+        await page.getByRole("heading", { name: "Canonical synthetic lead", exact: true }).waitFor();
+        assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/saved-start");
+        await page.reload();
+        await page.getByRole("heading", { name: "Canonical synthetic lead", exact: true }).waitFor();
+        assert.equal(state.starts.length, 1, "refresh resumes, never starts a replacement");
+        assert.equal(state.saved.size, 1);
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, originUrl);
+      } finally { await context.close(); }
+    });
     await t.test("selection fills all fields; clearing and switching remove the old identity and contact", async () => {
       const { context, page, state, fields: f } = await open();
       try {

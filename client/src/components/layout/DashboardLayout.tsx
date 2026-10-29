@@ -98,6 +98,8 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
   const [location, setLocation] = useLocation();
    const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/commercial-overview" ||
      location === "/admin/dashboard/assisted-sales" ||
+     location === "/admin/dashboard/quotes/assisted" ||
+     location.startsWith("/admin/dashboard/quotes/assisted/") ||
     location === "/admin/dashboard/quotes" ||
     location === "/admin/dashboard/quote-stages");
   const search = useSearch();

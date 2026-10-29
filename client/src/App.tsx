@@ -30,6 +30,7 @@ import { PartnerCompanyProvider } from "@/contexts/PartnerCompanyContext";
 import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 import { PartnerWorkGuard } from "@/components/mover/PartnerWorkGuard";
 import { PublicArrivalCapture } from "@/components/PublicArrivalCapture";
+import { useAssistedCaptureNavigation } from "@/hooks/useAssistedCaptureNavigation";
 
 const Home = lazy(() => import("@/pages/Home"));
 const Quote = lazy(() => import("@/pages/Quote"));
@@ -118,6 +119,7 @@ function RouteFallback() {
 }
 
 function Router() {
+  useAssistedCaptureNavigation();
   const [location] = useLocation();
   const { t, i18n } = useTranslation();
 

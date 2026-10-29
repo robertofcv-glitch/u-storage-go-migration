@@ -14,6 +14,7 @@ import AdminQuoteStages from "../../client/src/pages/admin/AdminQuoteStages";
 import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote";
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
+import { useAssistedCaptureNavigation } from "../../client/src/hooks/useAssistedCaptureNavigation";
 
 const fixtureLanguage = new URLSearchParams(window.location.search).get("lang") || sessionStorage.getItem("fixture-language") || "en";
 sessionStorage.setItem("fixture-language", fixtureLanguage);
@@ -26,15 +27,19 @@ const client = new QueryClient({ defaultOptions: { queries: {
   },
 } } });
 (window as any).refreshFixtureIdentity = () => client.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
-createRoot(document.getElementById("root")!).render(
-  <ClerkProvider><QueryClientProvider client={client}><PartnerCompanyProvider>
-    <AdminRoute><Switch>
+function Routes() {
+  useAssistedCaptureNavigation();
+  return <AdminRoute><Switch>
       <Route path="/admin/dashboard/assisted-sales"><AdminAssistedSales /></Route>
       <Route path="/admin/dashboard/quote-stages"><AdminQuoteStages /></Route>
       <Route path="/admin/dashboard/roles/:id"><AdminPlatformRoles /></Route>
       <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
       <Route path="/admin/dashboard/quotes/assisted"><AdminAssistedQuote /></Route>
       <Route path="/admin/dashboard/quotes"><AdminQuotes /></Route>
-    </Switch></AdminRoute>
+    </Switch></AdminRoute>;
+}
+createRoot(document.getElementById("root")!).render(
+  <ClerkProvider><QueryClientProvider client={client}><PartnerCompanyProvider>
+    <Routes />
   </PartnerCompanyProvider></QueryClientProvider></ClerkProvider>,
 );

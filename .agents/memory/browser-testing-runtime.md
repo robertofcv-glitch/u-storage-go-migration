@@ -276,3 +276,14 @@ can fail before any application assertion runs.
 
 **How to apply:** Keep DOM-measurement callbacks free of nested helper functions
 and Node-side closures; use simple loops or explicitly pass serializable data.
+
+Finish a coherent set of frontend edits before launching long Vite-backed browser
+suites; do not change their imported pages or fixture entry points while they run.
+
+**Why:** Hot reload can replace the document during an assertion and make a
+previously populated worklist appear empty, producing a test failure unrelated
+to the final application behavior.
+
+**How to apply:** Batch edits first, then run browser checks against stable
+sources. If hot reload interrupted a run, use a clean run as the verification
+result rather than weakening its assertions.

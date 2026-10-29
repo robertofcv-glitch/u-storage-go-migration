@@ -52,6 +52,8 @@ Cotizaciones and explicitly requested a "true back button url based as all
 back buttons should be."
 
 **How to apply:** Preserve the originating in-app destination across capture
-route changes. Handle direct entries with a safe contextual fallback and do
+route changes and browser Back/Forward restoration. A section visited after
+leaving capture is not a new launch origin for that existing capture session.
+Handle direct entries with a safe contextual fallback and do
 not accept arbitrary external return URLs. Keep wizard step-back distinct
 from leaving a page.

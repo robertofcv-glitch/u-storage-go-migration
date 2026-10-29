@@ -237,7 +237,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
       });
       if (salesOnly) {
         await checkSalesLayout(page, origin, role);
-        for (const width of [1365, 390, 320]) {
+        for (const width of [1920, 1365, 390, 320]) {
           await page.setViewportSize({ width, height: 900 });
           await page.goto(origin + "/admin/dashboard/quotes");
           for (const spanish of [true, false]) {
@@ -248,6 +248,8 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
               ["quotes", spanish ? "Cotizaciones" : "Quotes"],
               ["quote-stages", spanish ? "Etapas de cotización" : "Quote stages"],
             ] as const) {
+               const collectionPaths = ["/api/admin/quotes", "/api/admin/assisted-quotes/drafts", "/api/admin/quotes/drafts/discard-capability"];
+               const beforeSection = collectionPaths.map(path => counts[path] || 0);
               await navigateSalesSection(page, section);
               await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
               try {
@@ -259,6 +261,24 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
               assert.equal(await page.locator(`nav a[href="/admin/dashboard/${section}"][aria-current="page"]`).count(), 1);
               assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
               if (width < 1024) assert.equal(await page.getByRole("dialog").count(), 0, "navigation closes the mobile drawer");
+               if (section === "assisted-sales") {
+                 assert.deepEqual(collectionPaths.map(path => counts[path] || 0), beforeSection, "creation entry mounts no collection or discard checks");
+                 assert.equal(await page.locator("[data-testid^=assisted-draft-], [data-testid^=partial-draft-]").count(), 0);
+                 await page.getByRole("button", { name: spanish ? "Nueva venta asistida" : "New assisted sale", exact: true }).click();
+                 await page.getByRole("heading", { name: spanish ? "Crear cotización asistida" : "Create assisted quote", exact: true }).waitFor();
+                 const captureBounds = await page.getByRole("heading", { name: spanish ? "Crear cotización asistida" : "Create assisted quote", exact: true }).locator("xpath=../..").boundingBox();
+                 const shellBounds = await page.locator(".sales-dashboard-shell").boundingBox();
+                 assert.ok(captureBounds && shellBounds && Math.abs(captureBounds.x - shellBounds.x) <= 1 &&
+                   Math.abs(captureBounds.width - shellBounds.width) <= 1, `${width}: capture uses the full visible Sales width`);
+                 assert.equal(await page.locator('nav a[href="/admin/dashboard/assisted-sales"][aria-current="page"]').count(), 1);
+                 await navigateSalesSection(page, "quote-stages");
+                 await page.getByRole("heading", { level: 1, name: spanish ? "Etapas de cotización" : "Quote stages", exact: true }).waitFor();
+                 await page.goBack();
+                 await page.getByRole("heading", { name: spanish ? "Crear cotización asistida" : "Create assisted quote", exact: true }).waitFor();
+                 await page.getByRole("button", { name: spanish ? "Volver" : "Back", exact: true }).click();
+                 await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+                 assert.equal(new URL(page.url()).pathname, "/admin/dashboard/assisted-sales");
+               }
             }
           }
           await page.reload();

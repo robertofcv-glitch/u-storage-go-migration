@@ -15,13 +15,14 @@ import { DashboardLayout } from "../../client/src/components/layout/DashboardLay
 import { DashboardSection } from "../../client/src/components/DashboardSection";
 import { getAdminSidebarLinks } from "../../client/src/lib/adminSidebar";
 import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote";
-import { Route, Switch } from "wouter";
+import { Route, Switch, useLocation } from "wouter";
 import ClientQuoteDetails from "../../client/src/pages/client/ClientQuoteDetails";
 import ClientQuotes from "../../client/src/pages/client/ClientQuotes";
 import "../../client/src/index.css";
 import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
 import { useWorkflowStatuses } from "../../client/src/hooks/useWorkflowStatuses";
 import { usePartnerStatuses } from "../../client/src/hooks/usePartnerStatuses";
+import { useAssistedCaptureNavigation } from "../../client/src/hooks/useAssistedCaptureNavigation";
 
 function StatusOptionsFixture() {
   const workflows = useWorkflowStatuses();
@@ -45,6 +46,9 @@ const queryClient = new QueryClient({ defaultOptions: { queries: {
   },
 } } });
 function AdminQuoteRoutes() {
+  useAssistedCaptureNavigation();
+  const [, navigate] = useLocation();
+  (window as any).fixtureNavigate = navigate;
   return <AdminRoute><DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><DashboardSection><Switch>
     <Route path="/admin/dashboard/commercial-overview"><AdminCommercialOverview /></Route>
     <Route path="/admin/dashboard/assisted-sales"><AdminAssistedSales /></Route>

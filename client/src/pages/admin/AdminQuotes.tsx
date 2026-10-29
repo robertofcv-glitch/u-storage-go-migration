@@ -2,14 +2,13 @@ import { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearch } from "wouter";
-import { Download, FileText, LayoutGrid, List, Plus, Search } from "lucide-react";
+import { Download, FileText, LayoutGrid, List, Search } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AssistedDraftCards, type AssistedDraftCard, type AssistedDiscardCapability } from "@/components/quote/AssistedDraftCards";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { useAuth } from "@/hooks/useAuth";
 import { useWorkspaceHeadingFocus } from "@/hooks/useWorkspaceHeadingFocus";
@@ -42,9 +41,8 @@ type Quote = SalesQuoteRow & {
 };
 
 type AssistedPayload = {
-  drafts: AssistedDraftCard[];
+  drafts: SalesQuoteRow[];
   scope?: "all" | "own";
-  discard?: AssistedDiscardCapability;
   summary?: { assisted?: number; drafts?: number; averageMinutesToFirstFollowUp?: number | null };
 };
 
@@ -68,12 +66,6 @@ const spanishStages: Record<string, string> = {
 };
 
 export default function AdminQuotes() {
-  return <QuoteSalesWorkspace section="quotes" />;
-}
-
-// Both route pages use the same projections and mutation invalidation. The
-// reference-only guide is separate and never mounts these data dependencies.
-export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes" }) {
   const { i18n } = useTranslation();
   const [location, setLocation] = useLocation();
   const query = useSearch();
@@ -100,27 +92,11 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
   const setOwnerFilter = (value: string) => updateFilters({ owner: value });
   const setCohort = (value: string) => updateFilters({ cohort: value });
   const setView = (value: string) => updateFilters({ view: value });
-  const heading = useWorkspaceHeadingFocus(section);
+  const heading = useWorkspaceHeadingFocus("quotes");
   const searchInput = useRef<HTMLInputElement>(null);
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/quotes/assisted", permissions);
-  const superadmin = permissions.includes("*");
-  const allDraftDiscardQuery = useQuery<AssistedDiscardCapability>({
-    queryKey: ["/api/admin/quotes/drafts/discard-capability"],
-    enabled: superadmin && section === "assisted",
-    staleTime: 0,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
-    refetchOnReconnect: "always",
-    queryFn: async ({ signal }) => {
-      const response = await fetch("/api/admin/quotes/drafts/discard-capability", { credentials: "include", cache: "no-store", signal });
-      if (!response.ok) throw new Error("Draft discard availability could not be checked");
-      const body = await response.json();
-      if (typeof body.available !== "boolean" || body.allowed !== true) throw new Error("Invalid discard capability");
-      return body;
-    },
-  });
 
   const quotesQuery = useQuery<{ quotes?: Quote[] } | Quote[]>({
     queryKey: ["/api/admin/quotes"],
@@ -133,7 +109,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
     },
     refetchOnMount: "always",
   });
-  const attributionQuery = useSalesAttribution(section === "quotes" && cohort === "mine");
+  const attributionQuery = useSalesAttribution(cohort === "mine");
   const assistedQuery = useQuery<AssistedPayload>({
     queryKey: ["/api/admin/assisted-quotes/drafts"],
     enabled: assistedAccess,
@@ -152,7 +128,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
         drafts: payload.drafts || payload.quotes || [],
         scope: payload.scope,
         summary: payload.summary,
-        discard: payload.discard,
       };
     },
   });
@@ -178,11 +153,6 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
       return true;
     });
   }, [assistedQuery.data?.drafts, assistedQuery.isError, submittedIds]);
-  const assistedIds = useMemo(() => new Set(assistedDrafts.map(draft => draft.id)), [assistedDrafts]);
-  const otherDrafts = useMemo(
-    () => partition.drafts.filter(quote => !assistedIds.has(quote.id)),
-    [partition.drafts, assistedIds],
-  );
   const worklist = useMemo(() => {
     const unique = new Map<string, Quote>();
     for (const quote of [...submitted, ...partition.drafts]) unique.set(quote.id, quote);
@@ -190,7 +160,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
       if (!unique.has(draft.id)) unique.set(draft.id, {
         ...draft,
         isPartial: true,
-        quoteOrigin: (draft as AssistedDraftCard & { quoteOrigin?: string | null }).quoteOrigin,
+        quoteOrigin: draft.quoteOrigin,
       } as Quote);
     }
     return [...unique.values()];
@@ -232,74 +202,17 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
-            <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{section === "assisted" ? (spanish ? "Venta asistida" : "Assisted sales") : (spanish ? "Cotizaciones" : "Quotes")}</h1>
-              <p className="mt-1 text-sm text-muted-foreground">{section === "assisted" ? (spanish ? "Continúa solicitudes guardadas y prepara la siguiente venta asistida." : "Continue saved requests and prepare the next assisted sale.") : (spanish ? "Organiza solicitudes y oportunidades sin confundir un inicio con una venta." : "Organize requests and opportunities without mistaking a start for a sale.")}</p>
+            <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{spanish ? "Cotizaciones" : "Quotes"}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Organiza solicitudes y oportunidades sin confundir un inicio con una venta." : "Organize requests and opportunities without mistaking a start for a sale."}</p>
           </div>
-          {section === "quotes" && <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
+          <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
             <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
               <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
             </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>}
+          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>
         </header>
 
-        <div className="space-y-6">
-            {section === "assisted" && <section className="workspace-hero sales-hero flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div className="relative z-10">
-                <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ffb37a]">{spanish ? "Captura y preparación" : "Capture & preparation"}</p>
-                <h2 className="mt-1 text-2xl text-white">{spanish ? "Deja lista la siguiente oportunidad." : "Get the next opportunity ready."}</h2>
-                <p className="mt-1 text-sm text-white/75">{spanish ? "Las cotizaciones en Iniciada aún no se han enviado. Continúalas sin cambiar su folio." : "Started quotes are not submitted yet. Continue them without changing their reference."}</p>
-              </div>
-              {assistedAccess && <Button onClick={() => setLocation("/admin/dashboard/quotes/assisted")} className="relative z-10 shrink-0 border-0 bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
-                <Plus className="mr-2 h-4 w-4" />{spanish ? "Nueva venta asistida" : "New assisted sale"}
-              </Button>}
-            </section>}
-
-            {section === "assisted" && <div className="sales-panel rounded-xl border bg-card p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                 <div><h3 className="font-semibold">{spanish ? "Cotizaciones iniciadas" : "Started quotes"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Son las mismas cotizaciones de la lista y el Kanban, en etapa Iniciada. El equipo puede continuarlas; descartar conserva su historial y requiere autorización." : "These are the same quotes shown in the list and Kanban, at Started. The team can continue them; discarding retains their history and requires authorization."}</p></div>
-                <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
-              </div>
-              {quotesQuery.isLoading && <div role="status" className="mt-3 text-sm text-muted-foreground">{spanish ? "Cargando cotizaciones iniciadas…" : "Loading started quotes…"}</div>}
-              {quotesQuery.isError && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>{spanish ? "No se pudieron cargar las cotizaciones iniciadas." : "Started quotes could not be loaded."}</span>
-                <Button variant="outline" size="sm" onClick={() => quotesQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
-              </div>}
-              {assistedAccess && assistedQuery.isError ? <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span>{spanish ? "No se pudieron cargar las cotizaciones iniciadas por venta asistida." : "Assisted started quotes could not be loaded."}</span><Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button>
-              </div> : assistedAccess && assistedQuery.isLoading ? <div className="workspace-skeleton mt-3 h-24" /> : <div className="mt-3 space-y-3">
-                {assistedAccess && <AssistedDraftCards drafts={assistedDrafts} discard={assistedQuery.data?.discard} spanish={spanish} open={id => setLocation(`/admin/dashboard/quotes/assisted/${id}`)} limit={null} checking={assistedQuery.isFetching} recheck={() => { void assistedQuery.refetch(); }} />}
-              </div>}
-                {superadmin && otherDrafts.length > 0 && !quotesQuery.isError && <section className="mt-4 space-y-3" aria-label={spanish ? "Iniciadas de clientes y otros orígenes" : "Customer and other Started quotes"}>
-                  <h4 className="text-sm font-semibold">{spanish ? "Iniciadas de clientes y otros orígenes" : "Customer and other Started quotes"}</h4>
-                  {allDraftDiscardQuery.isError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-                    <span>{spanish ? "No se pudo verificar la disponibilidad para descartar estas cotizaciones iniciadas." : "Discard availability for these Started quotes could not be checked."}</span>
-                    <Button variant="outline" size="sm" onClick={() => { void allDraftDiscardQuery.refetch(); }}>{spanish ? "Reintentar" : "Retry"}</Button>
-                  </div> : null}
-                  <AssistedDraftCards assisted={false} drafts={otherDrafts.map(draft => ({
-                    ...draft, customerName: draft.contactName || draft.user?.fullName || undefined,
-                    customerEmail: draft.contactEmail || draft.user?.email || undefined, discard: { allowed: true },
-                  }))} discard={allDraftDiscardQuery.isError ? undefined : allDraftDiscardQuery.data}
-                    discardBasePath="/api/admin/quotes/drafts" spanish={spanish} limit={null}
-                    open={id => {
-                      const quote = otherDrafts.find(item => item.id === id);
-                      setLocation(["public", "assisted"].includes(quote?.quoteOrigin || "")
-                        ? `/admin/dashboard/quotes/assisted/${encodeURIComponent(id)}` : `/admin/dashboard/quotes/${id}`);
-                    }}
-                    checking={allDraftDiscardQuery.isFetching || allDraftDiscardQuery.isLoading}
-                    recheck={() => { void allDraftDiscardQuery.refetch(); }} />
-                </section>}
-                {!superadmin && !quotesQuery.isError && otherDrafts.map(draft => <div key={draft.id} className="mt-3 flex flex-col justify-between gap-3 rounded-lg border bg-[#fbf9fc] p-3 sm:flex-row sm:items-center">
-                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs font-semibold">{draft.quoteNumber || draft.id.slice(0, 8)}</span><Badge variant="secondary">{COMMERCIAL_LABELS.draft[lang]}</Badge>{draft.quoteOrigin && <Badge variant="outline">{draft.quoteOrigin === "public" ? (spanish ? "Origen · Pública" : "Source · Public") : draft.quoteOrigin === "assisted" ? (spanish ? "Origen · Asistida" : "Source · Assisted") : draft.quoteOrigin}</Badge>}</div><p className="mt-1 truncate text-sm">{draft.contactName || draft.user?.fullName || draft.contactEmail || draft.user?.email || (spanish ? "Cliente sin nombre" : "Unnamed customer")}</p><p className="text-xs text-muted-foreground">{draft.contactPhone || draft.user?.phone || ""}</p><p className="text-xs text-muted-foreground">{draft.fromAddress || "—"} <span className="text-[#ff6c00]">→</span> {draft.toAddress || "—"}</p></div>
-                   {["public", "assisted"].includes(draft.quoteOrigin || "")
-                     ? <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(draft.id)}`)}>{spanish ? "Continuar" : "Continue"}</Button>
-                     : <Button variant="outline" size="sm" onClick={() => setLocation(`/admin/dashboard/quotes/${draft.id}`)}>{spanish ? "Ver detalle" : "View details"}</Button>}
-                   <SuperAdminDelete kind="quotes" id={draft.id} compact />
-                </div>)}
-                {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay cotizaciones en Iniciada por ahora." : "There are no Started quotes right now."}</p>}
-            </div>}
-          </div>
-
-          {section === "quotes" && <section id="received-quotes-panel" className="sales-worklist space-y-4">
+          <section id="received-quotes-panel" className="sales-worklist space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="workspace-kicker">{spanish ? "Trabajo comercial del equipo" : "Team sales worklist"}</p>
@@ -386,7 +299,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
                   </div>)}
               </CardContent>
             </Card>
-          </section>}
+          </section>
       </div>
     </DashboardLayout>
   );

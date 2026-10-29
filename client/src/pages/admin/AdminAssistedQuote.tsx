@@ -15,6 +15,7 @@ import { assistedQuoteRequest as jsonRequest } from "@/lib/assistedQuoteRequest"
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
+import { captureReturnDestination } from "@/lib/assistedCaptureNavigation";
 
 type Draft = {
   id: string;
@@ -54,6 +55,7 @@ function AssistedQuoteFlow() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const finishing = useRef(false);
+  const goBack = () => setLocation(captureReturnDestination(), { replace: true });
   const [completed, setCompleted] = useState<{ id: string; reference: string } | null>(() => {
     const saved = window.history.state?.assistedStorageReceipt;
     return saved?.path === window.location.pathname && typeof saved.id === "string" &&
@@ -66,7 +68,8 @@ function AssistedQuoteFlow() {
   const [coverageOpen,setCoverageOpen]=useState(false);
   const customer = useAssistedCustomerStart(isSpanish, value => {
     setDraft(value); setStarted(true);
-  }, clearQuoteSession, quoteId => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quoteId)}`), !isResume);
+    setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(value.id)}`, { replace: true });
+   }, clearQuoteSession, quoteId => setLocation(`/admin/dashboard/quotes/assisted/${encodeURIComponent(quoteId)}`, { replace: true }), !isResume);
   const { name, phone, email, setName, setPhone, setEmail, setSelected } = customer;
   const complete = (receipt: { id: string; reference: string }) => {
     setCompleted(receipt);
@@ -168,28 +171,28 @@ function AssistedQuoteFlow() {
       ? (isSpanish ? "Origen: captura asistida" : "Origin: assisted capture")
       : (isSpanish ? "Origen original conservado" : "Original origin retained");
 
-  if (completed) return <div className="workspace-page space-y-5">
+  if (completed) return <div className="min-w-0 w-full space-y-5">
     <h1 className="text-2xl font-semibold">{isSpanish ? "Solicitud de mudanza guardada" : "Moving request saved"}</h1>
     <p>{isSpanish ? "Referencia" : "Reference"}: <strong>{completed.reference}</strong></p>
     <SubmittedStorage reference={completed.reference} assistedQuoteId={completed.id} isSpanish={isSpanish} />
     {error && <p role="status">{error}</p>}
     <Button onClick={() => {
       window.history.replaceState({ ...window.history.state, assistedStorageReceipt: null, assistedPendingCompletion: null }, "", window.location.href);
-      setLocation("/admin/dashboard/quotes");
-    }}>{isSpanish ? "Volver a Cotizaciones" : "Return to Quotes"}</Button>
+      goBack();
+    }}>{isSpanish ? "Volver" : "Back"}</Button>
   </div>;
 
-  if (unavailable || (isResume && !draft)) return <div className="workspace-page space-y-4">
-    <Button variant="outline" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
+  if (unavailable || (isResume && !draft)) return <div className="min-w-0 w-full space-y-4">
+    <Button variant="outline" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
     <p role={unavailable ? "alert" : "status"}>{error || (isSpanish ? "Cargando cotización iniciada…" : "Loading Started quote…")}</p>
   </div>;
 
   if (started && draft) return (
-    <div className="workspace-page space-y-5">
+    <div className="min-w-0 w-full space-y-5">
       <CoverageRecoveryDialog open={coverageOpen} onOpenChange={setCoverageOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="step-indicator-details"]')?.click();}} />
       <div className="flex items-center justify-between">
-        <Button variant="ghost" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
+        <Button variant="ghost" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
         <div className="flex flex-wrap justify-end gap-2">
           <Badge variant="outline">{isSpanish ? "Iniciada" : "Started"}</Badge>
           <Badge className="bg-[#4e2069]">{originLabel}</Badge>
@@ -204,17 +207,17 @@ function AssistedQuoteFlow() {
          {coverageFailure && <button className="ml-3 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>}
        </div>}
        <div className="flex justify-end"><SuperAdminDelete kind="quotes" id={draft.id} compact onDeleted={() => {
-         setDraft(null); clearQuoteSession(); setLocation("/admin/dashboard/quotes");
+         setDraft(null); clearQuoteSession(); goBack();
        }} /></div>
        <p className="font-mono text-xs text-muted-foreground">{draft.quoteNumber || draft.id}</p>
-       <QuoteWizard skipAccountStep assistedMode isSubmitting={busy} assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={() => setLocation("/admin/dashboard/quotes")} />
+       <QuoteWizard skipAccountStep assistedMode isSubmitting={busy} assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={goBack} />
       {busy && <div className="fixed bottom-5 right-5 rounded-full bg-[#24152e] px-4 py-2 text-sm text-white"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{isSpanish ? "Guardando…" : "Saving…"}</div>}
     </div>
   );
 
   return (
-    <div className="workspace-page max-w-4xl space-y-6">
-      <Button variant="ghost" onClick={() => setLocation("/admin/dashboard/quotes")}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Cotizaciones" : "Quotes"}</Button>
+    <div className="min-w-0 w-full space-y-6">
+      <Button variant="ghost" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
       <div className="workspace-hero"><p className="workspace-kicker text-[#ffb27d]">{isSpanish ? "Ventas / Sales" : "Sales workspace"}</p><h1 className="mt-2 text-3xl">{isSpanish ? "Crear cotización asistida" : "Create assisted quote"}</h1><p className="mt-2 max-w-xl text-sm text-[#eadff0]">{isSpanish ? "Primero identifica al cliente. Después completa la misma ruta, inventario y estimado que ya conoce tu equipo." : "Identify the customer first, then complete the same route, inventory and estimate journey your team already knows."}</p></div>
       <Card className="workspace-card">
         <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-[#4e2069]" />{isSpanish ? "Identidad del cliente" : "Customer identity"}</CardTitle></CardHeader>
