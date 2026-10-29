@@ -4,6 +4,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrManagement } from "./quoteViewingAccess";
+import { loadQuoteAssociations } from "./services/quoteAssociations";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
@@ -3442,9 +3443,8 @@ export async function registerRoutes(
       await assertDraftOpen(quote.id);
 
       // Get associated data
-      const inventory = await storage.getInventoryByQuote(id);
-      const selectedServices = await storage.getQuoteServices(id);
-      const selectedAddOns = await storage.getQuoteAddOns(id);
+      const { inventory, services: selectedServices, addOns: selectedAddOns } =
+        await loadQuoteAssociations(storage, id);
 
       res.json({
         quote: isOwner && ["assisted", "manual_admin"].includes(quote.quoteOrigin)

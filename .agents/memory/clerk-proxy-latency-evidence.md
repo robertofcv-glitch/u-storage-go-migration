@@ -17,3 +17,15 @@ responses or automatically retrying token operations. Verify connection reuse
 and caller isolation with a synthetic upstream. Preserve TLS verification and
 the existing edge-compatible Content-Length handling; passing those tests does
 not establish a particular reduction in aggregate response time.
+
+Normalized endpoint metrics identify a route family, not necessarily a specific
+HTTP method or handler. Do not carry a previous alert's attribution into a new
+window without comparing the current endpoint evidence.
+
+**Why:** A later slow-response window implicated quotes and Clara while token
+proxy latency was stable; the quote route family did not distinguish reads
+from writes.
+
+**How to apply:** Correlate method-specific structured request logs when
+available. Describe source-confirmed optimizations separately from measured
+incident causes and aggregate improvement.
