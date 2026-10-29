@@ -8,11 +8,12 @@ import { effectiveAvailability } from "./services/vehicleAvailability";
 import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
 import { getCallerUserId, isAdminImpersonating, requireAdmin, requirePlatformPermission } from "./authMiddleware";
-import { transitionMover, changeDocumentWaiver, moverReadiness, MoverLifecycleError } from "./services/moverLifecycle";
+import { transitionMover, changeDocumentWaiver, moverReadiness, lifecycleHistory, MoverLifecycleError } from "./services/moverLifecycle";
 import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
 import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse } from "./fleetReadiness";
 import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
+import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -28,6 +29,11 @@ export function registerOperationsPartnersRouter() {
     try { res.json(await moverReadiness(req.params.id)); }
     catch (error) { lifecycleError(res, error); }
   });
+  router.get("/admin/operations/partners/:id/lifecycle", async (req, res) => {
+    const [profile] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
+    if (!profile) return res.status(404).json({ message: "Mover not found" });
+    res.json({ history: await lifecycleHistory(profile.id) });
+  });
   router.post("/admin/operations/partners/:id/lifecycle", async (req, res) => {
     try { res.json(await transitionMover(req.params.id, actor(req), req.body)); }
     catch (error) { lifecycleError(res, error); }
@@ -39,8 +45,37 @@ export function registerOperationsPartnersRouter() {
   router.get("/admin/operations/partners", async (_req, res) => {
     res.json({ partners: await listOperationsPartners() });
   });
+  router.get("/admin/operations/partners/legacy/:legacyId", async (req, res) => {
+    const [exact] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.legacyId));
+    if (exact) return res.json(exact);
+    const rows = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.userId, req.params.legacyId));
+    if (rows.length !== 1) return res.status(rows.length ? 409 : 404).json({ message: rows.length ? "Choose a company from the Mover directory" : "No Mover company is linked to this account" });
+    res.json(rows[0]);
+  });
+  router.get("/admin/operations/partners/:id/profile", async (req, res) => {
+    try { res.json(await readMoverWorkspaceProfile(req.params.id)); }
+    catch (error) {
+      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({ message: error.message });
+      throw error;
+    }
+  });
+  router.patch("/admin/operations/partners/:id/profile", async (req, res) => {
+    try { res.json(await updateMoverWorkspaceProfile(req.params.id, getCallerUserId(req)!, req.body)); }
+    catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid company profile", issues: error.issues });
+      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({ message: error.message });
+      throw error;
+    }
+  });
   router.get("/admin/operations/partners/:id", async (req, res) => {
     const partner = (await listOperationsPartners()).find(row => row.id === req.params.id);
+    if (!partner) return res.status(404).json({ message: "Mover not found" });
+    const legacy = await storage.getAdminPermissions(getCallerUserId(req)!);
+    const legacyProfileAccess = (req as any).platformAdminAccess?.effectivePermissions?.includes("*") === true || legacy?.canManageMovers === true;
+    res.json({ partner, legacyProfileAccess });
+  });
+  router.get("/admin/operations/partners/:id/commitments", async (req, res) => {
+    const [partner] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
     if (!partner) return res.status(404).json({ message: "Mover not found" });
     // Only operational references: private customer/financial payloads remain on
     // their existing independently authorized detail routes.
@@ -52,9 +87,7 @@ export function registerOperationsPartnersRouter() {
         .leftJoin(dispatchAssignments, eq(dispatchAssignments.id, operationalServices.assignmentId))
         .where(or(eq(dispatchAssignments.moverProfileId, partner.id), eq(quotes.assignedMoverProfileId, partner.id))),
     ]);
-    const legacy = await storage.getAdminPermissions(getCallerUserId(req)!);
-    const legacyProfileAccess = (req as any).platformAdminAccess?.effectivePermissions?.includes("*") === true || legacy?.canManageMovers === true;
-    res.json({ partner, commitments: { bids, assignments, services }, legacyProfileAccess });
+    res.json({ bids, assignments, services });
   });
   router.get("/admin/operations/partners/:id/resources/:resource", async (req, res) => {
     try {

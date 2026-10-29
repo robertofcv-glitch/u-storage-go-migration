@@ -1,7 +1,7 @@
 import { eq, getTableColumns, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { activityLogs, companies, moverProfiles, partnerParticipation } from "@shared/schema";
+import { activityLogs, companies, moverProfiles, partnerParticipation, users } from "@shared/schema";
 import { isPartnerEligible, participationView, type PartnerSourcingMethod } from "@shared/partnerParticipation";
 import { companyDocumentCompliance } from "./moverLifecycle";
 import { moverLifecycle, lifecycleLabels } from "@shared/moverLifecycle";
@@ -87,21 +87,37 @@ export async function configurePartnerParticipation(id: string, actorId: string,
 
 export async function listOperationsPartners() {
   const participationAvailable = await partnerParticipationSchemaReady();
+  // Scheduling is an optional resource rollout, not a directory prerequisite.
+  const optionalColumns = await db.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='mover_profiles'
+      AND column_name IN ('operating_timezone','travel_buffer_minutes','turnaround_buffer_minutes')`);
+  const available = new Set(optionalColumns.rows.map((row: any) => row.column_name));
   const rows = await db.select({
     id: moverProfiles.id, companyName: moverProfiles.companyName,
     isInternal: moverProfiles.isInternal, partnerStatus: moverProfiles.partnerStatus,
     serviceAreas: moverProfiles.serviceAreas,
-    operatingTimezone: moverProfiles.operatingTimezone, travelBufferMinutes: moverProfiles.travelBufferMinutes, turnaroundBufferMinutes: moverProfiles.turnaroundBufferMinutes,
+    createdAt: moverProfiles.createdAt, stageChangedAt: moverProfiles.partnerStatusUpdatedAt,
+    operatingTimezone: available.has("operating_timezone") ? moverProfiles.operatingTimezone : sql<string | null>`NULL`,
+    travelBufferMinutes: available.has("travel_buffer_minutes") ? moverProfiles.travelBufferMinutes : sql<number | null>`NULL`,
+    turnaroundBufferMinutes: available.has("turnaround_buffer_minutes") ? moverProfiles.turnaroundBufferMinutes : sql<number | null>`NULL`,
     companyId: companies.id, companyActive: companies.isActive, classification: companies.classification,
   }).from(moverProfiles)
     .leftJoin(companies, eq(companies.moverProfileId, moverProfiles.id)).orderBy(moverProfiles.companyName);
   const settingsRows = participationAvailable && rows.length ? await db.select().from(partnerParticipation) : [];
+  const reviewers = participationAvailable && settingsRows.length ? await db.select({
+    id: users.id, fullName: users.fullName, email: users.email,
+  }).from(users).innerJoin(partnerParticipation, eq(partnerParticipation.reviewedBy, users.id)) : [];
+  const reviewerById = new Map(reviewers.map(user => [user.id, user]));
   const settingsByPartner = new Map(settingsRows.map(settings => [settings.moverProfileId, settings]));
   return rows.map(row => {
     const settings = settingsByPartner.get(row.id);
     const lifecycle = moverLifecycle(row.partnerStatus);
     return {
       ...row, lifecycle, lifecycleLabel: lifecycleLabels[lifecycle],
+      // Last participation reviewer is evidence, not an assigned review owner.
+      reviewOwner: null, lastReviewedBy: settings ? reviewerById.get(settings.reviewedBy) ?? null : null,
+      lastReviewedAt: settings?.reviewedAt ?? null,
+      readiness: { state: "unavailable" as const, reason: "Load the independent readiness assessment" },
       participationAvailable, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
       eligibleDirectAllocation: isPartnerEligible(row, settings, "directAllocation", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
       eligibleBidding: isPartnerEligible(row, settings, "bidding", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),

@@ -1,0 +1,3 @@
+export function NotIntegratedSection({ title, es }: { title: string; es: boolean }) {
+  return <section className="max-w-3xl rounded-xl border border-dashed bg-card p-7"><p className="workspace-kicker">{es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED"}</p><h2 className="mt-2 text-2xl">{title}</h2><p className="mt-3 text-sm leading-6 text-muted-foreground">{es ? "Esta sección aún no tiene una fuente operativa integrada. No se muestran totales inventados ni se ejecutan pagos desde aquí." : "This section has no integrated operational data source yet. No placeholder totals are shown and payouts cannot be executed here."}</p></section>;
+}

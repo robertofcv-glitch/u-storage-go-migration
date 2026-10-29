@@ -14,3 +14,9 @@ Only superadmins may bypass document requirements. Company approval is separate 
 **Why:** These are the owner's explicit answers when choosing the governing policies for this redesign.
 
 **How to apply:** Enforce waiver authority on the server and keep waived requirements distinct from approved evidence. Do not require a ready fleet merely to approve a company, and do not expose an approved company as dispatchable without job-specific readiness. Do not infer permission to execute payouts or invent compensation/commission formulas.
+
+Do not treat the last participation reviewer as an assigned onboarding-review owner, or the application date as the start of the current lifecycle stage.
+
+**Why:** Recording who last changed sourcing participation proves that action, not responsibility for the application. Historical companies can lack transition timestamps; substituting their creation dates would fabricate stage aging.
+
+**How to apply:** Show unassigned or unavailable states until explicit ownership evidence exists. Label elapsed time since application separately from elapsed time in a known stage.

@@ -1,0 +1,206 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import express from "express";
+import { chromium } from "playwright";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+test("unified Movers links, canonical editor, isolated tabs and retired drafts work in ES/EN and mobile", { timeout: 180000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "mover-workspace-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const mocks: Record<string, string> = {
+    "@/hooks/useAuth": `import {useSyncExternalStore} from "react";
+      let role="operations";const listeners=new Set();
+      let state={sessionId:"synthetic-session",data:{user:{id:"synthetic-operator",activePlatformRole:role,effectivePermissions:["module:companies","module:quotes","capability:movers:lifecycle_manage"]},isImpersonated:false}};
+      window.setMoverTestScope=()=>{role=role==="operations"?"super_admin":"operations";state={...state,data:{...state.data,user:{...state.data.user,activePlatformRole:role}}};listeners.forEach(fn=>fn())};
+      export function useCurrentIdentity(){return useSyncExternalStore(fn=>{listeners.add(fn);return()=>listeners.delete(fn)},()=>state)}`,
+    "@/components/mover/PartnerFleetManager": `export const PartnerFleetManager=({operationsView})=><p>Scoped vehicles: {operationsView.company.companyName}</p>`,
+    "@/pages/mover/MoverDrivers": `export default ({operationsView})=><p>Scoped personnel: {operationsView.company.companyName}</p>`,
+    "@/pages/mover/MoverCalendar": `export default ({operationsView})=><p>Scoped calendar: {operationsView.company.companyName}</p>`,
+  };
+  const vite = await createVite({ configFile: false, root: path.resolve("client"),
+    plugins: [{ name: "mover-workspace-fixtures", enforce: "pre",
+      resolveId(source) {
+        const key = Object.keys(mocks).find(name => source === name ||
+          [name.slice(1), `${name.slice(1)}.ts`, `${name.slice(1)}.tsx`].some(suffix => source.endsWith(suffix)));
+        if (key) return `\0${key}.tsx`;
+      },
+      async load(id) {
+        if (!id.startsWith("\0") || !mocks[id.slice(1, -4)]) return;
+        const { transformWithEsbuild } = await import("vite");
+        return (await transformWithEsbuild(mocks[id.slice(1, -4)], "fixture.tsx", { loader: "tsx", jsx: "automatic" })).code;
+      },
+    }, react(), tailwindcss()], css: { postcss: { plugins: [] } },
+    resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom",
+  });
+  app.use(async (req, res, next) => {
+    if (!req.headers.accept?.includes("text/html")) return next();
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/moverWorkspaceBrowser.tsx")}"></script></body></html>`));
+  });
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
+  try {
+    for (const lang of ["en", "es"]) for (const width of [1280, 390]) {
+      const es = lang === "es", page = await browser.newPage({ viewport: { width, height: 900 } });
+      page.setDefaultTimeout(15000);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      const partners = [
+        { id: "a", companyName: "Synthetic Mover A", partnerStatus: "pending", lifecycle: "applied", companyId: "general-a" },
+        { id: "b", companyName: "Synthetic Mover B", partnerStatus: "active", lifecycle: "active", companyId: "general-b" },
+      ].map(row => ({ ...row, serviceAreas: ["CDMX"], isInternal: false, companyActive: true,
+        createdAt: "2026-10-01", stageChangedAt: "2026-10-10", participationAvailable: true,
+        participation: { reviewed: false, enabled: false, directAllocation: false, bidding: false, version: 0 } }));
+      const profiles = Object.fromEntries(partners.map(row => [row.id, {
+        companyName: row.companyName, description: null, operatingTimezone: null,
+        serviceAreas: ["CDMX"], serviceCapabilities: null, travelBufferMinutes: null, turnaroundBufferMinutes: null,
+      }]));
+      let lifecycleVersion = 0;
+      let optionalUnavailable = false, profileDenied = false, pendingRead: (() => void) | undefined;
+      let holdNext = false, readStarted: (() => void) | undefined, writes = 0;
+      await page.route("**/api/**", async route => {
+        const url = new URL(route.request().url()), method = route.request().method();
+        const root = "/api/admin/operations/partners";
+        if (url.pathname === "/api/admin/document-types" || url.pathname === "/api/admin/partner-documents") return route.fulfill({ json: [] });
+        if (url.pathname === root) return route.fulfill({ json: { partners } });
+        if (url.pathname.startsWith(root + "/legacy")) return route.fulfill({ json: { id: "a" } });
+        const [id, feature] = url.pathname.slice(root.length + 1).split("/");
+        const partner = partners.find(row => row.id === id);
+        if (!partner) return route.fulfill({ status: 404, json: {} });
+        if (feature === "lifecycle") {
+          if (method === "POST") {
+            const body = route.request().postDataJSON();
+            assert.equal(body.expectedVersion, lifecycleVersion);
+            assert.equal(body.action, "start_review");
+            assert.ok(body.reason.trim());
+            lifecycleVersion++;
+            partner.partnerStatus = "documents_review"; partner.lifecycle = "under_review";
+            return route.fulfill({ json: { lifecycle: partner.lifecycle, version: lifecycleVersion } });
+          }
+          return route.fulfill({ json: { history: { available: true, commandsAvailable: true, version: lifecycleVersion } } });
+        }
+        if (feature === "profile") {
+          if (profileDenied) return route.fulfill({ status: 403, json: {} });
+          if (method === "PATCH") {
+            writes++;
+            const data = route.request().postDataJSON();
+            assert.equal(Object.hasOwn(data, "userId"), false);
+            assert.equal(Object.hasOwn(data, "ownerUserId"), false);
+            Object.assign(profiles[id], data);
+            partner.companyName = profiles[id].companyName;
+          }
+          if (holdNext && id === "a") {
+            holdNext = false; readStarted?.();
+            await new Promise<void>(resolve => { pendingRead = resolve; });
+          }
+          return route.fulfill({ json: { profile: profiles[id], companyId: partner.companyId, unavailableFields: ["operatingTimezone"],
+            owner: { id: `owner-${id}`, fullName: `Synthetic owner ${id}`, email: `owner-${id}@example.test` } } }).catch(() => {});
+        }
+        if (feature === "readiness" || feature === "commitments") {
+          if (optionalUnavailable) return route.fulfill({ status: 503, json: {} });
+          return route.fulfill({ json: feature === "commitments" ? { bids: [], assignments: [{ id: "assignment", quoteId: "synthetic-quote", status: "accepted" }], services: [] }
+            : { dimensions: { companyApproval: { state: "ready", reasons: [] }, jobFit: { state: "unknown", reasons: [] } },
+              dispatchable: false, resources: { available: true, activeVehicles: 2, activeStaff: 3 },
+              history: { available: true, events: [], legacyHistory: [] } } });
+        }
+        if (feature === "participation") {
+          const body = route.request().postDataJSON();
+          assert.equal(Object.hasOwn(body, "reviewed"), false, "strict participation command");
+          partner.participation = { ...body, reviewed: true, version: body.version + 1 };
+          return route.fulfill({ json: partner });
+        }
+        return route.fulfill({ json: { partner, legacyProfileAccess: false } });
+      });
+      const path = "/admin/dashboard/partners";
+      await page.goto(`${base}${path}?lang=${lang}&lifecycle=applied`);
+      await page.getByRole("table").waitFor();
+      assert.equal(await page.getByText("Synthetic Mover B", { exact: true }).count(), 0);
+      const search = page.getByRole("textbox", { name: es ? "Buscar empresa, zona o responsable" : "Search company, area or owner" });
+      await search.fill("CDMX");
+      await page.getByRole("link", { name: /Synthetic Mover A/ }).first().click();
+      const shell = await page.getByTestId("persistent-shell").elementHandle();
+      assert.equal(new URL(page.url()).searchParams.get("q"), "CDMX");
+      await page.getByLabel(es ? "Motivo del cambio" : "Reason for change", { exact: true }).fill("Scoped onboarding review");
+      await page.getByRole("button", { name: es ? "Aplicar cambio de etapa" : "Apply lifecycle change", exact: true }).click();
+      await page.getByText(es ? "Etapa actualizada." : "Lifecycle updated.", { exact: true }).waitFor();
+      assert.equal(partners[0].lifecycle, "under_review");
+      await page.getByRole("switch", { name: es ? "Elegible para nuevas oportunidades" : "Eligible for new opportunities" }).check();
+      await page.getByRole("button", { name: es ? "Guardar configuración" : "Save configuration", exact: true }).click();
+      await page.getByRole("status").filter({ hasText: es ? "Configuración guardada" : "Configuration saved" }).waitFor();
+      await page.getByRole("link", { name: es ? "Información general y cobertura" : "General information & coverage", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await page.waitForURL(url => url.searchParams.get("section") === "general");
+      assert.equal(await shell!.evaluate(element => element.isConnected), true, "section navigation preserves the shell DOM");
+      await page.getByLabel(es ? "Zona horaria" : "Operating timezone", { exact: true }).waitFor();
+      assert.equal(await page.getByLabel(es ? "Zona horaria" : "Operating timezone", { exact: true }).isDisabled(), true, "unprepared scheduling does not block editable General fields");
+      await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).fill("Saved canonical Mover");
+      await page.getByRole("button", { name: es ? "Guardar perfil" : "Save profile" }).click();
+      await page.getByRole("status").filter({ hasText: es ? "Perfil guardado" : "Profile saved" }).waitFor();
+      assert.equal(writes, 1);
+      await page.getByRole("heading", { name: "Saved canonical Mover", exact: true }).waitFor();
+      await page.reload();
+      assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Saved canonical Mover");
+      await page.getByText("owner-a@example.test", { exact: true }).waitFor();
+      await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).fill("UNSAVED ROLE DRAFT");
+      await page.evaluate(() => (window as any).setMoverTestScope());
+      await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).waitFor();
+      assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Saved canonical Mover");
+      for (const section of ["finance", "quality", "documents", "jobs"]) {
+        await page.goto(`${base}${path}/a?lang=${lang}&section=${section}`);
+        if (section === "finance" || section === "quality") await page.getByText(es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED", { exact: true }).waitFor();
+        if (section === "jobs") await page.getByRole("link", { name: /synthetic-quote/ }).waitFor();
+        if (section === "documents") {
+          await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).click();
+          assert.equal(new URL(page.url()).searchParams.get("partner"), "a");
+          await page.getByRole("heading", { name: es ? "Documentos de Movers" : "Mover documents", exact: true }).waitFor();
+          await page.goBack();
+          await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).waitFor();
+        }
+      }
+      for (const [resource, text] of [["fleet", "vehicles"], ["personnel", "personnel"], ["calendar", "calendar"]]) {
+        await page.goto(`${base}${path}/b?lang=${lang}&resource=${resource}`);
+        await page.getByText(`Scoped ${text}: Synthetic Mover B`, { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, "mobile workspace fits viewport");
+      }
+      optionalUnavailable = true;
+      await page.goto(`${base}${path}/a?lang=${lang}`);
+      await page.getByRole("heading", { name: "Saved canonical Mover", exact: true }).waitFor();
+      await page.getByText(es ? /Preparación no disponible/ : /Readiness unavailable/).first().waitFor();
+      await page.getByRole("link", { name: es ? "Información general y cobertura" : "General information & coverage", exact: true }).click();
+      await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).waitFor();
+      profileDenied = true;
+      await page.reload();
+      await page.getByRole("alert").filter({ hasText: es ? "Acceso denegado" : "access was denied" }).waitFor();
+      await page.getByRole("heading", { name: "Saved canonical Mover", exact: true }).waitFor();
+      profileDenied = false;
+      holdNext = true;
+      const started = new Promise<void>(resolve => { readStarted = resolve; });
+      await page.goto(`${base}${path}/a?lang=${lang}&section=general`);
+      await started;
+      await page.goto(`${base}${path}/b?lang=${lang}&section=general`);
+      await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).waitFor();
+      pendingRead?.();
+      assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Synthetic Mover B");
+      await page.goto(`${base}/admin/dashboard/movers/old-user?lang=${lang}&section=documents#documents`);
+      await page.waitForURL(url => url.pathname === `${path}/a`);
+      await page.getByRole("link", { name: es ? "Abrir cola filtrada" : "Open scoped review queue" }).waitFor();
+      assert.equal(await shell!.evaluate(element => element.isConnected).catch(() => false), false, "reload deliberately replaces fixture shell");
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -3,9 +3,9 @@ import type { Page } from "playwright";
 
 export function operationsPartnerFixture() {
   const partners = [
-    { id: "operations-a", companyName: "Synthetic Operations Fleet", isInternal: true, partnerStatus: "active", serviceAreas: ["CDMX"], companyId: "company-a", companyActive: true, eligibleDirectAllocation: false, eligibleBidding: false,
+    { id: "operations-a", companyName: "Synthetic Operations Fleet", isInternal: true, partnerStatus: "active", lifecycle: "active", serviceAreas: ["CDMX"], companyId: "company-a", companyActive: true, eligibleDirectAllocation: false, eligibleBidding: false,
       participation: { reviewed: false, enabled: false, directAllocation: false, bidding: false, version: 0 } },
-    { id: "operations-b", companyName: "Synthetic External Partner", isInternal: false, partnerStatus: "active", serviceAreas: [], companyId: "company-b", companyActive: true, eligibleDirectAllocation: false, eligibleBidding: false,
+    { id: "operations-b", companyName: "Synthetic External Partner", isInternal: false, partnerStatus: "pending", lifecycle: "applied", serviceAreas: [], companyId: "company-b", companyActive: true, eligibleDirectAllocation: false, eligibleBidding: false,
       participation: { reviewed: false, enabled: false, directAllocation: false, bidding: false, version: 0 } },
   ];
   const writes: any[] = [];
@@ -19,6 +19,8 @@ export function operationsPartnerFixture() {
       const partner = partners.find(p => p.id === id);
       if (!partner) return {};
       if (suffix === "resources") return path.endsWith("calendar") ? { vehicles: [], crews: [], schedules: [], exceptions: [], assignments: [] } : [];
+      if (suffix === "readiness") return { dimensions: {}, dispatchable: false, resources: { available: false, activeVehicles: null, activeStaff: null } };
+      if (suffix === "commitments") return { bids: [{ id: "historical-bid", quoteId: "historical-quote", status: "submitted" }], assignments: [{ id: "accepted", quoteId: "historical-quote", status: "accepted" }], services: [] };
       if (method === "PUT") {
         writes.push(body);
         partner.isInternal = body.isInternal;
@@ -35,23 +37,25 @@ export function operationsPartnerFixture() {
 export async function checkOperationsPartners(page: Page, origin: string, fixture: ReturnType<typeof operationsPartnerFixture>) {
   const base = "/admin/dashboard/partners";
   await page.goto(origin + base);
-  await page.getByRole("heading", { name: /Movers de operaciones|Operations Movers/ }).waitFor();
+  await page.getByRole("heading", { name: /Directorio de Movers|Mover directory/ }).waitFor();
   const header = await page.locator("header").first().elementHandle();
-  const search = page.getByPlaceholder(/Buscar empresa|Search company/);
+  const search = page.getByRole("textbox", { name: /Buscar empresa|Search company/ });
   await search.fill("not-an-existing-company");
-  await page.getByText(/Ninguna empresa coincide|No companies match/).waitFor();
+  await page.getByText(/No hay empresas para estos filtros|No companies match/).waitFor();
   await search.fill("CDMX");
   assert.equal(await page.getByText("Synthetic External Partner", { exact: true }).count(), 0);
   await search.fill("");
-  await page.getByRole("combobox", { name: /Filtrar por participación|Filter by participation/ }).selectOption("internal");
+  await page.getByRole("combobox", { name: /Filtrar por etapa|Filter by lifecycle/ }).click();
+  await page.getByRole("option", { name: /Activo|Active/, exact: true }).click();
   assert.equal(await page.getByText("Synthetic External Partner", { exact: true }).count(), 0);
-  await page.getByRole("combobox", { name: /Filtrar por participación|Filter by participation/ }).selectOption("all");
-  await page.locator(`main a[href="${base}/operations-a"]`).click();
+  await page.getByRole("combobox", { name: /Filtrar por etapa|Filter by lifecycle/ }).click();
+  await page.getByRole("option", { name: /Todas las etapas|All lifecycle stages/ }).click();
+  await page.locator(`main a[href^="${base}/operations-a?"]`).first().click();
   await page.getByRole("heading", { name: "Synthetic Operations Fleet", exact: true }).waitFor();
   assert.equal(await header!.evaluate(el => el.isConnected), true, "directory/detail preserve shell");
   const enabled = page.getByRole("switch", { name: /Elegible para nuevas|Eligible for new/ });
   const direct = page.getByRole("switch", { name: /Asignación directa|Direct allocation/ });
-  const bidding = page.getByRole("switch", { name: /Cotización competitiva|Bidding/ });
+  const bidding = page.getByRole("switch", { name: /Ofertas competitivas|Competitive bidding/ });
   assert.equal(await enabled.isEnabled(), true, "setup-needed can receive first review");
   await enabled.check();
   await direct.check();
@@ -63,18 +67,31 @@ export async function checkOperationsPartners(page: Page, origin: string, fixtur
   await direct.waitFor();
   assert.equal(await direct.isChecked(), true, "saved settings survive reload");
   assert.equal(await bidding.isChecked(), false, "independent bidding flag survives reload");
-  await page.locator(`nav a[href="${base}/operations-a?resource=fleet"]`).click();
-  await page.getByText(/Flota operativa|Operating fleet/, { exact: true }).waitFor();
+  await page.getByRole("link", { name: /Vehículos|Vehicles/, exact: true }).click();
+  await page.getByRole("heading", { name: /Flotilla operativa|Operating fleet/, exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: /Agregar vehículo|Add vehicle/ }).count(), 0, "Operations reused resource views are read-only");
-  await page.locator(`nav a[href="${base}/operations-a?resource=personnel"]`).click();
-  await page.getByText(/Personal operativo|Operational crew/, { exact: true }).waitFor();
-  await page.locator(`nav a[href="${base}/operations-a?resource=calendar"]`).click();
+  await page.getByRole("link", { name: /Conductores y personal|Drivers & staff/, exact: true }).click();
+  await page.getByRole("heading", { name: /Personal operativo|Operational personnel/, exact: true }).waitFor();
+  await page.getByRole("link", { name: /Disponibilidad|Availability/, exact: true }).click();
   await page.getByRole("heading", { name: /Calendario operativo|Operations calendar/ }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, "partner detail fits mobile");
+  // The persistent dashboard animates its desktop sidebar margin. Measure the
+  // settled mobile layout, not the intermediate desktop-to-phone transition.
+  await page.waitForFunction(() => {
+    const main = document.querySelector("main.dashboard-content");
+    return !!main && main.getBoundingClientRect().left < 1;
+  });
+  const overflow = await page.evaluate(() => ({
+    width: document.documentElement.scrollWidth, viewport: innerWidth,
+    elements: Array.from(document.querySelectorAll("main *")).filter(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.right > innerWidth + 1;
+    }).slice(0, 12).map(element => ({ tag: element.tagName, className: element.className, width: element.getBoundingClientRect().width, right: element.getBoundingClientRect().right })),
+  }));
+  assert.ok(overflow.width <= overflow.viewport + 1, `partner detail fits mobile: ${JSON.stringify(overflow)}`);
   await page.setViewportSize({ width: 1365, height: 768 });
-  await page.getByRole("button", { name: /Todos los socios|All partners/, exact: true }).click();
-  await page.locator(`main a[href="${base}/operations-b"]`).click();
+  await page.getByRole("link", { name: /Directorio de Movers|Mover directory/, exact: true }).click();
+  await page.locator(`main a[href^="${base}/operations-b?"]`).first().click();
   await page.getByRole("heading", { name: "Synthetic External Partner", exact: true }).waitFor();
   assert.equal(await enabled.isChecked(), false, "company change discards old draft");
   assert.equal(await direct.isChecked(), false);
@@ -91,7 +108,7 @@ export async function checkOperationsPartners(page: Page, origin: string, fixtur
   await page.goto(origin + base + "/operations-a");
   await started;
   await page.locator(`aside a[href="${base}"]`).click();
-  await page.locator(`main a[href="${base}/operations-b"]`).click();
+  await page.locator(`main a[href^="${base}/operations-b?"]`).first().click();
   await page.getByRole("heading", { name: "Synthetic External Partner", exact: true }).waitFor();
   releaseOldRead();
   await page.unroute(oldPath);
@@ -99,19 +116,19 @@ export async function checkOperationsPartners(page: Page, origin: string, fixtur
   assert.equal(await enabled.isChecked(), false);
   await page.goto(origin + "/admin/dashboard/movers");
   await page.waitForURL(url => url.pathname === base);
-  await page.getByRole("heading", { name: /Movers de operaciones|Operations Movers/ }).waitFor();
+  await page.getByRole("heading", { name: /Directorio de Movers|Mover directory/ }).waitFor();
   const pattern = "**/api/admin/operations/partners";
   await page.route(pattern, route => route.fulfill({ status: 503, json: { message: "Synthetic failure" } }));
   await page.reload();
-  await page.getByRole("alert").filter({ hasText: /No se pudo cargar el directorio|Mover directory could not/ }).waitFor();
+  await page.getByRole("alert").filter({ hasText: /No se pudo cargar el directorio|directory could not/ }).waitFor();
   await page.unroute(pattern);
-  await page.getByRole("button", { name: /Intentar de nuevo|Try again/ }).click();
+  await page.getByRole("button", { name: /Reintentar|Retry/ }).click();
   await page.getByText("Synthetic Operations Fleet", { exact: true }).waitFor();
   await page.getByRole("button", { name: /Toggle Language/ }).click();
-  await page.getByRole("heading", { name: "Operations Movers", exact: true }).waitFor();
-  await page.getByPlaceholder("Search company or service area").waitFor();
+  await page.getByRole("heading", { name: "Mover directory", exact: true }).waitFor();
+  await page.getByPlaceholder("Company, service area or reviewer").waitFor();
   await page.getByRole("button", { name: /Toggle Language/ }).click();
-  await page.getByRole("heading", { name: "Movers de operaciones", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Directorio de Movers", exact: true }).waitFor();
   fixture.legacyProfileAccess = false;
   await page.goto(origin + base + "/operations-b");
   await page.getByRole("heading", { name: "Synthetic External Partner", exact: true }).waitFor();

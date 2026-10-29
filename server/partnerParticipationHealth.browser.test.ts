@@ -55,27 +55,29 @@ test("unavailable participation setup is explicit and read-only in ES/EN, with d
       });
       await page.route("**/api/admin/operations/partners**", async route => {
         if (route.request().method() !== "GET") { writes++; return route.fulfill({ status: 409, json: { message: "Blocked" } }); }
-        const detail = new URL(route.request().url()).pathname.endsWith("/fixture-partner");
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith("/readiness")) return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+        if (path.endsWith("/commitments")) return route.fulfill({ json: { bids: [], services: [], assignments: [{ id: "fixture-assignment", quoteId: "fixture-quote", status: "accepted" }] } });
+        const detail = path.endsWith("/fixture-partner");
         return route.fulfill({ json: detail ? { partner: partner(), legacyProfileAccess: false,
           commitments: { bids: [], services: [], assignments: [{ id: "fixture-assignment", quoteId: "fixture-quote", status: "accepted" }] } }
           : { partners: [partner()] } });
       });
       const base = `http://127.0.0.1:${address.port}/admin/dashboard/partners`;
-      const warning = lang === "es" ? /La configuración de participación no está disponible/ : /Participation setup is unavailable/;
+      const warning = lang === "es" ? /configuración opcional de participación no está disponible/ : /Optional participation configuration is unavailable/;
       await page.goto(`${base}?lang=${lang}`);
       await page.getByText("Synthetic Mover", { exact: true }).waitFor();
-      await page.getByText(warning).first().waitFor();
       await page.goto(`${base}/fixture-partner?lang=${lang}`);
       await page.getByText(warning).first().waitFor();
       const save = page.getByRole("button", { name: lang === "es" ? "Guardar configuración" : "Save configuration", exact: true });
       assert.equal(await save.isDisabled(), true);
       assert.equal(await page.getByRole("switch").count(), 4);
       for (const control of await page.getByRole("switch").all()) assert.equal(await control.isDisabled(), true);
-      assert.equal(await page.getByRole("link", { name: lang === "es" ? "Flota" : "Fleet", exact: true }).count(), 1);
+      await page.getByRole("link", { name: lang === "es" ? "Trabajos" : "Jobs", exact: true }).click();
       await page.getByRole("link", { name: /fixture-quote/ }).waitFor();
       assert.equal(writes, 0);
       unavailable = false;
-      await page.reload();
+      await page.goto(`${base}/fixture-partner?lang=${lang}`);
       await page.getByRole("button", { name: lang === "es" ? "Guardar configuración" : "Save configuration", exact: true }).waitFor();
       assert.equal(await save.isEnabled(), true, "Omitted flag preserves ordinary unreviewed-partner behavior");
       assert.deepEqual(errors, []);

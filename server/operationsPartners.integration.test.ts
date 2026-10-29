@@ -121,10 +121,10 @@ test("isolated partner configuration, authorization, migration, sourcing and com
       () => storage.adminFinalApproval(quote.id, actors.operator),
       () => respondToAssignment({ assignmentId: pendingAssignment.id, moverProfileId: partner.id, actorId: actors.owner, response: "accepted" }),
     ]) await assert.rejects(command, /read-only|not reviewed/);
-    const detail = await ok(await request(`${base}/${partner.id}`));
-    assert.equal(detail.commitments.bids[0].id, bid.id);
-    assert.equal(detail.commitments.assignments[0].status, "accepted");
-    assert.equal(detail.commitments.services[0].id, service.id);
+    const detail = await ok(await request(`${base}/${partner.id}/commitments`));
+    assert.equal(detail.bids[0].id, bid.id);
+    assert.equal(detail.assignments[0].status, "accepted");
+    assert.equal(detail.services[0].id, service.id);
     assert.equal((await db.select().from(quoteInvitations)).length, 1);
     assert.equal((await db.select().from(quoteBids).where(eq(quoteBids.id, bid.id)))[0].status, "submitted");
     assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);
@@ -153,7 +153,8 @@ test("isolated partner configuration, authorization, migration, sourcing and com
       }
       const detail = await ok(await request(`${base}/${partner.id}`));
       assert.equal(detail.partner.participationAvailable, false);
-      assert.ok(detail.commitments.assignments.some((row: any) => row.id === assignment.id), "existing commitments remain readable");
+      const commitments = await ok(await request(`${base}/${partner.id}/commitments`));
+      assert.ok(commitments.assignments.some((row: any) => row.id === assignment.id), "existing commitments remain readable");
       assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);
       assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 409);
       await assert.rejects(() => assertPartnerEligibility(partner.id, "directAllocation"), /setup is unavailable/);

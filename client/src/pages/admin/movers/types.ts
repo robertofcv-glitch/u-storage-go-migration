@@ -1,0 +1,41 @@
+export type Lifecycle = "applied" | "under_review" | "active" | "deactivated" | "unknown";
+export type MoverSection = "overview" | "general" | "documents" | "personnel" | "fleet" | "availability" | "jobs" | "finance" | "quality";
+export type ReadinessState = "ready" | "blocked" | "unknown" | "unavailable";
+export type ReadinessDimension = { state: ReadinessState; reasons: string[] };
+export type Readiness = {
+  lifecycle?: Lifecycle;
+  label?: { es: string; en: string };
+  dimensions: Record<string, ReadinessDimension>;
+  dispatchable?: boolean;
+  reasons?: string[];
+  methods?: Record<string, unknown>;
+  documents?: { compliant?: boolean; requirements?: unknown[]; waiverAvailable?: boolean };
+  resources?: { available: boolean; activeVehicles: number | null; activeStaff: number | null };
+  history?: unknown;
+};
+export type Participation = { reviewed: boolean; enabled: boolean; directAllocation: boolean; bidding: boolean; version: number };
+export type Owner = { id: string; fullName: string | null; email: string | null } | null;
+export type Partner = {
+  id: string; companyName: string; isInternal: boolean; partnerStatus: string;
+  serviceAreas: string[]; participation: Participation; companyId: string | null;
+  participationAvailable?: boolean; eligibleDirectAllocation?: boolean; eligibleBidding?: boolean;
+  companyActive?: boolean; classification?: string | null; operatingTimezone?: string | null;
+  travelBufferMinutes?: number | null; turnaroundBufferMinutes?: number | null;
+  lifecycle?: Lifecycle; lifecycleLabel?: { es: string; en: string }; createdAt?: string | null; stageChangedAt?: string | null;
+  reviewOwner?: Owner; readiness?: { state: "unavailable"; reason: string };
+  lastReviewedBy?: Owner; lastReviewedAt?: string | null;
+};
+export type DirectoryResponse = { partners: Partner[] };
+export type Commitment = { id: string; quoteId: string; status: string };
+export type Commitments = { bids: Commitment[]; assignments: Commitment[]; services: Commitment[] };
+export type DetailResponse = { partner: Partner; legacyProfileAccess?: boolean; commitments?: Commitments };
+export type MoverProfile = {
+  id?: string; companyName: string; businessEmail: string | null; contactPhone: string | null;
+  contactWhatsApp: string | null; website: string | null; description: string | null; taxId: string | null;
+  insuranceInfo: string | null; serviceAreas: string[] | null; moveTypes: string[] | null; vehicleTypes: string[] | null;
+  fleetSize: number | null; crewSize: number | null; yearsInBusiness: number | null; operatingHours: string | null;
+  operatingTimezone: string | null; serviceCapabilities: string[] | null; travelBufferMinutes: number | null;
+  turnaroundBufferMinutes: number | null;
+};
+export type ProfileResponse = { profile: MoverProfile; owner: Owner; companyId: string | null; unavailableFields?: string[] };
+export type CommitmentsResponse = Commitments;

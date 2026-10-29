@@ -76,7 +76,7 @@ const AdminQuoteDetails = lazy(() => import("@/pages/admin/AdminQuoteDetails"));
 const AdminUstorage = lazy(() => import("@/pages/admin/AdminUstorage"));
 const AdminWorkflowStatuses = lazy(() => import("@/pages/admin/AdminWorkflowStatuses"));
 const AdminUserDetails = lazy(() => import("@/pages/admin/AdminUserDetails"));
-const AdminMoverDetails = lazy(() => import("@/pages/admin/AdminMoverDetails"));
+const MoverCompatibility = lazy(() => import("@/pages/admin/MoverCompatibility"));
 const AdminPartners = lazy(() => import("@/pages/admin/AdminPartners"));
 const AdminAdminDetails = lazy(() => import("@/pages/admin/AdminAdminDetails"));
 const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
@@ -171,8 +171,8 @@ function Router() {
               <Route path="/admin/dashboard/roles" component={AdminPlatformRoles} />
               <Route path="/admin/dashboard/users"><Redirect to="/admin/dashboard/usuarios?tab=users" /></Route>
               <Route path="/admin/dashboard/users/:userId" component={AdminUserDetails} />
-               <Route path="/admin/dashboard/movers"><Redirect to="/admin/dashboard/usuarios?tab=companies&ckind=partner" /></Route>
-              <Route path="/admin/dashboard/movers/:moverId" component={AdminMoverDetails} />
+                <Route path="/admin/dashboard/movers"><LegacyMoverDirectory /></Route>
+               <Route path="/admin/dashboard/movers/:moverId" component={MoverCompatibility} />
               {/* Administrator lists now live in the Organization command center.
                   Keep this URL as a deep-link-compatible redirect. */}
               <Route path="/admin/dashboard/admins"><Redirect to="/admin/dashboard/usuarios?tab=administration" /></Route>
@@ -240,6 +240,11 @@ function Router() {
     </Switch>
     </Suspense>
   );
+}
+
+function LegacyMoverDirectory() {
+  const search = window.location.search;
+  return <Redirect to={`/admin/dashboard/partners${search}`} />;
 }
 
 // Keep the component type stable even for the membership-only company route.
