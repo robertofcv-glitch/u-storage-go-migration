@@ -13,3 +13,13 @@ quote lifecycle or commercial rules.
 
 **How to apply:** Preserve this separation during future sales-workspace changes.
 Share data projections and existing permissions rather than copying workflows.
+
+Place Resumen comercial in its own first section under Ventas, rather than
+embedding the commercial overview in the operational Sales pages.
+
+**Why:** The user asked to move the summary to a new top Sales section and
+"leave the rest of the workspaces for work and not summaries."
+
+**How to apply:** Keep commercial summaries together and retain working actions,
+lists and filters on the other Sales pages. This does not request a redesign of
+other workspace families or changes to commercial calculations.
