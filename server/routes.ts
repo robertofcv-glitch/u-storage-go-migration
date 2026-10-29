@@ -121,6 +121,7 @@ import { createClaraReply } from "./services/claraRecovery";
 import { loadClaraContext, timeClaraStage } from "./services/claraContext";
 import { logEvent } from "./privateLogging";
 import { quoteReadStage } from "./quoteReadDiagnostics";
+import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
@@ -4379,8 +4380,7 @@ export async function registerRoutes(
       // impersonation, never use the impersonated customer's identity.
       res.set("Cache-Control", "no-store").json(await getSalesAttribution(getCallerUserId(req)!));
     } catch (error) {
-      logEvent("quote.list_failed", { error }, "error");
-      res.status(503).json({ code: "SALES_ATTRIBUTION_UNAVAILABLE", message: "Submission attribution could not be verified. Please retry." });
+      quoteFeatureReadFailure(res, error, "quote-sales-attribution", "SALES_ATTRIBUTION_UNAVAILABLE");
     }
   });
 
@@ -5380,7 +5380,7 @@ export async function registerRoutes(
       const workspace = await reviewQuote(req.params.quoteId);
       if (!workspace) return res.status(404).json({ message: "Quote not found" });
       res.json(workspace);
-    } catch (error: any) { res.status(500).json({ message: error.message }); }
+    } catch (error) { quoteFeatureReadFailure(res, error, "quote-review-workspace"); }
   });
 
   app.get("/api/admin/quotes/:quoteId/addon-catalog", ...reviewAdmin, async (req, res) => {

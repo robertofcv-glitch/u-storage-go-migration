@@ -10,6 +10,7 @@ import { SourcingError, selectDirect, respondDirect, cancelDirect, sourcingSumma
 import { biddingPreview, biddingSummary, openRound, closeRound, respondBid, selectBid, fallbackToDirect,
   partnerBidInvitations, sendBidInvitation, parkBidInvitation } from "./services/sourcingBidding";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
+import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 
 export function registerSourcingRouter() {
   const r = Router();
@@ -23,7 +24,10 @@ export function registerSourcingRouter() {
   };
   r.get("/admin/quotes/:quoteId/sourcing", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    try { res.json(await sourcingSummary(req.params.quoteId)); } catch (e) { errors(res, e); }
+    try { res.json(await sourcingSummary(req.params.quoteId)); } catch (e) {
+      if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
+      return quoteFeatureReadFailure(res, e, "quote-sourcing");
+    }
   });
   r.get("/admin/quotes/:quoteId/sourcing/partners", ...admin, async (_req, res) => {
     try {
@@ -42,7 +46,10 @@ export function registerSourcingRouter() {
     try { res.json(await biddingPreview(req.params.quoteId)); } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/sourcing/bidding", ...admin, async (req, res) => {
-    try { res.json(await biddingSummary(req.params.quoteId)); } catch (e) { errors(res, e); }
+    try { res.json(await biddingSummary(req.params.quoteId)); } catch (e) {
+      if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
+      return quoteFeatureReadFailure(res, e, "quote-sourcing-bidding");
+    }
   });
   for (const [name, action] of Object.entries({ open: openRound, close: closeRound, select: selectBid, fallback: fallbackToDirect })) {
     r.post(`/admin/quotes/:quoteId/sourcing/bidding/${name}`, ...admin, async (req, res) => {

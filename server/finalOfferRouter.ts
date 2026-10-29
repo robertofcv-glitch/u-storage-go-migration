@@ -15,6 +15,7 @@ import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { finalOfferShare } from "@shared/finalOfferDelivery";
 import { configuredAppointmentCity } from "./services/cityAppointments";
+import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -46,7 +47,10 @@ export function registerFinalOfferRouter() {
             reason: m.reason },
             whatsapp: { ready: false, reason: "sender_and_template_approval_unverified" } };
         })() });
-    } catch (e) { errors(res, e); }
+    } catch (e) {
+      if (e instanceof FinalOfferError || e instanceof TokuError || e instanceof z.ZodError) return errors(res, e);
+      return quoteFeatureReadFailure(res, e, "quote-final-review");
+    }
   });
   r.patch("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try { res.json(await saveFinalReview(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }

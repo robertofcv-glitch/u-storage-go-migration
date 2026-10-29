@@ -22,7 +22,12 @@ export const quoteReadDependencies = {
   "quote-acquisition": [quotes],
 } as const;
 export type QuoteReadStage = keyof typeof quoteReadDependencies;
-export const quoteReadStages = new Set<string>(Object.keys(quoteReadDependencies));
+export const quoteFeatureReadStages = [
+  "quote-sales-attribution", "quote-review-workspace", "quote-final-review",
+  "quote-sourcing", "quote-sourcing-bidding",
+] as const;
+export type QuoteFeatureReadStage = typeof quoteFeatureReadStages[number];
+export const quoteReadStages = new Set<string>([...Object.keys(quoteReadDependencies), ...quoteFeatureReadStages]);
 export const quoteReadIdentifiers = new Set<string>(
   Object.values(quoteReadDependencies).flatMap(tables => tables.flatMap(table =>
     Object.values(getTableColumns(table)).map(column => `${getTableName(table)}.${column.name}`))),

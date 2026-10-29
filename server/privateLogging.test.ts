@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { spawnSync } from "node:child_process";
 import { installPrivateConsole, logEvent, normalizedRoute, requestLogging, safeErrorMetadata } from "./privateLogging";
+import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 
 const privateValues = ["fixture-password", "fixture-reset-token", "fixture-auth-key",
   "fixture-person@example.invalid", "Fixture Customer", "Fixture Private Address",
@@ -103,6 +104,7 @@ test("sales attribution failures stay unavailable and expose only safe transacti
       getCallerUserId: () => "synthetic-staff",
       getSalesAttribution: async () => { if (unavailable) throw failure; return attribution; },
       logEvent,
+      quoteFeatureReadFailure,
     });
     const res = {
       statusCode: 200, body: undefined as any, cache: "",
@@ -120,8 +122,10 @@ test("sales attribution failures stay unavailable and expose only safe transacti
     assert.equal(res.body.code, "SALES_ATTRIBUTION_UNAVAILABLE");
     assert.equal(res.body.mine, undefined, "failed history reads are never empty sales totals");
     const record = JSON.parse(lines[0]);
-    assert.equal(record.event, "quote.list_failed");
+    assert.equal(record.event, "quote.read_failed");
     assert.equal(record.code, "25001");
+    assert.equal(record.stage, "quote-sales-attribution");
+    assert.equal(record.supportReference, res.body.supportReference);
     assert.equal(record.message, undefined);
     assertPrivate(lines);
   } finally { restore(); }
