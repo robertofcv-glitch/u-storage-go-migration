@@ -1,5 +1,17 @@
 # Session recovery
 
+## Temporary current-identity connectivity
+
+See [the 2026-10-29 incident report](account-connectivity-incident-2026-10-29.md)
+for the published evidence, transport findings, bounded identity-read recovery
+and an authorized read-only acceptance procedure. Current-identity GETs alone
+use two delayed retries (1 and 3 seconds), with a 15-second deadline per attempt.
+During a failed initial/background check, cached identity is withheld and the UI
+shows reconnecting, then manual retry. Polling/focus/reconnect/mounts cannot
+reset an exhausted budget. Session query destruction cancels old work.
+Schema/verification/account denials are not transient retries; neither original
+actions nor token/sign-out operations use this policy.
+
 ## Navigation and classification
 
 - `ClerkShell` retains managed Clerk's host-derived key, proxy URL, branded
@@ -42,6 +54,10 @@ quote-access callbacks remain explicit public flows; deliberate quote-access
 account switching retains its existing continuation.
 
 ## Verification and limits
+
+The records below describe the earlier expiry-only change. Current connectivity
+recovery checks and their separate navigation baseline result are recorded in
+the linked 2026-10-29 incident report.
 
 - `server/sessionRecovery.test.ts`: classification, concurrent work, stale session
   responses, late bodies, failed sign-out and non-replay.

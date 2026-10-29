@@ -9,7 +9,8 @@ const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
 export function IdentityAccessStatus() {
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
-  const { identityError, retryIdentity, logout } = useAuth();
+  const { identityError, retryIdentity, logout, identityRecoveryState } = useAuth();
+  const reconnecting = identityRecoveryState === "reconnecting";
   const isEmbedded = window.top !== window.self;
   const [retrying, setRetrying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -19,7 +20,7 @@ export function IdentityAccessStatus() {
     ? errorInfo.requestId : null;
   const requiresStaffSignup = errorInfo?.code === "STAFF_SIGNUP_REQUIRED";
   const requiresVerification = !requiresStaffSignup && errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED";
-  const connectionUnavailable = errorInfo?.status === 503 || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
+  const connectionUnavailable = [429, 502, 503, 504].includes(errorInfo?.status || 0) || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
   const copy = isSpanish
     ? requiresStaffSignup
@@ -119,8 +120,14 @@ export function IdentityAccessStatus() {
       <section role="alert" className="usg-access-card">
         <div className="usg-access-rule" />
         <p className="usg-access-eyebrow">{copy.eyebrow}</p>
-        <h1>{copy.title}</h1>
-        <p className="usg-access-description">{copy.description}</p>
+        <h1>{reconnecting ? (isSpanish ? "Reconectando tu cuenta…" : "Reconnecting your account…") : copy.title}</h1>
+        <p className="usg-access-description">{reconnecting
+          ? (isSpanish ? "La comprobación de tu cuenta falló temporalmente. Estamos reintentando con un límite. El acceso privado permanece cerrado; no se reenviará ninguna acción."
+            : "Account verification temporarily failed. We’re retrying a limited number of times. Private access stays closed; no action will be resubmitted.")
+          : connectionUnavailable
+            ? (isSpanish ? "No pudimos verificar tu cuenta. Los reintentos automáticos terminaron o no aplican. Esto no confirma que tu sesión haya caducado. Puedes reintentar manualmente."
+              : "We couldn’t verify your account. Automatic retries have stopped or do not apply. This does not confirm that your session expired. You can retry manually.")
+            : copy.description}</p>
         {supportReference && (
           <p className="mt-3 break-all text-xs text-muted-foreground">
             {isSpanish ? "Referencia de soporte" : "Support reference"}: {supportReference}
@@ -128,8 +135,8 @@ export function IdentityAccessStatus() {
         )}
         {actionError && <p role="status" className="mt-4 text-sm text-destructive">{actionError}</p>}
         <div className="usg-access-actions">
-          <Button onClick={handleRetry} disabled={retrying || signingOut} className="usg-access-primary">
-            {retrying ? (isSpanish ? "Conectando…" : "Connecting…") : copy.retry}
+          <Button onClick={handleRetry} disabled={reconnecting || retrying || signingOut} className="usg-access-primary">
+            {reconnecting || retrying ? (isSpanish ? "Conectando…" : "Connecting…") : copy.retry}
           </Button>
           <Button asChild variant="outline" className="usg-access-account">
             <a

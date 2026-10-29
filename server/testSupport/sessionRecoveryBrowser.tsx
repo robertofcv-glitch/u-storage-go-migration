@@ -9,11 +9,18 @@ import { ProtectedRoute, MoverRoute, AdminRoute } from "../../client/src/compone
 import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
 import ManagedAccount from "../../client/src/pages/ManagedAccount";
 import { useAuth } from "../../client/src/hooks/useAuth";
+import { useCurrentIdentity } from "../../client/src/hooks/useAuth";
 import { apiRequest } from "../../client/src/lib/queryClient";
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
 
 void i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "en");
+function IdentityObserver() {
+  const identity = useCurrentIdentity();
+  (window as any).__readIdentity = identity.refetch;
+  (window as any).__identityUser = identity.data?.user?.id;
+  return null;
+}
 function Private() {
   const [details, setDetails] = useState(false);
   const query = useQuery({ queryKey: ["/api/private"] });
@@ -40,7 +47,7 @@ function Login() {
   }}>Deliberate login</button>;
 }
 createRoot(document.getElementById("root")!).render(<Router base={import.meta.env.BASE_URL.replace(/\/$/, "")}><ClerkProvider publishableKey="pk_test_c3ludGhldGljLmV4YW1wbGUuY29tJA">
-  <SessionRecoveryBoundary><SessionQueries><PartnerCompanyProvider><Switch>
+  <SessionRecoveryBoundary><SessionQueries><IdentityObserver /><IdentityObserver /><PartnerCompanyProvider><Switch>
     <Route path="/" component={Public} />
     <Route path="/sign-in" component={Login} />
     <Route path="/account/*?" component={ManagedAccount} />

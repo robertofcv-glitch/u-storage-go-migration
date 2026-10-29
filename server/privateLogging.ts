@@ -26,6 +26,7 @@ const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir"
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
 const codes = new Set([
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
    "23505", "23503", "42501", "42P01", "42703", "25001", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001", "28P01", "28000",
   "rate_limit_exceeded", "invalid_api_key", "authentication_error",
   "permission_error", "overloaded_error", "invalid_request_error",
@@ -90,6 +91,8 @@ export function logEvent(event: Event, metadata: {
   durationMs?: number; requestId?: string; port?: number; stage?: string;
   result?: string; reason?: string; component?: string; missingCount?: number;
   accountMode?: string;
+  failureClass?: string;
+  stageDurationMs?: number;
   resultCount?: number; catalogMode?: string;
   quoteStage?: string;
   missingIdentifiers?: readonly string[];
@@ -121,6 +124,10 @@ export function logEvent(event: Event, metadata: {
      || (event === "quote.persistence_failed" && metadata.reason === "storage-measurements-unavailable"))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
+  if (event.startsWith("auth.") && metadata.failureClass && ["provider-timeout", "provider-transport",
+    "provider-throttled", "provider-failure", "provider-rejected", "provider-unknown"].includes(metadata.failureClass)) record.failureClass = metadata.failureClass;
+  if (event.startsWith("auth.") && typeof metadata.stageDurationMs === "number" && Number.isFinite(metadata.stageDurationMs) && metadata.stageDurationMs >= 0)
+    record.stageDurationMs = Math.min(Math.round(metadata.stageDurationMs), 3600000);
   if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;
   if (metadata.quoteStage && ["readiness", "draft-lock", "draft-lookup", "draft-save", "submit", "claim"].includes(metadata.quoteStage)) record.quoteStage = metadata.quoteStage;
   for (const key of ["status", "durationMs", "port", "missingCount", "resultCount"] as const) {

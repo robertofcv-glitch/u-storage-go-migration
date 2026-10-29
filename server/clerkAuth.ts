@@ -12,6 +12,7 @@ import { inspectAccountSchema } from "./accountReadiness";
 import { applyApprovedStaffSigninRepair } from "./staffSigninRepair";
 import { logEvent, normalizedRoute, safeErrorMetadata } from "./privateLogging";
 import { hasStaffPrivileges, staffSignupReady, staffSignupResponse, requireCompletedStaffSignup } from "./staffSignup";
+import { observeProviderRead, providerFailure } from "./providerIdentityDiagnostics";
 declare global {
   namespace Express {
     interface Request { user?: { claims: { sub: string } } }
@@ -92,6 +93,10 @@ export async function setupAuth(app: Express) {
   }
   app.use("/api", async (req, res, next) => {
     let step = "provider-session";
+    const started = performance.now();
+    let stageStarted = started;
+    const stage = (value: string) => { step = value; stageStarted = performance.now(); };
+    res.set("Cache-Control", "no-store");
     try {
       const auth = getAuth(req);
       if (!auth.userId) return next();
@@ -111,13 +116,15 @@ export async function setupAuth(app: Express) {
         });
       }
       // Reject revoked sessions rather than accepting an old, still-valid cookie.
-      const providerSession = await clerkClient.sessions.getSession(auth.sessionId!);
+      stage("provider-session");
+      const providerSession = await observeProviderRead(() => clerkClient.sessions.getSession(auth.sessionId!));
       if (providerSession.status !== "active" || providerSession.userId !== auth.userId) {
-        logEvent("auth.access_blocked", { stage: step, reason: "session-revoked", status: 401 }, "warn");
+        logEvent("auth.access_blocked", { stage: step, reason: "session-revoked", status: 401,
+          stageDurationMs: performance.now() - stageStarted }, "warn");
         return res.status(401).json({ message: "Session revoked" });
       }
-      step = "provider-user";
-      const providerUser = await clerkClient.users.getUser(auth.userId);
+      stage("provider-user");
+      const providerUser = await observeProviderRead(() => clerkClient.users.getUser(auth.userId));
       if (providerUser.id !== auth.userId) {
         logEvent("auth.access_blocked", { stage: step, reason: "identity-mismatch", status: 401 }, "warn");
         return res.status(401).json({ message: "Identity mismatch" });
@@ -127,14 +134,14 @@ export async function setupAuth(app: Express) {
         logEvent("auth.access_blocked", { stage: step, reason: "email-unverified", status: 403 }, "warn");
         return res.status(403).json({ code: "EMAIL_VERIFICATION_REQUIRED", message: "Verify your email before continuing." });
       }
-      step = "local-identity";
+      stage("local-identity");
       const user = await provisionVerifiedIdentity({
         subject: providerUser.id, email: email.emailAddress, verified: true,
         // Names are descriptive data only, never identity/linking/role evidence.
         firstName: suppliedAccountName(providerUser.unsafeMetadata?.accountFirstName) || suppliedAccountName(providerUser.firstName),
         lastName: suppliedAccountName(providerUser.unsafeMetadata?.accountLastName) || suppliedAccountName(providerUser.lastName),
       });
-      step = "preferences";
+      stage("preferences");
       const preferences = (req as any).session;
       if (preferences.clerkSessionId !== auth.sessionId) {
         for (const key of ["impersonatedUser", "originalAdminUser", "emailUser", "activePlatformRole", "activePartnerCompanyId"]) delete preferences[key];
@@ -156,12 +163,18 @@ export async function setupAuth(app: Express) {
       // operating restrictions are enforced by the application routes.
       step = "identity-ready";
       if (req.path === "/impersonate/current") {
-        logEvent("auth.identity_connected", { stage: step, result: "ready" });
+        logEvent("auth.identity_connected", { result: "ready", durationMs: performance.now() - started });
       }
       next();
     } catch (error) {
+      // Capture before any secondary schema inspection changes the timing.
+      const stageDurationMs = performance.now() - stageStarted;
+      const durationMs = performance.now() - started;
+      const classification = step === "provider-session" || step === "provider-user" ? providerFailure(error) : undefined;
+      const failureStatus = error instanceof IdentityProvisioningError ? (error.code === "ACCOUNT_UNAVAILABLE" ? 401 : 409) : 503;
+      logEvent("auth.identity_failed", { error, stage: step, status: failureStatus,
+        route: normalizedRoute(req), stageDurationMs, durationMs, failureClass: classification?.failureClass }, "error");
       await inspectFailedDatabaseDependency(error);
-      logEvent("auth.identity_failed", {error, stage: step}, "error");
       if (error instanceof IdentityProvisioningError) {
         logEvent("auth.access_blocked", {
           stage: step,
@@ -172,7 +185,8 @@ export async function setupAuth(app: Express) {
           code: error.code, message: "This account requires an operator review before it can be connected.",
         });
       }
-      res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable" });
+      res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable",
+        ...(classification ? { retryable: classification.failureClass !== "provider-rejected" } : {}) });
     }
   });
   for (const path of ["/api/auth/register", "/api/auth/email-login", "/api/auth/forgot-password",

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth as useClerkAuth, useClerk } from "@clerk/react";
 import { sessionLogout } from "@/lib/sessionRecovery";
+import { identityRetryDelays, transientIdentityFailure } from "@/lib/identityReadRecovery";
 
 export interface UserWithRoles {
   partnerProfileSuspended?: boolean;
@@ -30,15 +31,19 @@ export const currentIdentityQueryKey = (sessionId: string | null) =>
   ["/api/impersonate/current", sessionId ?? "signed-out"] as const;
 
 async function fetchCurrentIdentity({ signal }: { signal: AbortSignal }): Promise<CurrentIdentity> {
+  const readFailure = (error?: unknown): never => {
+    if (signal.aborted) throw new DOMException("Identity read cancelled", "AbortError");
+    const malformed = error instanceof SyntaxError;
+    throw Object.assign(new Error(malformed ? "Invalid account response." : "The account connection is temporarily unavailable."), {
+      status: 503, code: malformed ? "IDENTITY_BRIDGE_UNAVAILABLE" : "IDENTITY_NETWORK_UNAVAILABLE",
+    });
+  };
   let response: Response;
   try {
-    response = await fetch("/api/impersonate/current", { credentials: "include", signal });
-  } catch {
-    const error = new Error("The account connection is temporarily unavailable.") as Error & { status: number; code: string };
-    error.status = 503;
-    error.code = "IDENTITY_BRIDGE_UNAVAILABLE";
-    throw error;
-  }
+    response = await fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/impersonate/current`, {
+      credentials: "include", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    });
+  } catch (error) { return readFailure(error); }
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({})) as {
@@ -46,21 +51,30 @@ async function fetchCurrentIdentity({ signal }: { signal: AbortSignal }): Promis
       error?: string | { code?: string; message?: string };
       code?: string;
       errorCode?: string;
+      retryable?: boolean;
     };
-    const payloadMessage = payload.message || (typeof payload.error === "string" ? payload.error : payload.error?.message);
-    const error = new Error(payloadMessage || `Account connection failed (${response.status}).`) as Error & {
+    // Provider/HTTP bodies are untrusted and can contain credentials or PII.
+    const error = new Error("Account verification unavailable.") as Error & {
       status: number;
       code: string;
       requestId?: string;
+      retryable?: boolean;
     };
     error.status = response.status;
+    if (typeof payload.retryable === "boolean") error.retryable = payload.retryable;
     const requestId = response.headers.get("X-Request-ID");
     if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) error.requestId = requestId;
-    error.code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code) || "IDENTITY_REQUEST_FAILED";
+    const code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code);
+    error.code = typeof code === "string" && [
+      "SOURCE_READ_ONLY", "ACCOUNT_SCHEMA_NOT_READY", "ACCOUNT_UNAVAILABLE", "ACCOUNT_RESTRICTED",
+      "ACCOUNT_LINK_REVIEW_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "STAFF_SIGNUP_REQUIRED",
+      "IDENTITY_UNAVAILABLE_provider-session", "IDENTITY_UNAVAILABLE_provider-user",
+      "IDENTITY_UNAVAILABLE_local-identity", "IDENTITY_UNAVAILABLE_preferences", "IDENTITY_UNAVAILABLE_account-response",
+    ].includes(code) ? code : "IDENTITY_REQUEST_FAILED";
     throw error;
   }
 
-  const identity = await response.json() as CurrentIdentity;
+  const identity = await response.json().catch(readFailure) as CurrentIdentity;
   if (!identity?.user) {
     const error = new Error("The signed-in account is not available to the app yet.") as Error & { status: number; code: string };
     error.status = 503;
@@ -77,20 +91,34 @@ export function useCurrentIdentity() {
   const identityQuery = useQuery({
     queryKey,
     queryFn: fetchCurrentIdentity,
-    retry: false,
+    retry: (count, error) => count < identityRetryDelays.length && transientIdentityFailure(error),
+    retryDelay: count => identityRetryDelays[Math.min(count, identityRetryDelays.length - 1)],
+    networkMode: "always",
     // Error/status screens also observe this query. Retrying on their mount
     // clears the error, unmounts the screen, and creates an endless retry loop.
     // Recovery is explicit via refetch, or a new Clerk-session query key.
     retryOnMount: false,
+    refetchOnMount: false,
     staleTime: 30000,
-    refetchOnWindowFocus: "always",
-    refetchInterval: 15000,
-    enabled: isLoaded && !!isSignedIn,
+    refetchOnWindowFocus: query => query.state.error || query.state.fetchFailureCount ? false : "always",
+    refetchOnReconnect: query => !query.state.error && !query.state.fetchFailureCount,
+    refetchInterval: query => query.state.error || query.state.fetchFailureCount ? false : 15000,
+    enabled: isLoaded && !!activeSessionId,
   });
+  const failed = identityQuery.failureCount > 0 || !!identityQuery.error;
+  const failure = identityQuery.error || identityQuery.failureReason;
+  const reconnecting = failed && identityQuery.isFetching && transientIdentityFailure(failure);
+  const recoveryState = reconnecting ? "reconnecting" : failed ? "exhausted" : "ready";
+  const retryIdentity = () => identityQuery.refetch({ cancelRefetch: false });
 
   return {
     ...identityQuery,
-    data: isSignedIn ? identityQuery.data : undefined,
+    // Cached identity is not authorization while the current read is failing.
+    data: isSignedIn && !failed ? identityQuery.data : undefined,
+    error: failed ? failure : null,
+    isLoading: identityQuery.isLoading && !failed,
+    recoveryState,
+    refetch: retryIdentity,
     isLoaded,
     isSignedIn: !!isSignedIn,
     sessionId: activeSessionId,
@@ -122,6 +150,7 @@ export function useAuth() {
     isImpersonated: identity.data?.isImpersonated || false,
     error: identity.error,
     identityError: identity.error,
+    identityRecoveryState: identity.recoveryState,
     retryIdentity: identity.refetch,
     identityQueryKey: identity.queryKey,
     sessionId: identity.sessionId,

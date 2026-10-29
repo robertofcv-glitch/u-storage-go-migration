@@ -47,6 +47,9 @@ const salesOnly = process.env.NAV_SALES_ONLY === "1";
 const scrollOnly = process.env.NAV_SCROLL_ONLY === "1";
 const mobileAudit = process.env.NAV_MOBILE_AUDIT === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
+// Unlike NAV_BASELINE, this compares only the auth hook while retaining every
+// current assertion. Useful for separating identity changes from stale fixtures.
+const authSourceRef = process.env.NAV_AUTH_SOURCE_REF;
 
 test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000 : 300_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dashboard-navigation-"));
@@ -68,6 +71,8 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
       },
       resolveId(source) { if (source.startsWith("@clerk/react")) return "\0synthetic-clerk"; },
       load(id) {
+        if (authSourceRef && id.endsWith("/client/src/hooks/useAuth.tsx"))
+          return execFileSync("git", ["show", `${authSourceRef}:client/src/hooks/useAuth.tsx`], { encoding: "utf8" });
         if (baseline && [
           "/client/src/App.tsx", "/client/src/components/layout/DashboardLayout.tsx",
           "/client/src/contexts/PartnerCompanyContext.tsx", "/client/src/hooks/useAuth.tsx", "/client/src/lib/queryClient.ts",

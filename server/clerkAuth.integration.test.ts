@@ -9,6 +9,7 @@ import { requireAdmin } from "./authMiddleware";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
 import { eq } from "drizzle-orm";
+import { requestLogging, installPrivateConsole } from "./privateLogging";
 
 // Real app bridge and authorization, controlled provider assertions only.
 test("fresh verified cookie journeys: denied escalation, onboarding, revoked sessions and root APIs", async () => {
@@ -26,14 +27,22 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
     ["root",{email:INITIAL_ADMIN_EMAIL,verified:true}],
   ]);
   let revoked = false;
-  mock.method(clerkClient.sessions,"getSession",async(sid:string)=>({status:revoked?"revoked":"active",userId:sid}));
+  let inactiveStatus = "revoked";
+  let providerError: unknown;
+  let providerUserError: unknown;
+  mock.method(clerkClient.sessions,"getSession",async(sid:string)=>{
+    if (providerError) throw providerError;
+    return {status:revoked?inactiveStatus:"active",userId:sid};
+  });
   mock.method(clerkClient.users,"getUser",async(subject:string)=>{
+    if (providerUserError) throw providerUserError;
     const identity=identities.get(subject)!;
     return {id:subject,passwordEnabled:true,primaryEmailAddressId:"primary",emailAddresses:[{
       id:"primary",emailAddress:identity.email,verification:{status:identity.verified?"verified":"unverified"},
     }]};
   });
   const app=express();
+  app.use(requestLogging);
   app.use(express.json());
   app.use((req,_res,next)=>{
     const subject=/fixture_provider=(\w+)/.exec(req.headers.cookie||"")?.[1];
@@ -54,6 +63,35 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
     ...(body?{body:JSON.stringify(body)}:{}),
   });
   try {
+    const lines: string[] = [];
+    const restore = installPrivateConsole(line => lines.push(line));
+    try {
+      for (const status of [429, 503, 401, 404]) {
+        providerError = Object.assign(new Error("synthetic-private-token"), { status });
+        const response = await request("client", "/api/impersonate/current");
+        assert.equal(response.status, 503, "provider rejection is not browser-session revocation");
+        const body = await response.json();
+        assert.equal(body.code, "IDENTITY_UNAVAILABLE_provider-session");
+        assert.equal(body.retryable, status === 429 || status === 503);
+        const entry = lines.map(line => JSON.parse(line)).findLast(record => record.event === "auth.identity_failed");
+        assert.equal(entry.requestId, response.headers.get("X-Request-ID"));
+        assert.equal(entry.stage, "provider-session");
+        assert.equal(entry.providerStatus, status);
+        assert.ok(entry.stageDurationMs >= 0);
+        assert.ok(!JSON.stringify(body).includes("synthetic-private-token"));
+      }
+      assert.ok(!lines.join("").includes("synthetic-private-token"));
+      providerError = undefined;
+      providerUserError = Object.assign(new Error("synthetic-private-token"), { code: "ETIMEDOUT" });
+      const userResponse = await request("client", "/api/impersonate/current");
+      assert.equal(userResponse.status, 503);
+      assert.equal((await userResponse.json()).code, "IDENTITY_UNAVAILABLE_provider-user");
+      const userFailure = lines.map(line => JSON.parse(line)).findLast(record => record.event === "auth.identity_failed");
+      assert.equal(userFailure.stage, "provider-user");
+      assert.equal(userFailure.failureClass, "provider-timeout");
+      assert.equal(userFailure.requestId, userResponse.headers.get("X-Request-ID"));
+      assert.equal((await db.select().from(users)).length, 0, "unavailable verification never provisions local identity");
+    } finally { providerError = undefined; providerUserError = undefined; restore(); }
     assert.equal((await request("unverified","/api/impersonate/current")).status,403);
     assert.equal((await db.select().from(users)).length,0);
     const ordinary=await request("client","/api/impersonate/current");
@@ -90,6 +128,8 @@ test("fresh verified cookie journeys: denied escalation, onboarding, revoked ses
       assert.equal((await request("client",path,"POST",{email:INITIAL_ADMIN_EMAIL,password:"old",role:"admin"})).status,410);
     }
     revoked=true;
+    assert.equal((await request("client","/api/my-quotes")).status,401);
+    inactiveStatus = "expired";
     assert.equal((await request("client","/api/my-quotes")).status,401);
     assert.equal((await db.select().from(quotes)).length,0);
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));mock.restoreAll();}
