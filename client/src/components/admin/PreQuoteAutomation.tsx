@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { PreQuoteAutomationStatus } from "../../../../shared/preQuoteCommunications";
+import { preQuoteTemplatePreview } from "@shared/preQuoteCommunications";
 
 const statusQueryKey = ["/api/admin/pre-quote-communications"];
 const pauseReasons: Record<string, [string, string]> = {
@@ -80,7 +81,7 @@ function TemplatePreview({
           const subject = isEmail
             ? (spanish ? template.subjectEs : template.subjectEn)
             : (spanish ? template.subjectEs : template.subjectEn);
-          const body = spanish ? template.bodyEs : template.bodyEn;
+          const body = preQuoteTemplatePreview(spanish ? template.bodyEs : template.bodyEn, language);
           return (
             <section
               key={language}
@@ -330,8 +331,8 @@ export default function PreQuoteAutomation() {
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {isEs
-                  ? "Plantillas administradas por el sistema; los campos entre llaves se completan al enviar."
-                  : "System-managed templates; brace placeholders are filled in at send time."}
+                  ? "Plantillas del sistema. Los datos se fijan al enviar la solicitud; las secciones opcionales vacías se omiten."
+                  : "System-managed templates. Details are frozen on submission; empty optional sections are omitted."}
               </p>
             </div>
           </div>

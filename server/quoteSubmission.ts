@@ -3,7 +3,7 @@ import { Router } from "express";
 import { Pool } from "pg";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
-import { quotes, guestQuoteSubmissions, inventoryItems } from "@shared/schema";
+import { quotes, guestQuoteSubmissions, inventoryItems, quoteServices, services } from "@shared/schema";
 import { quoteAccessCopy, quoteAccessRequestSchema, quoteContactEmailSchema, validQuoteSubmission } from "@shared/quoteSubmission";
 import { getActiveUserId } from "./authMiddleware";
 import { isAuthenticated } from "./clerkAuth";
@@ -21,6 +21,7 @@ import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClo
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
 import { readExistingStorageMetadata } from "./services/existingStorageMetadata";
+import type { AncillaryService } from "@shared/ancillaryServices";
 
 const copyFor = (req: any) => quoteAccessCopy[req.get("accept-language")?.startsWith("en") ? "en" : "es"];
 // Lock waiters must not exhaust the storage pool that the winning request
@@ -104,8 +105,11 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       // A retry receives a receipt, never the private quote or inventory.
       if (!quote.isPartial) return submission || quote.userId === userId
         ? storageReceipt(quote) : null;
-      await validateAncillarySubmission(tx, quote);
+      const ancillary = await validateAncillarySubmission(tx, quote);
       const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+      const requestedServices = await tx.select({ name: services.name, nameEs: services.nameEs })
+        .from(quoteServices).innerJoin(services, eq(services.id, quoteServices.serviceId))
+        .where(eq(quoteServices.quoteId, quote.id)).orderBy(services.id);
       const measuredQuote = await readExistingStorageMetadata(quote, tx);
       if (!validQuoteSubmission(measuredQuote, inventory, !quote.userId)) throw new Error("INVALID_SUBMISSION");
       await resolveQuoteEligibility({isPartial:false}, quote, tx, true);
@@ -135,7 +139,16 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
         });
       }
       await enqueuePreQuoteReceipts(tx, quote,
-        req.get("accept-language")?.startsWith("en") ? "en" : "es", emailAvailability);
+        req.get("accept-language")?.startsWith("en") ? "en" : "es", emailAvailability, {
+          inventory: inventory.map(item => ({ itemName: item.itemName, quantity: item.quantity })),
+          services: [...requestedServices, ...ancillary.selected.map((service: AncillaryService) => ({
+            name: service.name, nameEs: service.nameEs,
+            items: Object.entries(service.itemQuantities || {}).map(([id, quantity]) => {
+              const item = service.items!.find(item => item.id === id)!;
+              return { name: item.name, nameEs: item.nameEs, quantity };
+            }),
+          }))],
+        });
       return storageReceipt({ ...quote, updatedAt: submittedAt });
     });
     if (!receipt) { res.status(403).json({ message: copyFor(req).denied }); return; }

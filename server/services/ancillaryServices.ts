@@ -246,4 +246,5 @@ export async function validateAncillarySubmission(tx: any, quote: any) {
     if (service.pricingMode !== "catalog" && Object.keys(quantities).length)
       throw error("Service pricing changed; review the quantities before submitting.");
   }
+  return review;
 }

@@ -9,7 +9,13 @@ messages. Quote ownership and email verification requirements are unchanged.
 
 The email confirms receipt of the pre-quote only: it does not promise a final
 price, a storage reservation, a confirmed move or payment. It includes the folio,
-origin/destination and availability window. Replies use the dedicated U-Storage
+customer name/email/phone when saved, origin/destination, requested availability
+and ranked preferred dates, inventory item names and quantities, requested
+service/add-on names (including catalog item quantities), and customer notes.
+Optional empty sections are omitted. Dates are explicitly **not confirmed**;
+there is no invented response deadline. The Spanish introduction is:
+“Recibimos tu pre-cotización. Nuestro equipo revisará los detalles y se pondrá en contacto contigo.”
+English conveys the same commitment. Replies use the dedicated U-Storage
 Go support mailbox. The existing Gmail transport creates a quote-linked inbox
 ticket and preserves the automated message and subsequent human replies.
 
@@ -17,6 +23,33 @@ Communications → Automated Communications shows the system-managed ES/EN
 templates, actual email readiness, queue counts and WhatsApp draft. WhatsApp is
 always `not_configured`: no provider calls or activation controls. A connected
 provider and its required template approvals are separate work.
+
+## Snapshot and privacy contract
+
+The successful public `/api/quotes/:id/submit` transaction (also used by the
+authenticated `/api/quotes/:id/link-user` alias) reads the saved quote, inventory,
+service links and validated ancillary selections. It projects only names and
+quantities, then renders and inserts the receipt before committing. Submission
+body overrides are not an alternate data source. Draft saving and legacy
+one-step quote creation do not gain notification eligibility.
+
+The outbox continues storing `to`, `language`, `subject`, `text`, and `html`;
+no new column, raw private snapshot or payload migration is needed. The worker
+sends the stored HTML, never re-reads edited quote/catalog values or re-renders
+old payloads. Existing payloads retain their original content. Conflict-ignore
+and quote-row locking preserve one receipt identity per quote/channel, including
+concurrent retries. Held historical payloads are not enriched or replayed.
+
+Excluded: inventory notes (their authorship may be internal), staff/admin notes,
+review/contact-outcome evidence, prices/estimates, storage unit/contract/payment
+metadata, catalog descriptions, prices and internal IDs. Customer `clientNotes`
+are included verbatim as escaped text. Single-pass interpolation prevents
+customer-provided `{{placeholders}}` from being interpreted; all body HTML is
+escaped and subject CR/LF is removed.
+
+The Automated Communications preview uses the same ES/EN templates and explains
+the optional section placeholders. It is a template illustration, not evidence
+that any customer message was dispatched.
 
 ## Schema preparation and next owner publish
 
@@ -73,3 +106,6 @@ acceptance is not evidence of actual Gmail acceptance or customer delivery.
 Production receipt creation and real Gmail round-trip require the owner publish
 and separately approved mailbox activation. No real customer send is performed
 as part of development verification.
+
+See [the quote-email verification report](quote-email-verification.md) for the
+recipient/sender matrix, tested boundaries and readiness evidence.

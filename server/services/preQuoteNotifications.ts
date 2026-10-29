@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { preQuoteNotifications, quotes } from "@shared/schema";
-import { PRE_QUOTE_EVENT, preQuoteTemplates, type PreQuoteAutomationStatus } from "@shared/preQuoteCommunications";
+import { PRE_QUOTE_EVENT, preQuoteTemplates, type PreQuoteAutomationStatus, type PreQuoteReceiptDetails } from "@shared/preQuoteCommunications";
 import { quoteContactEmailSchema } from "@shared/quoteSubmission";
 import { SUPPORT_MAILBOX } from "@shared/emailInbox";
 import { migrationMode } from "../migrationSafety";
@@ -20,8 +20,13 @@ type ReceiptPayload = {
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 
-export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en"): ReceiptPayload {
+export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}): ReceiptPayload {
   const template = preQuoteTemplates.find(item => item.channel === channel)!;
+  const es = language === "es";
+  const line = (label: string, value?: string | null) => value?.trim() ? `${label}: ${value.trim()}\n` : "";
+  const section = (label: string, rows: string[]) => rows.length ? `\n${label}:\n${rows.map(row => `- ${row}`).join("\n")}\n` : "";
+  const email = quoteContactEmailSchema.safeParse(quote.contactEmail);
+  const serviceName = (item: { name: string; nameEs?: string | null }) => (es ? item.nameEs || item.name : item.name).trim();
   // Replace once, before HTML escaping: user input cannot inject placeholders,
   // markup, links, mail headers or script into the acknowledgement.
   const values: Record<string, string> = {
@@ -29,11 +34,24 @@ export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp
     reference: quote.quoteNumber || quote.id,
     origin: quote.fromAddress, destination: quote.toAddress,
     start: quote.moveAvailabilityStart || "", end: quote.moveAvailabilityEnd || "",
+    contact: line(es ? "Nombre" : "Name", quote.contactName)
+      + line(es ? "Correo" : "Email", email.success ? email.data : null)
+      + line(es ? "Teléfono" : "Phone", quote.contactPhone),
+    route: line(es ? "Origen" : "Origin", quote.fromAddress) + line(es ? "Destino" : "Destination", quote.toAddress),
+    dates: line(es ? "Disponibilidad solicitada (sin confirmar)" : "Requested availability (not confirmed)",
+      [quote.moveAvailabilityStart, quote.moveAvailabilityEnd].filter(Boolean).join(" — "))
+      + line(es ? "Fechas preferidas (sin confirmar)" : "Preferred dates (not confirmed)", quote.preferredMoveDates?.join(", ")),
+    inventory: section(es ? "Inventario solicitado" : "Requested inventory", (details.inventory || [])
+      .filter(item => item.itemName.trim() && item.quantity != null && item.quantity > 0)
+      .map(item => `${item.itemName.trim()} × ${item.quantity}`)),
+    services: section(es ? "Servicios adicionales solicitados" : "Requested additional services", (details.services || [])
+      .filter(item => serviceName(item)).map(item => serviceName(item) + (item.items?.length
+        ? ` (${item.items.map(part => `${serviceName(part)} × ${part.quantity}`).join(", ")})` : ""))),
+    notes: quote.clientNotes?.trim() ? `\n${es ? "Notas del cliente" : "Customer notes"}:\n${quote.clientNotes.trim()}\n` : "",
   };
   const interpolate = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] || "");
   const text = interpolate(language === "es" ? template.bodyEs : template.bodyEn);
   const subject = interpolate(language === "es" ? template.subjectEs : template.subjectEn).replace(/[\r\n]/g, " ");
-  const email = quoteContactEmailSchema.safeParse(quote.contactEmail);
   return {
     to: channel === "email" ? (email.success ? email.data : null) : quote.contactPhone?.trim() || null,
     language, subject, text,
@@ -62,6 +80,7 @@ export async function preQuoteEmailAvailability(): Promise<PreQuoteAutomationSta
 export async function enqueuePreQuoteReceipts(
   tx: Pick<typeof db, "insert">, quote: Quote, language: "es" | "en",
   email: PreQuoteAutomationStatus["email"],
+  details: PreQuoteReceiptDetails = {},
 ) {
   if (!preQuoteNotificationSchemaReady()) {
     logEvent("quote.notification_failed", { result: "blocked" }, "warn");
@@ -69,7 +88,7 @@ export async function enqueuePreQuoteReceipts(
   }
   const expiresAt = new Date(Date.now() + 24 * 60 * 60_000);
   for (const channel of ["email", "whatsapp"] as const) {
-    const payload = renderPreQuoteReceipt(quote, channel, language);
+    const payload = renderPreQuoteReceipt(quote, channel, language, details);
     await tx.insert(preQuoteNotifications).values({
       id: `pre-quote:${quote.id}:${channel}`, quoteId: quote.id, channel, payload, expiresAt,
       state: channel === "whatsapp" ? "not_configured" : !payload.to ? "skipped" : email.state === "ready" ? "pending" : "held",

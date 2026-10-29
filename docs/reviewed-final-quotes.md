@@ -1,5 +1,10 @@
 # Reviewed final quotes
 
+For the separate intake acknowledgment, sender/recipient contract and evidence
+limits, see [quote-email verification](quote-email-verification.md) and
+[pre-quote communications](pre-quote-communications.md). Submitting a pre-quote
+does not prepare/send a reviewed offer, establish a price or confirm a booking.
+
 Final quotes use the existing sales stages; preparation alone remains **In review**.
 Sending is **provider accepted**, never proof of delivery or reading. Confirmed
 still requires verified funds covering 100% of the final amount in the quoted

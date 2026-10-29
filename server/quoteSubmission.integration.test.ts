@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { companies, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects } from "@shared/schema";
+import { companies, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
@@ -189,6 +189,36 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       const response = await request(`/api/quotes/${assisted.id}/submit`, assisted.input);
       assert.equal(response.status, 403);
       assert.equal((await storage.getQuote(assisted.id))?.isPartial, true);
+      assert.equal((await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, assisted.id))).length, 0);
+    });
+    await t.test("guest and signed-in ES/EN receipts freeze saved public inventory, services, contact and notes, not submit-body overrides", async () => {
+      for (const subject of [undefined, "origin"]) for (const language of ["es", "en"]) {
+        const input = { ...fields(undefined, subject ? provider[subject].email : `details-${language}@example.test`),
+          contactPhone: "+525500001234", clientNotes: "Customer <fragile> & {{reference}}" };
+        const saved = await draft(input, subject);
+        const [service] = await db.insert(services).values({ name: "Requested service", nameEs: "Servicio solicitado",
+          description: "PRIVATE DESCRIPTION", basePrice: "987654" }).returning();
+        await db.insert(quoteServices).values({ quoteId: saved.id, serviceId: service.id });
+        await db.update(quotes).set({ adminNotes: "PRIVATE ADMIN", finalPrice: "987654" }).where(eq(quotes.id, saved.id));
+        const response = await request(`/api/quotes/${saved.id}/submit`, { ...input, clientNotes: "UNSAVED OVERRIDE",
+          inventoryItems: [{ name: "UNSAVED OVERRIDE", quantity: 999 }] }, subject, language);
+        assert.equal(response.status, 200, await response.clone().text());
+        const [receipt] = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.id, `pre-quote:${saved.id}:email`));
+        const payload = receipt.payload as any;
+        assert.equal(payload.to, input.contactEmail);
+        assert.equal(payload.language, language);
+        for (const value of [input.contactPhone, input.contactEmail, "Synthetic chair × 3", "2035-02-02", input.clientNotes,
+          language === "es" ? "Servicio solicitado" : "Requested service"])
+          assert.ok(payload.text.includes(value), value);
+        assert.doesNotMatch(JSON.stringify(payload), /PRIVATE|987654|UNSAVED/);
+        await db.update(quotes).set({ clientNotes: "LATER EDIT", contactPhone: "999" }).where(eq(quotes.id, saved.id));
+        await db.update(inventoryItems).set({ quantity: 99 }).where(eq(inventoryItems.quoteId, saved.id));
+        await db.update(services).set({ name: "LATER EDIT", nameEs: "LATER EDIT" }).where(eq(services.id, service.id));
+        assert.equal((await request(`/api/quotes/${saved.id}/submit`, input, subject, language)).status, 200);
+        const receipts = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, saved.id));
+        assert.equal(receipts.length, 2);
+        assert.deepEqual(receipts.find(row => row.channel === "email")!.payload, payload);
+      }
     });
     const guest = await draft();
     await t.test("another guest quote uses an independent reference and quotas never alter the first receipt", async () => {
@@ -374,6 +404,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal(invalid.status, 422);
       assert.match((await invalid.json()).message, /Revisa/);
       assert.equal((await storage.getQuote(incomplete.id))?.isPartial, true);
+      assert.equal((await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, incomplete.id))).length, 0);
       assert.equal((await storage.getInventoryByQuote(incomplete.id))[0].quantity, 3);
       const failedInventorySave = await request("/api/quotes/partial", {
         ...incomplete.input, id: incomplete.id, contactEmail: "failed-correction@example.test",
@@ -439,6 +470,26 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
            assert.equal(body.quote.storageContractStatus, "existing");
            assert.equal(body.quote.storageBranchId, branch.id);
          }
+       }
+     });
+     await t.test("requested catalog services retain quantities and language without catalog pricing or private metadata", async () => {
+       await pool.query(await readFile("migrations/0025_ancillary_service_config.sql", "utf8"));
+       await pool.query(await readFile("migrations/0026_simplified_ancillary_services.sql", "utf8"));
+       await db.execute(sql`UPDATE ancillary_service_config SET configuration = configuration ||
+         '{"active":true,"customerVisible":true,"pricingMode":"catalog","fixedAmount":null,
+           "description":"PRIVATE CATALOG","descriptionEs":"PRIVATE CATALOG",
+           "items":[{"id":"small","name":"Small box","nameEs":"Caja chica","unitPrice":"9876.54","active":true}]}'::jsonb
+         WHERE id='ancillary-boxes'`);
+       for (const language of ["es", "en"]) {
+         const input = { ...fields(undefined, `catalog-${language}@example.test`), addOnIds: ["ancillary-boxes"],
+           addOnQuantities: { "ancillary-boxes": { small: 4 } } };
+         const saved = await draft(input);
+         const response = await request(`/api/quotes/${saved.id}/submit`, input, undefined, language);
+         assert.equal(response.status, 200, await response.clone().text());
+         const [receipt] = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.id, `pre-quote:${saved.id}:email`));
+         const payload = receipt.payload as any;
+         assert.match(payload.text, language === "es" ? /Cajas \(Caja chica × 4\)/ : /Boxes \(Small box × 4\)/);
+         assert.doesNotMatch(JSON.stringify(payload), /PRIVATE|9876|unitPrice|fixedAmount/);
        }
      });
      await t.test("embedded email-only and phone-only first capture persists locally; exhausted allocation budget fails atomically", async () => {
