@@ -25,4 +25,6 @@ section rather than only the page shown in the screenshot.
 **Why:** The user explicitly confirmed all Sales sections are included.
 
 **How to apply:** Verify the actual available-width behavior on all four
-destinations; a single corrected page is insufficient.
+destinations; a single corrected page is insufficient. Resumen comercial is
+not an exception: check its rendered report containers as well as its outer
+page, rather than assuming Sales route classification proves visual coverage.
