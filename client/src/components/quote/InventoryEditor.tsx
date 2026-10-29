@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatQuantity } from "@shared/numberPresentation";
 import { useClientFetch } from "@/components/client/ClientWorkspace";
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -268,8 +269,8 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
               {items.reduce((sum, item) => sum + item.quantity, 0)} {lang === 'es' ? 'artículos' : 'items'}
             </Badge>
             {items.length > 0 && !categoriesLoading && categories.length > 0 && weightEstimate.totalWeight > 0 && (
-              <Badge variant="outline" className="ml-1 border-blue-300 text-blue-700 bg-blue-50" title={lang === 'es' ? `Rango: ${weightEstimate.minWeight.toLocaleString()} - ${weightEstimate.maxWeight.toLocaleString()} kg` : `Range: ${weightEstimate.minWeight.toLocaleString()} - ${weightEstimate.maxWeight.toLocaleString()} kg`}>
-                ~{weightEstimate.totalWeight.toLocaleString()} kg
+              <Badge variant="outline" className="ml-1 border-blue-300 text-blue-700 bg-blue-50" title={lang === 'es' ? `Rango: ${formatQuantity(weightEstimate.minWeight, lang)} - ${formatQuantity(weightEstimate.maxWeight, lang)} kg` : `Range: ${formatQuantity(weightEstimate.minWeight, lang)} - ${formatQuantity(weightEstimate.maxWeight, lang)} kg`}>
+                ~{formatQuantity(weightEstimate.totalWeight, lang)} kg
               </Badge>
             )}
             {isLocked && (

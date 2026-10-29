@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { formatQuantity } from "@shared/numberPresentation";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +70,7 @@ function QuoteCard<T extends SalesQuoteRow>({
     ? new Intl.DateTimeFormat(spanish ? "es-MX" : "en-US", { dateStyle: "medium" }).format(new Date(date))
     : "—";
   const amountLabel = amount
-    ? `${Number(amount).toLocaleString(spanish ? "es-MX" : "en-US")}${currency ? ` ${currency}` : ""}`
+    ? `${formatQuantity(amount, spanish ? "es" : "en")}${currency ? ` ${currency}` : ""}`
     : "—";
   const identifier = quote.quoteNumber || quote.id;
   const origin = (quote.quoteOrigin || "").toLowerCase();

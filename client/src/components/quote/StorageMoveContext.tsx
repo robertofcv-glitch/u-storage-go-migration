@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { formatQuantity } from "@shared/numberPresentation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Building2, ExternalLink, MapPin, Navigation } from "lucide-react";
 import { getStorageMoveContext, type StorageMoveQuoteLike } from "@shared/storageMoveContext";
@@ -76,7 +77,7 @@ export function StorageMoveContext({ quote, lang, compact = false }: StorageMove
                   {extended.storageContractStatus === "existing" && <p className="mt-1 text-muted-foreground">{copy(lang, "Cliente con contrato existente", "Customer has an existing contract")}</p>}
                   {extended.storageContractStatus === "needs_unit" && <p className="mt-1 text-muted-foreground">{copy(lang, "Cliente necesita una unidad", "Customer needs a unit")}</p>}
                   {extended.storageSizeLabel && <p className="mt-1 text-muted-foreground">{copy(lang, "Tamaño recomendado", "Recommended size")}: {extended.storageSizeLabel}</p>}
-                  {unit && <p className="mt-1 text-muted-foreground">{unit.usableSizeM2} m² · {unit.dimensions || "—"} · {copy(lang, "Piso", "Floor")} {unit.floor || "—"}{unit.priceMxn != null ? ` · $${Number(unit.priceMxn).toLocaleString()} MXN/mes` : ""}</p>}
+                  {unit && <p className="mt-1 text-muted-foreground">{formatQuantity(unit.usableSizeM2, lang)} m² · {unit.dimensions || "—"} · {copy(lang, "Piso", "Floor")} {unit.floor ?? "—"}{unit.priceMxn != null ? ` · $${formatQuantity(unit.priceMxn, lang)} MXN/mes` : ""}</p>}
                   {unit?.promotion && <p className="mt-1 text-green-700">{unit.promotion}</p>}
                   {extended.storageReservationStatus === "handed_off" && <p className="mt-1 font-medium text-[#8d3f3a]">{copy(lang, "Reserva iniciada en U-Storage", "Reservation started on U-Storage")}</p>}
                 </div>

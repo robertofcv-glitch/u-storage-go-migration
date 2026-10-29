@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { formatQuantity } from "@shared/numberPresentation";
 import { quoteDateLabel } from "@shared/quoteDateDisplay";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -174,7 +175,7 @@ function SortableBidItem({ bid, rank, isAcceptable, lang, locale, onMoveToAccept
           {bid.moverProfile.companyName}
         </p>
         <p className="text-lg font-bold text-[var(--usg-ink)]">
-          ${Number(bid.amount).toLocaleString()} MXN
+          ${formatQuantity(bid.amount)} MXN
         </p>
       </div>
 

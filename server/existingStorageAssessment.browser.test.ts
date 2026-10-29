@@ -184,7 +184,8 @@ test("reference cards preserve variants and precision across both pickers, audie
       await longCard.click();
       assert.equal(await area.inputValue(), "29.1234567891");
       assert.equal(await height.inputValue(), "2.98765432109");
-      assert.match(await longCard.innerText(), /29\.12345679/);
+      assert.match(await longCard.innerText(), /29\.12/);
+      assert.doesNotMatch(await longCard.innerText(), /29\.12345679/);
       assert.match(await cards.first().innerText(), es ? /Altura/ : /height/i);
       assert.match(await cards.first().innerText(), es ? /Volumen total/ : /Total volume/);
       const grid = page.getByRole("region", { name: es ? "Tamaños de referencia" : "Reference sizes", exact: true });
@@ -217,7 +218,7 @@ test("reference cards preserve variants and precision across both pickers, audie
       await page.getByRole("button", { name: "Switch read-only" }).click();
       assert.equal(await cards.count(), 0);
       assert.equal(await area.count(), 0);
-      assert.match(await page.locator("main").innerText(), /29\.12345679 m²/);
+      assert.match(await page.locator("main").innerText(), /29\.12 m²/);
       await page.getByRole("button", { name: "Switch read-only" }).click();
       await cards.nth(16).focus();
       await cards.nth(16).click();

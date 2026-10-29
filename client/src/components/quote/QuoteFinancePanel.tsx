@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatAmount } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, Check, CircleDollarSign, Clock3, FileCheck2, RefreshCw, RotateCcw, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -27,7 +28,7 @@ type FinanceData = {
 };
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
-const money = (value?: string | null, currency = "MXN") => value == null || value === "" ? "—" : `${Number(value).toLocaleString(langLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+const money = (value?: string | null, currency = "MXN") => value == null || value === "" ? "—" : `${formatAmount(value, langLocale)} ${currency}`;
 const financeStateLabel = (lang: Lang, value?: string) => {
   const state = (value || "").toLowerCase().replaceAll("-", "_").replaceAll(" ", "_");
   if (["sent", "queued"].includes(state)) return tx(lang, "Enviado", "Sent");

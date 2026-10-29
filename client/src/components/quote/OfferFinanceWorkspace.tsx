@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatAmount } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { AlertCircle, CircleDollarSign, Clipboard, ExternalLink, Plus, RefreshCw, ShieldCheck } from "lucide-react";
@@ -48,7 +49,7 @@ type Finance = {
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN", lang: Lang = "en") => value == null || value === ""
   ? "—"
-  : `${Number(value).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+  : `${formatAmount(value, lang)} ${currency}`;
 const validHttpsUrl = (value: string) => {
   try {
     const url = new URL(value);

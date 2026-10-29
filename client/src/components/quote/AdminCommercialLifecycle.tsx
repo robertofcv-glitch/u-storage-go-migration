@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useEffect, useRef, useState } from "react";
@@ -83,7 +84,7 @@ const emptyBranchDetails = {
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
 const t = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
-const money = (value?: string | null, currency = "MXN") => value ? `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2 })} ${currency}` : "—";
+const money = (value?: string | null, currency = "MXN") => `${formatAmount(value, "en-US")} ${currency}`;
 const snapshotAddOnQuantities = (source: any): Record<string, Record<string, number>> => Object.fromEntries(
   (source?.finalReview?.ancillarySelections || [])
     .filter((item: any) => Object.prototype.hasOwnProperty.call(item, "itemQuantities") && item.itemQuantities && typeof item.itemQuantities === "object")
@@ -119,7 +120,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
   data: PaidHandoffData; lang: "es" | "en"; onService: (id: string) => void; onRetry: () => void; retrying: boolean; retryError?: string;
 }) {
   const tr = (es: string, en: string) => t(lang, es, en);
-  const currency = (amount: string | number, code: string) => `${Number(amount).toLocaleString(lang === "es" ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} ${code}`;
+  const currency = (amount: string | number, code: string) => `${formatAmount(amount, lang)} ${code}`;
   const c = data.confirmation;
   const liveReservation = c?.currentReservation;
   const displayedReservation = liveReservation || c?.reservation;
@@ -655,7 +656,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               </div>
               <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2" data-testid="review-call-sections">
                 <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Ruta y accesos", "Route and access")}</h3><p className="mt-1 break-words">{quote?.fromAddress || "—"} → {quote?.toAddress || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "Documenta piso, elevador, estacionamiento y restricciones abajo.", "Document floor, elevator, parking and constraints below.")}</p></section>
-                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Inventario y bodega", "Inventory and storage")}</h3><p className="mt-1">{quote?.homeSize || "—"} · {quote?.inventoryItems?.reduce((n, item) => n + item.quantity, 0) || 0} {t(lang, "artículos", "items")}</p><p className="mt-1">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sin bodega", "No storage")}</p>{quote?.storageExistingAreaM2 != null && <p>{quote.storageExistingAreaM2} m² × {quote.storageExistingHeightM || "—"} m</p>}</section>
+                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Inventario y bodega", "Inventory and storage")}</h3><p className="mt-1">{quote?.homeSize || "—"} · {quote?.inventoryItems?.reduce((n, item) => n + item.quantity, 0) || 0} {t(lang, "artículos", "items")}</p><p className="mt-1">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sin bodega", "No storage")}</p>{quote?.storageExistingAreaM2 != null && <p>{formatQuantity(quote.storageExistingAreaM2, lang)} m² × {formatQuantity(quote.storageExistingHeightM, lang)} m</p>}</section>
                 <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Fechas y disponibilidad", "Timing and availability")}</h3><p className="mt-1">{quote?.moveAvailabilityStart || "—"} — {quote?.moveAvailabilityEnd || "—"}</p><p className="mt-1">{t(lang, "Día preliminar", "Preliminary day")}: {quote?.moveDate?.slice(0, 10) || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "El inicio final y su zona horaria se acuerdan en la preparación.", "Agree final start and timezone during preparation.")}</p></section>
                 <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Servicios, notas y requisitos", "Services, notes and requirements")}</h3><p className="mt-1">{quote?.quoteServices?.map(item => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || t(lang, "Sin servicios base", "No base services")}</p><p className="mt-1 whitespace-pre-wrap break-words">{quote?.clientNotes || t(lang, "Sin notas guardadas", "No saved notes")}</p></section>
               </div>
@@ -913,7 +914,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                           </span>
                           <span className="block text-xs text-muted-foreground">
                             {item.pricingMode === "fixed" ? `${item.currency} ${item.fixedAmount}`
-                              : item.pricingMode === "percentage" ? `${item.percentageRate}% · ${t(lang, "del subtotal base", "of base subtotal")}`
+                              : item.pricingMode === "percentage" ? `${formatQuantity(item.percentageRate, lang)}% · ${t(lang, "del subtotal base", "of base subtotal")}`
                                 : item.pricingMode === "catalog" ? t(lang, "Catálogo por artículo", "Per-item catalog")
                                   : t(lang, "Precio pendiente de configurar", "Price pending configuration")}
                           </span>

@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatAmount } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Mail, MessageCircle, RefreshCw, Send, ShieldAlert } from "lucide-react";
@@ -35,7 +36,7 @@ type FollowupData = {
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const money = (value?: string | null, currency = "MXN") => value == null || value === "" || !Number.isFinite(Number(value))
-  ? "—" : `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+  ? "—" : `${formatAmount(value, "en-US")} ${currency}`;
 const stateLabel = (lang: Lang, state: string) => ({
   queued: tx(lang, "En cola", "Queued"),
   provider_accepted: tx(lang, "Aceptado por proveedor", "Provider accepted"),

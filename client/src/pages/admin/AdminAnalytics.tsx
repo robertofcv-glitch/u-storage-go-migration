@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { formatQuantity } from "@shared/numberPresentation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -727,7 +728,7 @@ export default function AdminAnalytics() {
                               cx="50%"
                               cy="50%"
                               outerRadius={100}
-                              label={({ source, percentage }) => `${source}: ${percentage}%`}
+                              label={({ source, percentage }) => `${source}: ${formatQuantity(percentage, lang)}%`}
                             >
                               {(marketingData?.sourceBreakdown || []).map((_, index) => (
                                 <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
@@ -789,7 +790,7 @@ export default function AdminAnalytics() {
                                   {partner.views} {lang === 'es' ? 'visitas' : 'views'}
                                 </div>
                                 <div className="text-xs text-muted-foreground">
-                                  {partner.quotes} {lang === 'es' ? 'cotizaciones' : 'quotes'} ({partner.conversionRate}%)
+                                  {partner.quotes} {lang === 'es' ? 'cotizaciones' : 'quotes'} ({formatQuantity(partner.conversionRate, lang)}%)
                                 </div>
                               </div>
                             </div>

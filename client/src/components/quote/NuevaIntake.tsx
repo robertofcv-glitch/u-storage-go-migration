@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarDays, Check, Clock3, Download, Eye, FileText, MapPin, Package, Paperclip, RefreshCw, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ type Availability = {
 type Props = { quoteId: string; quote?: any; lang: Lang };
 const copy = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const field = (value: unknown) => value == null || value === "" ? "—" : String(value);
-  const numberText = (value: unknown, lang: Lang) => value == null || value === "" || !Number.isFinite(Number(value)) ? "—" : Number(value).toLocaleString(lang === "es" ? "es-MX" : "en-US", { maximumFractionDigits: 2 });
+  const numberText = (value: unknown, lang: Lang) => formatQuantity(value, lang);
 const validPositive = (value: unknown) => {
   if (value == null || value === "" || (typeof value !== "number" && typeof value !== "string")) return null;
   const parsed = Number(value);

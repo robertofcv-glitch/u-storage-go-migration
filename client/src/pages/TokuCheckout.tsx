@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { AlertCircle, ArrowRight, CheckCircle2, CreditCard, ExternalLink, Loader2, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -237,7 +238,7 @@ export default function TokuCheckout() {
             <div className="rounded-xl border border-[#d9d0df] bg-white/70 p-4 sm:p-5">
               <div className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{copy.concept}</div>
               <div className="mt-1 text-lg font-semibold leading-6">{data.concept}</div>
-              <div className="mt-4 flex items-end justify-between gap-3 border-t border-[#e8e0eb] pt-4"><span className="text-sm text-[#6d6075]">{copy.amount}</span><span className="font-mono text-3xl font-bold tracking-tight">{new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US", { style: "currency", currency: data.currency, maximumFractionDigits: 2 }).format(Number(data.amount))}</span></div>
+              <div className="mt-4 flex items-end justify-between gap-3 border-t border-[#e8e0eb] pt-4"><span className="text-sm text-[#6d6075]">{copy.amount}</span><span className="font-mono text-3xl font-bold tracking-tight">{presentationNumberFormatter(lang, { style: "currency", currency: data.currency, minimumFractionDigits: 2 }).format(data.amount)}</span></div>
             </div>
             {!expired && !isPaid && !sessionCompleteAwaitingWebhook && !data.dryRun && !data.canPay && <Alert className="border-amber-300 bg-amber-50 text-amber-950"><AlertCircle className="h-4 w-4"/><AlertDescription><strong>{copy.blocked}.</strong> {copy.blockedCopy} {copy.status}: {publicStatusLabel(data.status, lang)}</AlertDescription></Alert>}
             {canStart && <div className="space-y-5">

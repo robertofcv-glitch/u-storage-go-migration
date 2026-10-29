@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { PLATFORM_PHONE } from '@shared/platformContact';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -102,7 +103,7 @@ async function createPdfBuffer(data: QuoteDataForPdf, language: 'es' | 'en'): Pr
     addLocationInfo(doc, quote, moveContext, t, language);
     addInventorySection(doc, inventory, t);
     addServicesSection(doc, services, addOns, t, language);
-    addPricingSection(doc, quote, t);
+    addPricingSection(doc, quote, t, language);
     addFooter(doc, t);
 
     doc.end();
@@ -445,9 +446,9 @@ function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; n
     };
     for (const addon of addOns) {
       const price = addon.pricingMode === "fixed" && addon.fixedAmount != null
-        ? `${addon.fixedAmount} ${addon.currency} · ${es ? "propuesto" : "proposed"}`
+        ? `${formatAmount(addon.fixedAmount, language)} ${addon.currency} · ${es ? "propuesto" : "proposed"}`
         : addon.pricingMode === "percentage"
-          ? `${addon.percentageRate}% · ${es ? "subtotal base antes de impuestos y adicionales" : "base subtotal before taxes and extras"}`
+          ? `${formatQuantity(addon.percentageRate, language)}% · ${es ? "subtotal base antes de impuestos y adicionales" : "base subtotal before taxes and extras"}`
           : es ? "Precio pendiente de configurar" : "Price pending configuration";
       scopeLine(`• ${es ? addon.nameEs || addon.name : addon.name} · ${price}`);
       for (const [id, quantity] of Object.entries(addon.itemQuantities || {})) {
@@ -462,7 +463,7 @@ function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; n
   }
 }
 
-function addPricingSection(doc: PDFKit.PDFDocument, quote: Quote, t: Translations) {
+function addPricingSection(doc: PDFKit.PDFDocument, quote: Quote, t: Translations, language: "es" | "en") {
   if (doc.y > 550) doc.addPage();
   const startY = doc.y;
   
@@ -506,8 +507,7 @@ function addPricingSection(doc: PDFKit.PDFDocument, quote: Quote, t: Translation
   
   const formatPrice = (val: number | string | undefined) => {
     if (val === undefined || val === null) return '-';
-    const num = typeof val === 'string' ? parseFloat(val) : val;
-    return `$${num.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    return `$${formatAmount(val, language)}`;
   };
   
   const priceLines: [string, string][] = [];

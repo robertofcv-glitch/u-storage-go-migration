@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatQuantity } from "@shared/numberPresentation";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
@@ -534,7 +535,7 @@ export function QuotesManagement() {
                       <p className="text-xs text-muted-foreground">{t('quotes.admin.suggestedPrice')}</p>
                       <p className="text-lg font-bold">
                         {selectedQuote.suggestedPrice 
-                          ? `$${Number(selectedQuote.suggestedPrice).toLocaleString()} MXN`
+                          ? `$${formatQuantity(selectedQuote.suggestedPrice, lang)} MXN`
                           : '-'}
                       </p>
                     </div>
@@ -542,7 +543,7 @@ export function QuotesManagement() {
                       <p className="text-xs text-muted-foreground">{t('quotes.admin.finalPrice')}</p>
                       <p className="text-lg font-bold text-green-600">
                         {selectedQuote.finalPrice 
-                          ? `$${Number(selectedQuote.finalPrice).toLocaleString()} MXN`
+                          ? `$${formatQuantity(selectedQuote.finalPrice, lang)} MXN`
                           : '-'}
                       </p>
                     </div>
@@ -591,11 +592,11 @@ export function QuotesManagement() {
                                 <div>
                                   <p className="font-medium">{bid.moverProfile.companyName}</p>
                       <p className="text-2xl font-bold text-action">
-                                    ${Number(bid.amount).toLocaleString()} MXN
+                                    ${formatQuantity(bid.amount, lang)} MXN
                                   </p>
                                   {bid.estimatedHours && (
                                     <p className="text-sm text-muted-foreground">
-                                      {bid.estimatedHours}h · {bid.crewSize} {t('quotes.admin.crew')}
+                                      {formatQuantity(bid.estimatedHours, lang)}h · {bid.crewSize} {t('quotes.admin.crew')}
                                     </p>
                                   )}
                                   {bid.notes && (

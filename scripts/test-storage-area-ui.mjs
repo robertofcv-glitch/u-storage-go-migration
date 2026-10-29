@@ -13,6 +13,9 @@ const query = querySource.match(/from "([^"]*@tanstack_react-query\.js\?[^"]+)"/
 assert.ok(react && dom && query, "Preview must serve Vite-transformed modules");
 
 const cases = [
+  [6.6000000000000005, "6.6"],
+  [6.678, "6.68"],
+  [9.999, "10"],
   [5.940000000000001, "5.94"],
   [5.946, "5.95"],
   [6, "6"],
@@ -29,25 +32,34 @@ const draft = {
   moveAvailabilityStart: "2030-11-20", moveAvailabilityEnd: "2030-11-20",
   preferredMoveDates: ["2030-11-20"], homeSize: "medium",
   storageBranchId: branch.id, storageMoveType: "into_storage", storageBranchSnapshot: branch,
+  storageContractStatus: "needs_unit",
 };
 const browser = await chromium.launch({
   executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
   args: ["--no-sandbox"],
 });
+let currentPage;
 try {
   for (const language of ["es", "en"]) {
     const page = await browser.newPage();
+    currentPage = page;
     page.setDefaultTimeout(15000);
     const errors = [];
     const writes = [];
     const unexpected = [];
-    page.on("pageerror", error => errors.push(error.message));
+    page.on("pageerror", error => { errors.push(error.message); console.error("Synthetic wizard error:", error.message); });
     await page.route("**/api/**", async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       let data;
       if (path === "/api/ustorage/service-policy") {
         data = { branchMovesEnabled: true, generalMovesEnabled: false, intoStorageEnabled: true, outOfStorageEnabled: true };
+      } else if (path === "/api/addons") {
+        data = { addOns: [], ready: true };
+      } else if (path === "/api/ustorage/branches") {
+        data = [branch];
+      } else if (path === "/api/coverage/check") {
+        data = { ok: true, enabled: false, revision: 0 };
       } else if (path === "/api/quotes/storage-recommendation") {
         data = { recommendation: {
           moveType: "into_storage", branch, distanceKm: 5,
@@ -58,6 +70,10 @@ try {
           distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
           trafficDepartureTime: "2030-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
           estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
+          truckRecommendation: {
+            totalVolumeM3: 17.678, totalWeightKg: 123.678, recommendedTruck: "Synthetic",
+            truckCount: 1, includedMovers: 2, estimatedHours: 1.678,
+          },
         };
       } else if (path.startsWith("/api/quotes/partial")) {
         writes.push(request.postDataJSON());
@@ -84,13 +100,15 @@ try {
         const {QuoteWizard}=await import("/src/components/quote/QuoteWizard.tsx");
         const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:async({queryKey})=>(await fetch(queryKey[0])).json()}}});
         ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(QueryClientProvider,{client},
-          React.createElement(QuoteWizard,{skipAccountStep:true,initialDraftData:${JSON.stringify(draft)},onSubmit:()=>{}})));
+          React.createElement(QuoteWizard,{skipAccountStep:true,initialDraftData:${JSON.stringify(draft)},onSubmit:data=>{window.submitted=data;}})));
       </script></body></html>`,
     }));
     await page.goto(`${origin}/__storage-area-fixture`);
     const next = page.getByTestId("button-next");
     await next.click(); // Details -> inventory
+    await page.locator('[data-testid="step-indicator-inventory"][aria-current="step"]').waitFor();
     await next.click(); // Inventory -> services
+    await page.locator('label[for="storage-contract-needs-unit"]').click();
     await page.getByTestId("storage-option-synthetic-0").waitFor();
     for (const [index, [original, display]] of cases.entries()) {
       const card = page.getByTestId(`storage-option-synthetic-${index}`);
@@ -115,11 +133,24 @@ try {
       await card.waitFor();
       assert.equal(await card.getAttribute("aria-pressed"), "true", "Review navigation preserves selection");
     }
+    await page.getByTestId("storage-option-synthetic-0").click();
+    await next.click();
+    await page.getByTestId("button-submit-quote").click();
+    await page.waitForFunction(() => !!window.submitted);
+    const submitted = await page.evaluate(() => window.submitted);
+    assert.deepEqual(submitted.storageSelectedUnitSnapshot, options[0]);
+    assert.equal(submitted.storageSelectedUnitCode, options[0].code);
+    assert.equal(submitted.storageSelectedUnitSnapshot.usableSizeM2, 6.6000000000000005);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`Storage area: ${language} cards, accessible labels, summaries and unrounded saved snapshots passed.`);
   }
+} catch (error) {
+  // This page contains browser-only synthetic data. Include the current step
+  // in failures instead of silently timing out on stale fixture navigation.
+  if (currentPage && !currentPage.isClosed()) console.error(await currentPage.locator("body").innerText());
+  throw error;
 } finally {
   await browser.close();
 }

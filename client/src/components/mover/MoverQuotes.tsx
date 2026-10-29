@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -380,7 +381,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                                 {i18n.language === 'es' ? 'Precio Sugerido' : 'Suggested Price'}
                               </p>
                               <p className="text-2xl font-bold text-[#EF7521]">
-                                ${Number(quotedAmount).toLocaleString()} <span className="text-sm font-normal">MXN</span>
+                                ${formatQuantity(quotedAmount)} <span className="text-sm font-normal">MXN</span>
                               </p>
                             </div>
                           )}
@@ -460,7 +461,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                             </div>
                             <div className="flex items-center gap-4 text-sm text-muted-foreground">
                               {bid.estimatedHours && (
-                                <span>{bid.estimatedHours}h</span>
+                                <span>{formatQuantity(bid.estimatedHours, i18n.language)}h</span>
                               )}
                               {bid.crewSize && (
                                 <span>{bid.crewSize} {t('quotes.mover.crew')}</span>
@@ -470,7 +471,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                           <div className="text-right space-y-2">
                             {getBidStatusBadge(bid.status)}
                             <div className="text-xl font-bold">
-                              ${Number(bid.amount).toLocaleString()} MXN
+                              ${formatQuantity(bid.amount)} MXN
                             </div>
                           </div>
                         </div>
@@ -591,7 +592,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
                   </h4>
                   <p className="text-2xl font-bold text-[#1A1A1A]">
                     {(selectedInvitation.quotedAmount || selectedInvitation.quote?.estimatedCost)
-                      ? `$${Number(selectedInvitation.quotedAmount || selectedInvitation.quote?.estimatedCost).toLocaleString()} MXN`
+                      ? `$${formatQuantity(selectedInvitation.quotedAmount || selectedInvitation.quote?.estimatedCost)} MXN`
                       : t('quotes.mover.noPriceSuggested')}
                   </p>
                   <p className="text-xs text-muted-foreground mt-1">
@@ -659,7 +660,7 @@ export function MoverQuotes({ moverProfileId }: MoverQuotesProps) {
               </div>
               {selectedInvitation?.quotedAmount && (
                 <p className="text-xs text-muted-foreground">
-                  {t('quotes.mover.suggestedPrice')}: ${Number(selectedInvitation.quotedAmount).toLocaleString()} MXN
+                  {t('quotes.mover.suggestedPrice')}: ${formatQuantity(selectedInvitation.quotedAmount)} MXN
                 </p>
               )}
             </div>

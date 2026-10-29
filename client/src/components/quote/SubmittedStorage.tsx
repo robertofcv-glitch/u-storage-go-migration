@@ -3,6 +3,7 @@ import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useClientFetch } from "@/components/client/ClientWorkspace";
+import { formatQuantity, finiteQuantity } from "@shared/numberPresentation";
 
 type Summary = { eligible: boolean; branchName?: string; code?: string; unit?: { usableSizeM2?: number } };
 
@@ -45,7 +46,7 @@ export function SubmittedStorage({ reference, assistedQuoteId, isSpanish }: {
   if (!receipt && !assistedQuoteId || summary?.eligible === false) return null;
   return <section className="my-5 space-y-3 rounded-2xl border border-[#D9D0DF] bg-white p-6" data-testid="submitted-storage">
     <h2 className="text-xl font-semibold">{isSpanish ? "Tu bodega seleccionada" : "Your selected storage unit"}</h2>
-    {summary && <p>{summary.branchName} · {summary.unit?.usableSizeM2 ? `${summary.unit.usableSizeM2} m² · ` : ""}{summary.code}</p>}
+    {summary && <p>{summary.branchName} · {finiteQuantity(summary.unit?.usableSizeM2) !== null ? `${formatQuantity(summary.unit?.usableSizeM2, isSpanish ? "es" : "en")} m² · ` : ""}{summary.code}</p>}
     <p className="text-sm">{isSpanish
       ? "Tu solicitud de mudanza está guardada. La bodega es una preferencia, no una reserva ni disponibilidad garantizada. Reservar en U-Storage es opcional y separado; ninguna de las dos operaciones confirma tu mudanza."
       : "Your moving request is saved. The unit is a preference, not a reservation or guaranteed availability. Reserving at U-Storage is optional and separate; neither step confirms your move."}</p>

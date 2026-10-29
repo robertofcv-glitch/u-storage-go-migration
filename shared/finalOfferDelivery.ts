@@ -1,3 +1,4 @@
+import { formatAmount } from "./numberPresentation";
 /** Mexico is the platform's default country; reject ambiguous foreign local numbers. */
 export function whatsappRecipient(raw: string): string | null {
   const text = raw.trim().replace(/^whatsapp:/i, "");
@@ -14,7 +15,7 @@ export function finalOfferShare(o: any, origin: string, language: "es" | "en") {
   const recipient = whatsappRecipient(o.snapshot.quote.contactPhone || "");
   const quoteUrl = `${origin}/dashboard/quotes/${encodeURIComponent(o.quoteId)}`;
   const message = `${es ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version}
-${o.amount} ${o.currency}
+${formatAmount(o.amount, language)} ${o.currency}
 ${es ? "Vence" : "Expires"}: ${new Date(o.deadline).toISOString()}
 ${o.snapshot.terms}
 ${o.paymentRequest.instructions}

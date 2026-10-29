@@ -34,6 +34,7 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       page.setDefaultTimeout(10_000);
       let mode = "success", openCalls = 0, summaryCalls = 0;
+      let area: unknown = 6.6000000000000005;
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.addInitScript(`(() => {
@@ -58,11 +59,22 @@ test("receipt handoff: bilingual success, refresh, explicit new tab, blocked pop
         if (mode === "load-error" || body.open && mode === "stale") return route.fulfill({ status: 409, json: { status: "no_availability" } });
         if (mode === "ineligible") return route.fulfill({ json: { eligible: false } });
         return route.fulfill({ json: { eligible: true, branchName: "Official selected branch", code: "chosen",
-          unit: { usableSizeM2: 5 }, ...(body.open ? { reservationUrl: mode === "unsafe" ? "https://evil.test/?code=chosen" : "https://u-storage.com.mx/sucursal/selected?code=chosen" } : {}) } });
+          unit: { usableSizeM2: area }, ...(body.open ? { reservationUrl: mode === "unsafe" ? "https://evil.test/?code=chosen" : "https://u-storage.com.mx/sucursal/selected?code=chosen" } : {}) } });
       });
       await page.goto(`${base}/__submitted?surface=${surface}&lang=${lang}`);
       const button = page.getByTestId("button-storage-reserve");
       await button.waitFor();
+      const receiptSummary = page.getByTestId("submitted-storage");
+      assert.ok((await receiptSummary.innerText()).includes("6.6 m²"));
+      for (const [raw, display] of [[6.678, "6.68"], ["6.678", "6.68"], [9.999, "10"], [0, "0"], [6, "6"], [null, null], ["bad", null]] as const) {
+        area = raw;
+        await page.reload(); await button.waitFor();
+        const text = await receiptSummary.innerText();
+        assert.equal(text.includes("m²"), display !== null);
+        if (display !== null) assert.ok(text.includes(`${display} m²`));
+        assert.doesNotMatch(text, /NaN|Infinity|6\.6000000000000005/);
+      }
+      area = 6.6000000000000005;
       assert.equal(await button.innerText(), lang === "es" ? "Reservar bodega en U-Storage" : "Reserve storage at U-Storage");
       assert.equal(openCalls, 0);
       assert.equal(await page.evaluate(() => (window as any).opened.length), 0);

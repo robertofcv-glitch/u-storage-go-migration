@@ -204,7 +204,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       assert.equal(await resultPanel.getAttribute("aria-live"), "polite");
       assert.equal(await resultPanel.getAttribute("data-tone"), "green");
       assert.match(await resultPanel.innerText(), /12 m³/);
-      assert.match(await resultPanel.innerText(), /14\.2704 m³/);
+      assert.match(await resultPanel.innerText(), /14\.27 m³/);
       assert.match(await recommendationPanel.innerText(), language === "es" ? /no garantiza/ : /does not guarantee/);
       await area.fill("1");
       await page.getByTestId("existing-storage-fit").getByText(language === "es" ? /supera/ : /exceeds/).waitFor();
@@ -222,7 +222,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await new Promise(resolve => setTimeout(resolve, 750));
       assert.equal(writes.at(-1).storageExistingAreaM2, 7.123);
       await next.click();
-      assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /7\.123 m²/);
+      assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /7\.12 m²/);
       await back.click();
       assert.equal(await area.inputValue(), "7,123");
       // Re-enter via inventory: the provider recommendation must not replace the answer.
@@ -275,7 +275,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
        assert.equal(writes.at(-1).storageExistingHeightM, 2.75);
        assert.equal(writes.at(-1).storageContractStatus, "existing");
        await next.click();
-       assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /8\.125 m²/);
+       assert.match(await page.getByTestId("storage-review-snapshot").innerText(), /8\.13 m²/);
        await back.click();
        assert.equal(await area.inputValue(), "8,125");
       // No-unit branch clears existing measurements and retains optional rental selection.

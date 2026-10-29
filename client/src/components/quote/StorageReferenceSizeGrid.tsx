@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 
 type StorageOption = {
   usableSizeM2: number;
@@ -50,7 +51,7 @@ export function StorageReferenceSizeGrid({
   const viewportRef = useRef<HTMLDivElement>(null);
   const browsingAnchor = useRef<number | null>(null);
 
-  const formatter = new Intl.NumberFormat(es ? "es-MX" : "en-US", { maximumFractionDigits: 8 });
+  const formatter = presentationNumberFormatter(es ? "es-MX" : "en-US");
   const heightUnavailable = es ? "No disponible" : "Unavailable";
   const heading = es ? "Tamaños de referencia" : "Reference sizes";
   const note = es

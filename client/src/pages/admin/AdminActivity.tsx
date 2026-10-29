@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { formatQuantity } from "@shared/numberPresentation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -381,7 +382,7 @@ export default function AdminActivity() {
                                         #{details.linkedQuoteNumber}
                                       </div>
                                       <div className="text-sm text-muted-foreground">
-                                        {details.loadRequirements?.totalVolume?.toFixed(2)} m³ → {details.result?.recommendedTruck || 'N/A'}
+                                        {formatQuantity(details.loadRequirements?.totalVolume, i18n.language)} m³ → {details.result?.recommendedTruck || 'N/A'}
                                       </div>
                                       <div className="text-xs text-muted-foreground mt-0.5">
                                         {details.loadRequirements?.totalWeight?.toFixed(0)} kg · {details.input?.itemCount} {i18n.language === 'es' ? 'artículos' : 'items'}
@@ -393,7 +394,7 @@ export default function AdminActivity() {
                                         {format(new Date(log.createdAt), 'PPp', { locale })}
                                       </div>
                                       <div className="text-sm text-muted-foreground">
-                                        {details.loadRequirements?.totalVolume?.toFixed(2)} m³ → {details.result?.recommendedTruck || 'N/A'}
+                                        {formatQuantity(details.loadRequirements?.totalVolume, i18n.language)} m³ → {details.result?.recommendedTruck || 'N/A'}
                                       </div>
                                       <div className="text-xs text-muted-foreground mt-0.5">
                                         {details.loadRequirements?.totalWeight?.toFixed(0)} kg · {details.input?.itemCount} {i18n.language === 'es' ? 'artículos' : 'items'}
@@ -425,7 +426,7 @@ export default function AdminActivity() {
                                       {i18n.language === 'es' ? 'CARGA' : 'LOAD'}
                                     </div>
                                     <div className="text-lg font-bold text-blue-800">
-                                      {details.loadRequirements?.totalVolume?.toFixed(2)} m³
+                                      {formatQuantity(details.loadRequirements?.totalVolume, i18n.language)} m³
                                     </div>
                                     <div className="text-sm text-blue-600">
                                       {details.loadRequirements?.totalWeight?.toFixed(0)} kg
@@ -455,7 +456,7 @@ export default function AdminActivity() {
                                       {i18n.language === 'es' ? 'COSTO' : 'COST'}
                                     </div>
                                     <div className="text-lg font-bold text-purple-800">
-                                      ${details.result?.estimatedCost?.low?.toLocaleString()} - ${details.result?.estimatedCost?.high?.toLocaleString()}
+                                      ${formatQuantity(details.result?.estimatedCost?.low, i18n.language)} - ${formatQuantity(details.result?.estimatedCost?.high, i18n.language)}
                                     </div>
                                     <div className="text-sm text-purple-600">
                                       {details.result?.estimatedCost?.currency}
@@ -568,10 +569,10 @@ export default function AdminActivity() {
                                                   </>
                                                 )}
                                               </TableCell>
-                                              <TableCell className="text-right">{truck.capacityKg?.toLocaleString()}</TableCell>
-                                              <TableCell className="text-right">{truck.capacityM3?.toFixed(2)}</TableCell>
+                                              <TableCell className="text-right">{formatQuantity(truck.capacityKg, i18n.language)}</TableCell>
+                                              <TableCell className="text-right">{formatQuantity(truck.capacityM3, i18n.language)}</TableCell>
                                               <TableCell className="text-right">{truck.usableVolumeFactor}</TableCell>
-                                              <TableCell className="text-right font-medium">{truck.usableVolumeCalc?.toFixed(2)}</TableCell>
+                                              <TableCell className="text-right font-medium">{formatQuantity(truck.usableVolumeCalc, i18n.language)}</TableCell>
                                             </TableRow>
                                           );
                                         })}
@@ -591,23 +592,23 @@ export default function AdminActivity() {
                                         <span className="text-amber-700">
                                           {i18n.language === 'es' ? 'Costo base camión(es):' : 'Base truck cost:'}
                                         </span>
-                                        <span className="font-medium">${details.pricingBreakdown.baseTruckCost?.toLocaleString()}</span>
+                                        <span className="font-medium">${formatQuantity(details.pricingBreakdown.baseTruckCost, i18n.language)}</span>
                                       </div>
                                       {details.pricingBreakdown.baseTruckCostDetails?.map((truck: any, idx: number) => (
                                         <div key={idx} className="pl-4 text-xs text-amber-600">
                                           <div className="flex justify-between">
-                                            <span>• {truck.name} (${truck.baseRate?.toLocaleString()} + {truck.distanceKm}km × ${truck.perKmRate})</span>
-                                            <span>${(truck.baseRate + truck.distanceKm * truck.perKmRate)?.toLocaleString()}</span>
+                                            <span>• {truck.name} (${formatQuantity(truck.baseRate, i18n.language)} + {formatQuantity(truck.distanceKm, i18n.language)}km × ${formatQuantity(truck.perKmRate, i18n.language)})</span>
+                                            <span>${formatQuantity(truck.baseRate + truck.distanceKm * truck.perKmRate, i18n.language)}</span>
                                           </div>
                                           {truck.extraHours > 0 && (
                                             <>
                                               <div className="flex justify-between text-amber-500 italic ml-2">
                                                 <span>+ {truck.extraHours}h {i18n.language === 'es' ? 'extras camión' : 'extra truck'} × ${truck.hourlyRate}/hr</span>
-                                                <span>+${truck.truckExtraHoursCost?.toLocaleString()}</span>
+                                                <span>+${formatQuantity(truck.truckExtraHoursCost, i18n.language)}</span>
                                               </div>
                                               <div className="flex justify-between text-amber-500 italic ml-2">
                                                 <span>+ {truck.extraHours}h × {truck.includedMovers} {i18n.language === 'es' ? 'cargadores' : 'movers'} × ${truck.moverHourlyRate}/hr</span>
-                                                <span>+${truck.moverExtraHoursCost?.toLocaleString()}</span>
+                                                <span>+${formatQuantity(truck.moverExtraHoursCost, i18n.language)}</span>
                                               </div>
                                             </>
                                           )}
@@ -624,15 +625,15 @@ export default function AdminActivity() {
                                           </div>
                                           <div className="flex justify-between text-xs text-amber-600">
                                             <span>{i18n.language === 'es' ? 'Horas extra camiones:' : 'Extra truck hours:'}</span>
-                                            <span>+${details.pricingBreakdown.extraTruckHoursCost?.toLocaleString()}</span>
+                                            <span>+${formatQuantity(details.pricingBreakdown.extraTruckHoursCost, i18n.language)}</span>
                                           </div>
                                           <div className="flex justify-between text-xs text-amber-600">
                                             <span>{i18n.language === 'es' ? 'Horas extra cargadores:' : 'Extra mover labor:'}</span>
-                                            <span>+${details.pricingBreakdown.extraMoverLaborCost?.toLocaleString()}</span>
+                                            <span>+${formatQuantity(details.pricingBreakdown.extraMoverLaborCost, i18n.language)}</span>
                                           </div>
                                           <div className="flex justify-between text-xs font-bold text-amber-800 border-t border-amber-300 pt-1">
                                             <span>{i18n.language === 'es' ? 'Total sincronización:' : 'Total sync cost:'}</span>
-                                            <span>+${details.pricingBreakdown.extraHoursCost?.toLocaleString()}</span>
+                                            <span>+${formatQuantity(details.pricingBreakdown.extraHoursCost, i18n.language)}</span>
                                           </div>
                                         </div>
                                       )}
@@ -640,25 +641,25 @@ export default function AdminActivity() {
                                         <span className="text-amber-800">
                                           {i18n.language === 'es' ? 'Subtotal:' : 'Subtotal:'}
                                         </span>
-                                        <span>${details.pricingBreakdown.subtotalBeforeMarkup?.toLocaleString()}</span>
+                                        <span>${formatQuantity(details.pricingBreakdown.subtotalBeforeMarkup, i18n.language)}</span>
                                       </div>
                                       <div className="flex justify-between text-xs">
                                         <span className="text-amber-600">
                                           {i18n.language === 'es' ? 'Multiplicador bajo (estándar):' : 'Low multiplier (standard):'}
                                         </span>
-                                        <span>×{details.pricingBreakdown.lowMarkupMultiplier?.toFixed(2)}</span>
+                                        <span>×{formatQuantity(details.pricingBreakdown.lowMarkupMultiplier, i18n.language)}</span>
                                       </div>
                                       <div className="flex justify-between text-xs">
                                         <span className="text-amber-600">
                                           {i18n.language === 'es' ? 'Multiplicador alto (complicado):' : 'High multiplier (complicated):'}
                                         </span>
-                                        <span>×{details.pricingBreakdown.highMarkupMultiplier?.toFixed(2)}</span>
+                                        <span>×{formatQuantity(details.pricingBreakdown.highMarkupMultiplier, i18n.language)}</span>
                                       </div>
                                       <div className="border-t border-amber-300 pt-2 mt-2">
                                         <div className="flex justify-between font-bold text-amber-900">
                                           <span>{i18n.language === 'es' ? 'Rango final:' : 'Final range:'}</span>
                                           <span>
-                                            ${details.pricingBreakdown.finalLowEstimate?.toLocaleString()} - ${details.pricingBreakdown.finalHighEstimate?.toLocaleString()} {details.pricingBreakdown.currency}
+                                            ${formatQuantity(details.pricingBreakdown.finalLowEstimate, i18n.language)} - ${formatQuantity(details.pricingBreakdown.finalHighEstimate, i18n.language)} {details.pricingBreakdown.currency}
                                           </span>
                                         </div>
                                       </div>
@@ -671,7 +672,7 @@ export default function AdminActivity() {
                                   {details.bestScore && (
                                     <span className="ml-4">
                                       {i18n.language === 'es' ? 'Mejor puntuación' : 'Best score'}: 
-                                      {` ${details.bestScore.count} ${i18n.language === 'es' ? 'camiones' : 'trucks'}, ${details.bestScore.totalVol?.toFixed(2)} m³, $${details.bestScore.cost?.toLocaleString()}`}
+                                      {` ${details.bestScore.count} ${i18n.language === 'es' ? 'camiones' : 'trucks'}, ${formatQuantity(details.bestScore.totalVol, i18n.language)} m³, $${formatQuantity(details.bestScore.cost, i18n.language)}`}
                                     </span>
                                   )}
                                 </div>

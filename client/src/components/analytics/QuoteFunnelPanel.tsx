@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
@@ -226,8 +227,8 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
   };
   const stageName = (stage: string) => text.stagesMap[stage as FunnelStage] || stage;
   const percent = (value: number | null) => value === null ? "—" : `${value.toFixed(1)}%`;
-  const number = (value: number) => new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US").format(value);
-  const money = (value: string, currency: string) => `${currency} ${new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US", { maximumFractionDigits: 2 }).format(Number(value))}`;
+  const number = (value: number) => formatQuantity(value, lang);
+  const money = (value: string, currency: string) => `${currency} ${formatQuantity(value, lang)}`;
 
   return <div className="relative w-full min-w-0 max-w-full rounded-2xl border border-[#254c4d]/15 bg-[#f7f5ee] text-[#193b3c] shadow-[0_18px_55px_-35px_rgba(28,66,66,0.45)] dark:border-border dark:bg-card dark:text-foreground">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#1e6260] via-[#89a69a] to-[#dfaa55]" />

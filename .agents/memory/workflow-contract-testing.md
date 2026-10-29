@@ -85,3 +85,13 @@ mounting its authorization boundary or origin evidence.
 **How to apply:** Assert a destination-specific control and its rendered content
 after clicking. Preserve application access checks; supply explicit synthetic
 authority in the isolated fixture rather than bypassing the boundary.
+
+UI-only regressions need complete synthetic response shapes for all mounted
+sections, not just the field being tested.
+
+**Why:** A malformed sibling-section response can cause render loops or block
+navigation, falsely suggesting the presentation change broke the workflow.
+
+**How to apply:** Match the real read contract and run the fixture in an isolated
+test server. Keep application readiness checks and React-error assertions intact;
+do not weaken them to compensate for an incomplete fixture.

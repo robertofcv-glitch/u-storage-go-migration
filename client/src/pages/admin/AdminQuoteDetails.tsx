@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { formatQuantity } from "@shared/numberPresentation";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -927,9 +928,9 @@ function ManagedQuoteDetails() {
           customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === "es" ? "Cliente sin nombre" : "Unnamed customer")}
           owner={quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || quote.followUpOwner?.email || quote.followUpOwnerUser?.email || (lang === "es" ? "Sin asignar" : "Unassigned")}
           amount={commercialStage === "submitted_new"
-            ? `${lang === "es" ? "Estimación" : "Estimate"}: ${quote.estimatedCost ? `${Number(quote.estimatedCost).toLocaleString()}${quote.estimatedCostHigh ? ` – ${Number(quote.estimatedCostHigh).toLocaleString()}` : ""} ${quote.estimatedCurrency || "MXN"}` : (lang === "es" ? "No registrada" : "Not recorded")}`
+            ? `${lang === "es" ? "Estimación" : "Estimate"}: ${quote.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "MXN"}` : (lang === "es" ? "No registrada" : "Not recorded")}`
             : quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost
-            ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || "MXN"}`
+            ? `${formatQuantity(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost, lang)} ${quote.priceProposalCurrency || quote.estimatedCurrency || "MXN"}`
             : "—"}
           deadline={quote.paymentDeadline ? format(new Date(quote.paymentDeadline), "PP p", { locale }) : (lang === "es" ? "Sin fecha límite" : "No deadline set")}
           deadlineOverdue={commercialStateVerified && quoteDeadlineOverdue({ ...quote, commercialState: commercialStage })}
@@ -997,7 +998,7 @@ function ManagedQuoteDetails() {
             </div>
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Valor actual' : 'Current value'}</p>
-              <p className="mt-1 font-semibold text-[#4e2069]">{quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${Number(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost).toLocaleString()} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</p>
+              <p className="mt-1 font-semibold text-[#4e2069]">{quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${formatQuantity(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost, lang)} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</p>
               <p className="text-xs text-muted-foreground">
                 {quote.inventoryItems.length} {lang === 'es'
                   ? quote.inventoryItems.length === 1 ? 'artículo en el inventario' : 'artículos en el inventario'
@@ -1110,7 +1111,7 @@ function ManagedQuoteDetails() {
                 <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Estimación IA' : 'AI Estimate'}</span>
                 <span className="font-medium">
                   {quote.estimatedCost 
-                    ? `$${parseFloat(quote.estimatedCost).toLocaleString()} - $${parseFloat(quote.estimatedCostHigh || quote.estimatedCost).toLocaleString()} ${quote.estimatedCurrency || 'MXN'}`
+                    ? `$${formatQuantity(quote.estimatedCost, lang)} - $${formatQuantity(quote.estimatedCostHigh || quote.estimatedCost, lang)} ${quote.estimatedCurrency || 'MXN'}`
                     : '-'}
                 </span>
               </div>
@@ -1118,14 +1119,14 @@ function ManagedQuoteDetails() {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Precio Sugerido' : 'Suggested Price'}</span>
                 <span className="font-medium text-action">
-                  {quote.suggestedPrice ? `$${parseFloat(quote.suggestedPrice).toLocaleString()} MXN` : '-'}
+                  {quote.suggestedPrice ? `$${formatQuantity(quote.suggestedPrice, lang)} MXN` : '-'}
                 </span>
               </div>
               <Separator />
               <div className="flex justify-between items-center">
                 <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Precio Final' : 'Final Price'}</span>
                 <span className="font-semibold text-lg text-green-600">
-                  {quote.finalPrice ? `$${parseFloat(quote.finalPrice).toLocaleString()} MXN` : '-'}
+                  {quote.finalPrice ? `$${formatQuantity(quote.finalPrice, lang)} MXN` : '-'}
                 </span>
               </div>
             </CardContent>
@@ -1378,10 +1379,10 @@ function ManagedQuoteDetails() {
                             </div>
                           </div>
                           <div className="text-right">
-                            <p className="font-semibold text-lg text-foreground">${parseFloat(bid.amount).toLocaleString()} {bid.currency}</p>
+                            <p className="font-semibold text-lg text-foreground">${formatQuantity(bid.amount, lang)} {bid.currency}</p>
                             {priceChanged && bid.originalAmount && (
                               <p className="text-sm text-muted-foreground line-through">
-                                {lang === 'es' ? 'Original: ' : 'Original: '}${parseFloat(bid.originalAmount).toLocaleString()}
+                                {lang === 'es' ? 'Original: ' : 'Original: '}${formatQuantity(bid.originalAmount, lang)}
                               </p>
                             )}
                           </div>
@@ -1425,7 +1426,7 @@ function ManagedQuoteDetails() {
 
                         {(bid.estimatedHours || bid.crewSize || bid.vehiclesNeeded || bid.proposedMoveDate) && (
                           <div className="flex flex-wrap gap-4 text-sm text-muted-foreground mb-3">
-                            {bid.estimatedHours && <span>{bid.estimatedHours} {lang === 'es' ? 'hrs' : 'hrs'}</span>}
+                            {bid.estimatedHours != null && <span>{formatQuantity(bid.estimatedHours, lang)} {lang === 'es' ? 'hrs' : 'hrs'}</span>}
                             {bid.crewSize && <span>{bid.crewSize} {lang === 'es' ? 'personas' : 'crew'}</span>}
                             {bid.vehiclesNeeded && <span>{bid.vehiclesNeeded} {lang === 'es' ? 'vehículos' : 'vehicles'}</span>}
                             {bid.proposedMoveDate && (
@@ -1685,7 +1686,7 @@ function ManagedQuoteDetails() {
                       <div>
                         <Label>{lang === 'es' ? 'Precio Sugerido' : 'Suggested Price'}</Label>
                         <p className="text-lg font-semibold text-foreground">
-                          ${parseFloat(quote.suggestedPrice || quote.estimatedCost || '0').toLocaleString()} {quote.estimatedCurrency || 'MXN'}
+                          ${formatQuantity(quote.suggestedPrice || quote.estimatedCost, lang)} {quote.estimatedCurrency || 'MXN'}
                         </p>
                         <p className="text-sm text-muted-foreground">
                           {lang === 'es' 
@@ -1982,14 +1983,14 @@ function ManagedQuoteDetails() {
                   {getStorageMoveContext(quote).branch?.googlePlaceId && <p className="break-all text-xs text-muted-foreground">Place ID: {getStorageMoveContext(quote).branch?.googlePlaceId}</p>}
                   {quote.storageBranchDistanceKm && (
                     <p className="text-xs text-muted-foreground">
-                      {lang === 'es' ? 'Distancia' : 'Distance'}: {quote.storageBranchDistanceKm} km
+                      {lang === 'es' ? 'Distancia' : 'Distance'}: {formatQuantity(quote.storageBranchDistanceKm, lang)} km
                     </p>
                   )}
                 </div>
                 {quote.storageSelectedUnitSnapshot && (
                   <div className="md:col-span-3 rounded-md border border-[#ead9d0] bg-[#fffaf6] p-3" data-testid="text-storage-unit-snapshot">
                     <p className="text-muted-foreground">{lang === 'es' ? 'Unidad seleccionada al reservar' : 'Unit snapshot at booking'}</p>
-                    <p className="font-medium">{quote.storageSelectedUnitSnapshot.usableSizeM2} m² · {quote.storageSelectedUnitSnapshot.dimensions || '—'} · {lang === 'es' ? 'Piso' : 'Floor'} {quote.storageSelectedUnitSnapshot.floor || '—'}{quote.storageSelectedUnitSnapshot.priceMxn != null ? ` · $${Number(quote.storageSelectedUnitSnapshot.priceMxn).toLocaleString()} MXN/mes` : ''}</p>
+                    <p className="font-medium">{formatQuantity(quote.storageSelectedUnitSnapshot.usableSizeM2, lang)} m² · {quote.storageSelectedUnitSnapshot.dimensions || '—'} · {lang === 'es' ? 'Piso' : 'Floor'} {quote.storageSelectedUnitSnapshot.floor ?? '—'}{quote.storageSelectedUnitSnapshot.priceMxn != null ? ` · $${formatQuantity(quote.storageSelectedUnitSnapshot.priceMxn, lang)} MXN/mes` : ''}</p>
                     {quote.storageSelectedUnitSnapshot.code && <p className="text-xs text-muted-foreground">Code: {quote.storageSelectedUnitSnapshot.code}</p>}
                     {quote.storageSelectedUnitSnapshot.promotion && <p className="text-xs text-green-700">{quote.storageSelectedUnitSnapshot.promotion}</p>}
                     {quote.storageAvailabilityCheckedAt && <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Disponibilidad consultada' : 'Availability checked'}: {format(new Date(quote.storageAvailabilityCheckedAt), 'PPp', { locale })}</p>}

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { useStorageReferenceVariant } from "./useStorageReferenceVariant";
 import { assessExistingStorage, normalizeReportedStorageSizes, positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ export function OptionalMoveOutStorageSize({
   assistedMode = false,
   referenceScope = "",
 }: Props) {
-  const formatter = new Intl.NumberFormat(es ? "es-MX" : "en-US", { maximumFractionDigits: 8 });
+  const formatter = presentationNumberFormatter(es ? "es-MX" : "en-US");
   const sizes = useMemo(() => normalizeReportedStorageSizes(options), [options]);
   const areaValue = positiveStorageMeasurement(area);
   const heightValue = positiveStorageMeasurement(height);

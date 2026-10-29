@@ -107,7 +107,7 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       await page.getByLabel(/Agreed validity evidence|Evidencia de vigencia/).fill("Explicit synthetic validity");
       await page.getByRole("checkbox").check();
       await page.getByRole("button", { name: lang === "es" ? "Enviar propuesta" : "Submit bid", exact: true }).click();
-      await page.getByText(/2100 MXN/).waitFor();
+      await page.getByText(/2,100 MXN/).waitFor();
       assert.equal(writes.at(-1)!.body.amount, "2100");
       assert.equal(writes.at(-1)!.body.requiredServicesAccepted, true);
       assert.equal(writes.at(-1)!.body.startsAt, "2035-02-01T15:00:00.000Z");

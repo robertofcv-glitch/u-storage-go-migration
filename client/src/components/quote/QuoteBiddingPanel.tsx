@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useEffect, useState } from "react";
 import { sourcingLabel } from "@shared/sourcing";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -106,7 +107,7 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
           onClick={() => submit("close", { ...fields(), roundId: r.id })}>{t("Cerrar al vencer el plazo", "Close after deadline")}</Button>}
         {r.bids.length === 0 && r.status !== "open" && <p>{t("No llegaron propuestas. Elige asignación directa o registra otra decisión.", "No bids received. Choose direct allocation or record another decision.")}</p>}
         {r.bids.map((b: any) => <div key={b.id} className="space-y-2 border-t pt-3">
-          <p className="font-semibold">{r.invitations.find((i: any) => i.invitation.moverProfileId === b.moverProfileId)?.companyName} · {b.amount} {b.currency}</p>
+          <p className="font-semibold">{r.invitations.find((i: any) => i.invitation.moverProfileId === b.moverProfileId)?.companyName} · {formatQuantity(b.amount, lang)} {b.currency}</p>
           <p className="text-sm">{b.bidTerms?.amountBasis} · {b.bidTerms?.terms}</p>
           <p className="text-sm">{t("Estado", "Status")}: {sourcingLabel(b.status, lang)} · {t("Válida hasta", "Valid until")}: {b.validUntil && new Date(b.validUntil).toLocaleString(lang, { timeZone: b.bidTerms?.timezone || r.timezone })}</p>
           {r.current && r.status === "closed" && b.status === "submitted" && editable && !r.issue &&

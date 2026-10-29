@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical } from "lucide-react";
@@ -75,8 +76,8 @@ export function SortableServiceRow({ item, isSpanish, editing, disabled, editDis
           : <Badge variant="secondary">{isSpanish ? "No Activo" : "Inactive"}</Badge>}
       </span>
       <span className="mt-1 block text-xs text-[#6d6075]">
-        {item.pricingMode === "fixed" ? `${item.currency} ${item.fixedAmount}`
-          : item.pricingMode === "percentage" ? `${item.percentageRate}%`
+        {item.pricingMode === "fixed" ? `${item.currency} ${formatAmount(item.fixedAmount, isSpanish ? "es" : "en")}`
+          : item.pricingMode === "percentage" ? `${formatQuantity(item.percentageRate)}%`
             : item.pricingMode === "catalog" ? (isSpanish ? "Catálogo" : "Catalog")
               : isSpanish ? "Pendiente / a solicitud" : "Pending / by request"} · #{item.sortOrder}
       </span>

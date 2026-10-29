@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import type { AncillaryService as SharedAncillaryService } from "@shared/ancillaryServices";
 import { canonicalAncillaryIds, hasAncillaryPrice, needsAncillaryActivationPrice } from "@shared/ancillaryServices";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -159,9 +160,9 @@ export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, 
                {description && <span className="mt-1 block text-sm text-[#6d6075]">{description}</span>}
                <span className="mt-2 block text-xs font-medium text-[#6d6075]">
               {item.pricingMode === "fixed" && item.fixedAmount != null
-                ? `${item.currency} ${Number(item.fixedAmount).toLocaleString(isSpanish ? "es-MX" : "en-US", { minimumFractionDigits: 2 })} · ${isSpanish ? "cargo fijo" : "fixed charge"}`
+                ? `${item.currency} ${formatAmount(item.fixedAmount, isSpanish ? "es" : "en")} · ${isSpanish ? "cargo fijo" : "fixed charge"}`
                 : item.pricingMode === "percentage"
-                  ? `${item.percentageRate}% · ${isSpanish ? "del subtotal base" : "of base subtotal"}`
+                  ? `${formatQuantity(item.percentageRate, isSpanish ? "es" : "en")}% · ${isSpanish ? "del subtotal base" : "of base subtotal"}`
                   : item.pricingMode === "catalog" ? (isSpanish ? "Artículos con precio por unidad" : "Priced catalog items")
                     : isSpanish ? "Precio pendiente de configurar" : "Price pending configuration"}
                </span>
@@ -174,12 +175,12 @@ export function AncillaryServicePicker({ ids, onChange, isSpanish, legacyFlags, 
                return <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-3 gap-y-1 rounded-lg bg-white/80 px-2.5 py-2 text-xs sm:grid-cols-[minmax(0,1fr)_5rem_auto]">
                  <span className="min-w-0">{isSpanish ? row.nameEs || row.name : row.name}<span className="ml-1 text-[#756a7b]">{row.unitPrice == null ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : `${item.currency} ${row.unitPrice}`}</span></span>
                  <Input aria-label={`${isSpanish ? "Cantidad" : "Quantity"}: ${row.name}`} className="h-8 w-20 bg-white" type="number" min="0" max="9999" step="1" value={quantity} onChange={event => setQuantity(item.id, row.id, event.target.value)} />
-                 <span className="col-span-2 text-right text-[#6d6075] sm:col-span-1">{lineAmount == null ? (row.unitPrice == null && quantity > 0 ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : "—") : `${item.currency} ${Number(lineAmount).toLocaleString(isSpanish ? "es-MX" : "en-US", { minimumFractionDigits: 2 })}`}</span>
+                 <span className="col-span-2 text-right text-[#6d6075] sm:col-span-1">{lineAmount == null ? (row.unitPrice == null && quantity > 0 ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : "—") : `${item.currency} ${formatAmount(lineAmount, isSpanish ? "es" : "en")}`}</span>
                </div>;
              })}
              <p className="flex justify-between border-t border-[#e8e0e8] pt-2 text-xs font-semibold text-[#4e2069]">
                <span>{isSpanish ? "Total seleccionado" : "Selected total"} · {selectedQuantities}</span>
-               <span>{total == null ? (selectedQuantities ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : "—") : `${item.currency} ${Number(total).toLocaleString(isSpanish ? "es-MX" : "en-US", { minimumFractionDigits: 2 })}`}</span>
+               <span>{total == null ? (selectedQuantities ? (isSpanish ? "Precio pendiente de configurar" : "Price pending configuration") : "—") : `${item.currency} ${formatAmount(total, isSpanish ? "es" : "en")}`}</span>
              </p>
            </div>}
          </div>;
@@ -427,7 +428,7 @@ export function AdminAncillaryServices({ isSpanish }: { isSpanish: boolean }) {
               <span className="flex h-11 w-9 shrink-0 items-center justify-center text-[#a899b1]" aria-hidden="true"><Archive className="h-4 w-4" /></span>
               <button type="button" onClick={() => startEdit(item)} disabled={!canEdit || save.isPending || reorder.isPending || !!activeDragId} className={`min-w-0 flex-1 rounded-xl border p-3 text-left ${editingId === item.id ? "border-[#4e2069] bg-[#f7f1f8]" : "border-[#ddd4e2] bg-white hover:bg-[#fbf9fc]"}`}>
                 <span className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{isSpanish ? item.nameEs || item.name : item.name}</span><Badge variant="secondary">{isSpanish ? "No Activo" : "Inactive"}</Badge></span>
-                <span className="mt-1 block text-xs text-[#6d6075]">{item.pricingMode === "fixed" ? `${item.currency} ${item.fixedAmount}` : item.pricingMode === "percentage" ? `${item.percentageRate}%` : item.pricingMode === "catalog" ? (isSpanish ? "Catálogo" : "Catalog") : isSpanish ? "Pendiente / a solicitud" : "Pending / by request"} · #{item.sortOrder}</span>
+                <span className="mt-1 block text-xs text-[#6d6075]">{item.pricingMode === "fixed" ? `${item.currency} ${formatAmount(item.fixedAmount, isSpanish ? "es" : "en")}` : item.pricingMode === "percentage" ? `${formatQuantity(item.percentageRate, isSpanish ? "es" : "en")}%` : item.pricingMode === "catalog" ? (isSpanish ? "Catálogo" : "Catalog") : isSpanish ? "Pendiente / a solicitud" : "Pending / by request"} · #{item.sortOrder}</span>
               </button>
             </div>)}
           {query.isSuccess && !query.data?.addOns.length && <div className="rounded-xl border border-dashed p-6 text-center text-sm text-[#6d6075]">{isSpanish ? "Aún no hay servicios configurados." : "No services configured yet."}</div>}

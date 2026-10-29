@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import PDFDocument from "pdfkit";
 import path from "node:path";
 import { paymentPolicyText } from "@shared/quoteFinance";
@@ -56,29 +57,29 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Bodega" : "Storage branch", s.quote.storageBranchName || s.quote.storageOption || "—");
     if (s.quote.storageExistingAreaM2 != null || s.quote.storageExistingHeightM != null)
       line(es ? "Bodega existente (área × altura estimada)" : "Existing unit (area × estimated height)",
-        `${s.quote.storageExistingAreaM2 ?? "—"} m² × ${s.quote.storageExistingHeightM ?? "—"} m`);
+        `${formatQuantity(s.quote.storageExistingAreaM2, language)} m² × ${formatQuantity(s.quote.storageExistingHeightM, language)} m`);
     line(es ? "Requisitos especiales" : "Special requirements", s.details.specialRequirements);
     line(es ? "Notas del cliente" : "Customer notes", s.quote.clientNotes || "—");
     doc.moveDown().text(es ? "Inventario y cantidades" : "Inventory and quantities").moveDown();
     for (const item of s.inventory)
-      line(item.itemName, `${item.quantity} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
+      line(item.itemName, `${formatQuantity(item.quantity, language)} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
     line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
     line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
     if (s.ancillaryBreakdown) {
-      line(es ? "Subtotal base" : "Base subtotal", `${s.ancillaryBreakdown.baseSubtotal} ${offer.currency}`);
+      line(es ? "Subtotal base" : "Base subtotal", `${formatAmount(s.ancillaryBreakdown.baseSubtotal, language)} ${offer.currency}`);
       for (const item of s.ancillaryBreakdown.lines) {
-        line(es ? item.nameEs || item.name : item.name, `${item.amount} ${item.currency}`);
+        line(es ? item.nameEs || item.name : item.name, `${formatAmount(item.amount, language)} ${item.currency}`);
         if (item.pricingMode === "percentage")
-          line(`${item.percentageRate}%`, `${es ? "Base antes de impuestos y adicionales" : "Base before taxes and extras"}: ${item.percentageBase} ${item.currency}`);
+          line(`${formatQuantity(item.percentageRate, language)}%`, `${es ? "Base antes de impuestos y adicionales" : "Base before taxes and extras"}: ${formatAmount(item.percentageBase, language)} ${item.currency}`);
         for (const entry of item.itemLines || [])
-          line(`  ${es ? entry.nameEs || entry.name : entry.name} × ${entry.quantity}`,
-            `${entry.unitPrice} ${item.currency} → ${entry.amount} ${item.currency}`);
+          line(`  ${es ? entry.nameEs || entry.name : entry.name} × ${formatQuantity(entry.quantity, language)}`,
+            `${formatAmount(entry.unitPrice, language)} ${item.currency} → ${formatAmount(entry.amount, language)} ${item.currency}`);
       }
-      line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${s.ancillaryBreakdown.addOnTotal} ${offer.currency}`);
+      line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${formatAmount(s.ancillaryBreakdown.addOnTotal, language)} ${offer.currency}`);
     }
     if (s.pricingAgreement) {
-      line(es ? "Base comercial antes del ajuste" : "Commercial base before adjustment", `${s.pricingAgreement.baseAmount} ${offer.currency}`);
-      line(es ? "Ajuste acordado de maniobras" : "Agreed maneuver adjustment", `${s.pricingAgreement.maneuverAdjustment} ${offer.currency}`);
+      line(es ? "Base comercial antes del ajuste" : "Commercial base before adjustment", `${formatAmount(s.pricingAgreement.baseAmount, language)} ${offer.currency}`);
+      line(es ? "Ajuste acordado de maniobras" : "Agreed maneuver adjustment", `${formatAmount(s.pricingAgreement.maneuverAdjustment, language)} ${offer.currency}`);
       line(es ? "Justificación del ajuste" : "Adjustment reason", s.pricingAgreement.reason);
     }
     line(es ? "Requisitos incluidos" : "Included requirements", [
@@ -88,7 +89,7 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     for (const [label, value] of [
       [es ? "Subtotal" : "Subtotal", s.subtotal], [es ? "Impuestos" : "Taxes", s.taxes],
       [es ? "Cargos" : "Fees", s.fees], [es ? "Total final" : "Final total", offer.amount],
-    ]) line(label, `${value} ${offer.currency}`);
+    ]) line(label, `${formatAmount(value, language)} ${offer.currency}`);
     line(es ? "Exclusiones" : "Exclusions", s.exclusions);
     line(es ? "Términos aprobados" : "Approved terms", s.terms);
     line(es ? "Versión de política" : "Policy version", s.policyVersion);

@@ -1,3 +1,5 @@
+import { formatQuantity } from "@shared/numberPresentation";
+
 export async function dispatchRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: "include",
@@ -27,4 +29,4 @@ export const localDateTime = (value: string | Date) => {
 };
 
 export const money = (value: unknown, currency = "MXN") =>
-  value == null ? "—" : `$${Number(value).toLocaleString()} ${currency}`;
+  value == null ? "—" : `$${formatQuantity(value)} ${currency}`;

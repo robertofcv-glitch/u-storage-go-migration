@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -193,7 +194,7 @@ export default function AdminPayments() {
   };
 
   const formatCurrency = (amount: number, currency: string) => {
-    return new Intl.NumberFormat(lang === 'es' ? 'es-MX' : 'en-US', { style: 'currency', currency }).format(amount);
+    return presentationNumberFormatter(lang, { style: 'currency', currency, minimumFractionDigits: 2 }).format(amount);
   };
 
   const getStatusColor = (status: string) => {

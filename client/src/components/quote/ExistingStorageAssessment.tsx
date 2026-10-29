@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { useStorageReferenceVariant } from "./useStorageReferenceVariant";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -68,7 +69,7 @@ export function ExistingStorageAssessment({
   referenceScope = "",
 }: Props) {
   const result = assessExistingStorage(area, height, volume, "into_storage");
-  const formatter = new Intl.NumberFormat(es ? "es-MX" : "en-US", { maximumFractionDigits: 8 });
+  const formatter = presentationNumberFormatter(es ? "es-MX" : "en-US");
   const sizes = useMemo(() => normalizeReportedStorageSizes(options), [options]);
   const areaValue = positiveStorageMeasurement(area);
   const heightValue = positiveStorageMeasurement(height);

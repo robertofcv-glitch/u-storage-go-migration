@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
@@ -70,7 +71,7 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
     <div className="flex flex-wrap justify-between gap-2"><strong>{t("Licitación", "Bidding")}</strong><span>{open ? t("Abierta", "Open") : t("Cerrada / retirada", "Closed / withdrawn")}</span></div>
     <p className="text-sm">{t("Cierre", "Deadline")}: {new Date(i.deadline).toLocaleString(lang, { timeZone: i.timezone })} · {i.timezone}</p>
     <BiddingJobPacket packet={i.packet} lang={lang} />
-    {i.bid && <div className="rounded border p-3 text-sm"><p>{t("Tu propuesta", "Your bid")}: {i.bid.amount} {i.bid.currency} · {sourcingLabel(i.bid.status, lang)}</p>
+    {i.bid && <div className="rounded border p-3 text-sm"><p>{t("Tu propuesta", "Your bid")}: {formatQuantity(i.bid.amount, lang)} {i.bid.currency} · {sourcingLabel(i.bid.status, lang)}</p>
       <p>{i.bid.terms} · {i.bid.amountBasis}</p></div>}
     {open && <details><summary className="cursor-pointer font-semibold">{i.bid ? t("Editar / retirar propuesta", "Edit / withdraw bid") : t("Preparar propuesta", "Prepare bid")}</summary>
       <fieldset className="mt-3 space-y-3" disabled={!!pending || submit.isPending}>

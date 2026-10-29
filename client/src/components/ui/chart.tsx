@@ -1,4 +1,5 @@
 import * as React from "react"
+import { formatQuantity } from "@shared/numberPresentation"
 import * as RechartsPrimitive from "recharts"
 
 import { cn } from "@/lib/utils"
@@ -240,7 +241,7 @@ const ChartTooltipContent = React.forwardRef<
                         </div>
                         {item.value && (
                           <span className="font-mono font-medium tabular-nums text-foreground">
-                            {item.value.toLocaleString()}
+                            {formatQuantity(item.value)}
                           </span>
                         )}
                       </div>

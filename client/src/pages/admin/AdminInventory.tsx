@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatQuantity, presentationNumberFormatter } from "@shared/numberPresentation";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -299,23 +300,23 @@ function InventoryCategoriesManager() {
                     <div className="text-xs text-slate-500">{cat.description}</div>
                   </td>
                   <td className="p-2 text-center">
-                    <div className="font-medium">{cat.avgWeightKg ? `${parseFloat(cat.avgWeightKg).toFixed(0)}` : '-'}</div>
+                    <div className="font-medium">{presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 0 }).format(cat.avgWeightKg)}</div>
                     <div className="text-xs text-slate-400">
                       {cat.minWeightKg && cat.maxWeightKg 
-                        ? `${parseFloat(cat.minWeightKg).toFixed(0)}-${parseFloat(cat.maxWeightKg).toFixed(0)}` 
+                        ? `${presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 0 }).format(cat.minWeightKg)}-${presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 0 }).format(cat.maxWeightKg)}`
                         : ''}
                     </div>
                   </td>
                   <td className="p-2 text-center">
-                    <div className="font-medium">{cat.avgVolumeM3 ? parseFloat(cat.avgVolumeM3).toFixed(2) : '-'}</div>
+                    <div className="font-medium">{formatQuantity(cat.avgVolumeM3, isSpanish ? "es" : "en")}</div>
                     <div className="text-xs text-slate-400">
                       {cat.minVolumeM3 && cat.maxVolumeM3 
-                        ? `${parseFloat(cat.minVolumeM3).toFixed(2)}-${parseFloat(cat.maxVolumeM3).toFixed(2)}` 
+                        ? `${formatQuantity(cat.minVolumeM3, isSpanish ? "es" : "en")}-${formatQuantity(cat.maxVolumeM3, isSpanish ? "es" : "en")}`
                         : ''}
                     </div>
                   </td>
                   <td className="p-2 text-center text-slate-500">
-                    {cat.estDensityKgPerM3 ? `${parseFloat(cat.estDensityKgPerM3).toFixed(1)}` : '-'}
+                    {presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 1 }).format(cat.estDensityKgPerM3)}
                   </td>
                   <td className="p-2">
                     <div className="flex gap-1">

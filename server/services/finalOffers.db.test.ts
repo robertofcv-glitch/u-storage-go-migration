@@ -171,7 +171,7 @@ test("prepared snapshots contain exact total, scope, timing, expiry and quote-sc
   const parser = new PDFParse({ data: Buffer.from(state.pdfEn, "base64") });
   try {
     const { text } = await parser.getText();
-    for (const expected of ["1160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
+    for (const expected of ["1,160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
       "America/Mexico_City", localInput(o.deadline!, "America/Mexico_City").slice(11), "100%", "approved-commercial-v1", "bank transfer"]) assert.ok(text.includes(expected), expected);
   } finally { await parser.destroy(); }
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);

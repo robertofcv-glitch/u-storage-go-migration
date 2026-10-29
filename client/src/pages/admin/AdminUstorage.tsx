@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatQuantity } from "@shared/numberPresentation";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -337,7 +338,7 @@ export default function AdminUstorage() {
                           </p>
                         )}
                         <p className="text-xs text-muted-foreground">
-                          {branch.priceFromMxn && `${isSpanish ? 'Desde' : 'From'} $${parseFloat(branch.priceFromMxn).toLocaleString()} MXN`}
+                          {branch.priceFromMxn && `${isSpanish ? 'Desde' : 'From'} $${formatQuantity(branch.priceFromMxn, isSpanish ? "es" : "en")} MXN`}
                            {branch.sourceImportedAt && ` · ${isSpanish ? 'Importada' : 'Imported'}: ${format(new Date(branch.sourceImportedAt), 'PP', { locale })}`}
                         </p>
                       </div>

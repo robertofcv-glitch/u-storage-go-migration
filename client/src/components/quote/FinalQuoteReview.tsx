@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, CheckCircle2, ClipboardCheck, Download, ExternalLink, FileCheck2, Loader2, RefreshCw, Send, ShieldAlert } from "lucide-react";
@@ -50,7 +51,7 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
   { key: "pricing", es: "Precio calculado", en: "Pricing calculated" },
 ];
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
-const money = (amount?: string, currency = "MXN") => amount ? `${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}` : "—";
+const money = (amount?: string, currency = "MXN") => `${formatAmount(amount)} ${currency}`;
 const validDecimal = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
 
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
@@ -420,7 +421,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div><p className="font-medium text-[#24152e]">{lang === "es" ? item.nameEs || item.name : item.name}{(item.unavailable || item.active === false) && <Badge variant="outline" className="ml-2 text-[10px]">{tx(lang, "No disponible", "Unavailable")}</Badge>}</p>
                     <p className="text-xs text-[#6d6075]">{item.pricingMode === "fixed" ? tx(lang, `Precio fijo · ${item.currency} ${item.fixedAmount || "—"}`, `Fixed price · ${item.currency} ${item.fixedAmount || "—"}`)
-                      : item.pricingMode === "percentage" ? tx(lang, `${item.percentageRate}% del subtotal base`, `${item.percentageRate}% of base subtotal`)
+                      : item.pricingMode === "percentage" ? tx(lang, `${formatQuantity(item.percentageRate, lang)}% del subtotal base`, `${formatQuantity(item.percentageRate, lang)}% of base subtotal`)
                         : item.pricingMode === "catalog" ? tx(lang, "Catálogo · precio por unidad", "Catalog · unit priced")
                           : tx(lang, "Precio pendiente de configurar", "Price pending configuration")}</p>
                   </div>
@@ -515,7 +516,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <p className="text-xs text-[#6d6075]">{tx(lang, "Base", "Base")}: {money(currentOffer.snapshot.ancillaryBreakdown.baseSubtotal, currentOffer.currency)} · {tx(lang, "Adicionales", "Add-ons")}: {money(currentOffer.snapshot.ancillaryBreakdown.addOnTotal, currentOffer.currency)}</p>
           {(currentOffer.snapshot.ancillaryBreakdown.lines || []).map((line: any) => <div key={line.id} className="space-y-1 text-sm">
             <div className="flex justify-between gap-3"><span>{lang === "es" ? line.nameEs || line.name : line.name} × {line.quantity || 1}</span><span>{money(line.amount, line.currency)}</span></div>
-            {line.pricingMode === "percentage" && <p className="text-xs text-[#6d6075]">{line.percentageRate}% · {tx(lang, "base", "base")} {money(line.percentageBase, line.currency)}</p>}
+            {line.pricingMode === "percentage" && <p className="text-xs text-[#6d6075]">{formatQuantity(line.percentageRate, lang)}% · {tx(lang, "base", "base")} {money(line.percentageBase, line.currency)}</p>}
             {!!line.itemLines?.length && <div className="ml-3 space-y-1 border-l border-[#e6dce8] pl-3">{line.itemLines.map((entry: any) => <p key={entry.id} className="flex justify-between gap-3 text-xs text-[#6d6075]"><span>{lang === "es" ? entry.nameEs || entry.name : entry.name} × {entry.quantity} · {money(entry.unitPrice, line.currency)} {tx(lang, "por unidad", "each")}</span><span>{money(entry.amount, line.currency)}</span></p>)}</div>}
           </div>)}
         </div>}

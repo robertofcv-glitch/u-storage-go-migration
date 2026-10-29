@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
@@ -303,7 +304,7 @@ export default function PreQuoteAutomation() {
                 <div key={key} className="min-w-0 px-4 py-3">
                   <p className="truncate text-xs text-muted-foreground">{humanizeCountKey(key, isEs)}</p>
                   <p className="mt-1 font-mono text-xl tabular-nums text-foreground">
-                    {new Intl.NumberFormat(locale).format(value)}
+                    {formatQuantity(value, locale)}
                   </p>
                 </div>
               ))}

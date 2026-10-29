@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -266,7 +267,7 @@ export function QuoteWizard({
   } | null>(null);
   const isSpanish = i18n.language === "es";
   // Display only: keep the original area on the selected option and all requests.
-  const storageAreaFormatter = useMemo(() => new Intl.NumberFormat(
+  const storageAreaFormatter = useMemo(() => presentationNumberFormatter(
     isSpanish ? "es-MX" : "en-US",
     { maximumFractionDigits: 2 },
   ), [isSpanish]);
@@ -1591,7 +1592,7 @@ export function QuoteWizard({
                 {reservationContext.unit?.name && <p>{reservationContext.unit.name}</p>}
                 {reservationContext.rentalStart && <p><span className="font-medium">{isSpanish ? "Inicio de renta" : "Rental start"}:</span> {reservationContext.rentalStart}{reservationContext.confirmed && <span className="ml-1 text-xs text-emerald-700">{isSpanish ? "(verificado)" : "(verified)"}</span>}</p>}
                 {reservationContext.unit?.capacityM3 && (
-                  <p className="text-xs">{isSpanish ? `Capacidad orientativa: ${reservationContext.unit.capacityM3} m³` : `Guidance capacity: ${reservationContext.unit.capacityM3} m³`}</p>
+                  <p className="text-xs">{isSpanish ? `Capacidad orientativa: ${storageAreaFormatter.format(reservationContext.unit.capacityM3)} m³` : `Guidance capacity: ${storageAreaFormatter.format(reservationContext.unit.capacityM3)} m³`}</p>
                 )}
               </div>
             </div>
@@ -1960,7 +1961,7 @@ export function QuoteWizard({
                               {addressValidationError.nearestRegion ? ` (${addressValidationError.nearestRegion})` : ""}
                             </span>
                             {typeof addressValidationError.nearestDistanceKm === "number" &&
-                              ` — ${addressValidationError.nearestDistanceKm} km`}
+                              ` — ${storageAreaFormatter.format(addressValidationError.nearestDistanceKm)} km`}
                           </p>
                         )}
                       </div>
@@ -2244,10 +2245,10 @@ export function QuoteWizard({
                         <div>
                           <h3 className="font-bold text-slate-900">{assistedMode ? (isSpanish ? 'Opciones disponibles en la sucursal del cliente' : "Available options at the customer's branch") : (isSpanish ? 'Opciones disponibles en tu sucursal' : 'Available options at your branch')}</h3>
                           {storageRec.suggestedTier && <p className="mt-1 text-sm text-slate-700">{assistedMode
-                            ? (isSpanish ? `Recomendación por el inventario del cliente: ${storageRec.suggestedTier.labelEs} (${storageRec.suggestedTier.m2} m²)` : `Recommended from the customer's inventory: ${storageRec.suggestedTier.labelEn} (${storageRec.suggestedTier.m2} m²)`)
+                            ? (isSpanish ? `Recomendación por el inventario del cliente: ${storageRec.suggestedTier.labelEs} (${storageAreaFormatter.format(storageRec.suggestedTier.m2)} m²)` : `Recommended from the customer's inventory: ${storageRec.suggestedTier.labelEn} (${storageAreaFormatter.format(storageRec.suggestedTier.m2)} m²)`)
                             : isSpanish
-                            ? `Recomendación por tu inventario: ${storageRec.suggestedTier.labelEs} (${storageRec.suggestedTier.m2} m²)`
-                            : `Recommended from your inventory: ${storageRec.suggestedTier.labelEn} (${storageRec.suggestedTier.m2} m²)`}</p>}
+                            ? `Recomendación por tu inventario: ${storageRec.suggestedTier.labelEs} (${storageAreaFormatter.format(storageRec.suggestedTier.m2)} m²)`
+                            : `Recommended from your inventory: ${storageRec.suggestedTier.labelEn} (${storageAreaFormatter.format(storageRec.suggestedTier.m2)} m²)`}</p>}
                         </div>
                         {storageAvailability?.checkedAt && <p className="flex items-center gap-1 text-xs text-slate-600"><Clock className="h-3.5 w-3.5" />{isSpanish ? 'Consultado' : 'Checked'} {new Date(storageAvailability.checkedAt).toLocaleString(isSpanish ? 'es-MX' : 'en-US')}</p>}
                         {storageAvailability?.status !== 'available' ? (
@@ -2296,13 +2297,13 @@ export function QuoteWizard({
                                     </div>
                                     <div className="space-y-2 text-sm text-[#24212a]">
                                       <p><span className="font-extrabold text-[#4E2069]">{isSpanish ? 'Piso:' : 'Floor:'}</span> {option.floor || '—'}</p>
-                                      <p><span className="font-extrabold text-[#4E2069]">{isSpanish ? 'Altura:' : 'Height:'}</span> {option.heightM ? `${option.heightM} m` : '—'}</p>
-                                      {option.capacityM3 != null && <p className="text-xs text-[#5b5360]"><span className="font-bold">{isSpanish ? 'Capacidad:' : 'Capacity:'}</span> {Number(option.capacityM3).toFixed(1)} m³</p>}
+                                      <p><span className="font-extrabold text-[#4E2069]">{isSpanish ? 'Altura:' : 'Height:'}</span> {option.heightM != null ? `${storageAreaFormatter.format(option.heightM)} m` : '—'}</p>
+                                      {option.capacityM3 != null && <p className="text-xs text-[#5b5360]"><span className="font-bold">{isSpanish ? 'Capacidad:' : 'Capacity:'}</span> {presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 1 }).format(option.capacityM3)} m³</p>}
                                     </div>
                                   </div>
                                   {characteristics.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{characteristics.map((characteristic: string, characteristicIndex: number) => <span key={`${characteristic}-${characteristicIndex}`} className="rounded-sm bg-[#f0e9f2] px-2 py-1 text-[11px] font-semibold text-[#4E2069]">{characteristic}</span>)}</div>}
                                   <div className="mt-auto pt-5 text-center">
-                                    {price != null && <p className="text-[20px] font-extrabold tracking-tight text-[#24212a]">${price.toLocaleString()} <span className="text-xs font-bold">MXN/mes</span></p>}
+                                    {price != null && <p className="text-[20px] font-extrabold tracking-tight text-[#24212a]">${storageAreaFormatter.format(price)} <span className="text-xs font-bold">MXN/mes</span></p>}
                                     {option.promotion && <p className="mt-1 text-sm font-bold text-[#e56b21]">{option.promotion}</p>}
                                     {fitWarning && <p className="mt-3 flex items-start gap-1.5 rounded-sm bg-[#fff3df] px-2 py-1.5 text-left text-[11px] font-semibold leading-snug text-[#754815]"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{isSpanish ? 'Puede que no quepa todo tu inventario estimado.' : 'Your estimated inventory may not all fit.'}</p>}
                                     {isLarger && <p className="mt-3 rounded-sm bg-[#edf4fb] px-2 py-1.5 text-left text-[11px] font-semibold leading-snug text-[#28537a]">{isSpanish ? 'Tendrás espacio adicional; el precio puede ser mayor.' : 'You will have extra space; the price may be higher.'}</p>}
@@ -2402,13 +2403,13 @@ export function QuoteWizard({
                             </div>
                             <p className="text-sm text-slate-600 mt-1">
                               {isSpanish
-                                ? `Sucursal ${storageRec.branch.name}${storageRec.branch.region ? ` (${storageRec.branch.region})` : ''} a ${storageRec.distanceKm} km`
-                                : `${storageRec.branch.name} branch${storageRec.branch.region ? ` (${storageRec.branch.region})` : ''}, ${storageRec.distanceKm} km away`}
+                                ? `Sucursal ${storageRec.branch.name}${storageRec.branch.region ? ` (${storageRec.branch.region})` : ''} a ${storageAreaFormatter.format(storageRec.distanceKm)} km`
+                                : `${storageRec.branch.name} branch${storageRec.branch.region ? ` (${storageRec.branch.region})` : ''}, ${storageAreaFormatter.format(storageRec.distanceKm)} km away`}
                             </p>
                           </div>
                           {storageRec.branch.priceFromMxn && (
                             <div className="text-sm font-semibold text-[#FF6C00]" data-testid="text-storage-rec-price">
-                              {isSpanish ? 'Desde' : 'From'} ${parseFloat(storageRec.branch.priceFromMxn).toLocaleString()} MXN/mes
+                              {isSpanish ? 'Desde' : 'From'} ${storageAreaFormatter.format(storageRec.branch.priceFromMxn)} MXN/mes
                             </div>
                           )}
                         </div>
@@ -2635,7 +2636,7 @@ export function QuoteWizard({
                               : (assistedMode ? (isSpanish ? 'El cliente necesita una bodega' : 'The customer needs a storage unit') : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit'))}</span>
                             {assistedExistingActive && <ExistingStorageAssessment readOnly isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
                               options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
-                            {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${Number(selectedStorageOption.priceMxn).toLocaleString()} MXN/mes` : ''}</span>}
+                            {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${storageAreaFormatter.format(selectedStorageOption.priceMxn)} MXN/mes` : ''}</span>}
                           </div>
                         )}
                         {moveOutSizeActive && <div className="col-span-2"><OptionalMoveOutStorageSize readOnly
@@ -2692,7 +2693,7 @@ export function QuoteWizard({
                       {drivingRoute && (
                         <div className="text-sm text-slate-600" data-testid="driving-route-summary">
                           <p className="font-medium">
-                            {drivingRoute.distanceKm.toLocaleString()} km · {drivingRoute.durationMinutes} min
+                            {storageAreaFormatter.format(drivingRoute.distanceKm)} km · {storageAreaFormatter.format(drivingRoute.durationMinutes)} min
                             {" — "}{isSpanish ? "trayecto en auto" : "driving route"}
                           </p>
                           <p className="mt-1 text-xs">
@@ -2706,7 +2707,7 @@ export function QuoteWizard({
                         <>
                           <p className="text-xs text-slate-600">{isSpanish ? "La estimación base no incluye servicios adicionales." : "The base estimate excludes add-on services."}</p>
                           <div className="text-4xl font-black" style={{ color: primaryColor }} data-testid="text-estimated-cost">
-                            ${estimatedCost.low.toLocaleString()} - ${estimatedCost.high.toLocaleString()} {estimatedCost.currency}
+                            ${storageAreaFormatter.format(estimatedCost.low)} - ${storageAreaFormatter.format(estimatedCost.high)} {estimatedCost.currency}
                           </div>
                           {truckRecommendation && (
                             <div className="flex flex-wrap justify-center gap-3 text-sm text-slate-600">
@@ -2725,17 +2726,17 @@ export function QuoteWizard({
                                 <UsgIcon name="team" size={18} className="mr-1 text-[#4E2069]" />{truckRecommendation.includedMovers} {isSpanish ? "cargadores" : "movers"}
                               </span>
                               <span className="bg-white px-3 py-1 rounded-full border">
-                                <UsgIcon name="clock" size={18} className="mr-1 text-[#4E2069]" />~{truckRecommendation.estimatedHours} {isSpanish ? "horas" : "hours"}
+                                <UsgIcon name="clock" size={18} className="mr-1 text-[#4E2069]" />~{storageAreaFormatter.format(truckRecommendation.estimatedHours)} {isSpanish ? "horas" : "hours"}
                               </span>
                               <span className="bg-white px-3 py-1 rounded-full border">
                                 <UsgIcon name="checklist" size={18} className="mr-1 text-[#4E2069]" />{truckRecommendation.totalItemCount ?? inventoryItems.reduce((sum, item) => sum + item.quantity, 0)} {isSpanish ? "artículos" : "items"}
                               </span>
                               <span className="bg-white px-3 py-1 rounded-full border">
-                                {truckRecommendation.totalWeightKg.toLocaleString()} kg
+                                {storageAreaFormatter.format(truckRecommendation.totalWeightKg)} kg
                               </span>
                               {truckRecommendation.totalVolumeM3 !== undefined && (
                                 <span className="bg-white px-3 py-1 rounded-full border">
-                                  <UsgIcon name="box" size={18} className="mr-1 text-[#4E2069]" />{truckRecommendation.totalVolumeM3} m³
+                                  <UsgIcon name="box" size={18} className="mr-1 text-[#4E2069]" />{storageAreaFormatter.format(truckRecommendation.totalVolumeM3)} m³
                                 </span>
                               )}
                             </div>

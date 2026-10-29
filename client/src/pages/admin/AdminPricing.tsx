@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -228,7 +229,7 @@ function PricingTemplatesTab() {
                       {t.isDefault && <Badge variant="secondary">Predeterminada</Badge>}
                       {!t.isActive && <Badge variant="outline">Inactiva</Badge>}
                     </div>
-                    <div className="text-sm text-muted-foreground">{t.currency} · ${t.baseCostPerItem}/artículo · ${t.baseCostPerKm}/km · ${t.laborCostPerHour}/hr</div>
+                    <div className="text-sm text-muted-foreground">{t.currency} · ${formatQuantity(t.baseCostPerItem)}/artículo · ${formatQuantity(t.baseCostPerKm)}/km · ${formatQuantity(t.laborCostPerHour)}/hr</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -380,9 +381,9 @@ function CountriesTab() {
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {c.currency} ({c.currencySymbol}) 
-                    {c.baseCostPerKm && ` · $${c.baseCostPerKm}/km`}
-                    {c.baseCostPerItem && ` · $${c.baseCostPerItem}/art`}
-                    {c.laborCostPerHour && ` · $${c.laborCostPerHour}/hr`}
+                    {c.baseCostPerKm && ` · $${formatQuantity(c.baseCostPerKm)}/km`}
+                    {c.baseCostPerItem && ` · $${formatQuantity(c.baseCostPerItem)}/art`}
+                    {c.laborCostPerHour && ` · $${formatQuantity(c.laborCostPerHour)}/hr`}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -676,9 +677,9 @@ function CitiesTab() {
                     </div>
                     <div className="text-sm text-muted-foreground">
                       {countryInfo.name}
-                      {c.extraMoverRate && ` · +${countryInfo.symbol}${c.extraMoverRate}/cargador`}
-                      {c.moverHourlyRate && ` · ${countryInfo.symbol}${c.moverHourlyRate}/hr-carg`}
-                      {c.complicatedMoveMultiplier && ` · x${c.complicatedMoveMultiplier} complejo`}
+                      {c.extraMoverRate && ` · +${countryInfo.symbol}${formatQuantity(c.extraMoverRate)}/cargador`}
+                      {c.moverHourlyRate && ` · ${countryInfo.symbol}${formatQuantity(c.moverHourlyRate)}/hr-carg`}
+                      {c.complicatedMoveMultiplier && ` · x${formatQuantity(c.complicatedMoveMultiplier)} complejo`}
                       {!c.extraMoverRate && !c.moverHourlyRate && !c.complicatedMoveMultiplier && ' · (configurar precios)'}
                     </div>
                   </div>
@@ -766,7 +767,7 @@ function CitiesTab() {
                     <div className="flex items-center gap-2 mb-3">
                       <Truck className="h-5 w-5 text-primary" />
                       <span className="font-medium">{truck.name}</span>
-                      <Badge variant="outline">{truck.capacityTons}t · {truck.capacityKg}kg · {truck.capacityM3 || '?'}m³</Badge>
+                      <Badge variant="outline">{formatQuantity(truck.capacityTons)}t · {formatQuantity(truck.capacityKg)}kg · {formatQuantity(truck.capacityM3)}m³</Badge>
                     </div>
                     <div className="grid grid-cols-1 gap-4 mb-3 sm:grid-cols-3">
                       <div>
@@ -871,7 +872,7 @@ function TruckTypesTab() {
                   <div className="flex items-center gap-3">
                     <Truck className="h-5 w-5 text-primary" />
                     <span className="font-semibold text-lg">{isSpanish ? truck.nameEs : truck.name}</span>
-                    <Badge variant="outline">{truck.capacityKg} kg</Badge>
+                    <Badge variant="outline">{formatQuantity(truck.capacityKg, isSpanish ? "es" : "en")} kg</Badge>
                     {truck.capacityM3 && truck.usableVolumeFactor && (
                       <Badge variant="secondary">{(parseFloat(truck.capacityM3) * parseFloat(truck.usableVolumeFactor)).toFixed(1)} m³</Badge>
                     )}

@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -149,8 +150,7 @@ const words = {
 const txKey = ["/api/admin/toku/transactions"];
 function text(lang: Lang, key: keyof typeof words.en) { return words[lang][key]; }
 function money(value: string | number | undefined, currency = "MXN", lang: Lang = "es") {
-  const numeric = Number(value ?? 0);
-  return new Intl.NumberFormat(lang === "es" ? "es-MX" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number.isFinite(numeric) ? numeric : 0);
+  return presentationNumberFormatter(lang, { style: "currency", currency, minimumFractionDigits: 2 }).format(value);
 }
 function localDate(value: string | undefined, lang: Lang) {
   if (!value) return "—";

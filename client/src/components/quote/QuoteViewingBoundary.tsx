@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useQuery } from "@tanstack/react-query";
 import { useRoute, Link } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -83,7 +84,7 @@ function ReadOnlyQuote({ context }: { context: string }) {
             <p>{q.contactEmail || q.user?.email || "—"} · {q.contactPhone || q.user?.phone || "—"}</p>
             <p>{q.fromAddress} → {q.toAddress}</p>
             <p>{es ? "Responsable" : "Follow-up owner"}: {q.followUpOwner?.fullName || q.followUpOwnerUser?.fullName || "—"}</p>
-            <p>{es ? "Estimación" : "Estimate"}: {q.estimatedCost || "—"} {q.estimatedCurrency || ""}</p>
+            <p>{es ? "Estimación" : "Estimate"}: {formatQuantity(q.estimatedCost, lang)} {q.estimatedCurrency || ""}</p>
             <p>{es ? "Fecha solicitada" : "Requested date"}: {requestedDayLabel(q, lang)}</p>
             <p>{q.clientNotes}</p>
           </section>

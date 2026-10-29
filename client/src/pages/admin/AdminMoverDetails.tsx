@@ -1,4 +1,5 @@
 import { AccountIdentity } from "@/components/AccountIdentity";
+import { formatQuantity } from "@shared/numberPresentation";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -892,7 +893,7 @@ export default function AdminMoverDetails() {
                     </div>
                     <div className="flex items-center gap-3">
                       {bid.bidAmount && (
-                        <span className="font-semibold">${parseFloat(bid.bidAmount).toLocaleString()}</span>
+                        <span className="font-semibold">${formatQuantity(bid.bidAmount, lang)}</span>
                       )}
                       <Badge variant="outline">{bid.status}</Badge>
                       <span className="text-xs text-muted-foreground">
