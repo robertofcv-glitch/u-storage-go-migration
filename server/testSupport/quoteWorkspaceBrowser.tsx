@@ -11,6 +11,9 @@ import AdminCommercialOverview from "../../client/src/pages/admin/AdminCommercia
 import AdminAssistedSales from "../../client/src/pages/admin/AdminAssistedSales";
 import AdminQuoteStages from "../../client/src/pages/admin/AdminQuoteStages";
 import { AdminRoute } from "../../client/src/components/ProtectedRoute";
+import { DashboardLayout } from "../../client/src/components/layout/DashboardLayout";
+import { DashboardSection } from "../../client/src/components/DashboardSection";
+import { getAdminSidebarLinks } from "../../client/src/lib/adminSidebar";
 import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote";
 import { Route, Switch } from "wouter";
 import ClientQuoteDetails from "../../client/src/pages/client/ClientQuoteDetails";
@@ -42,7 +45,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: {
   },
 } } });
 function AdminQuoteRoutes() {
-  return <AdminRoute><Switch>
+  return <AdminRoute><DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><DashboardSection><Switch>
     <Route path="/admin/dashboard/commercial-overview"><AdminCommercialOverview /></Route>
     <Route path="/admin/dashboard/assisted-sales"><AdminAssistedSales /></Route>
     <Route path="/admin/dashboard/quote-stages"><AdminQuoteStages /></Route>
@@ -50,7 +53,7 @@ function AdminQuoteRoutes() {
     <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
     <Route path="/admin/dashboard/quotes"><AdminQuotes /></Route>
     <Route path="/admin/dashboard/quotes/:quoteId"><AdminQuoteDetails /></Route>
-  </Switch></AdminRoute>;
+  </Switch></DashboardSection></DashboardLayout></AdminRoute>;
 }
 const Page = location.pathname === "/__quote-status-hooks" ? StatusOptionsFixture
   : ["/admin/dashboard/commercial-overview", "/admin/dashboard/quotes", "/admin/dashboard/assisted-sales", "/admin/dashboard/quote-stages"].some(path => location.pathname.startsWith(path)) ? AdminQuoteRoutes

@@ -71,7 +71,7 @@ export default function AdminCommercialOverview() {
       void client.invalidateQueries({ queryKey: [key], exact: true });
   };
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
-    <div className="workspace-page sales-workspace sales-workspace-page space-y-5 pb-8">
+    <div className="sales-workspace sales-workspace-page space-y-5 pb-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div><p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
           <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{spanish ? "Resumen comercial" : "Commercial overview"}</h1>

@@ -11,6 +11,10 @@ export async function checkSalesLayout(page: Page, origin: string, audience: str
   const measurements: unknown[] = [];
   const measure = async (label: string) => {
     await page.locator(".sales-workspace h1").waitFor();
+    if (new URL(page.url()).pathname.endsWith("/commercial-overview")) {
+      await page.locator(".sales-summary-grid").waitFor();
+      await page.getByTestId("commercial-outcome-results").waitFor();
+    }
     await page.evaluate(() => window.scrollTo(0, 0));
     const geometry = await page.evaluate(() => {
       const sidebar = document.querySelector("aside")!;
@@ -19,6 +23,11 @@ export async function checkSalesLayout(page: Page, origin: string, audience: str
       const shell = main.firstElementChild!;
       const header = document.querySelector("header")!;
       const boxes = [];
+      const reporting = [];
+      for (const element of page.querySelectorAll(".sales-summary-grid, .sales-commercial-results, .sales-team-metrics")) {
+        const { left, right } = element.getBoundingClientRect();
+        reporting.push({ left, right });
+      }
       for (const element of [sidebar, header, main, shell, page, page.querySelector("h1")!]) {
         const { left, right, top, bottom, width } = element.getBoundingClientRect();
         boxes.push({ left, right, top, bottom, width });
@@ -31,6 +40,8 @@ export async function checkSalesLayout(page: Page, origin: string, audience: str
         gutter: parseFloat(getComputedStyle(main).paddingLeft),
         topPadding: parseFloat(getComputedStyle(main).paddingTop),
         shells: document.querySelectorAll("main").length,
+        reporting,
+        cappedRegions: document.querySelectorAll("main .workspace-page").length,
       };
     });
     measurements.push({ label, ...geometry });
@@ -51,6 +62,11 @@ export async function checkSalesLayout(page: Page, origin: string, audience: str
     assert.ok(geometry.heading.top < geometry.header.bottom + 65, `${label}: heading has no introductory blank region`);
     assert.ok(geometry.documentWidth <= geometry.viewport + 1, `${label}: no document overflow`);
     assert.equal(geometry.shells, 1, `${label}: nested pages do not mount a second shell`);
+    assert.equal(geometry.cappedRegions, 0, `${label}: Sales never inherits the generic capped page`);
+    for (const region of geometry.reporting) {
+      near(region.left, geometry.page.left, "reporting left edge");
+      near(region.right, geometry.page.right, "reporting right edge");
+    }
     return geometry;
   };
 
@@ -64,6 +80,10 @@ export async function checkSalesLayout(page: Page, origin: string, audience: str
       if (audience === "admin" && width >= 1024)
         await page.screenshot({ path: `generated-artifacts/sales-layout-${section}-${width}-expanded.png` });
       await measure(`${width}/${section}/direct-expanded`);
+      if (width === 1440 || width === 320) {
+        await page.goto(`${origin}/admin/dashboard/${section}?cohort=mine&stage=confirmed`);
+        await measure(`${width}/${section}/query-url`);
+      }
       await page.reload();
       await measure(`${width}/${section}/refresh-expanded`);
       if (width >= 1024) {

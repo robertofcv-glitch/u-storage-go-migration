@@ -28,3 +28,12 @@ section rather than only the page shown in the screenshot.
 destinations; a single corrected page is insufficient. Resumen comercial is
 not an exception: check its rendered report containers as well as its outer
 page, rather than assuming Sales route classification proves visual coverage.
+
+Preserve this full-width treatment when later updates are merged into Ventas.
+
+**Why:** The user reported losing the adjustment after an update and repeated
+that it must apply to all sections of the Ventas workspace.
+
+**How to apply:** Check a freshly loaded preview as well as isolated layout
+tests after updates; do not assume an already-open preview received every
+layout change.

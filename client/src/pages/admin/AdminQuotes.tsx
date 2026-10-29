@@ -228,7 +228,7 @@ export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes
 
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
-      <div className="workspace-page sales-workspace sales-workspace-page flex flex-col gap-5 pb-8">
+      <div className="sales-workspace sales-workspace-page flex flex-col gap-5 pb-8">
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>

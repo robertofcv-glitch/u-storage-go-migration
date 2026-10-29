@@ -169,6 +169,16 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
        assert.equal(await page.locator(".sales-summary-grid").count(), 0);
        assert.deepEqual([attributionReads, outcomeReads, metricsReads], reportingReadsBeforeWork, "team worklist does not request reporting");
        await navigateSalesSection(page, "commercial-overview");
+       const overviewGeometry = await page.locator(".sales-workspace").evaluate(element => {
+         const bounds = element.getBoundingClientRect();
+         const main = element.closest("main")!.getBoundingClientRect();
+         const sidebar = document.querySelector("aside")!.getBoundingClientRect();
+         return { left: bounds.left, right: bounds.right, width: bounds.width,
+           mainLeft: main.left, mainRight: main.right, sidebarRight: sidebar.right, viewport: innerWidth };
+       });
+       assert.ok(Math.abs(overviewGeometry.left - sidebarEdge - gutter) <= 1 &&
+         Math.abs(overviewGeometry.right - (width - gutter)) <= 1,
+         `${width}/${lang} overview fills visible area: ${JSON.stringify(overviewGeometry)}`);
       const disclosure = page.getByTestId("sales-attribution-details");
       await disclosure.locator("summary").focus();
       await page.keyboard.press("Enter");
