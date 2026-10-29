@@ -42,3 +42,16 @@ Iniciada and asked to "loose the rest" from Venta asistida.
 **How to apply:** Keep existing quote management and continuation in
 Cotizaciones → Iniciada. Removing the duplicate interface does not mean
 deleting saved quotes or disabling capture persistence.
+
+Back controls should return to the actual previous in-app URL, preserving its
+query/filter state, rather than always navigating to a hard-coded section.
+Destination shortcuts should not be presented as back controls.
+
+**Why:** The user corrected the assisted capture button that always opened
+Cotizaciones and explicitly requested a "true back button url based as all
+back buttons should be."
+
+**How to apply:** Preserve the originating in-app destination across capture
+route changes. Handle direct entries with a safe contextual fallback and do
+not accept arbitrary external return URLs. Keep wizard step-back distinct
+from leaving a page.
