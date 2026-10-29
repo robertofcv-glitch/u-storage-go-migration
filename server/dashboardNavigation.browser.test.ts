@@ -19,6 +19,7 @@ import { checkMobileRoutes } from "./testSupport/mobileRouteAudit";
 import { measureMobilePerformance } from "./testSupport/mobilePerformance";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
 import { commercialOutcomeReport } from "../shared/commercialOutcome";
+import { checkSalesLayout } from "./testSupport/salesLayoutAssertions";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -235,6 +236,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           && !(expectedChunkFailure && /Failed to fetch dynamically imported module|Importing a module script failed/.test(message.text()))) errors.push(message.text());
       });
       if (salesOnly) {
+        await checkSalesLayout(page, origin, role);
         for (const width of [1365, 390, 320]) {
           await page.setViewportSize({ width, height: 900 });
           await page.goto(origin + "/admin/dashboard/quotes");

@@ -266,3 +266,13 @@ layout even on desktop, leading the fixture to wait for a hidden menu trigger.
 
 **How to apply:** Await link attachment first, then check visibility and open the
 mobile drawer only when the attached desktop link is actually hidden.
+
+Browser-evaluated callbacks must remain self-contained after TypeScript
+transformation, not only in their source form.
+
+**Why:** The test runtime can inject function-name helpers into nested function
+declarations. Those helpers exist in Node but not in the browser, so evaluation
+can fail before any application assertion runs.
+
+**How to apply:** Keep DOM-measurement callbacks free of nested helper functions
+and Node-side closures; use simple loops or explicitly pass serializable data.

@@ -314,7 +314,8 @@
 /* Sales workspace: a full-width working canvas, scoped away from other dashboards. */
 @layer components {
   .sales-dashboard-content {
-    padding-inline: clamp(14px, 2.2vw, 34px) !important;
+    padding-inline: 24px;
+    padding-top: 24px;
   }
   .sales-dashboard-shell,
   .sales-dashboard-shell > .sales-workspace {
@@ -470,7 +471,8 @@
 @media (max-width: 767px) {
   .sales-dashboard-content {
     gap: 16px;
-    padding-inline: 12px !important;
+    padding-inline: 12px;
+    padding-top: 16px;
   }
   .sales-workspace {
     gap: 20px;

@@ -96,7 +96,8 @@ export function DashboardLayout({ children, links, userType }: DashboardLayoutPr
 function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProps) {
   useNoIndex();
   const [location, setLocation] = useLocation();
-  const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/assisted-sales" ||
+   const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/commercial-overview" ||
+     location === "/admin/dashboard/assisted-sales" ||
     location === "/admin/dashboard/quotes" ||
     location === "/admin/dashboard/quote-stages");
   const search = useSearch();
@@ -595,13 +596,15 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 p-4 pb-44 md:pb-28 lg:gap-6 lg:p-6 lg:pb-28 bg-background isolate", isSalesWorkspace && "sales-dashboard-content")}>
+        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 pb-44 md:pb-28 lg:gap-6 lg:pb-28 bg-background isolate", isSalesWorkspace ? "sales-dashboard-content" : "p-4 lg:p-6")}>
            {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
              </a>
            </div>}
-           <div className={cn("workspace-page min-w-0", isSalesWorkspace && "sales-dashboard-shell")}>{children}</div>
+           {/* Sales owns the entire available area, not the generic centered
+               max-width page. This persistent shell reserves no sidebar space. */}
+           <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : "workspace-page")}>{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

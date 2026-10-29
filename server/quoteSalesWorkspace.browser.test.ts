@@ -157,9 +157,12 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.setViewportSize({ width, height: 900 }); await visit(lang);
       await page.getByTestId("quote-row-team").waitFor();
       const canvas = await page.locator(".sales-workspace").boundingBox();
-      const sidebarWidth = width >= 1024 ? 256 : 0;
-      assert.ok(canvas && canvas.x >= sidebarWidth + 10 && canvas.x <= sidebarWidth + 40 &&
-        canvas.width >= width - sidebarWidth - 80, `${width}/${lang} Sales uses the available working width`);
+      const sidebar = width >= 1024 ? await page.locator("aside").boundingBox() : null;
+      const sidebarEdge = sidebar ? sidebar.x + sidebar.width : 0;
+      const gutter = width < 768 ? 12 : 24;
+      assert.ok(canvas && Math.abs(canvas.x - sidebarEdge - gutter) <= 1 &&
+        Math.abs(canvas.x + canvas.width - (width - gutter)) <= 1,
+        `${width}/${lang} Sales edges align to the actual sidebar and viewport`);
       const headingBounds = await page.getByRole("heading", { level: 1 }).boundingBox();
       assert.ok(headingBounds && headingBounds.y >= 64 && headingBounds.y < 140,
         `${width}/${lang} heading starts directly below the global header`);
