@@ -20,11 +20,26 @@
  */
 
 import type { IncomingHttpHeaders } from 'http';
+import { Agent, type AgentOptions } from 'node:https';
 import type { RequestHandler } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 
 const CLERK_FAPI = 'https://frontend-api.clerk.dev';
 export const CLERK_PROXY_PATH = '/api/__clerk';
+
+export function createClerkProxyAgent(options: Pick<AgentOptions, 'ca'> = {}): Agent {
+  return new Agent({
+    ...options,
+    keepAlive: true,
+    maxSockets: 32,
+    maxTotalSockets: 32,
+    maxFreeSockets: 8,
+    timeout: 60_000,
+    scheduling: 'lifo',
+  });
+}
+
+const clerkProxyAgent = createClerkProxyAgent();
 
 /**
  * Returns the first effective public hostname for the given request,
@@ -63,8 +78,19 @@ export function clerkProxyMiddleware(): RequestHandler {
     return (_req, _res, next) => next();
   }
 
+  return createClerkFrontendProxy(secretKey);
+}
+
+/** Transport seam for local synthetic upstream tests; never configured by a request. */
+export function createClerkFrontendProxy(
+  secretKey: string,
+  { target = CLERK_FAPI, agent = clerkProxyAgent }: { target?: string; agent?: Agent } = {},
+): RequestHandler {
   return createProxyMiddleware({
-    target: CLERK_FAPI,
+    target,
+    // http-proxy otherwise disables pooling and forces Connection: close.
+    // This pool shares sockets, never response/session data or request headers.
+    agent,
     changeOrigin: true,
     // Take over the response so it can be re-sent with a Content-Length (see
     // proxyRes); the deployment edge rejects chunked proxied responses.
@@ -73,6 +99,9 @@ export function clerkProxyMiddleware(): RequestHandler {
       path.replace(new RegExp(`^${CLERK_PROXY_PATH}`), ''),
     on: {
       proxyReq: (proxyReq, req) => {
+        // The browser/edge's hop-by-hop Connection header must not disable
+        // reuse on this independent upstream connection.
+        proxyReq.setHeader('Connection', 'keep-alive');
         const protocol = req.headers['x-forwarded-proto'] || 'https';
         const host = getClerkProxyHost(req) || '';
         const proxyUrl = `${protocol}://${host}${CLERK_PROXY_PATH}`;
