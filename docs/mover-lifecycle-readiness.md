@@ -58,12 +58,18 @@ by this change. Legacy document review / company module grants alone do not
 authorize lifecycle actions or waivers. Impersonation denies both commands.
 Waiver grant **and revoke** require a current non-impersonating superadmin with
 the exact active definition and wildcard. Missing definitions fail closed,
-including for legacy superadmin flags. Waivers are company-document scoped;
+including for legacy superadmin flags. Company approval evaluates company-document
+requirements only. The reviewed onboarding extension supports individually scoped
+company/vehicle/personnel waivers with explicit versioned policy and dates (see
+`docs/partner-document-library.md`); vehicle/personnel waivers never satisfy a
+company requirement. This supersedes the original company-only waiver command;
 they do not waive vehicle/personnel requirements or approve a document.
 
 Endpoints under `/api/admin/operations/partners/:id`:
 `GET readiness`, `POST lifecycle`, `POST document-waivers`. Write payloads use
-`expectedVersion`, `reason`, `action`; waivers also use `documentTypeId`.
+`expectedVersion`, `reason`, `action`; waiver grants also require `documentTypeId`,
+`scope`, `targetId` and the current allowed `policyVersion`, with effective/expiry
+dates. Historical unversioned exemptions do not establish current policy approval.
 The old generic status editor returns a conflict instead of accepting an
 unversioned status mutation. The downstream unified workspace owns the controls
 and rendering; these are the authoritative commands and projections it consumes.

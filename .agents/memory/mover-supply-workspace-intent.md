@@ -28,6 +28,16 @@ earned/due compensation, commission or net earnings, and authoritative Mover
 settlement evidence before claiming paid income. Keep customer refunds and
 reversals as separate context rather than automatic Mover deductions.
 
+Treat historical exemptions without reviewed policy evidence as history, not
+permission to waive a current requirement. Require an explicit new decision
+when the requirement or waiver policy changes.
+
+**Why:** Unknown policy must not silently become waivable, and historical
+exceptions do not establish legal compliance or approval of changed requirements.
+
+**How to apply:** Preserve old actors and decisions without inventing missing
+policy approval; keep present readiness separate from existing job commitments.
+
 Do not treat the last participation reviewer as an assigned onboarding-review owner, or the application date as the start of the current lifecycle stage.
 
 **Why:** Recording who last changed sourcing participation proves that action, not responsibility for the application. Historical companies can lack transition timestamps; substituting their creation dates would fabricate stage aging.

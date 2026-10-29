@@ -161,6 +161,87 @@ test("real document API: authentication, company roles, private compatibility de
     }
     assert.equal((await request(`/api/mover/documents/${personDoc.id}/file?download=1`, "GET", undefined, "owner")).status, 200);
     assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { ...personBody, expectedCompanyId: other.id }, "owner", undefined, company.id)).status, 409);
+    // Reviewed preparation is installed only inside this disposable database.
+    await pool.query(await readFile("migrations/0069_mover_lifecycle.sql", "utf8"));
+    await pool.query(await readFile("migrations/0070_mover_document_review.sql", "utf8"));
+    await pool.query(await readFile("migrations/0070_mover_document_review.sql", "utf8"));
+    const onboardingPath = `/api/admin/movers/${company.id}/onboarding`;
+    const waiverPath = `/api/admin/movers/${company.id}/document-waivers`;
+    const policyPath = `/api/admin/document-types/${sharedType.id}/waiver-policy`;
+    const waiver = { documentTypeId: sharedType.id, scope: "vehicle", targetId: vehicle.id,
+      action: "grant", expectedVersion: 0, reason: "Synthetic reviewed exception", policyVersion: 1,
+      effectiveAt: "2020-01-01T00:00:00Z", expiresAt: "2099-01-01T00:00:00Z" };
+    const projection = async () => ok(await request(onboardingPath));
+    const requirement = async () => (await projection()).requirements.find((r: any) => r.documentTypeId === sharedType.id && r.targetId === vehicle.id);
+    assert.equal((await requirement()).policy.waivability, "unknown");
+    assert.equal((await request(waiverPath, "POST", waiver)).status, 409);
+    for (const actor of ["operations", "owner", "sales"]) {
+      assert.equal((await request(waiverPath, "POST", waiver, actor)).status, 403);
+      assert.equal((await request(waiverPath, "GET", undefined, actor)).status, 403);
+      assert.equal((await request(policyPath, "PUT", { expectedVersion: 0, waivability: "allowed", reason: "Policy review" }, actor)).status, 403);
+    }
+    await ok(await request(policyPath, "PUT", { expectedVersion: 0, waivability: "forbidden", reason: "Non-waivable policy" }));
+    assert.equal((await request(waiverPath, "POST", waiver)).status, 409);
+    await ok(await request(policyPath, "PUT", { expectedVersion: 1, waivability: "allowed", reason: "Explicit policy review" }));
+    assert.equal((await request(waiverPath, "POST", waiver)).status, 409, "stale policy cannot grant");
+    assert.equal((await request(waiverPath, "POST", { ...waiver, policyVersion: 2, targetId: foreignVehicle.id })).status, 404);
+    assert.equal((await request(waiverPath, "POST", { ...waiver, policyVersion: 2, reason: " " })).status, 400);
+    const concurrent = await Promise.all([1, 2].map(() => request(waiverPath, "POST", { ...waiver, policyVersion: 2 })));
+    assert.deepEqual(concurrent.map(r => r.status).sort(), [201, 409]);
+    assert.equal((await requirement()).state, "waived");
+    assert.equal((await requirement()).approved, false);
+    assert.equal((await projection()).lifecycle, "active", "waivers never change lifecycle");
+    const revoke = { ...waiver, action: "revoke", policyVersion: 2, expectedVersion: 1, reason: "Exception withdrawn" };
+    await ok(await request(waiverPath, "POST", revoke));
+    assert.equal((await requirement()).waived, false);
+    assert.equal((await requirement()).history.length, 2);
+    assert.equal((await ok(await request(onboardingPath, "GET", undefined, "operations"))).requirements.find((r: any) => r.documentTypeId === sharedType.id).history.length, 0);
+    assert.equal((await request(waiverPath, "POST", revoke)).status, 409);
+    await ok(await request(waiverPath, "POST", { ...waiver, policyVersion: 2, expectedVersion: 2,
+      expiresAt: "2021-01-01T00:00:00Z" }));
+    assert.equal((await requirement()).waived, false, "expired exception is not current");
+    await ok(await request(waiverPath, "POST", { ...waiver, policyVersion: 2, expectedVersion: 3,
+      effectiveAt: "2090-01-01T00:00:00Z" }));
+    assert.equal((await requirement()).waived, false, "future exceptions do not apply early");
+    await ok(await request(waiverPath, "POST", { ...waiver, policyVersion: 2, expectedVersion: 4 }));
+    assert.equal((await requirement()).waived, true);
+    await ok(await request(`/api/admin/document-types/${sharedType.id}`, "PUT", { descriptionEs: "Requirement reviewed" }));
+    assert.equal((await requirement()).waived, false, "changed requirement invalidates waiver, not its history");
+    assert.equal((await requirement()).history.length, 5);
+    await ok(await request(waiverPath, "POST", { ...waiver, policyVersion: 2, expectedVersion: 5 }));
+    await ok(await request(policyPath, "PUT", { expectedVersion: 2, waivability: "forbidden", reason: "Requirement cannot be waived" }));
+    assert.equal((await requirement()).waived, false, "policy change invalidates current waiver");
+    const revised = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
+    await ok(await request(`/api/admin/documents/${revised.id}/review`, "PUT", { status: "changes_requested", reviewNote: "Replace missing endorsement" }, "operations"));
+    assert.equal((await requirement()).state, "changes_requested");
+    const renewal = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
+    assert.equal((await requirement()).state, "submitted");
+    assert.equal((await request(`/api/admin/documents/${revised.id}/review`, "PUT", { status: "approved" }, "operations")).status, 409);
+    assert.ok((await ok(await request(`/api/admin/documents/${revised.id}/history`))).some((e: any) => e.action === "changes_requested"));
+    assert.equal((await request(`/api/admin/documents/${renewal.id}/file`, "GET", undefined, "operations")).status, 200);
+    assert.equal((await request(`/api/admin/documents/${personDoc.id}/file`, "GET", undefined, "operations")).status, 404);
+    const requiredPerson = await ok(await request("/api/admin/document-types", "POST", {
+      key: "required-person", nameEs: "Personal requerido", nameEn: "Required personnel", scope: "personnel", isRequired: true,
+    }));
+    await ok(await request(`/api/admin/document-types/${requiredPerson.id}/waiver-policy`, "PUT", {
+      expectedVersion: 0, waivability: "allowed", reason: "Personnel-specific policy",
+    }));
+    await ok(await request(waiverPath, "POST", { ...waiver, documentTypeId: requiredPerson.id, scope: "personnel", targetId: person.id }));
+    const personnelRequirement = (await projection()).requirements.find((r: any) => r.documentTypeId === requiredPerson.id);
+    assert.equal(personnelRequirement.waived, true);
+    assert.equal(personnelRequirement.targetId, person.id);
+    assert.equal((await request(`/api/admin/movers/${other.id}/document-waivers`, "POST", {
+      ...waiver, documentTypeId: requiredPerson.id, scope: "personnel", targetId: person.id,
+    })).status, 404, "personnel exceptions cannot cross companies");
+    assert.equal((await request(waiverPath, "POST", {
+      ...waiver, documentTypeId: requiredPerson.id, scope: "company", targetId: "company",
+    })).status, 409, "resource requirements cannot receive blanket company waivers");
+    await assert.rejects(pool.query("UPDATE mover_document_waiver_events SET reason='changed'"));
+    await assert.rejects(pool.query("DELETE FROM mover_document_policies"));
+    await pool.query("ALTER TABLE partner_documents RENAME COLUMN file_data TO fixture_missing_storage");
+    assert.equal((await projection()).available, false, "missing storage is a technical blocker");
+    await pool.query("ALTER TABLE partner_documents RENAME COLUMN fixture_missing_storage TO file_data");
+    assert.equal((await projection()).available, true);
     // Exercise the actual two failed read routes with synthetic persistence
     // failures, without changing permissions or revealing provider/SQL content.
     const lines: string[] = [];

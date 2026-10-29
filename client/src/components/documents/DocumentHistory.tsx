@@ -17,6 +17,7 @@ const localizedAction = (action: string, isSpanish: boolean) => {
     submitcopy: ["Copia enviada a revisión", "Copy submitted for review"],
     approved: ["Aprobado", "Approved"],
     rejected: ["Rechazado", "Rejected"],
+    changesrequested: ["Cambios solicitados", "Changes requested"],
     deleted: ["Eliminado", "Deleted"],
     archived: ["Archivado", "Archived"],
   };
@@ -24,13 +25,20 @@ const localizedAction = (action: string, isSpanish: boolean) => {
   return match ? match[1][isSpanish ? 0 : 1] : action;
 };
 
-export function DocumentHistory({ documentId, admin = false, isSpanish }: { documentId: string; admin?: boolean; isSpanish: boolean }) {
+type HistoryProps = { documentId: string; admin?: boolean; isSpanish: boolean };
+export function DocumentHistory(props: HistoryProps) {
+  return props.admin ? <HistoryContent {...props} request={window.fetch.bind(window)} /> : <MoverHistory {...props} />;
+}
+function MoverHistory(props: HistoryProps) {
   const fetch = usePartnerFetch();
+  return <HistoryContent {...props} request={fetch} />;
+}
+function HistoryContent({ documentId, admin = false, isSpanish, request }: HistoryProps & { request: typeof fetch }) {
   const url = admin ? `/api/admin/documents/${documentId}/history` : `/api/mover/documents/${documentId}/history`;
   const history = useQuery<DocumentHistoryEvent[]>({
     queryKey: ["document-history", admin ? "admin" : "mover", documentId],
     queryFn: async ({ signal }) => {
-      const response = await fetch(url, { signal, credentials: "include" });
+      const response = await request(url, { signal, credentials: "include" });
       if (!response.ok) throw new Error("History unavailable");
       return response.json();
     },

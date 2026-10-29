@@ -41,6 +41,7 @@ export interface PartnerDocument {
   isCurrent?: boolean;
   documentType?: DocumentType;
   companyName?: string;
+  companyLifecycle?: string | null;
   vehicleName?: string | null;
   crewName?: string | null;
   reviewerName?: string | null;

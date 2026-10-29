@@ -9,7 +9,7 @@ import { users, userRoles, platformRoles, platformRoleModules, moverProfiles, co
   partnerParticipation, documentTypes, partnerDocuments, moverLifecycleEvents, moverDocumentWaiverEvents,
   partnerCompanyMemberships, companyMemberships, partnerStatusHistory, authIdentities, adminPermissions,
   quotes, quoteInvitations, quoteBids, dispatchAssignments } from "@shared/schema";
-import { transitionMover, changeDocumentWaiver, moverReadiness, lifecycleHistory,
+import { transitionMover, changeDocumentWaiver as changeScopedDocumentWaiver, moverReadiness, lifecycleHistory,
   companyDocumentCompliance, requireMoverAuthority } from "./moverLifecycle";
 import { assertPartnerEligibility, withPartnerEligibility } from "./partnerParticipation";
 import { createAdminMover } from "./adminMoverCreation";
@@ -17,9 +17,16 @@ import { provisionSelfServiceMover } from "./selfServiceMover";
 import { getCompanyMemberships, requireCompanyPermission } from "../companyAuthorization";
 import { PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
 import { registerOperationsPartnersRouter } from "../operationsPartnersRouter";
+import { setWaiverPolicy } from "./moverOnboarding";
+
+// Callers now supply the explicit target, dates and approved policy revision.
+const changeDocumentWaiver = (id: string, actor: Parameters<typeof changeScopedDocumentWaiver>[1], input: any) =>
+  changeScopedDocumentWaiver(id, actor, { scope: "company", targetId: "company", policyVersion: 1,
+    effectiveAt: "2020-01-01T00:00:00Z", ...input });
 
 test("Mover lifecycle: audited transitions, independent readiness, permissions, compatibility and races", async t => {
   await db.execute(sql.raw(await readFile("migrations/0069_mover_lifecycle.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0070_mover_document_review.sql", "utf8")));
   // Idempotent reviewed migration, no row updates/backfill.
   await db.execute(sql.raw(await readFile("migrations/0069_mover_lifecycle.sql", "utf8")));
   await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
@@ -78,6 +85,7 @@ test("Mover lifecycle: audited transitions, independent readiness, permissions, 
     const [type] = await db.insert(documentTypes).values({ key: `required-${randomUUID()}`, nameEs: "Documento obligatorio",
       nameEn: "Required document", isRequired: true, scope: "company", requiresExpiry: true }).returning();
     typeId = type.id;
+    await setWaiverPolicy(typeId, rootActor, { expectedVersion: 0, waivability: "allowed", reason: "Explicit synthetic waiver policy" });
     await transitionMover(id, rootActor, command("suspend", 4));
     await assert.rejects(transitionMover(id, rootActor, command("reactivate", 5)), /documents/);
     await assert.rejects(changeDocumentWaiver(id, operatorActor, { documentTypeId: typeId, action: "grant", expectedVersion: 0, reason: "Reviewed exception" }), /superadmin/);

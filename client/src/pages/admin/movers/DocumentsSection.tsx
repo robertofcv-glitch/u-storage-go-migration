@@ -2,6 +2,7 @@ import { Link, useSearch } from "wouter";
 import { FileText } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import type { Partner } from "./types";
+import { MoverOnboarding } from "@/components/documents/MoverOnboarding";
 
 export function DocumentsSection({ partner, es }: { partner: Partner; es: boolean }) {
   const query = new URLSearchParams(useSearch());
@@ -10,8 +11,9 @@ export function DocumentsSection({ partner, es }: { partner: Partner; es: boolea
   const returnTo = `/admin/dashboard/partners/${encodeURIComponent(partner.id)}?${query}`;
   const resourceFilter = query.get("crewId") ? `&scope=personnel&personnel=${encodeURIComponent(query.get("crewId")!)}` : query.get("vehicleId") ? `&scope=vehicle&vehicleId=${encodeURIComponent(query.get("vehicleId")!)}` : "";
   const queue = `/admin/dashboard/partner-documents?partner=${encodeURIComponent(partner.id)}&returnTo=${encodeURIComponent(returnTo)}${resourceFilter}`;
-  return <section className="max-w-4xl space-y-4">
+  return <section className="max-w-4xl space-y-5">
     <div><p className="workspace-kicker">{es ? "CUMPLIMIENTO" : "COMPLIANCE"}</p><h2 className="mt-1 text-2xl">{es ? "Documentos de empresa y personales" : "Company & personal documents"}</h2></div>
+    <MoverOnboarding moverId={partner.id}/>
     <Card><CardContent className="space-y-4 p-5">
       <p className="text-sm leading-6 text-muted-foreground">{es ? "La revisión se mantiene en la cola compartida de documentos. Los documentos de empresa y personales tienen alcances distintos; este espacio no mezcla ni sustituye esos límites." : "Review remains in the shared document queue. Company and personal documents have distinct scopes; this workspace does not merge or bypass those boundaries."}</p>
       <div className="flex flex-wrap gap-2">

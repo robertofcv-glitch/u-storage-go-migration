@@ -12,6 +12,7 @@ const statusLabel = (status: string, isSpanish: boolean) => {
     approved: ["Aprobado", "Approved"],
     rejected: ["Rechazado", "Rejected"],
     submitted: ["En revisión", "Under review"],
+    changes_requested: ["Cambios solicitados", "Changes requested"],
     pending: ["Pendiente", "Pending"],
     saved: ["Guardado", "Saved"],
   };
@@ -23,16 +24,20 @@ export function PartnerDocumentReviews({ documents, isSpanish, queryKey, admin =
   const [reviewId, setReviewId] = useState<string | null>(null);
   const client = useQueryClient();
   const review = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: "approved" | "rejected" }) => {
+    mutationFn: async ({ id, status }: { id: string; status: "approved" | "rejected" | "changes_requested" }) => {
       const note = notes[id]?.trim() || "";
-      if (status === "rejected" && !note) throw new Error(isSpanish ? "Escribe el motivo del rechazo." : "Enter a rejection reason.");
+      if (status !== "approved" && !note) throw new Error(isSpanish ? "Escribe el motivo." : "Enter a reason.");
       const response = await fetch(`/api/admin/documents/${id}/review`, { method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, reviewNote: note }) });
       if (!response.ok) throw new Error(response.status === 409 ? (isSpanish ? "Esta versión ya no es vigente o fue revisada." : "This version is no longer current or was already reviewed.") : "Review failed");
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       void client.invalidateQueries({ queryKey });
       void client.invalidateQueries({ queryKey: ["document-history"] });
+      const moverProfileId = documents.find(document => document.id === variables.id)?.moverProfileId;
+      if (moverProfileId) {
+        void client.invalidateQueries({ queryKey: [`/api/admin/operations/partners/${encodeURIComponent(moverProfileId)}/readiness`] });
+      }
       setReviewId(null);
     },
   });
@@ -61,13 +66,14 @@ export function PartnerDocumentReviews({ documents, isSpanish, queryKey, admin =
       <div className="mt-3 flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={() => window.open(`${fileUrl}?preview=1${scope}`, "_blank", "noopener,noreferrer")}><Eye className="mr-1.5 h-4 w-4" />{isSpanish ? "Vista previa" : "Preview"}</Button>
         <Button variant="outline" size="sm" onClick={() => window.open(`${fileUrl}?download=1${scope}`, "_blank", "noopener,noreferrer")}><Download className="mr-1.5 h-4 w-4" />{isSpanish ? "Descargar" : "Download"}</Button>
-        {admin && ["submitted", "pending"].includes(doc.status) && isCurrent && <Button variant="outline" size="sm" onClick={() => setReviewId(reviewId === doc.id ? null : doc.id)}>{isSpanish ? "Revisar" : "Review"}</Button>}
+          {admin && ["submitted", "pending"].includes(doc.status) && isCurrent && <Button variant="outline" size="sm" onClick={() => setReviewId(reviewId === doc.id ? null : doc.id)}>{isSpanish ? "Revisar" : "Review"}</Button>}
       </div>
       {reviewId === doc.id && <div className="mt-3 space-y-2">
-        <Textarea value={notes[doc.id] || ""} onChange={e => setNotes({ ...notes, [doc.id]: e.target.value })} placeholder={isSpanish ? "Nota para el Mover; motivo obligatorio al rechazar" : "Note for Mover; reason required to reject"} />
+        <Textarea value={notes[doc.id] || ""} onChange={e => setNotes({ ...notes, [doc.id]: e.target.value })} placeholder={isSpanish ? "Nota para el Mover; motivo obligatorio al rechazar o solicitar cambios" : "Note for Mover; required when rejecting or requesting changes"} />
         {review.isError && <p role="alert" className="text-sm text-destructive">{review.error.message}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => review.mutate({ id: doc.id, status: "approved" })} disabled={review.isPending}><Check className="mr-1 h-4 w-4" />{isSpanish ? "Aprobar" : "Approve"}</Button>
+          <Button size="sm" variant="outline" onClick={() => review.mutate({ id: doc.id, status: "changes_requested" })} disabled={review.isPending || !notes[doc.id]?.trim()}>{isSpanish ? "Solicitar cambios" : "Request changes"}</Button>
           <Button size="sm" variant="destructive" onClick={() => review.mutate({ id: doc.id, status: "rejected" })} disabled={review.isPending || !notes[doc.id]?.trim()}><X className="mr-1 h-4 w-4" />{isSpanish ? "Rechazar" : "Reject"}</Button>
           {review.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
         </div>

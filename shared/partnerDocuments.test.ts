@@ -19,5 +19,5 @@ test("company-management permission protects page, new and compatibility routes"
     assert.equal(canAccessAdminPage("/admin/dashboard/partner-documents", permissions), false);
   for (const path of ["/api/admin/document-types", "/api/admin/partner-documents", "/api/admin/documents/id/file", "/api/admin/movers/id/documents"])
     assert.equal(capabilityForRoute(path)?.module, "module:companies");
-  assert.equal(PARTNER_DOCUMENT_TEMPLATES.length, 17);
+  assert.equal(PARTNER_DOCUMENT_TEMPLATES.length, 20);
 });

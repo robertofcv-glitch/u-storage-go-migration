@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { documentTypes, documentTypeEvents, moverProfiles, partnerDocuments, partnerDocumentEvents, partnerVehicles, partnerCrews, users } from "@shared/schema";
 import { DOCUMENT_MAX_BYTES, PARTNER_DOCUMENT_TEMPLATES } from "@shared/partnerDocuments";
+import { moverLifecycle } from "@shared/moverLifecycle";
 
 export class DocumentError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -135,6 +136,7 @@ export async function listLibrary(companyId?: string, admin = false, includePers
   const rows = await db.select({
     document: metadata, documentType: documentTypes, companyName: moverProfiles.companyName,
     vehicleName: partnerVehicles.name, crewName: partnerCrews.name, reviewerName: users.fullName,
+    companyStatus: moverProfiles.partnerStatus,
   }).from(partnerDocuments)
     .innerJoin(documentTypes, eq(documentTypes.id, partnerDocuments.documentTypeId))
     .innerJoin(moverProfiles, eq(moverProfiles.id, partnerDocuments.moverProfileId))
@@ -145,7 +147,7 @@ export async function listLibrary(companyId?: string, admin = false, includePers
       !includePersonnel ? isNull(partnerDocuments.crewId) : undefined,
       admin ? eq(partnerDocuments.handlingMode, "review") : undefined))
     .orderBy(desc(partnerDocuments.uploadedAt), desc(partnerDocuments.id));
-  return rows.map(({ document, ...rest }) => ({ ...document, ...rest }));
+  return rows.map(({ document, companyStatus, ...rest }) => ({ ...document, ...rest, companyLifecycle: moverLifecycle(companyStatus) }));
 }
 export async function getLibraryDocument(id: string, companyId?: string, admin = false) {
   const [row] = await db.select().from(partnerDocuments).where(and(eq(partnerDocuments.id, id),
@@ -205,8 +207,8 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
   });
 }
 export async function reviewLibraryDocument(id: string, actorId: string, input: unknown) {
-  const { status, reviewNote } = z.object({ status: z.enum(["approved", "rejected"]), reviewNote: z.string().trim().max(2000).optional() }).strict().parse(input);
-  if (status === "rejected" && !reviewNote) return fail(400, "Rejection reason required / Motivo de rechazo requerido");
+  const { status, reviewNote } = z.object({ status: z.enum(["approved", "rejected", "changes_requested"]), reviewNote: z.string().trim().max(2000).optional() }).strict().parse(input);
+  if (status !== "approved" && !reviewNote) return fail(400, "Review reason required / Motivo de revisión requerido");
   return db.transaction(async tx => {
     const [initial] = await tx.select({ companyId: partnerDocuments.moverProfileId }).from(partnerDocuments)
       .where(and(eq(partnerDocuments.id, id), eq(partnerDocuments.handlingMode, "review")));

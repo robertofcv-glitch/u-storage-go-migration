@@ -3,7 +3,7 @@ import { Link, useLocation, useSearch } from "wouter";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Archive, Check, FileCheck2, FilePlus2, Loader2, Plus, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, Archive, Check, FileCheck2, FilePlus2, Loader2, Plus, Search, ShieldCheck, Sparkles, ClipboardCheck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,11 +13,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { PartnerDocumentReviews } from "@/components/documents/PartnerDocumentReviews";
+import { MoverOnboarding } from "@/components/documents/MoverOnboarding";
 import { DocumentType, expiredState, PartnerDocument } from "@/components/documents/documentTypes";
 
 type TypeDraft = Omit<DocumentType, "id" | "archivedAt"> & { id?: string; archivedAt?: string | null };
 const blankDraft: TypeDraft = { key: "", nameEs: "", nameEn: "", descriptionEs: "", descriptionEn: "", isRequired: false, isActive: true, sortOrder: 0, scope: "company", handlingMode: "private", requiresExpiry: false };
-const statusName = (value: string, es: boolean) => ({ submitted: es ? "En revisión" : "Under review", approved: es ? "Aprobado" : "Approved", rejected: es ? "Rechazado" : "Rejected", pending: es ? "Pendiente" : "Pending" }[value] || value);
+const statusName = (value: string, es: boolean) => ({ submitted: es ? "En revisión" : "Under review", changes_requested: es ? "Cambios solicitados" : "Changes requested", approved: es ? "Aprobado" : "Approved", rejected: es ? "Rechazado" : "Rejected", pending: es ? "Pendiente" : "Pending" }[value] || value);
 
 export default function AdminPartnerDocuments() {
   const identity = useCurrentIdentity();
@@ -41,8 +42,10 @@ function DocumentWorkspace({ scope }: { scope: string }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const client = useQueryClient();
+  const [, navigate] = useLocation();
   const search = new URLSearchParams(useSearch());
   const partnerId = search.get("partner");
+  const documentId = search.get("document");
   const vehicleIdFilter = search.get("vehicleId");
   const profilePath = partnerId ? `/admin/dashboard/partners/${encodeURIComponent(partnerId)}` : "/admin/dashboard/partners";
   const proposedReturn = search.get("returnTo");
@@ -51,6 +54,7 @@ function DocumentWorkspace({ scope }: { scope: string }) {
   const [draft, setDraft] = useState<TypeDraft | null>(null);
   const [query, setQuery] = useQueueFilter("q", "");
   const [company, setCompany] = useQueueFilter("company", "all");
+  const [lifecycle, setLifecycle] = useQueueFilter("lifecycle", "all");
   const [vehicle, setVehicle] = useQueueFilter("vehicle", "all");
   const [personnelFilter, setPersonnelFilter] = useQueueFilter("personnel", "all");
   const [type, setType] = useQueueFilter("type", "all");
@@ -65,8 +69,13 @@ function DocumentWorkspace({ scope }: { scope: string }) {
     queryKey: ["admin-partner-documents", scope], gcTime: 0,
     queryFn: async ({ signal }) => { const r = await fetch("/api/admin/partner-documents", { credentials: "include", signal }); if (!r.ok) throw new Error("reviews"); return r.json(); },
   });
-  const refreshTypes = () => { void client.invalidateQueries({ queryKey: ["admin-document-types"] }); };
-  const refreshDocs = () => { void client.invalidateQueries({ queryKey: ["admin-partner-documents"] }); };
+  const refreshTypes = () => {
+    void client.invalidateQueries({ queryKey: ["admin-document-types"] });
+    void client.invalidateQueries({ queryKey: ["admin-partner-documents"] });
+    void client.invalidateQueries({ queryKey: ["admin-mover-onboarding"] });
+    void client.invalidateQueries({ predicate: query => typeof query.queryKey[0] === "string" &&
+      query.queryKey[0].startsWith("/api/admin/operations/partners/") && query.queryKey[0].endsWith("/readiness") });
+  };
   const saveType = useMutation({
     mutationFn: async (value: TypeDraft) => {
       const id = value.id;
@@ -101,27 +110,37 @@ function DocumentWorkspace({ scope }: { scope: string }) {
   });
   const typeRows = (typesQuery.data || []).slice().sort((a, b) => a.sortOrder - b.sortOrder || a.nameEn.localeCompare(b.nameEn));
   const docs = docsQuery.data || [];
-  const companies = Array.from(new Set(docs.map(d => d.companyName).filter((v): v is string => !!v)));
-  const vehicles = Array.from(new Set(docs.map(d => d.vehicleName).filter((v): v is string => !!v)));
+  const companies = Array.from(new Map<string, { value: string; label: string }>(docs.filter(doc => doc.companyName || doc.moverProfileId).map(doc => {
+    const value = doc.moverProfileId || `name:${doc.companyName}`;
+    return [value, { value, label: doc.companyName || doc.moverProfileId || value }] as const;
+  })).values());
+  const vehicles = Array.from(new Map<string, { value: string; label: string }>(docs.filter(doc => doc.vehicleName || doc.vehicleId).map(doc => {
+    const value = doc.vehicleId || `name:${doc.vehicleName}`;
+    return [value, { value, label: doc.vehicleName || doc.vehicleId || value }] as const;
+  })).values());
+  const lifecycles = Array.from(new Set(docs.map(doc => doc.companyLifecycle).filter((value): value is string => !!value))).sort();
   const personnelOptions = Array.from(new Map(docs.filter(d => (d.scope || d.documentType?.scope) === "personnel" && d.crewId).map(doc => [doc.crewId!, { id: doc.crewId!, name: doc.crewName || doc.crewId! }])).values());
   const filteredDocs = useMemo(() => docs.filter(doc => {
     const name = es ? doc.documentType?.nameEs : doc.documentType?.nameEn;
     const docScope = doc.scope || doc.documentType?.scope || "company";
     const searchText = `${doc.companyName || ""} ${doc.vehicleName || ""} ${doc.crewName || ""} ${doc.crewId || ""} ${doc.fileName} ${name || ""}`.toLowerCase();
     const expiryState = expiredState(doc.expiresOn);
-    return (!partnerId || doc.moverProfileId === partnerId) && (company === "all" || doc.companyName === company)
+    return documentId ? doc.id === documentId
+      : (!partnerId || doc.moverProfileId === partnerId)
+      && (company === "all" || company === doc.moverProfileId || company === `name:${doc.companyName}` || company === doc.companyName)
+      && (lifecycle === "all" || doc.companyLifecycle === lifecycle)
       && (scopeFilter === "all" || docScope === scopeFilter)
-      && (vehicle === "all" || doc.vehicleName === vehicle)
+      && (vehicle === "all" || vehicle === doc.vehicleId || vehicle === `name:${doc.vehicleName}` || vehicle === doc.vehicleName)
       && (personnelFilter === "all" || (docScope === "personnel" && doc.crewId === personnelFilter))
       && (!vehicleIdFilter || doc.vehicleId === vehicleIdFilter)
       && (type === "all" || doc.documentTypeId === type)
       && (status === "all" || doc.status === status)
       && (expiry === "all" || (expiry === "expired" ? expiryState === "expired" : expiry === "expiring" ? expiryState === "expiring" : expiryState === "none"))
       && searchText.includes(query.toLowerCase());
-  }), [docs, partnerId, company, vehicle, vehicleIdFilter, personnelFilter, type, status, expiry, query, es, scopeFilter]);
+  }), [docs, partnerId, documentId, company, lifecycle, vehicle, vehicleIdFilter, personnelFilter, type, status, expiry, query, es, scopeFilter]);
   const editType = (item: DocumentType) => setDraft({ ...item });
-  const isLoading = tab === "catalogue" ? typesQuery.isLoading : docsQuery.isLoading;
-  const isError = tab === "catalogue" ? typesQuery.isError : docsQuery.isError;
+  const isLoading = tab === "catalogue" ? typesQuery.isLoading : tab === "reviews" ? docsQuery.isLoading : false;
+  const isError = tab === "catalogue" ? typesQuery.isError : tab === "reviews" ? docsQuery.isError : false;
   const legacyClassification = draft && draft.isRequired !== (draft.handlingMode === "review");
 
   return <main className="mx-auto max-w-7xl space-y-6">
@@ -133,14 +152,16 @@ function DocumentWorkspace({ scope }: { scope: string }) {
       <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-action">{es ? "Operaciones · Biblioteca" : "Operations · Library"}</p><h1 className="mt-2 text-3xl font-bold tracking-tight">{es ? "Documentos de Movers" : "Mover documents"}</h1><p className="mt-1 max-w-2xl text-muted-foreground">{es ? "Configura el catálogo y revisa únicamente las copias compartidas por los Movers." : "Configure the catalogue and review only copies Movers have explicitly shared."}</p></div>
       {tab === "catalogue" && <Button variant="outline" onClick={() => templates.mutate()} disabled={templates.isPending}>{templates.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}{es ? "Instalar ejemplos opcionales" : "Install optional starters"}</Button>}
     </header>
-    <div className="flex gap-2 border-b">
+    <div className="flex flex-wrap gap-2 border-b">
       <button onClick={() => setTab("catalogue")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "catalogue" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><FilePlus2 className="h-4 w-4" />{es ? "Catálogo" : "Catalogue"}</button>
-      <button onClick={() => setTab("reviews")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "reviews" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><FileCheck2 className="h-4 w-4" />{es ? "Revisiones" : "Reviews"}{docs.length > 0 && <Badge variant="secondary">{docs.filter(d => d.status === "submitted" && d.isCurrent !== false).length}</Badge>}</button>
+      <button onClick={() => setTab("reviews")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "reviews" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><FileCheck2 className="h-4 w-4" />{es ? "Revisiones" : "Reviews"}{docs.length > 0 && <Badge variant="secondary">{docs.filter(d => ["submitted", "changes_requested"].includes(d.status) && d.isCurrent !== false).length}</Badge>}</button>
+      <button onClick={() => setTab("onboarding")} className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold ${tab === "onboarding" ? "border-action text-foreground" : "border-transparent text-muted-foreground"}`}><ClipboardCheck className="h-4 w-4" />{es ? "Incorporación" : "Onboarding"}</button>
     </div>
     <Card className="border-action/20 bg-action/[0.035]"><CardContent className="flex gap-3 p-4"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-action" /><p className="text-sm leading-relaxed">{es ? "La bandeja incluye solo registros compartidos explícitamente para revisión. Los archivos privados y sus metadatos no son visibles aquí. Las versiones y decisiones compartidas se conservan como historial." : "The queue includes only records explicitly shared for review. Private files and their metadata are not visible here. Shared versions and decisions are retained as history."}</p></CardContent></Card>
 
     {isLoading ? <div className="grid gap-3 md:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-32 animate-pulse rounded-xl bg-muted" />)}</div>
       : isError ? <Card><CardContent className="flex flex-col items-center gap-3 py-10 text-center"><AlertCircle className="h-8 w-8 text-destructive" /><p>{es ? "No se pudo cargar esta sección." : "This section could not be loaded."}</p><Button variant="outline" onClick={() => void (tab === "catalogue" ? typesQuery.refetch() : docsQuery.refetch())}>{es ? "Reintentar" : "Retry"}</Button></CardContent></Card>
+      : tab === "onboarding" ? <MoverOnboarding scope={scope} />
       : tab === "catalogue" ? <div className="space-y-4">
         <div className="flex items-center justify-between"><div><h2 className="text-xl font-semibold">{es ? "Tipos documentales" : "Document types"}</h2><p className="text-sm text-muted-foreground">{es ? "Los tipos archivados conservan sus registros existentes, pero no aceptan nuevas cargas." : "Archived types retain existing records but cannot accept new uploads."}</p></div><Button onClick={() => setDraft({ ...blankDraft, sortOrder: typeRows.length * 10 })}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo tipo" : "New type"}</Button></div>
         {draft && <Card className="border-action/40"><CardHeader><CardTitle>{draft.id ? (es ? "Editar tipo" : "Edit type") : (es ? "Nuevo tipo" : "New type")}</CardTitle><CardDescription>{es ? "Las ediciones de alcance o modalidad no cambian los archivos ya cargados." : "Scope or handling edits do not change existing uploaded records."}</CardDescription></CardHeader>
@@ -163,16 +184,18 @@ function DocumentWorkspace({ scope }: { scope: string }) {
       </div>
       : <div className="space-y-4">
         <div><h2 className="text-xl font-semibold">{es ? "Envíos compartidos" : "Shared submissions"}</h2><p className="text-sm text-muted-foreground">{es ? "Solo envíos a revisión. Usa filtros para encontrar la versión actual; revisiones obsoletas son bloqueadas por el servidor." : "Review submissions only. Filter to find the current version; stale reviews are blocked by the server."}</p></div>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-7">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-8">
           <div className="relative lg:col-span-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={query} onChange={e => setQuery(e.target.value)} placeholder={es ? "Buscar empresa, persona o archivo…" : "Search company, person, or file…"} /></div>
-          <Select value={company} onValueChange={setCompany}><SelectTrigger><SelectValue placeholder={es ? "Empresa" : "Company"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todas las empresas" : "All companies"}</SelectItem>{companies.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent></Select>
-          <Select value={vehicle} onValueChange={setVehicle}><SelectTrigger><SelectValue placeholder={es ? "Vehículo" : "Vehicle"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los vehículos" : "All vehicles"}</SelectItem>{vehicles.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select>
+          <Select value={company} onValueChange={setCompany}><SelectTrigger aria-label={es ? "Filtrar por empresa" : "Filter by company"}><SelectValue placeholder={es ? "Empresa" : "Company"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todas las empresas" : "All companies"}</SelectItem>{companies.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>
+          <Select value={lifecycle} onValueChange={setLifecycle}><SelectTrigger aria-label={es ? "Filtrar por ciclo de vida" : "Filter by lifecycle"}><SelectValue placeholder={es ? "Ciclo de vida" : "Lifecycle"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los ciclos" : "All lifecycle states"}</SelectItem>{lifecycles.map(value => <SelectItem key={value} value={value}>{value.replaceAll("_", " ")}</SelectItem>)}</SelectContent></Select>
+          <Select value={vehicle} onValueChange={setVehicle}><SelectTrigger aria-label={es ? "Filtrar por vehículo" : "Filter by vehicle"}><SelectValue placeholder={es ? "Vehículo" : "Vehicle"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los vehículos" : "All vehicles"}</SelectItem>{vehicles.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>
           <Select value={personnelFilter} onValueChange={setPersonnelFilter}><SelectTrigger aria-label={es ? "Filtrar por personal" : "Filter by personnel"}><SelectValue placeholder={es ? "Personal" : "Personnel"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todo el personal" : "All personnel"}</SelectItem>{personnelOptions.map(person => <SelectItem key={person.id} value={person.id}>{person.name}</SelectItem>)}</SelectContent></Select>
           <Select value={type} onValueChange={setType}><SelectTrigger><SelectValue placeholder={es ? "Tipo" : "Type"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los tipos" : "All types"}</SelectItem>{typeRows.map(t => <SelectItem key={t.id} value={t.id}>{es ? t.nameEs : t.nameEn}</SelectItem>)}</SelectContent></Select>
-          <Select value={status} onValueChange={setStatus}><SelectTrigger><SelectValue placeholder={es ? "Estado" : "Status"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los estados" : "All statuses"}</SelectItem>{["submitted", "approved", "rejected", "pending"].map(s => <SelectItem key={s} value={s}>{statusName(s, es)}</SelectItem>)}</SelectContent></Select>
+          <Select value={status} onValueChange={setStatus}><SelectTrigger><SelectValue placeholder={es ? "Estado" : "Status"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los estados" : "All statuses"}</SelectItem>{["submitted", "changes_requested", "approved", "rejected", "pending"].map(s => <SelectItem key={s} value={s}>{statusName(s, es)}</SelectItem>)}</SelectContent></Select>
           <Select value={expiry} onValueChange={setExpiry}><SelectTrigger><SelectValue placeholder={es ? "Vencimiento" : "Expiry"} /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todas las fechas" : "All dates"}</SelectItem><SelectItem value="expired">{es ? "Vencidos" : "Expired"}</SelectItem><SelectItem value="expiring">{es ? "Vencen en 30 días" : "Expiring in 30 days"}</SelectItem><SelectItem value="none">{es ? "Sin fecha" : "No date"}</SelectItem></SelectContent></Select>
            <Select value={scopeFilter} onValueChange={setScopeFilter}><SelectTrigger aria-label={es ? "Alcance documental" : "Document scope"}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los alcances" : "All scopes"}</SelectItem><SelectItem value="company">{es ? "Empresa" : "Company"}</SelectItem><SelectItem value="vehicle">{es ? "Vehículo" : "Vehicle"}</SelectItem><SelectItem value="personnel">{es ? "Personal" : "Personnel"}</SelectItem></SelectContent></Select>
         </div>
+        {documentId && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-action/20 bg-action/[0.035] p-3 text-sm"><span>{es ? "Revisión del documento solicitado" : "Reviewing the requested exact document"} · {documentId}</span><Button variant="outline" size="sm" onClick={() => { const next = new URLSearchParams(search); next.delete("document"); navigate(`/admin/dashboard/partner-documents?${next.toString()}`); }}>{es ? "Volver a filtros" : "Back to filters"}</Button></div>}
         {filteredDocs.some(doc => (doc.scope || doc.documentType?.scope) === "personnel") && <Card className="border-[#e9dfeb]"><CardHeader className="pb-2"><CardTitle className="text-base">{es ? "Identidad operativa de los envíos" : "Personnel submission identities"}</CardTitle><CardDescription>{es ? "Solo se muestran el nombre o el identificador estable; no hay datos de contacto." : "Only the name or stable identifier is shown; contact details are excluded."}</CardDescription></CardHeader><CardContent className="space-y-2">{filteredDocs.filter(doc => (doc.scope || doc.documentType?.scope) === "personnel").map(doc => <div key={doc.id} data-testid={`admin-personnel-document-${doc.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"><div><p className="font-medium">{doc.crewName || (doc.crewId ? (es ? `Personal ${doc.crewId}` : `Personnel ${doc.crewId}`) : (es ? "Personal sin identificador visible" : "Personnel identity unavailable"))}</p><p className="text-xs text-muted-foreground">{doc.companyName || "—"} · {doc.documentType ? (es ? doc.documentType.nameEs : doc.documentType.nameEn) : doc.fileName}</p></div><Badge variant="outline">{es ? "Personal" : "Personnel"}</Badge></div>)}</CardContent></Card>}
         {filteredDocs.length ? <PartnerDocumentReviews documents={filteredDocs} isSpanish={es} queryKey={["admin-partner-documents"]} /> : <Card><CardContent className="flex flex-col items-center gap-2 py-12 text-center"><Check className="h-9 w-9 text-action" /><h3 className="font-semibold">{docs.length ? (es ? "No hay resultados para estos filtros" : "No results for these filters") : (es ? "La bandeja está al día" : "Queue is clear")}</h3><p className="text-sm text-muted-foreground">{es ? "Los documentos privados no aparecen aquí." : "Private documents do not appear here."}</p></CardContent></Card>}
       </div>}

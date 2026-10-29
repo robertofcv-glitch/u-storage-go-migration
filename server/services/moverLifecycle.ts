@@ -8,6 +8,7 @@ import { evaluateMoverReadiness, moverLifecycle, nextMoverLifecycle, lifecyclePr
 import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
 import { companyProfileSetup } from "@shared/companyProfileSetup";
 import { isRetiredPlatformRole } from "../platformRoleRetirement";
+import { scopedDocumentWaiver, onboardingProjection } from "./moverOnboarding";
 
 export class MoverLifecycleError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -94,6 +95,11 @@ export async function transitionMover(id: string, actor: MoverActor, raw: unknow
   return db.transaction(async tx => {
     if (!await moverLifecycleSchemaReady(tx) || !await moverLifecycleGuardsReady(tx))
       throw new MoverLifecycleError("Lifecycle audit schema or guards unavailable");
+    // Match upload/waiver lock order (type before company). Approval must not
+    // race a policy or catalogue edit after reading its readiness evidence.
+    if (["activate", "reactivate"].includes(input.action) && await readinessTablesAvailable(tx, [documentTypes])) {
+      await tx.select({ id: documentTypes.id }).from(documentTypes).orderBy(documentTypes.id).for("share");
+    }
     const profile = await lockMoverLifecycle(tx, id);
     await requireMoverAuthority(tx, actor);
     const history = await lifecycleHistory(id, tx);
@@ -128,47 +134,14 @@ export async function transitionMover(id: string, actor: MoverActor, raw: unknow
   });
 }
 export async function changeDocumentWaiver(id: string, actor: MoverActor, raw: unknown) {
-  const input = waiverInput.parse(raw);
-  return db.transaction(async tx => {
-    if (!await moverLifecycleSchemaReady(tx, true) || !await moverLifecycleGuardsReady(tx, true))
-      throw new MoverLifecycleError("Document waiver support unavailable");
-    await lockMoverLifecycle(tx, id);
-    await requireMoverAuthority(tx, actor, true);
-    const [type] = await tx.select().from(documentTypes).where(eq(documentTypes.id, input.documentTypeId)).for("share");
-    if (!type || type.scope !== "company" || !type.isRequired || !type.isActive || type.archivedAt)
-      throw new MoverLifecycleError("An active required company document type is required");
-    const [old] = await tx.select().from(moverDocumentWaiverEvents).where(and(
-      eq(moverDocumentWaiverEvents.moverProfileId, id), eq(moverDocumentWaiverEvents.documentTypeId, input.documentTypeId),
-    )).orderBy(desc(moverDocumentWaiverEvents.version));
-    if ((old?.version ?? 0) !== input.expectedVersion) throw new MoverLifecycleError("Waiver changed. Reload before saving.");
-    if ((old?.action === "grant") === (input.action === "grant")) throw new MoverLifecycleError("Waiver already in requested state");
-    const [event] = await tx.insert(moverDocumentWaiverEvents).values({
-      documentTypeId: input.documentTypeId, action: input.action, reason: input.reason,
-      moverProfileId: id, actorId: actor.userId, version: input.expectedVersion + 1,
-    }).returning();
-    return event;
-  });
+  // The legacy endpoint must enforce the exact same scoped policy contract.
+  return scopedDocumentWaiver(id, actor, raw);
 }
 export async function companyDocumentCompliance(id: string, tx: any = db) {
-  if (!await readinessTablesAvailable(tx, [documentTypes, partnerDocuments]))
-    return { compliant: undefined, requirements: [], waiverAvailable: false };
-  // Shared locks serialize approval with catalogue/review changes. Current uploads
-  // replacing evidence can only reduce readiness and are rechecked at sourcing.
-  const types = await tx.select().from(documentTypes).where(and(eq(documentTypes.isActive, true),
-    eq(documentTypes.isRequired, true), eq(documentTypes.scope, "company"))).for("share");
-  const docs = await tx.select().from(partnerDocuments).where(eq(partnerDocuments.moverProfileId, id)).for("share");
-  const waiverAvailable = await moverLifecycleSchemaReady(tx, true) && await moverLifecycleGuardsReady(tx, true);
-  const waivers = waiverAvailable ? await tx.select().from(moverDocumentWaiverEvents)
-    .where(eq(moverDocumentWaiverEvents.moverProfileId, id)).orderBy(desc(moverDocumentWaiverEvents.version)) : [];
-  const date = new Date().toISOString().slice(0, 10);
-  const requirements = types.filter((t: any) => !t.archivedAt).map((type: any) => {
-    const waiver = waivers.find((w: any) => w.documentTypeId === type.id);
-    const approved = docs.some((d: any) => d.documentTypeId === type.id && d.scope === "company" &&
-      d.isCurrent && d.status === "approved" && (!type.requiresExpiry || d.expiresOn) && (!d.expiresOn || d.expiresOn >= date));
-    return { documentTypeId: type.id, approved, waived: waiver?.action === "grant",
-      waiverVersion: waiver?.version ?? 0, waiver: waiver ?? null };
-  });
-  return { compliant: requirements.every((r: any) => r.approved || r.waived), requirements, waiverAvailable };
+  const projection = await onboardingProjection(id, tx);
+  const requirements = projection.requirements.filter((r: any) => r.scope === "company");
+  return { compliant: projection.available ? requirements.every((r: any) => r.approved || r.waived) : undefined,
+    requirements, waiverAvailable: projection.waiverAvailable };
 }
 async function readinessTablesAvailable(tx: any, tables: any[]) {
   const result = await tx.execute(sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public'`);

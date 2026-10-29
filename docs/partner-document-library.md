@@ -2,6 +2,58 @@
 
 ## Policy
 
+### Unified onboarding review and requirement waivers
+
+The Mover profile's Documents section and the library's Onboarding tab share a
+live checklist for company, active-vehicle and active-personnel requirements.
+It includes company-profile completion, responsible company contact (not an
+invented assigned reviewer), outstanding items and the next action. The
+cross-Mover submission queue filters by stable company/resource identity,
+lifecycle, requirement, review state, scope and expiry. An exact-document URL
+retains those filters; returning removes only the exact-document selection.
+Internal files and metadata never enter the reviewer checklist or queue.
+
+Reviewers can approve, reject or request changes to a current submitted version.
+Rejection and changes requested require a reason. A request for changes is a
+retained decision on that version; uploading a renewal creates a new submission,
+not a second editable decision on old evidence. No decision activates a company,
+changes capacity, mails a request or cancels existing commitments.
+
+Reviewed migration `0070_mover_document_review.sql` extends the existing waiver
+ledger after `0069_mover_lifecycle.sql`. It is **not installed automatically** or
+approved for real data by this task. It provisions no external document storage.
+Without the document columns/storage prerequisite the checklist reports
+technical unavailability, not failed onboarding. Without the waiver columns and
+retention/scope guards, waiver administration is unavailable; approved document
+evidence can still satisfy requirements.
+
+Only a current, non-impersonating superadmin can configure waiver policy, grant,
+revoke or inspect the retained waiver audit. Authority is checked against live,
+locked user/role/permission rows. Ordinary reviewers can see an effective
+exception's state/dates but receive no waiver actor/reason history. Both the new
+document endpoint and the legacy operations endpoint enforce the same contract.
+There are no blanket/company-wide exemptions for vehicle or personnel types.
+
+Policy is versioned per requirement as unknown, allowed or forbidden; absent
+policy is unknown, never allowed. A grant requires the current allowed policy
+version, explicit company/resource scope, mandatory reason and effective time,
+with optional expiry. It snapshots the requirement revision. Renewals, expiry,
+revocation, policy changes and catalogue edits are evaluated on each read.
+Catalogue edits conservatively invalidate previous requirement snapshots, even
+when an edit appears administrative; a new reasoned decision is required.
+Historical grants lacking policy/revision evidence remain inspectable/revocable
+but do not silently acquire current applicability. Immutable events retain
+actor, policy version, dates and reason; expected-version checks serialize
+concurrent commands. A recorded grant remains revocable after expiry, archival
+or a policy change. A waiver is never an approved file or legal-compliance claim.
+
+API surfaces:
+- `GET /api/admin/mover-onboarding`
+- `GET /api/admin/movers/:id/onboarding`
+- `GET|POST /api/admin/movers/:id/document-waivers`
+- `PUT /api/admin/document-types/:id/waiver-policy`
+- Existing document catalogue/upload/file/history/review endpoints remain in use.
+
 Personnel targets extend the same library and stable crew identities; they do
 not create a second upload store. Follow migration `0027` with
 `0060_operational_personnel.sql`. Company managers can open personnel documents;

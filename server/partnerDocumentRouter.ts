@@ -1,6 +1,8 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { ZodError } from "zod";
-import { getActiveUserId, getCallerUserId, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { getActiveUserId, getCallerUserId, isAdminImpersonating, requireAdmin, requirePlatformPermission } from "./authMiddleware";
+import { canInspectWaivers, waiverAudit, onboardingProjection, onboardingQueue, scopedDocumentWaiver, setWaiverPolicy } from "./services/moverOnboarding";
+import { MoverLifecycleError } from "./services/moverLifecycle";
 import { requireCompanyPermission } from "./companyAuthorization";
 import { db } from "./db";
 import { partnerCrews } from "@shared/schema";
@@ -14,6 +16,7 @@ import {
 } from "./services/partnerDocuments";
 
 export const partnerDocumentRouter = Router();
+partnerDocumentRouter.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
 const admin = [requireAdmin, requirePlatformPermission("module:companies")];
 const read = requireCompanyPermission("company:read");
 const manage = requireCompanyPermission("company:manage");
@@ -36,6 +39,21 @@ function expectedCompany(req: Request) {
 const route = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
 
+const waiverActor = (req: Request) => ({ userId: actor(req), role: (req as any).session?.activePlatformRole,
+  impersonating: isAdminImpersonating(req) || !!(req as any).session?.impersonatedUser || !!(req as any).session?.originalAdminUser });
+partnerDocumentRouter.get("/api/admin/mover-onboarding", ...admin, route(async (_req, res) => res.json(await onboardingQueue())));
+partnerDocumentRouter.get("/api/admin/movers/:id/onboarding", ...admin, route(async (req, res) => {
+  return res.json(await db.transaction(async tx => {
+    const audit = await canInspectWaivers(waiverActor(req), tx);
+    return onboardingProjection(req.params.id, tx, audit);
+  }, { isolationLevel: "repeatable read" }));
+}));
+partnerDocumentRouter.get("/api/admin/movers/:id/document-waivers", ...admin, route(async (req, res) =>
+  res.json(await waiverAudit(req.params.id, waiverActor(req)))));
+partnerDocumentRouter.post("/api/admin/movers/:id/document-waivers", ...admin, route(async (req, res) =>
+  res.status(201).json(await scopedDocumentWaiver(req.params.id, waiverActor(req), req.body))));
+partnerDocumentRouter.put("/api/admin/document-types/:id/waiver-policy", ...admin, route(async (req, res) =>
+  res.json(await setWaiverPolicy(req.params.id, waiverActor(req), req.body))));
 partnerDocumentRouter.get("/api/admin/document-types", ...admin, route(async (_req, res) => res.json(await documentCatalogue())));
 partnerDocumentRouter.post("/api/admin/document-types/templates", ...admin, route(async (req, res) => res.json(await installDocumentTemplates(actor(req)))));
 partnerDocumentRouter.post("/api/admin/document-types", ...admin, route(async (req, res) => res.status(201).json(await saveDocumentType(null, req.body, actor(req)))));
@@ -94,6 +112,7 @@ partnerDocumentRouter.use((error: any, req: Request, res: Response, next: NextFu
   if (res.headersSent) return next(error);
   res.set("Cache-Control", "no-store");
   if (error instanceof DocumentError) return void res.status(error.status).json({ message: error.message });
+  if (error instanceof MoverLifecycleError) return void res.status(error.status).json({ message: error.message });
   if (error instanceof ZodError) return void res.status(400).json({ message: "Invalid document fields / Campos inválidos", fields: error.issues.map(i => i.path.join(".")) });
   const code = safeErrorMetadata(error).code;
   if (code === "23505") return void res.status(409).json({ message: "Document type key already exists / Clave existente" });
