@@ -9,7 +9,8 @@ WITH targets AS (
     'crew_assignment_reservations','partner_calendar_exceptions',
     'partner_operating_schedules','dispatch_assignments','operational_services',
     'mover_profiles','users','auth_identities','truck_types','partner_documents',
-    'document_types','companies','company_memberships'
+    'document_types','partner_document_events','document_type_events',
+    'companies','company_memberships'
   ]) AS name
 )
 SELECT json_build_object(
@@ -45,6 +46,8 @@ SELECT json_build_object(
     WHERE n.nspname='public' AND p.proname IN (
       'personnel_allocation_guard','personnel_history_guard','personnel_owner_guard',
       'personnel_window_guard','partner_document_target_guard',
+      'partner_document_vehicle_guard','partner_document_event_guard',
+      'partner_document_retention_guard','document_catalogue_event_guard',
       'guard_partner_personnel_identity','guard_partner_membership_identity')
     ORDER BY p.proname)f)
 ) AS fleet_catalog;

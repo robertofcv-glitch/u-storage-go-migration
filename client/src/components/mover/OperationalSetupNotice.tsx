@@ -40,10 +40,12 @@ export function OperationalResourceError({ error, retry }: { error: unknown; ret
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const denied = [401, 403].includes(Number((error as { status?: number })?.status));
+  const reference = (error as { supportReference?: string })?.supportReference;
   return <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm">
     <p>{denied
       ? (es ? "No tienes acceso a este recurso. Actualiza los requisitos y revisa tus permisos." : "You do not have access to this resource. Refresh requirements and check your permissions.")
       : (es ? "Este recurso no está disponible por un problema técnico o de configuración de base de datos. Guardar el perfil no lo corrige; solicita ayuda al equipo técnico si persiste." : "This resource is unavailable due to a technical or database setup problem. Saving the profile does not fix it; ask the technical team for help if it persists.")}</p>
     <Button variant="outline" onClick={retry}>{es ? "Reintentar" : "Retry"}</Button>
+    {reference && /^[0-9a-f-]{36}$/i.test(reference) && <p>{es ? "Referencia de soporte" : "Support reference"}: {reference}</p>}
   </div>;
 }

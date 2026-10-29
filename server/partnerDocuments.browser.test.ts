@@ -49,6 +49,7 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
         { id: "archived", documentTypeId: "archived", documentType: archived, fileName: "retained.pdf", handlingMode: "review", isCurrent: true, status: "approved", uploadedAt: "2026-01-01" },
       ];
       let failDocuments = false, switched = false;
+      let uploadFailure = 0;
       const writes: any[] = [];
       await page.route("**/api/**", async route => {
         const url = new URL(route.request().url()), p = url.pathname, method = route.request().method();
@@ -57,6 +58,11 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
         if (p === "/api/mover/document-types") return route.fulfill({ json: types });
         if (p === "/api/mover/documents" && method === "GET") return route.fulfill(failDocuments ? { status: 503, json: {} } : { json: switched ? [] : rows });
         if (p === "/api/mover/documents" && method === "POST") {
+          if (uploadFailure) return route.fulfill({ status: uploadFailure, json: {
+            code: uploadFailure === 423 ? "DOCUMENT_READ_ONLY" : "DOCUMENT_SCHEMA_UNAVAILABLE",
+            message: uploadFailure === 423 ? "Document writes are paused: read-only connection." : "Document database preparation required.",
+            supportReference: "22222222-2222-4222-8222-222222222222",
+          } });
           const body = route.request().postDataJSON(); writes.push(body);
           assert.equal(body.expectedCompanyId, "company-a");
           assert.ok(body.fileData);
@@ -159,6 +165,19 @@ test("rendered ES/EN mobile/desktop partner privacy, expiry, renewal, roles and 
       assert.equal(await companyTarget.count(), 0, "Company uploads do not appear in the vehicle tab");
       for (const vehicle of ["v1", "v2"]) {
         await page.getByTestId(`document-target-vehicle-${vehicle}`).getByRole("button", { name: es ? "Subir" : "Upload", exact: true }).click();
+        if (vehicle === "v1") {
+          const file = { name: `first-${vehicle}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nfirst vehicle\n%%EOF") };
+          uploadFailure = 423;
+          await page.locator('input[type="file"]').setInputFiles(file);
+          await page.getByRole("alert").filter({ hasText: /read-only connection/ }).waitFor();
+          assert.equal(rows.some(row => row.fileName === file.name), false);
+          uploadFailure = 503;
+          await page.locator('input[type="file"]').setInputFiles(file);
+          await page.getByRole("alert").filter({ hasText: /database preparation required/ }).waitFor();
+          assert.ok((await page.locator("body").innerText()).includes("22222222-2222-4222-8222-222222222222"));
+          assert.equal(rows.some(row => row.fileName === file.name), false, "failures never fabricate an uploaded document");
+          uploadFailure = 0;
+        }
         await page.locator('input[type="file"]').setInputFiles({ name: `first-${vehicle}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nfirst vehicle\n%%EOF") });
         await page.getByText(`first-${vehicle}.pdf`, { exact: true }).waitFor();
       }

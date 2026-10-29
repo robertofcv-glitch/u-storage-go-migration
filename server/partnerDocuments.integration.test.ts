@@ -35,9 +35,10 @@ test("real document API: authentication, company roles, private compatibility de
   await registerRoutes(server, app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const request = (url: string, method = "GET", body?: unknown, actor = "root", cookie?: string) =>
+  const request = (url: string, method = "GET", body?: unknown, actor = "root", cookie?: string, companyScope?: string) =>
     fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json",
-      ...(actor ? { "x-fixture-actor": actor } : {}), ...(cookie ? { cookie } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      ...(actor ? { "x-fixture-actor": actor } : {}), ...(cookie ? { cookie } : {}),
+      ...(companyScope ? { "X-Partner-Company": companyScope } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const ok = async (response: Response) => { assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`); return response.json(); };
   try {
     const identities: Record<string, any> = {};
@@ -96,7 +97,7 @@ test("real document API: authentication, company roles, private compatibility de
     assert.equal(download.headers.get("x-content-type-options"), "nosniff");
     const sharedBody = { ...body, documentTypeId: sharedType.id, vehicleId: vehicle.id, handlingMode: "private", status: "approved", isRequired: false };
     assert.equal((await request("/api/mover/documents", "POST", { ...sharedBody, vehicleId: foreignVehicle.id }, "owner")).status, 404);
-    assert.equal((await request("/api/mover/documents", "POST", { ...body, expectedCompanyId: other.id }, "owner")).status, 409);
+    assert.equal((await request("/api/mover/documents", "POST", { ...body, expectedCompanyId: other.id }, "owner", undefined, company.id)).status, 409);
     assert.equal((await request("/api/mover/documents", "POST", { ...body, fileType: "text/html" }, "owner")).status, 400);
     const original = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
     assert.equal(original.handlingMode, "review", "A partner cannot make a U-Storage requirement internal");
@@ -108,7 +109,10 @@ test("real document API: authentication, company roles, private compatibility de
     await ok(await request("/api/partner/companies/active", "PUT", { companyId: other.id }, "owner", cookie));
     assert.equal((await ok(await request("/api/mover/documents", "GET", undefined, "owner", cookie))).length, 0);
     assert.equal((await request(`/api/mover/documents/${original.id}/file`, "GET", undefined, "owner", cookie)).status, 404);
-    assert.equal((await request("/api/mover/documents", "POST", sharedBody, "owner", cookie)).status, 409);
+    // A tab's explicit scope wins over a shared session; conflicting header/body
+    // must still fail rather than silently retargeting an upload.
+    assert.equal((await request("/api/mover/documents", "POST", sharedBody, "owner", cookie, other.id)).status, 409);
+    assert.equal((await request(`/api/mover/documents/${original.id}/file`, "GET", undefined, "owner", cookie, company.id)).status, 200);
     await ok(await request("/api/partner/companies/active", "PUT", { companyId: company.id }, "owner", cookie));
     await ok(await request(`/api/admin/documents/${original.id}/review`, "PUT", { status: "approved" }, "operations"));
     const replacement = await ok(await request("/api/mover/documents", "POST", sharedBody, "owner"));
@@ -131,7 +135,8 @@ test("real document API: authentication, company roles, private compatibility de
     const person = await ok(await request("/api/partner/dispatch/crews", "POST", personBody, "owner"));
     for (const actor of ["viewer", "other"]) {
       assert.equal((await request("/api/partner/dispatch/personnel", "GET", undefined, actor)).status, actor === "viewer" ? 403 : 200);
-      assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { name: "Forged" }, actor)).status, actor === "viewer" ? 403 : 404);
+      const scope = actor === "viewer" ? company.id : other.id;
+      assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { name: "Forged", expectedCompanyId: scope }, actor, undefined, scope)).status, actor === "viewer" ? 403 : 404);
     }
     const safePeople = await ok(await request("/api/partner/dispatch/crews", "GET", undefined, "viewer"));
     assert.equal(JSON.stringify(safePeople).includes("private-phone"), false);
@@ -152,7 +157,7 @@ test("real document API: authentication, company roles, private compatibility de
         assert.equal((await request(`/api/admin/documents/${personDoc.id}/${tail}`, "GET", undefined, actor)).status, 404);
     }
     assert.equal((await request(`/api/mover/documents/${personDoc.id}/file?download=1`, "GET", undefined, "owner")).status, 200);
-    assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { ...personBody, expectedCompanyId: other.id }, "owner")).status, 409);
+    assert.equal((await request(`/api/partner/dispatch/crews/${person.id}`, "PATCH", { ...personBody, expectedCompanyId: other.id }, "owner", undefined, company.id)).status, 409);
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     mock.restoreAll(); await pool.end();

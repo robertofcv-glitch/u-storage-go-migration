@@ -1,5 +1,10 @@
 # Fleet database compatibility and release handoff
 
+See [vehicle creation recovery evidence](fleet-vehicle-recovery.md) for the
+2026-10-29 target checks, vehicle/document workflow verification and remaining
+target-specific approval blockers. This does not supersede the installation
+and release boundaries below.
+
 ## Status and boundaries — 2026-10-28
 
 **Source/readiness repair and isolated rehearsal only. Not a production repair.**

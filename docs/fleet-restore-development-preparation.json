@@ -1,0 +1,109 @@
+{
+  "target": "managed workspace development",
+  "observedOn": "2026-10-29",
+  "approval": "User approved bounded development vehicle preparation; preview, production, document preparation and general write enablement excluded.",
+  "migration": "0058_vehicle_availability.sql",
+  "transaction": "Committed with lock/recheck and retained-vehicle fingerprint comparison",
+  "unrelatedCatalogDefinitionsUnchanged": true,
+  "columns": [
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "make",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "model",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "availability_pattern",
+      "data_type": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null
+    },
+    {
+      "table_name": "partner_vehicles",
+      "column_name": "availability_revision",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": "0"
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": "gen_random_uuid()"
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "vehicle_id",
+      "data_type": "character varying",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "revision",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "kind",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "evidence",
+      "data_type": "jsonb",
+      "is_nullable": "NO",
+      "column_default": null
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "column_name": "created_at",
+      "data_type": "timestamp without time zone",
+      "is_nullable": "NO",
+      "column_default": "now()"
+    }
+  ],
+  "indexes": [
+    {
+      "tablename": "vehicle_schedule_events",
+      "indexname": "idx_vehicle_schedule_events_vehicle",
+      "indexdef": "CREATE INDEX idx_vehicle_schedule_events_vehicle ON public.vehicle_schedule_events USING btree (vehicle_id, revision)"
+    },
+    {
+      "tablename": "vehicle_schedule_events",
+      "indexname": "vehicle_schedule_events_pkey",
+      "indexdef": "CREATE UNIQUE INDEX vehicle_schedule_events_pkey ON public.vehicle_schedule_events USING btree (id)"
+    }
+  ],
+  "constraints": [
+    {
+      "table_name": "vehicle_schedule_events",
+      "conname": "vehicle_schedule_events_pkey",
+      "contype": "p",
+      "convalidated": true,
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "vehicle_schedule_events",
+      "conname": "vehicle_schedule_events_vehicle_id_fkey",
+      "contype": "f",
+      "convalidated": true,
+      "definition": "FOREIGN KEY (vehicle_id) REFERENCES partner_vehicles(id) ON DELETE CASCADE"
+    }
+  ],
+  "retentionAndReadCheck": "vehicle_count,retained_vehicle_fingerprint,history_count,authored_fleet_read_count\n0,d41d8cd98f00b204e9800998ecf8427e,0,0\n"
+}

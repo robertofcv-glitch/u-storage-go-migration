@@ -66,10 +66,13 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
   let scheduleConflict = true;
   let windowPatchConflict = true;
   let effectiveReads = 0;
+  let fleetUnavailable = true;
+  let vehicleSaveBlocked = true;
+  const createdVehicles: any[] = [];
   const vehiclesFor = (company: string) => {
     const id = company === "company-a" ? "truck-a" : "truck-b";
     const name = company === "company-a" ? "Cobre · A" : "Atlas · B";
-    return [{ id, name, make: null, model: null, registration: `PL-${company === "company-a" ? "A" : "B"}17`, truckTypeId: "box", truckType: { id: "box", name: "Box truck", nameEs: "Camión caja", capacityKg: 3200, capacityM3: "20" }, isActive: true, availabilityRevision: revisionByCompany[company], availabilityPattern: patternByCompany[company] }];
+    return [{ id, name, make: null, model: null, registration: `PL-${company === "company-a" ? "A" : "B"}17`, truckTypeId: "box", truckType: { id: "box", name: "Box truck", nameEs: "Camión caja", capacityKg: 3200, capacityM3: "20" }, isActive: true, availabilityRevision: revisionByCompany[company], availabilityPattern: patternByCompany[company] }, ...createdVehicles.filter(v => v.company === company)];
   };
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -88,7 +91,20 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
       const vehicles = vehiclesFor(company);
       let response: any = {};
       if (p === "/api/partner/company") response = { company: { id: company, companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true }, membership: { id: `membership-${company}`, role: "owner", status: "active" }, permissions: ["*"] };
-      else if (p === "/api/partner/dispatch/fleet" && method === "GET") response = vehicles;
+      else if (p === "/api/partner/dispatch/fleet" && method === "GET") {
+        if (fleetUnavailable) return route.fulfill({ status: 503, json: { code: "DISPATCH_SCHEMA_UNAVAILABLE", supportReference: "11111111-1111-4111-8111-111111111111", message: "Database preparation required" } });
+        response = vehicles;
+      }
+      else if (p === "/api/partner/dispatch/fleet" && method === "POST") {
+        if (vehicleSaveBlocked) return route.fulfill({ status: 423, json: { code: "DISPATCH_READ_ONLY", message: "Vehicle changes are paused on this read-only database connection." } });
+        response = { ...body, id: "created-truck", company, isActive: true, availabilityPattern: null, availabilityRevision: 0 };
+        createdVehicles.push(response);
+      }
+      else if (p === "/api/partner/dispatch/fleet/created-truck" && method === "PATCH") {
+        const vehicle = createdVehicles.find(v => v.id === "created-truck" && v.company === company);
+        Object.assign(vehicle, body);
+        response = vehicle;
+      }
       else if (p === "/api/partner/dispatch/truck-types") response = [{ id: "box", name: "Box truck", nameEs: "Camión caja", capacityKg: 3200, capacityM3: "20" }];
       else if (p === "/api/partner/dispatch/effective-availability") {
         effectiveReads++;
@@ -133,6 +149,40 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
       await route.fulfill({ status: 200, json: response });
     });
 
+    await page.goto(`${origin}/mover/dashboard/fleet`);
+    await page.getByText("Support reference: 11111111-1111-4111-8111-111111111111").waitFor();
+    assert.equal(await page.getByText("There are no vehicles in this fleet yet.").count(), 0, "technical failure is not an empty fleet");
+    assert.equal(await page.getByRole("button", { name: "Add vehicle", exact: true }).count(), 0);
+    fleetUnavailable = false;
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByRole("button", { name: "Add vehicle", exact: true }).click();
+    let vehicleDialog = page.getByRole("dialog");
+    await vehicleDialog.getByLabel("Name or alias").fill("Created synthetic truck");
+    await vehicleDialog.getByLabel("Make", { exact: true }).fill("Test make");
+    await vehicleDialog.getByLabel("Model", { exact: true }).fill("Test model");
+    await selectPlatformOption(vehicleDialog.getByRole("combobox"), "");
+    assert.equal(await vehicleDialog.getByRole("button", { name: "Save", exact: true }).isDisabled(), true, "official type required");
+    await selectPlatformOption(vehicleDialog.getByRole("combobox"), "box");
+    await vehicleDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await vehicleDialog.getByRole("alert").filter({ hasText: /read-only/ }).waitFor();
+    assert.equal(await vehicleDialog.getByLabel("Name or alias").inputValue(), "Created synthetic truck");
+    assert.equal(await vehicleDialog.getByLabel("Model", { exact: true }).inputValue(), "Test model");
+    vehicleSaveBlocked = false;
+    await vehicleDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await vehicleDialog.waitFor({ state: "hidden" });
+    await page.reload();
+    // Locate the actual resource card rather than another page's edit control.
+    const createdHeading = page.getByText("Created synthetic truck", { exact: true });
+    await createdHeading.waitFor();
+    await page.locator(".bg-card").filter({ has: createdHeading }).getByRole("button", { name: "Edit vehicle", exact: true }).click();
+    vehicleDialog = page.getByRole("dialog");
+    assert.equal(await vehicleDialog.getByLabel("Model", { exact: true }).inputValue(), "Test model");
+    await vehicleDialog.getByLabel("Model", { exact: true }).fill("Edited test model");
+    await vehicleDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await vehicleDialog.waitFor({ state: "hidden" });
+    await page.reload();
+    await page.getByText(/Edited test model/).waitFor();
+    createdVehicles.length = 0;
     await page.goto(`${origin}/mover/dashboard/fleet?tab=availability&vehicleId=truck-a&date=${date}`);
     console.info("Checking initial fleet render");
     await page.getByRole("tab", { name: "Availability" }).waitFor();

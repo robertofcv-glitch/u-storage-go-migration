@@ -5,6 +5,8 @@ import { requireCompanyPermission } from "./companyAuthorization";
 import { db } from "./db";
 import { partnerCrews } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { logEvent, safeErrorMetadata } from "./privateLogging";
 import {
   DocumentError, documentCatalogue, saveDocumentType, archiveDocumentType, installDocumentTemplates,
   documentVehicles, listLibrary, uploadLibraryDocument, getLibraryDocument, reviewLibraryDocument,
@@ -92,7 +94,18 @@ partnerDocumentRouter.use((error: any, _req: Request, res: Response, next: NextF
   if (res.headersSent) return next(error);
   if (error instanceof DocumentError) return void res.status(error.status).json({ message: error.message });
   if (error instanceof ZodError) return void res.status(400).json({ message: "Invalid document fields / Campos inválidos", fields: error.issues.map(i => i.path.join(".")) });
-  if (error?.code === "23505") return void res.status(409).json({ message: "Document type key already exists / Clave existente" });
+  const code = safeErrorMetadata(error).code;
+  if (code === "23505") return void res.status(409).json({ message: "Document type key already exists / Clave existente" });
+  if (code === "25006") return void res.status(423).json({ code: "DOCUMENT_READ_ONLY",
+    message: "Document changes are paused on this read-only database connection. Ask the platform operator to review write authorization for this environment; saving the profile does not enable uploads. / Los cambios de documentos están pausados en esta conexión de solo lectura. Solicita revisar la autorización de escritura de este entorno; guardar el perfil no habilita las cargas." });
+  if (code === "42703" || code === "42P01") {
+    const supportReference = randomUUID();
+    logEvent("partner.document_operation_failed", { error, status: 503, supportReference }, "error");
+    return void res.status(503).json({
+      code: "DOCUMENT_SCHEMA_UNAVAILABLE", supportReference,
+      message: "The document library needs database preparation. Ask support to verify the reviewed document prerequisites for this environment, then retry. / La biblioteca requiere preparación de base de datos. Solicita verificar los requisitos de documentos de este entorno y reintenta.",
+    });
+  }
   // Never log payloads, filenames, private identifiers or database error details.
   res.status(500).json({ message: "Document operation failed / No se pudo completar la operación" });
 });

@@ -79,6 +79,11 @@ export async function saveDocumentType(id: string | null, input: unknown, actorI
     if (!old) return fail(404, "Document type not found");
     // Strict whitelist; updates may be partial, but never accept archive timestamps or IDs.
     const patch = catalogueInput.partial().parse(input);
+    // Zod applies inner defaults even through partial(). A metadata-only patch
+    // must not reset required/review classification, scope, expiry or activity.
+    for (const key of Object.keys(patch) as Array<keyof typeof patch>) {
+      if (!Object.prototype.hasOwnProperty.call(input, key)) delete patch[key];
+    }
     // U-Storage classifies the catalogue. Never infer visibility from an upload
     // payload or silently reclassify existing types/files on a metadata-only edit.
     if (patch.isRequired !== undefined || patch.handlingMode !== undefined) {
