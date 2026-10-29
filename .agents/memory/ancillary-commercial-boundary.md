@@ -130,3 +130,12 @@ then requested a much friendlier drag-and-drop interaction instead of arrows.
 The catalog status badge must read "Activo" or "No Activo" in Spanish.
 
 **Why:** The owner explicitly requested these labels instead of "En cotizaciones".
+
+Clara must read the activated customer-eligible catalog, offer no extras when none
+are activated, and carry explicitly accepted extras into the page after inventory.
+
+**Why:** The owner requested catalog-aware offers and continuity from the
+conversation to the next quote page.
+
+**How to apply:** Share the quote's existing editable ancillary selections rather
+than maintaining independent chat intent; a suggestion alone is not consent.
