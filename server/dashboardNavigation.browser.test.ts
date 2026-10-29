@@ -17,6 +17,7 @@ import { operationsPartnerFixture, checkOperationsPartners } from "./testSupport
 import { sharedServiceFixture, checkSharedServices } from "./testSupport/sharedServicesBrowser";
 import { checkMobileRoutes } from "./testSupport/mobileRouteAudit";
 import { measureMobilePerformance } from "./testSupport/mobilePerformance";
+import { navigateSalesSection } from "./testSupport/salesNavigation";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -40,6 +41,7 @@ const baseline = process.env.NAV_BASELINE === "1";
 const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
 const moversOnly = process.env.NAV_MOVERS_ONLY === "1";
 const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
+const salesOnly = process.env.NAV_SALES_ONLY === "1";
 const scrollOnly = process.env.NAV_SCROLL_ONLY === "1";
 const mobileAudit = process.env.NAV_MOBILE_AUDIT === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
@@ -93,7 +95,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    const defaultAudiences: Array<"client" | "mover" | "admin" | "restricted" | "public"> = process.env.NAV_MOBILE_PUBLIC === "1" ? ["public"] : process.env.NAV_MOBILE_PERF === "1" ? ["client", "admin"] : moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const defaultAudiences: Array<"client" | "mover" | "admin" | "restricted" | "public"> = salesOnly ? ["admin", "restricted"] : process.env.NAV_MOBILE_PUBLIC === "1" ? ["public"] : process.env.NAV_MOBILE_PERF === "1" ? ["client", "admin"] : moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
     const audiences = defaultAudiences.filter(role => !process.env.MOBILE_AUDIT_ROLES || process.env.MOBILE_AUDIT_ROLES.split(",").includes(role));
     for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
@@ -101,6 +103,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
       const counts: Record<string, number> = {};
       let activeCompany = "a";
       let identityPermissions = role === "restricted" ? ["module:quotes"] : ["*"];
+      let operatorPermissions: string[] | undefined;
       let workspaceLayout = DEFAULT_ADMIN_WORKSPACE_LAYOUT;
       const catalogItems = fallbackAncillaryServices();
       const catalogWrites: any[] = [];
@@ -144,7 +147,11 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         let data: unknown = {};
         const partnerResponse = partnersFixture.handle(p, route.request().method(), route.request().method() === "PUT" ? route.request().postDataJSON() : undefined);
         if (partnerResponse !== undefined) data = partnerResponse;
-        else if (p === "/api/impersonate/current") data = { user: role === "public" ? null : { ...user, effectivePermissions: identityPermissions }, isImpersonated: false };
+        else if (p === "/api/impersonate/current") data = {
+          user: role === "public" ? null : { ...user, effectivePermissions: identityPermissions },
+          isImpersonated: operatorPermissions !== undefined,
+          ...(operatorPermissions ? { operatorAccess: { platformRoles: ["commercial"], activePlatformRole: "commercial", effectivePermissions: operatorPermissions } } : {}),
+        };
         else if (p === "/api/partner/companies") data = { companies: [company("a"), company("b")], activeCompanyId: requestCompany };
         else if (p === "/api/partner/companies/active") { activeCompany = route.request().postDataJSON().companyId; data = { ok: true }; }
         else if (p === "/api/partner/company") data = { ...company(requestCompany), company: { ...company(requestCompany).company, description: "" } };
@@ -220,6 +227,55 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         if (message.type() === "error" && !message.text().startsWith("Failed to load resource")
           && !(expectedChunkFailure && /Failed to fetch dynamically imported module|Importing a module script failed/.test(message.text()))) errors.push(message.text());
       });
+      if (salesOnly) {
+        for (const width of [1365, 390, 320]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.goto(origin + "/admin/dashboard/quotes");
+          for (const spanish of [true, false]) {
+            if (!spanish) await page.getByRole("button", { name: "Toggle Language" }).click();
+            for (const [section, name] of [
+              ["assisted-sales", spanish ? "Venta asistida" : "Assisted sales"],
+              ["quotes", spanish ? "Cotizaciones" : "Quotes"],
+              ["quote-stages", spanish ? "Etapas de cotización" : "Quote stages"],
+            ] as const) {
+              await navigateSalesSection(page, section);
+              await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+              try {
+                await page.waitForFunction(() => document.activeElement?.tagName === "H1", undefined, { timeout: 3000 });
+              } catch {
+                assert.fail(`${role}/${width}/${name}: destination focus is ${await page.evaluate(() => document.activeElement?.outerHTML)}`);
+              }
+              assert.equal(await page.getByRole("tablist").count(), 0);
+              assert.equal(await page.locator(`nav a[href="/admin/dashboard/${section}"][aria-current="page"]`).count(), 1);
+              assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+              if (width < 1024) assert.equal(await page.getByRole("dialog").count(), 0, "navigation closes the mobile drawer");
+            }
+          }
+          await page.reload();
+          await page.getByRole("heading", { name: "Etapas de cotización", level: 1, exact: true }).waitFor();
+          await page.goBack();
+          await page.getByRole("heading", { name: "Cotizaciones", level: 1, exact: true }).waitFor();
+          await page.goForward();
+          await page.getByRole("heading", { name: "Etapas de cotización", level: 1, exact: true }).waitFor();
+        }
+        await navigateSalesSection(page, "quotes");
+        identityPermissions = ["*"];
+        operatorPermissions = ["module:payments"];
+        const previousReads = counts["/api/admin/quotes"] || 0;
+        await page.evaluate(() => (window as any).fixtureSession({ sessionId: "denied-operator-session" }));
+        await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+        assert.equal(await page.getByRole("heading", { level: 1 }).count(), 0, "a session/context change retires mounted sales content");
+        for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+          await page.goto(origin + "/admin/dashboard/" + section);
+          await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+          assert.equal(await page.locator("aside nav").count(), 0);
+        }
+        assert.equal(counts["/api/admin/quotes"] || 0, previousReads, "impersonated account grants cannot authorize operator reads");
+        assert.deepEqual(errors, [], `${role} sales application exceptions`);
+        results.push({ role, salesChecks: "passed" });
+        await context.close();
+        continue;
+      }
       if (process.env.NAV_MOBILE_PERF === "1") {
         await measureMobilePerformance(page, origin, role);
         await context.close();
@@ -494,7 +550,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           assert.equal(await stableHeader!.evaluate(el => el.isConnected), true, "routine verified identity refresh retains the shell");
           await page.locator("header").getByRole("button", { name: "Synthetic admin" }).click();
           await page.getByRole("menuitem", { name: "Sales only" }).click();
-          await page.waitForURL(url => url.pathname === base + "/quotes");
+          await page.waitForURL(url => url.pathname === base + "/assisted-sales");
           assert.equal(await page.locator(`aside a[href="${base}/database"]`).count(), 0);
           await page.goto(origin + base + "/database");
           await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
@@ -502,6 +558,23 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         if (role === "restricted") {
           await page.goto(origin + base + "/database");
           await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+          for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+            await page.goto(origin + base + "/" + section);
+            await page.locator(`aside nav a[href="${base}/${section}"][aria-current="page"]`).waitFor();
+          }
+          // The impersonated customer's permissions cannot authorize the
+          // operator's selected role or retain a previous Sales payload.
+          identityPermissions = ["*"];
+          operatorPermissions = ["module:payments"];
+          const quoteReads = counts["/api/admin/quotes"] || 0;
+          for (const section of ["assisted-sales", "quotes", "quote-stages"]) {
+            await page.goto(origin + base + "/" + section);
+            await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+            assert.equal(await page.locator("aside nav").count(), 0);
+          }
+          assert.equal(counts["/api/admin/quotes"] || 0, quoteReads);
+          operatorPermissions = undefined;
+          identityPermissions = ["module:quotes"];
         }
         // Provider session changes replace the query client synchronously. No
         // previous-account payload can remain visible while a new identity loads.

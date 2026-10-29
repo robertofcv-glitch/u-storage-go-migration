@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { ADMIN_MODULE_PERMISSIONS } from "@shared/platformAdmin";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "@shared/adminWorkspaces";
+import { navigateSalesSection } from "./testSupport/salesNavigation";
 
 test("real assisted guards, navigation, reload, saved draft, identity revocation and editor round trip", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "assisted-access-browser-"));
@@ -78,7 +79,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
   page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(`${origin}/admin/dashboard/quotes`);
-     await page.getByTestId("tab-assisted-sales").click();
+     await navigateSalesSection(page, "assisted-sales");
     await page.getByRole("button", { name: "New assisted sale" }).click();
     await page.getByRole("heading", { name: "Create assisted quote" }).waitFor();
     await page.reload();

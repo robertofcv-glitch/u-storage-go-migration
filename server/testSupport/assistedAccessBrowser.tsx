@@ -9,11 +9,15 @@ import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompany
 import { AdminRoute } from "../../client/src/components/ProtectedRoute";
 import AdminPlatformRoles from "../../client/src/pages/admin/AdminPlatformRoles";
 import AdminQuotes from "../../client/src/pages/admin/AdminQuotes";
+import AdminAssistedSales from "../../client/src/pages/admin/AdminAssistedSales";
+import AdminQuoteStages from "../../client/src/pages/admin/AdminQuoteStages";
 import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote";
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
 
-await i18n.changeLanguage(new URLSearchParams(window.location.search).get("lang") === "es" ? "es" : "en");
+const fixtureLanguage = new URLSearchParams(window.location.search).get("lang") || sessionStorage.getItem("fixture-language") || "en";
+sessionStorage.setItem("fixture-language", fixtureLanguage);
+await i18n.changeLanguage(fixtureLanguage);
 const client = new QueryClient({ defaultOptions: { queries: {
   retry: false, queryFn: async ({ queryKey }) => {
     const response = await fetch(String(queryKey[0]));
@@ -25,6 +29,8 @@ const client = new QueryClient({ defaultOptions: { queries: {
 createRoot(document.getElementById("root")!).render(
   <ClerkProvider><QueryClientProvider client={client}><PartnerCompanyProvider>
     <AdminRoute><Switch>
+      <Route path="/admin/dashboard/assisted-sales"><AdminAssistedSales /></Route>
+      <Route path="/admin/dashboard/quote-stages"><AdminQuoteStages /></Route>
       <Route path="/admin/dashboard/roles/:id"><AdminPlatformRoles /></Route>
       <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
       <Route path="/admin/dashboard/quotes/assisted"><AdminAssistedQuote /></Route>

@@ -1,18 +1,18 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
-import { CalendarClock, Download, FileText, LayoutGrid, List, Plus, Search, UserRoundPlus } from "lucide-react";
+import { useLocation, useSearch } from "wouter";
+import { Download, FileText, LayoutGrid, List, Plus, Search } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AssistedDraftCards, type AssistedDraftCard, type AssistedDiscardCapability } from "@/components/quote/AssistedDraftCards";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspaceHeadingFocus } from "@/hooks/useWorkspaceHeadingFocus";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { canAccessAdminPage } from "@shared/adminPageAccess";
 import { COMMERCIAL_LABELS, COMMERCIAL_STAGES, type CommercialStage } from "@shared/quoteLifecycle";
@@ -28,7 +28,6 @@ import {
 } from "@shared/quoteSalesWorkspace";
 import { SalesOverview } from "@/components/quote/sales/SalesOverview";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
-import { LifecycleGuide } from "@/components/quote/sales/LifecycleGuide";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 
 type Quote = SalesQuoteRow & {
@@ -81,25 +80,47 @@ function validateAttribution(body: unknown): Attribution {
 }
 
 export default function AdminQuotes() {
-  const { t, i18n } = useTranslation();
-  const [, setLocation] = useLocation();
+  return <QuoteSalesWorkspace section="quotes" />;
+}
+
+// Both route pages use the same projections and mutation invalidation. The
+// reference-only guide is separate and never mounts these data dependencies.
+export function QuoteSalesWorkspace({ section }: { section: "assisted" | "quotes" }) {
+  const { i18n } = useTranslation();
+  const [location, setLocation] = useLocation();
+  const query = useSearch();
   const { user, sessionData } = useAuth();
-  const spanish = i18n.language === "es";
+  const spanish = i18n.language.startsWith("es");
   const lang = spanish ? "es" : "en";
-  const [search, setSearch] = useState("");
-  const [stageFilter, setStageFilter] = useState("all");
-  const [ownerFilter, setOwnerFilter] = useState("all");
-  const [cohort, setCohort] = useState<"all" | "mine">("all");
-  const [view, setView] = useState<"list" | "board">("list");
-  const [activeTab, setActiveTab] = useState("received");
-  const receivedTab = useRef<HTMLButtonElement>(null);
+  const params = new URLSearchParams(query);
+  const search = params.get("search") || "";
+  const requestedStage = params.get("stage") || "all";
+  const stageFilter = ["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].includes(requestedStage) ? requestedStage : "all";
+  const ownerFilter = params.get("owner") || "all";
+  const cohort = params.get("cohort") === "mine" ? "mine" : "all";
+  const view = params.get("view") === "board" ? "board" : "list";
+  const updateFilters = (values: Record<string, string>, replace = false) => {
+    const next = new URLSearchParams(query);
+    for (const [key, value] of Object.entries(values)) {
+      if (!value || value === "all" || (key === "view" && value === "list")) next.delete(key);
+      else next.set(key, value);
+    }
+    setLocation(`${location}${next.size ? `?${next}` : ""}`, { replace });
+  };
+  const setSearch = (value: string) => updateFilters({ search: value }, true);
+  const setStageFilter = (value: string) => updateFilters({ stage: value });
+  const setOwnerFilter = (value: string) => updateFilters({ owner: value });
+  const setCohort = (value: string) => updateFilters({ cohort: value });
+  const setView = (value: string) => updateFilters({ view: value });
+  const heading = useWorkspaceHeadingFocus(section);
+  const searchInput = useRef<HTMLInputElement>(null);
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/quotes/assisted", permissions);
   const superadmin = permissions.includes("*");
   const allDraftDiscardQuery = useQuery<AssistedDiscardCapability>({
     queryKey: ["/api/admin/quotes/drafts/discard-capability"],
-    enabled: superadmin,
+    enabled: superadmin && section === "assisted",
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
@@ -157,7 +178,7 @@ export default function AdminQuotes() {
   });
   const teamMetricsQuery = useQuery<{ submittedCount?: number; firstFollowUpCount?: number; submittedToFirstFollowUp?: { averageMs?: number | null } }>({
     queryKey: ["/api/admin/assisted-quotes/metrics"],
-    enabled: assistedAccess,
+    enabled: assistedAccess && section === "assisted",
   });
 
   const quotes = useMemo(() => {
@@ -206,12 +227,15 @@ export default function AdminQuotes() {
     void Promise.all([quotesQuery.refetch(), attributionQuery.refetch()]);
   };
   const setDashboardFilter = (filter: string) => {
-    setCohort("mine");
-    setStageFilter(filter);
-    setOwnerFilter("all");
-    setSearch("");
-    setActiveTab("received");
-    requestAnimationFrame(() => receivedTab.current?.focus());
+    const next = new URLSearchParams(query);
+    for (const key of ["search", "owner", "view"]) next.delete(key);
+    next.set("cohort", "mine");
+    next.set("stage", filter);
+    if (section === "assisted") setLocation(`/admin/dashboard/quotes?${next}`);
+    else {
+      setLocation(`/admin/dashboard/quotes?${next}`);
+      requestAnimationFrame(() => searchInput.current?.focus());
+    }
   };
 
   const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
@@ -240,10 +264,7 @@ export default function AdminQuotes() {
       COMMERCIAL_STAGES.includes(stage as CommercialStage) ? COMMERCIAL_LABELS[stage as CommercialStage][lang] : stage;
   };
   const allQuotes = () => {
-    setCohort("all");
-    setStageFilter("all");
-    setOwnerFilter("all");
-    setSearch("");
+    updateFilters({ cohort: "all", stage: "all", owner: "all", search: "" });
   };
 
   return (
@@ -252,32 +273,18 @@ export default function AdminQuotes() {
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight">{t("dashboard.admin.nav.quotes")}</h1>
-              <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Continúa solicitudes guardadas y organiza oportunidades enviadas sin confundir un inicio con una venta." : "Continue saved requests and organize submitted opportunities without mistaking a start for a sale."}</p>
+            <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{section === "assisted" ? (spanish ? "Venta asistida" : "Assisted sales") : (spanish ? "Cotizaciones" : "Quotes")}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">{section === "assisted" ? (spanish ? "Continúa solicitudes guardadas y prepara la siguiente venta asistida." : "Continue saved requests and prepare the next assisted sale.") : (spanish ? "Organiza solicitudes y oportunidades sin confundir un inicio con una venta." : "Organize requests and opportunities without mistaking a start for a sale.")}</p>
           </div>
-          <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
+          {section === "quotes" && <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
             <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
               <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
             </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>
+          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>}
         </header>
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid h-auto w-full grid-cols-3 rounded-xl bg-[#eee8f1] p-1">
-            <TabsTrigger value="assisted" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-assisted-sales">
-              <UserRoundPlus className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Venta asistida" : "Assisted sales"}
-            </TabsTrigger>
-            <TabsTrigger ref={receivedTab} value="received" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-received-quotes">
-              <FileText className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Solicitudes y cotizaciones" : "Requests & quotes"}
-              <span className="ml-1 rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[10px]">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && (assistedQuery.isLoading || assistedQuery.isError)) ? "—" : worklist.length}</span>
-            </TabsTrigger>
-            <TabsTrigger value="stages" className="min-h-10 whitespace-normal text-xs sm:text-sm" data-testid="tab-quote-stages">
-              <CalendarClock className="mr-1.5 h-4 w-4 shrink-0" />{spanish ? "Etapas de cotización" : "Quote stages"}
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="assisted" className="mt-5 space-y-6">
-            <section className="workspace-hero flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="space-y-6">
+            {section === "assisted" && <section className="workspace-hero flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="relative z-10">
                 <p className="text-xs font-bold uppercase tracking-[.16em] text-[#ffb37a]">{spanish ? "Captura y preparación" : "Capture & preparation"}</p>
                 <h2 className="mt-1 text-2xl text-white">{spanish ? "Deja lista la siguiente oportunidad." : "Get the next opportunity ready."}</h2>
@@ -286,7 +293,7 @@ export default function AdminQuotes() {
               {assistedAccess && <Button onClick={() => setLocation("/admin/dashboard/quotes/assisted")} className="relative z-10 shrink-0 border-0 bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
                 <Plus className="mr-2 h-4 w-4" />{spanish ? "Nueva venta asistida" : "New assisted sale"}
               </Button>}
-            </section>
+            </section>}
 
             {quotesQuery.isError || attributionQuery.isError ? (
               <div role="alert" className="flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -305,7 +312,7 @@ export default function AdminQuotes() {
                   : `${unknownAttributionCount} submitted quote(s) have no verifiable staff attribution. They remain in the team collection and are not assigned to your overview.`}
               </div> : null}
             </>}
-            <div className="rounded-xl border bg-card p-4">
+            {section === "assisted" && <div className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                  <div><h3 className="font-semibold">{spanish ? "Cotizaciones iniciadas" : "Started quotes"}</h3><p className="text-xs text-muted-foreground">{spanish ? "Son las mismas cotizaciones de la lista y el Kanban, en etapa Iniciada. El equipo puede continuarlas; descartar conserva su historial y requiere autorización." : "These are the same quotes shown in the list and Kanban, at Started. The team can continue them; discarding retains their history and requires authorization."}</p></div>
                 <Badge variant="outline">{quotesQuery.isError || quotesQuery.isLoading || (assistedAccess && assistedQuery.isLoading) || (assistedAccess && assistedQuery.isError) ? "—" : (assistedDrafts.length + otherDrafts.length).toLocaleString()}</Badge>
@@ -347,8 +354,8 @@ export default function AdminQuotes() {
                    <SuperAdminDelete kind="quotes" id={draft.id} compact />
                 </div>)}
                 {(!assistedAccess || (!assistedQuery.isLoading && !assistedQuery.isError)) && assistedDrafts.length === 0 && otherDrafts.length === 0 && !quotesQuery.isError && !quotesQuery.isLoading && <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{spanish ? "No hay cotizaciones en Iniciada por ahora." : "There are no Started quotes right now."}</p>}
-            </div>
-            {assistedAccess && <div className="rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
+            </div>}
+            {section === "assisted" && assistedAccess && <div className="rounded-xl border border-[#4e2069]/15 bg-[#f7f3f8] p-3">
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#4e2069]">{spanish ? "Métricas del equipo · ventas asistidas" : "Team metrics · assisted sales"}</p>
               {teamMetricsQuery.isError ? <div role="alert" className="flex items-center justify-between gap-2 text-sm"><span>{spanish ? "Métricas de equipo no disponibles." : "Team metrics unavailable."}</span><Button variant="ghost" size="sm" onClick={() => teamMetricsQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button></div> : teamMetricsQuery.isLoading ? <div className="workspace-skeleton h-8" /> : <div className="flex flex-wrap gap-2 text-xs">
                 {teamMetricsQuery.data?.submittedCount != null && <Badge variant="outline">{teamMetricsQuery.data.submittedCount} {spanish ? "enviadas por el equipo" : "team submitted"}</Badge>}
@@ -359,9 +366,9 @@ export default function AdminQuotes() {
                 {assistedQuery.data?.summary?.averageMinutesToFirstFollowUp != null && <Badge variant="outline">{spanish ? "Primera atención promedio" : "Avg. first follow-up"} · {Math.round(assistedQuery.data.summary.averageMinutesToFirstFollowUp)}m</Badge>}
               </div>}
             </div>}
-          </TabsContent>
+          </div>
 
-          <TabsContent value="received" id="received-quotes-panel" className="mt-5 space-y-4">
+          {section === "quotes" && <section id="received-quotes-panel" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="workspace-kicker">{spanish ? "Trabajo comercial del equipo" : "Team sales worklist"}</p>
@@ -377,7 +384,7 @@ export default function AdminQuotes() {
             <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_170px_190px_auto]">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
+                <Input ref={searchInput} data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
               </div>
               <Select value={cohort} onValueChange={value => setCohort(value as "all" | "mine")}>
                 <SelectTrigger aria-label={spanish ? "Atribución de envío" : "Submission attribution"}><SelectValue /></SelectTrigger>
@@ -448,12 +455,7 @@ export default function AdminQuotes() {
                   </div>)}
               </CardContent>
             </Card>
-          </TabsContent>
-
-          <TabsContent value="stages" className="mt-5">
-            <LifecycleGuide spanish={spanish} />
-          </TabsContent>
-        </Tabs>
+          </section>}
       </div>
     </DashboardLayout>
   );

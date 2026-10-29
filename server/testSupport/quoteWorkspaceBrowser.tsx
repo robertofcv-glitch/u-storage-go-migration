@@ -7,8 +7,11 @@ import { ClerkProvider } from "@clerk/react";
 import i18n from "../../client/src/lib/i18n";
 import AdminQuoteDetails from "../../client/src/pages/admin/AdminQuoteDetails";
 import AdminQuotes from "../../client/src/pages/admin/AdminQuotes";
+import AdminAssistedSales from "../../client/src/pages/admin/AdminAssistedSales";
+import AdminQuoteStages from "../../client/src/pages/admin/AdminQuoteStages";
+import { AdminRoute } from "../../client/src/components/ProtectedRoute";
 import AdminAssistedQuote from "../../client/src/pages/admin/AdminAssistedQuote";
-import { Route } from "wouter";
+import { Route, Switch } from "wouter";
 import ClientQuoteDetails from "../../client/src/pages/client/ClientQuoteDetails";
 import ClientQuotes from "../../client/src/pages/client/ClientQuotes";
 import "../../client/src/index.css";
@@ -26,7 +29,9 @@ function StatusOptionsFixture() {
   </div>;
 }
 
-await i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "en");
+const fixtureLanguage = new URLSearchParams(location.search).get("lang") || sessionStorage.getItem("fixture-language") || "en";
+sessionStorage.setItem("fixture-language", fixtureLanguage);
+await i18n.changeLanguage(fixtureLanguage);
 const queryClient = new QueryClient({ defaultOptions: { queries: {
   retry: false, refetchOnWindowFocus: false,
   queryFn: async ({ queryKey }) => {
@@ -36,14 +41,17 @@ const queryClient = new QueryClient({ defaultOptions: { queries: {
   },
 } } });
 function AdminQuoteRoutes() {
-  return <>
+  return <AdminRoute><Switch>
+    <Route path="/admin/dashboard/assisted-sales"><AdminAssistedSales /></Route>
+    <Route path="/admin/dashboard/quote-stages"><AdminQuoteStages /></Route>
+    <Route path="/admin/dashboard/quotes/assisted"><AdminAssistedQuote /></Route>
+    <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
     <Route path="/admin/dashboard/quotes"><AdminQuotes /></Route>
     <Route path="/admin/dashboard/quotes/:quoteId"><AdminQuoteDetails /></Route>
-    <Route path="/admin/dashboard/quotes/assisted/:draftId"><AdminAssistedQuote /></Route>
-  </>;
+  </Switch></AdminRoute>;
 }
 const Page = location.pathname === "/__quote-status-hooks" ? StatusOptionsFixture
-  : location.pathname.startsWith("/admin/dashboard/quotes") ? AdminQuoteRoutes
+  : ["/admin/dashboard/quotes", "/admin/dashboard/assisted-sales", "/admin/dashboard/quote-stages"].some(path => location.pathname.startsWith(path)) ? AdminQuoteRoutes
   : location.pathname.startsWith("/admin") ? AdminQuoteDetails
     : location.pathname === "/dashboard/quotes" ? ClientQuotes : ClientQuoteDetails;
 createRoot(document.getElementById("root")!).render(

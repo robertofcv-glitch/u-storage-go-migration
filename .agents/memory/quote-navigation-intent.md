@@ -1,0 +1,15 @@
+---
+name: Quote navigation intent
+description: Why the commercial quote sections use separate sidebar destinations.
+---
+
+Keep Venta asistida, Cotizaciones and Etapas de cotización as separate sidebar
+destinations, not renamed tabs or vertically stacked versions of the old panels.
+Keep the assisted capture wizard's existing address independent of its landing page.
+
+**Why:** The user explicitly chose separate sidebar entries rather than renaming
+tabs or stacking their contents. This is navigation work, not approval to change
+quote lifecycle or commercial rules.
+
+**How to apply:** Preserve this separation during future sales-workspace changes.
+Share data projections and existing permissions rather than copying workflows.

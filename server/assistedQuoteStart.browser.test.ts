@@ -1,4 +1,5 @@
 import test from "node:test";
+import { navigateSalesSection } from "./testSupport/salesNavigation";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -262,7 +263,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
         state.mode = "lost"; await f.name.fill("Original lost response"); await f.phone.fill("5599999999"); await f.start.click();
         await page.getByRole("alert").filter({ hasText: "We couldn't confirm the save" }).waitFor();
         await page.goto(`${origin}/admin/dashboard/quotes`);
-        await page.getByTestId("tab-assisted-sales").click();
+        await navigateSalesSection(page, "assisted-sales");
         await page.getByRole("button", { name: "New assisted sale" }).click();
         await page.getByRole("button", { name: "Acknowledge saved quote and start another" }).click();
         assert.equal(await f.name.inputValue(), "");

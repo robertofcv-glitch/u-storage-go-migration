@@ -144,6 +144,13 @@ export function resolveWorkspaceKey<T extends WorkspaceLink>(
 
 export function isNavigationLinkActive(href: string, location: string, links: readonly WorkspaceLink[]): boolean {
   location = location.split("?")[0];
+  // Capture/resume retains its established URL, but belongs to Assisted sales,
+  // not the submitted-quote collection.
+  if (location === "/admin/dashboard/quotes/assisted" || location.startsWith("/admin/dashboard/quotes/assisted/")) {
+    if (links.some(link => link.href === "/admin/dashboard/assisted-sales")) {
+      return href === "/admin/dashboard/assisted-sales";
+    }
+  }
   if (location === href) return true;
   if (!location.startsWith(`${href}/`)) return false;
   return !links.some((candidate) =>

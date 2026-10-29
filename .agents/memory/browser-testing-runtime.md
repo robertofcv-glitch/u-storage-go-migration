@@ -248,3 +248,12 @@ a test-clock artifact, not evidence of a broken navigation handler.
 **How to apply:** For deadline integration checks, allow the real bounded request
 timeout and assert destination controls, not just the step number. Test stalled
 headers/body quickly with isolated unit timers that do not run UI animations.
+
+Wait for authenticated sidebar links to mount before deciding which navigation
+layout a browser fixture should use.
+
+**Why:** An empty visible-link query during identity loading looks like a mobile
+layout even on desktop, leading the fixture to wait for a hidden menu trigger.
+
+**How to apply:** Await link attachment first, then check visibility and open the
+mobile drawer only when the attached desktop link is actually hidden.

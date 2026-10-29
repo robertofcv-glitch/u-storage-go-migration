@@ -5,6 +5,17 @@ import { hasPlatformPermission, permissionsForPlatformRoles } from "./platformAd
 import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "./adminWorkspaces";
 
+test("separate sales pages and unchanged capture URLs require selected-role quote access", () => {
+  for (const path of ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes",
+    "/admin/dashboard/quote-stages", "/admin/dashboard/quotes/assisted",
+    "/admin/dashboard/quotes/assisted/saved?lang=es", "/admin/dashboard/quotes/saved"]) {
+    for (const permissions of [[], ["module:settings"], ["capability:quotes:assisted"]])
+      assert.equal(canAccessAdminPage(path, permissions), false, path);
+    for (const permissions of [["module:quotes"], ["*"]])
+      assert.equal(canAccessAdminPage(path, permissions), true, path);
+  }
+});
+
 test("catalog page access retains the Settings boundary independent of Finance placement", () => {
   for (const location of ["/admin/dashboard/ancillary-services", "/admin/dashboard/ancillary-services/?refresh=1"]) {
     for (const [permissions, allowed] of [

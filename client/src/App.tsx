@@ -69,6 +69,8 @@ const AcceptCompanyInvitation = lazy(() => import("@/pages/mover/AcceptCompanyIn
 
 const AdminOverview = lazy(() => import("@/pages/admin/AdminOverview"));
 const AdminQuotes = lazy(() => import("@/pages/admin/AdminQuotes"));
+const AdminAssistedSales = lazy(() => import("@/pages/admin/AdminAssistedSales"));
+const AdminQuoteStages = lazy(() => import("@/pages/admin/AdminQuoteStages"));
 const AdminAssistedQuote = lazy(() => import("@/pages/admin/AdminAssistedQuote"));
 const AdminQuoteDetails = lazy(() => import("@/pages/admin/AdminQuoteDetails"));
 const AdminUstorage = lazy(() => import("@/pages/admin/AdminUstorage"));
@@ -151,6 +153,8 @@ function Router() {
             <Switch>
               <Route path="/admin/dashboard" component={AdminOverview} />
               <Route path="/admin/dashboard/analytics" component={AdminAnalytics} />
+               <Route path="/admin/dashboard/assisted-sales" component={AdminAssistedSales} />
+               <Route path="/admin/dashboard/quote-stages" component={AdminQuoteStages} />
                <Route path="/admin/dashboard/quotes/assisted" component={AdminAssistedQuote} />
                <Route path="/admin/dashboard/quotes/assisted/:draftId" component={AdminAssistedQuote} />
                <Route path="/admin/dashboard/quotes" component={AdminQuotes} />

@@ -18,7 +18,9 @@ import {
   Warehouse,
   SlidersHorizontal,
   ClipboardList,
-  Truck
+  Truck,
+  UserRoundPlus,
+  CalendarClock
 } from "lucide-react";
 
 export interface SidebarLink {
@@ -34,7 +36,9 @@ export interface SidebarLink {
 export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard", label: "Overview", labelEs: "Resumen", icon: LayoutDashboard, permission: "module:dashboard" },
   { href: "/admin/dashboard/analytics", label: "Analytics", labelEs: "Analíticas", icon: BarChart3, permission: "module:analytics" },
+  { href: "/admin/dashboard/assisted-sales", label: "Assisted sales", labelEs: "Venta asistida", icon: UserRoundPlus, permission: "module:quotes" },
   { href: "/admin/dashboard/quotes", label: "Quotes", labelEs: "Cotizaciones", icon: FileText, permission: "module:quotes" },
+  { href: "/admin/dashboard/quote-stages", label: "Quote stages", labelEs: "Etapas de cotización", icon: CalendarClock, permission: "module:quotes" },
   { href: "/admin/dashboard/ratings", label: "Ratings", labelEs: "Calificaciones", icon: Star, permission: "module:ratings" },
   { href: "/admin/dashboard/activity", label: "Activity", labelEs: "Actividad", icon: Activity, permission: "module:activity" },
   { href: "/admin/dashboard/communications", label: "Communications", labelEs: "Comunicaciones", icon: Mail, permission: "module:communications" },
@@ -59,7 +63,7 @@ export const adminSidebarLinks: SidebarLink[] = [
 export function getAdminSidebarLinks(lang: string) {
   return adminSidebarLinks.map(link => ({
     href: link.href,
-    label: lang === 'es' ? link.labelEs : link.label,
+    label: lang.startsWith('es') ? link.labelEs : link.label,
     icon: link.icon,
     badgeKey: link.badgeKey,
     permission: link.permission,

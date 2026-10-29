@@ -1,6 +1,6 @@
 export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-overview", label: { en: "Overview", es: "Resumen" }, routes: ["/admin/dashboard", "/admin/dashboard/analytics", "/admin/dashboard/activity"] },
-  { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/quotes"] },
+  { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"] },
   { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/partner-documents", "/admin/dashboard/partners", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
   { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/services", "/admin/dashboard/ratings", "/admin/dashboard/communications", "/admin/dashboard/whatsapp-inbox", "/admin/dashboard/ai-agent"] },
   { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/blog"] },
@@ -53,6 +53,22 @@ export function reconcileAdminWorkspaceLayout(
     ) continue;
     grouped.get(workspace.key)!.push({ ...item, workspaceKey: workspace.key });
     seenRoutes.add(identity);
+  }
+
+  // Expand legacy quote navigation in place, including a customized workspace.
+  // Explicit placements of the new pages still belong to the saved layout.
+  for (const [workspaceKey, items] of grouped) {
+    const quoteIndex = items.findIndex(item => item.href === "/admin/dashboard/quotes");
+    if (quoteIndex < 0) continue;
+    for (const [href, after] of [
+      ["/admin/dashboard/assisted-sales", false],
+      ["/admin/dashboard/quote-stages", true],
+    ] as const) {
+      if (seenRoutes.has(href)) continue;
+      const index = items.findIndex(item => item.href === "/admin/dashboard/quotes");
+      items.splice(index + (after ? 1 : 0), 0, { href, workspaceKey, position: 0 });
+      seenRoutes.add(href);
+    }
   }
 
   for (const item of DEFAULT_ADMIN_WORKSPACE_LAYOUT) {

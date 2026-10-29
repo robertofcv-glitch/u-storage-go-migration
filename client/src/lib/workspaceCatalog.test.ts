@@ -17,6 +17,30 @@ import {
   reconcileAdminWorkspaceLayout,
 } from "@shared/adminWorkspaces";
 
+test("sales sidebar has three ordered bilingual pages and capture selects Assisted sales", () => {
+  const paths = ["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"];
+  for (const [lang, labels] of [["es-MX", ["Venta asistida", "Cotizaciones", "Etapas de cotización"]],
+    ["en", ["Assisted sales", "Quotes", "Quote stages"]]] as const) {
+    const links = getAdminSidebarLinks(lang).filter(link => paths.includes(link.href) && canSeeAdminLink(link, ["module:quotes"]));
+    assert.deepEqual(links.map(link => link.href), paths);
+    assert.deepEqual(links.map(link => link.label), labels);
+    assert.deepEqual(groupLinksByWorkspace(links, "admin", lang)[0].links.map(link => link.href), paths);
+    for (const path of [...paths, "/admin/dashboard/quotes/assisted", "/admin/dashboard/quotes/assisted/saved", "/admin/dashboard/quotes/saved"]) {
+      const expected = path.includes("/quotes/assisted") ? paths[0] : path.includes("/quotes/saved") ? paths[1] : path;
+      assert.deepEqual(links.filter(link => isNavigationLinkActive(link.href, `${path}?lang=${lang}`, links)).map(link => link.href), [expected]);
+    }
+  }
+  assert.equal(adminSidebarLinks.filter(link => canSeeAdminLink(link, ["module:settings"])).some(link => paths.includes(link.href)), false);
+  const legacy = [{ href: paths[1], workspaceKey: "admin-sales" as const, position: 0 }];
+  const reconciled = reconcileAdminWorkspaceLayout(legacy);
+  assert.deepEqual(reconciled.filter(row => row.workspaceKey === "admin-sales").map(row => row.href), paths);
+  assert.deepEqual(reconcileAdminWorkspaceLayout(reconciled), reconciled);
+  const custom = reconcileAdminWorkspaceLayout([{ href: paths[1], workspaceKey: "admin-system", position: 0 }]);
+  assert.deepEqual(custom.filter(row => paths.includes(row.href)).map(row => [row.href, row.workspaceKey]),
+    paths.map(href => [href, "admin-system"]));
+  assert.deepEqual(reconcileAdminWorkspaceLayout(custom), custom);
+});
+
 test("groups permitted admin links and hides empty workspaces", () => {
   const links = [
     { href: "/admin/dashboard", label: "Overview" },

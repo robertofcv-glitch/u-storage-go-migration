@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
+import { navigateSalesSection } from "./testSupport/salesNavigation";
 
 test("actual Quotes cards: accessible bilingual discard, cancel, errors, replenishment and stale direct entry", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "assisted-discard-browser-"));
@@ -18,7 +19,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
     server: { middlewareMode: true, hmr: false }, appType: "custom",
   });
-  app.get(["/admin/dashboard/quotes", "/admin/dashboard/quotes/:quoteId", "/admin/dashboard/quotes/assisted/:draftId"], async (req, res) => {
+  app.get(["/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quotes/:quoteId", "/admin/dashboard/quotes/assisted/:draftId"], async (req, res) => {
     res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
       `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx")}"></script></body></html>`));
   });
@@ -54,6 +55,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       resumes++;
       return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
     }
+    if (p === "/api/admin/quotes/viewing-access") return route.fulfill({ json: { canManage: true } });
     if (p === "/api/admin/quotes/draft-0") return route.fulfill({ status: 410, json: { code: "ASSISTED_DRAFT_DISCARDED", message: "Discarded" } });
     if (p === "/api/admin/assisted-quotes/drafts") return route.fulfill({ json: {
       scope: "all",
@@ -90,7 +92,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       removed = new Set(); allowed = true; available = true; fail = false;
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
-      await page.getByTestId("tab-assisted-sales").click();
+      await navigateSalesSection(page, "assisted-sales");
       const first = page.getByTestId("assisted-draft-draft-0");
       await first.waitFor();
       await page.getByRole("heading", { name: spanish ? "Cotizaciones iniciadas" : "Started quotes", exact: true }).waitFor();
@@ -110,7 +112,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await publicDialog.getByRole("button", { name, exact: true }).click();
       await waitForRequest(beforePublic); release!();
       await publicCard.waitFor({ state: "detached" });
-      await page.reload(); await page.getByTestId("tab-assisted-sales").click();
+      await page.reload(); await navigateSalesSection(page, "assisted-sales");
       assert.equal(await page.getByTestId("partial-draft-public-0").count(), 0, "customer draft stays absent after reload");
       assert.equal(await page.locator("button button").count(), 0);
       const beforeCancel = requests;
@@ -124,7 +126,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       assert.equal(requests, beforeCancel, "cancel does not submit");
       assert.equal(await first.count(), 1);
       assert.equal(resumes, 0, "discard never opens or resumes the wizard");
-      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
+      assert.equal(new URL(page.url()).pathname, "/admin/dashboard/assisted-sales");
       // Recoverable server failure leaves the card and confirmation available.
       fail = true;
       await first.getByRole("button", { name, exact: true }).click();
@@ -151,7 +153,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
         await page.screenshot({ path: "generated-artifacts/assisted-discard-mobile.png" });
       }
       await page.reload();
-      await page.getByTestId("tab-assisted-sales").click();
+      await navigateSalesSection(page, "assisted-sales");
       await page.getByTestId("assisted-draft-draft-6").waitFor();
       assert.equal(await first.count(), 0);
       // New browser context reads retained closure rather than session-local state.
@@ -159,7 +161,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
       await otherContext.route("**/*", fixture);
       const other = await otherContext.newPage();
       await other.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
-      await other.getByTestId("tab-assisted-sales").click();
+      await navigateSalesSection(other, "assisted-sales");
       await other.getByTestId("assisted-draft-draft-6").waitFor();
       assert.equal(await other.getByTestId("assisted-draft-draft-0").count(), 0);
       await otherContext.close();
@@ -177,16 +179,16 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     available = false;
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
-    await page.getByTestId("tab-assisted-sales").click();
+    await navigateSalesSection(page, "assisted-sales");
     await page.getByText("Discard is unavailable. Ask an administrator to check the update and write safeguards.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard quote", exact: true }).first().isDisabled(), true);
     reason = "approval_required";
     await page.reload();
-    await page.getByTestId("tab-assisted-sales").click();
+    await navigateSalesSection(page, "assisted-sales");
     await page.getByText("You have permission to discard your Started quotes, but write approval for this feature is missing. Ask an administrator to verify activation.").waitFor();
     reason = "schema_unavailable";
     await page.reload();
-    await page.getByTestId("tab-assisted-sales").click();
+    await navigateSalesSection(page, "assisted-sales");
     await page.getByText("Your discard permission is recognized, but this site's database safeguards are missing. This also blocks superadmins. No quote was changed.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Discard quote", exact: true }).first().isDisabled(), true);
     // The page stays mounted while readiness changes. A read-only recheck must
@@ -204,7 +206,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     ]) {
       failureCode = code; fail = true;
       await page.reload();
-      await page.getByTestId("tab-assisted-sales").click();
+      await navigateSalesSection(page, "assisted-sales");
       await page.getByTestId("assisted-draft-draft-0").getByRole("button", { name: "Discard quote", exact: true }).click();
       const before = requests;
       await page.getByRole("alertdialog").getByRole("button", { name: "Discard quote", exact: true }).click();
@@ -215,7 +217,7 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     actor = "sales"; fail = false; removed.clear();
     for (const lang of ["es", "en"]) {
       await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}`);
-      await page.getByTestId("tab-assisted-sales").click();
+      await navigateSalesSection(page, "assisted-sales");
       await page.getByRole("heading", { name: lang === "es" ? "Cotizaciones iniciadas" : "Started quotes", exact: true }).waitFor();
       assert.equal(await page.locator("[data-testid^=assisted-draft-]").count(), 7);
       assert.equal(await page.getByTestId("assisted-draft-draft-1").count(), 1);
@@ -226,9 +228,9 @@ test("actual Quotes cards: accessible bilingual discard, cancel, errors, repleni
     }
     actor = "root";
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
-    await page.getByTestId("tab-assisted-sales").click();
+    await navigateSalesSection(page, "assisted-sales");
     allowed = false;
-    await page.reload(); await page.getByTestId("tab-assisted-sales").click(); await page.getByTestId("assisted-draft-draft-1").waitFor();
+    await page.reload(); await navigateSalesSection(page, "assisted-sales"); await page.getByTestId("assisted-draft-draft-1").waitFor();
     assert.equal(await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Discard quote", exact: true }).count(), 0);
     await page.getByTestId("assisted-draft-draft-1").getByRole("button", { name: "Continue quote" }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted/draft-1");
