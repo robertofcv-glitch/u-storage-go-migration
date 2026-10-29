@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import type { MoverFinanceFilters, MoverFinanceView } from "@shared/moverFinance";
+import type { MoverQualityView, QualityEvent, QualityIncident } from "@shared/moverQuality";
+import { incidentInput, incidentUpdate } from "@shared/moverQuality";
+import type { z } from "zod";
 import type { CommitmentsResponse, DetailResponse, DirectoryResponse, ProfileResponse, Readiness } from "./types";
 
 export function useMoverScope() {
@@ -65,6 +68,30 @@ export function useMoverFinance(id: string, scope: string, filters: MoverFinance
     client.removeQueries({ queryKey });
   }, [client, scope, url]);
   return result;
+}
+
+export function useMoverQuality(id: string, scope: string, enabled = true) {
+  const url = `/api/admin/operations/partners/${encodeURIComponent(id)}/quality`;
+  return useScopedResource<MoverQualityView>(url, scope, !!id && enabled);
+}
+
+export type MoverActivityView = { companyId: string; activity: QualityEvent[]; sources: MoverQualityView["sources"] };
+
+export function useMoverActivity(id: string, scope: string, enabled = true) {
+  const url = `/api/admin/operations/partners/${encodeURIComponent(id)}/activity`;
+  return useScopedResource<MoverActivityView>(url, scope, !!id && enabled);
+}
+
+export async function createMoverIncident(id: string, input: z.infer<typeof incidentInput>) {
+  return requestJson<QualityIncident>(`/api/admin/operations/partners/${encodeURIComponent(id)}/incidents`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+}
+
+export async function updateMoverIncident(id: string, incidentId: string, input: z.infer<typeof incidentUpdate>) {
+  return requestJson<QualityIncident>(`/api/admin/operations/partners/${encodeURIComponent(id)}/incidents/${encodeURIComponent(incidentId)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
 }
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {

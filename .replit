@@ -74,6 +74,10 @@ args = "mover-workspace"
 task = "workflow.run"
 args = "mover-resources"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "mover-quality"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -181,6 +185,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/operationsResources.integration.test.ts server/moverWorkspace.browser.test.ts server/operationsPartners.integration.test.ts server/services/personnel.db.test.ts server/services/vehicleAvailability.db.test.ts server/partnerTeam.integration.test.ts server/fleetVehicleCreation.integration.test.ts server/partnerDocuments.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "mover-quality"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/moverQuality.integration.test.ts server/moverQuality.browser.test.ts server/freshLaunchDataset.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

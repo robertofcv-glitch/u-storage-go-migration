@@ -1,17 +1,18 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { useCurrentIdentity } from "@/hooks/useAuth";
-import { ArrowLeft, BadgeCheck, BriefcaseBusiness, Building2, CalendarDays, FileText, LayoutDashboard, Settings2, Truck, Users, WalletCards } from "lucide-react";
+import { Activity, ArrowLeft, BadgeCheck, BriefcaseBusiness, Building2, CalendarDays, FileText, LayoutDashboard, Settings2, Truck, Users, WalletCards } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useMoverDetail } from "./api";
 import { DocumentsSection } from "./DocumentsSection";
 import { JobsSection } from "./JobsSection";
-import { NotIntegratedSection } from "./NotIntegratedSection";
 import { OverviewSection } from "./OverviewSection";
 import { ProfileSection } from "./ProfileSection";
 import { ResourcesSection } from "./ResourcesSection";
 import { FinanceSection } from "./FinanceSection";
+import { QualitySection } from "./QualitySection";
+import { ActivitySection } from "./ActivitySection";
 import type { MoverSection } from "./types";
 import { lifecycleLabels } from "@shared/moverLifecycle";
 import { DashboardSection } from "@/components/DashboardSection";
@@ -26,6 +27,7 @@ const sections: { key: MoverSection; icon: typeof LayoutDashboard; en: string; e
   { key: "jobs", icon: BriefcaseBusiness, en: "Jobs", es: "Trabajos" },
   { key: "finance", icon: WalletCards, en: "Finance", es: "Finanzas" },
   { key: "quality", icon: BadgeCheck, en: "Quality & incidents", es: "Calidad e incidentes" },
+  { key: "activity", icon: Activity, en: "Activity", es: "Actividad" },
 ];
 
 function selectedSection(params: URLSearchParams): MoverSection {
@@ -102,7 +104,8 @@ export function MoverWorkspace({ partnerId, scope }: { partnerId: string; scope:
       {section === "availability" && <ResourcesSection type="availability" partner={partner} scope={scope} es={es}/>}
       {section === "jobs" && <JobsSection id={partnerId} scope={scope}/>}
       {section === "finance" && <FinanceSection id={partnerId} scope={scope} allowed={payments} quotes={quotes}/>}
-      {section === "quality" && <NotIntegratedSection title={es ? "Calidad e incidentes" : "Quality & incidents"} es={es}/>}
+      {section === "quality" && <QualitySection id={partnerId} scope={scope}/>}
+      {section === "activity" && <ActivitySection id={partnerId} scope={scope}/>}
     </DashboardSection></div>
   </main>;
 }

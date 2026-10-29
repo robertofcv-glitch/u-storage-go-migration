@@ -13,7 +13,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" | "partner.document_operation_failed" |
-  "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
+  "partner.quality_operation_failed" | "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
   "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" | "dispatch.schema_unavailable" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |

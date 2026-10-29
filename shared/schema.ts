@@ -17,6 +17,7 @@ export * from "./ancillaryServiceSchema";
 export * from "./clientProspectSchema";
 export * from "./sourcingSchema";
 export * from "./moverLifecycleSchema";
+export * from "./moverQualitySchema";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(

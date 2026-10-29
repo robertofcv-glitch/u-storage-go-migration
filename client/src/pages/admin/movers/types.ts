@@ -1,5 +1,5 @@
 export type Lifecycle = "applied" | "under_review" | "active" | "deactivated" | "unknown";
-export type MoverSection = "overview" | "general" | "documents" | "personnel" | "fleet" | "availability" | "jobs" | "finance" | "quality";
+export type MoverSection = "overview" | "general" | "documents" | "personnel" | "fleet" | "availability" | "jobs" | "finance" | "quality" | "activity";
 export type ReadinessState = "ready" | "blocked" | "unknown" | "unavailable";
 export type ReadinessDimension = { state: ReadinessState; reasons: string[] };
 export type Readiness = {

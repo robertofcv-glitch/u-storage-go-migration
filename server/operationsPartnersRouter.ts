@@ -20,11 +20,13 @@ import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { capacityWindowInput, suitabilityInput } from "@shared/partnerCapacity";
 import { moverWork } from "./services/moverWork";
 import { SourcingError } from "./services/quoteSourcing";
+import { registerMoverQualityRouter } from "./moverQualityRouter";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
   // Finance authority is independent of company/document/fleet administration.
   router.use(registerMoverFinanceRouter());
+  router.use(registerMoverQualityRouter());
   const actor = (req: any) => ({ userId: getCallerUserId(req)!, role: req.session?.activePlatformRole,
     impersonating: isAdminImpersonating(req) || !!req.session?.impersonatedUser || !!req.session?.originalAdminUser });
   const lifecycleError = (res: any, error: unknown) => {

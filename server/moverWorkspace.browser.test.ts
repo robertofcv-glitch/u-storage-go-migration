@@ -145,6 +145,20 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
             paidBooking: false, assignmentStatus: "accepted", issue: null, resolution: "operations_review",
             href: "/admin/dashboard/quotes/synthetic-quote" }],
         } });
+        if (feature === "quality") return route.fulfill({ json: {
+          companyId: id, canWrite: false, incidentsAvailable: true, incidents: [], assignees: [],
+          resources: { services: [], vehicles: [], personnel: [] },
+          window: { from: "2026-07-01T00:00:00Z", to: "2026-10-01T00:00:00Z", basis: "Synthetic scheduled-end cohort" },
+          indicators: [{ key: "recorded_completion", numerator: null, denominator: 0,
+            definition: "Source-linked completion evidence only", coverage: "No observed service evidence; performance unknown" }],
+          activity: [], sources: [],
+        } });
+        if (feature === "activity") return route.fulfill({ json: {
+          companyId: id, sources: [{ source: "lifecycle", available: true }],
+          activity: [{ id: "lifecycle:review", source: "lifecycle", sourceId: "review", action: "start_review",
+            actorId: "staff-reviewer", recordedAt: "2026-10-01T10:00:00Z", reason: "Recorded review decision",
+            href: `${root}/${id}/activity/lifecycle/review` }],
+        } });
         if (feature === "readiness" || feature === "commitments") {
           if (optionalUnavailable) return route.fulfill({ status: 503, json: {} });
           return route.fulfill({ json: feature === "commitments" ? { bids: [], assignments: [{ id: "assignment", quoteId: "synthetic-quote", status: "accepted" }], services: [] }
@@ -194,9 +208,20 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       await page.evaluate(() => (window as any).setMoverTestScope());
       await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).waitFor();
       assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Saved canonical Mover");
-      for (const section of ["finance", "quality", "documents", "jobs"]) {
+       for (const section of ["finance", "quality", "activity", "documents", "jobs"]) {
         await page.goto(`${base}${path}/a?lang=${lang}&section=${section}`);
-        if (section === "quality") await page.getByText(es ? "MÓDULO NO INTEGRADO" : "NOT INTEGRATED", { exact: true }).waitFor();
+         if (section === "quality") {
+           await page.getByRole("heading", { name: es ? "Calidad e incidentes" : "Quality & incidents", exact: true }).waitFor();
+           await page.getByText("No observed service evidence; performance unknown", { exact: false }).waitFor();
+           assert.equal(await page.getByRole("button", { name: es ? "Nuevo incidente" : "New incident", exact: true }).count(), 0,
+             "read-only company access must not fabricate incident write authority");
+         }
+         if (section === "activity") {
+           await page.getByRole("heading", { name: es ? "Actividad" : "Activity", exact: true }).waitFor();
+           await page.getByText("Recorded review decision", { exact: true }).waitFor();
+           assert.match((await page.getByRole("link", { name: es ? "Abrir registro de origen" : "Open source record" }).getAttribute("href"))!,
+             /\/partners\/a\/activity\/lifecycle\/review$/);
+         }
         if (section === "finance") await page.getByRole("heading", { name: es ? "Finanzas restringidas" : "Finance access restricted" }).waitFor();
         if (section === "jobs") {
           await page.getByText("synthetic-quote", { exact: true }).waitFor();
