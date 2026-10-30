@@ -12,6 +12,7 @@ import { mailboxTransaction, requireMailbox, ticketForMailbox, auditInbox, messa
 
 export type AutomationContext = {
   policy: "transactional" | "conversational"; ticketId?: string; quoteId?: string; templateKey?: string;
+  plainText?: string;
 };
 export function intentIdentity(value: unknown) {
   if (typeof value !== "string" || !/^[a-zA-Z0-9:_-]{8,200}$/.test(value))
@@ -207,7 +208,7 @@ export async function sendAutomatedSupportEmail(
   // across local/HTTP failures. Deliberate identical repeat notices must supply
   // a new explicit operation id; uncertainty is never cured by a random retry.
   const intent = operationId ?? fingerprint([to, subject, html, attachment ?? null, context]);
-  const payload: SendPayload = { to: [to], cc: [], subject, body: safeMailText(html), html, attachments,
+  const payload: SendPayload = { to: [to], cc: [], subject, body: context.plainText ?? safeMailText(html), html, attachments,
     references: [], ticketId: context.ticketId, actorId: "system", origin: "system", context };
   const hash = fingerprint([to, subject, html, attachment ?? null, context]);
   const message = await mailboxTransaction(async (client, mailbox) => {

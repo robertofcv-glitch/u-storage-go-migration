@@ -1,9 +1,8 @@
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
-import { applyUStorageGoEmailBrand } from "../emailService";
+import { emailFrame, emailButton } from "./emailPresentation";
 
 export type CompanyInvitationDelivery = { status: "accepted" | "blocked" | "uncertain" | "not_requested"; message?: string };
 export const companyInvitationTransport = { send: sendAutomatedSupportEmail };
-const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
 
 /** Only an explicit new invitation may call this. Never scan/replay historical invitations. */
 export async function deliverCompanyInvitation(input: {
@@ -16,12 +15,11 @@ export async function deliverCompanyInvitation(input: {
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash)
       return { status: "blocked", message: "Falta configurar el origen seguro de las invitaciones. / Trusted invitation origin is not configured." };
     const link = new URL(input.invitationPath, origin).href;
-    await companyInvitationTransport.send(input.email, "U-Storage Go · Invitación a tu empresa / Company invitation",
-      applyUStorageGoEmailBrand(`<h1>Invitación de empresa / Company invitation</h1>
-        <p>Inicia sesión con el correo invitado y revisa el acceso antes de aceptar.
-        Sign in with the invited email and review access before accepting.</p>
-        <p><a href="${escape(link)}">Revisar invitación / Review invitation</a></p>
-        <p>Caduca en 7 días. / Expires in 7 days.</p>`),
+    await companyInvitationTransport.send(input.email, "U-Storage Go · Invitación a tu empresa",
+      emailFrame(`<h1 style="color:#4E2069">Invitación de empresa</h1>
+        <p>Inicia sesión con el correo invitado y revisa el acceso antes de aceptar.</p>
+        <p>${emailButton(link, "Revisar invitación")}</p>
+        <p>Caduca en 7 días.</p>`),
       undefined, `company-invitation:${input.membershipId}`,
       { policy: "transactional", templateKey: "company-team-invitation" });
     return { status: "accepted", message: "El proveedor aceptó el correo; la entrega en bandeja no está confirmada. / Provider accepted the email; inbox delivery is not confirmed." };

@@ -225,8 +225,9 @@ test("concurrent sends use one transport, immutable PDF and recipient; provider 
   assert.equal(calls, 1);
   const s = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
   assert.equal(payload![0], q.contactEmail);
-  assert.equal(payload![3].data, s.pdfEn);
-  assert.ok(payload![2].includes(formatAppointment(o.deadline!, o.snapshot!.appointmentContext.pickup, "en")));
+   assert.equal(payload![3].data, s.pdfEs);
+   assert.equal(s.deliveryLanguage, "es", "An explicit English parameter cannot enable English delivery");
+   assert.ok(payload![2].includes(formatAppointment(o.deadline!, o.snapshot!.appointmentContext.pickup, "es")));
   assert.ok(payload![2].includes(o.amount));
   assert.ok(s.acceptedAt);
   const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
@@ -330,6 +331,15 @@ test("receipt racing a revision preserves money on its original offer without co
   else assert.equal(saved.commercialStage, "sent", "funds lock the original revision against reopening");
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
 });
+test("frozen English final-offer attempts require a new revision without altering the offer or PDFs", async () => {
+  const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
+  await db.update(quoteFinalOfferStates).set({ deliveryLanguage: "en", deliveryState: "failed" }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
+  const before = await finalOfferRows(db, q.id);
+  let calls = 0;
+  await assert.rejects(sendFinalOffer(q.id, o.id, f.actor, "es", (async () => { calls++; return acceptedTransport(); }) as any), /nueva revisión autorizada/);
+  assert.equal(calls, 0);
+  assert.deepEqual(await finalOfferRows(db, q.id), before);
+});
 test("definitive rejection can retry only its original intent; uncertainty cannot be manually accepted", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
   let calls = 0; let key: string | undefined;
@@ -340,9 +350,8 @@ test("definitive rejection can retry only its original intent; uncertainty canno
   };
   await assert.rejects(sendFinalOffer(q.id, o.id, f.actor, "es", transport));
   assert.equal((await finalOfferRows(db, q.id))[0].deliveryState, "failed");
-  await assert.rejects(sendFinalOffer(q.id, o.id, f.actor, "en", transport), /original dispatch language/);
   await assert.rejects(reconcileFinalOffer(q.id, o.id, f.actor), /No durable provider acceptance/);
-  await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
+   await sendFinalOffer(q.id, o.id, f.actor, "en", transport);
   assert.equal(calls, 2);
 });
 test("concurrent identical preparations resume one revision; changed terms create a new revision", async () => {

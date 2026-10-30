@@ -297,11 +297,32 @@ test("legacy adapters and database writes cannot bypass round deadline or winner
     await tx.update(quoteBids).set({ amount: "1" }).where(eq(quoteBids.id, b.id));
   }), dbError(/deadline/));
 });
+test("frozen legacy bidding invitations cannot be rewritten or dispatched by the Spanish composer", async () => {
+  const f = await fixture(1), round = await f.open(20000);
+  const [invitation] = await db.select().from(quoteInvitations).where(eq(quoteInvitations.roundId, round.id));
+  const evidence = { ...(invitation.deliveryEvidence as any), language: "en", communicationVersion: 1,
+    subject: "Historical invitation", body: "<p>Frozen English body</p>" };
+  await db.update(quoteInvitations).set({ emailStatus: "queued", deliveryEvidence: evidence }).where(eq(quoteInvitations.id, invitation.id));
+  let calls = 0;
+  await assert.rejects(sendBidInvitation(f.q.id, invitation.id, (async () => {
+    calls++; return { state: "accepted", id: "unexpected" };
+  }) as any), /nueva invitación autorizada en español/);
+  assert.equal(calls, 0);
+  const [saved] = await db.select().from(quoteInvitations).where(eq(quoteInvitations.id, invitation.id));
+  assert.deepEqual(saved.deliveryEvidence, evidence);
+  assert.equal(saved.emailStatus, "queued");
+});
 test("guarded invitation states: suppressed never replay; definitive failure, ambiguity and acceptance stay truthful", async () => {
   const f = await fixture(), r = await f.open(20000);
   const [i] = await db.select().from(quoteInvitations).where(eq(quoteInvitations.roundId, r.id));
   let calls = 0;
-  const accepted: any = async () => { calls++; return { state: "accepted", id: "synthetic-message" }; };
+  const accepted: any = async (_to: string, subject: string, html: string) => {
+    calls++;
+    assert.match(subject, /Invitación a licitar/);
+    assert.doesNotMatch(subject + html, /Bid invitation|Preliminary reference|Required services|Review the exact job|Inventory:/);
+    assert.match(html, /alt="U-Storage Go"/);
+    return { state: "accepted", id: "synthetic-message" };
+  };
   await assert.rejects(sendBidInvitation(f.q.id, i.id, accepted), /suppressed/); assert.equal(calls, 0);
   await db.update(quoteInvitations).set({ emailStatus: "queued" }).where(eq(quoteInvitations.id, i.id));
   const failed: any = async () => { calls++; throw new DefinitiveRejection("Synthetic rejection"); };

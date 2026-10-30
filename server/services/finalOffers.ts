@@ -23,6 +23,9 @@ import { mailboxStatus } from "./supportMailboxControl";
 import { requireSourcingForOffer, SourcingError } from "./quoteSourcing";
 import { configuredAppointmentCity, resolveAppointmentInput } from "./cityAppointments";
 import { formatAppointment } from "@shared/cityTime";
+import { emailFrame, emailButton } from "./emailPresentation";
+import { deliveryLanguage, assertFrozenSpanish, requireSpanish } from "./communicationLanguage";
+import { safeMailText } from "./supportInboxMime";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -257,7 +260,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
-      policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 2, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,
@@ -309,8 +312,16 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
 }
 const escape = (v: any) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export function finalOfferMessage(o: any, language: "es" | "en") {
+  return renderFinalOfferPreview(o, deliveryLanguage(language));
+}
+export function renderFinalOfferPreview(o: any, language: "es" | "en") {
   const es = language === "es";
-  return `<h1>U-Storage Go — ${es ? "Cotización final" : "Final quote"}</h1>
+  if (es) {
+    requireSpanish(o.snapshot.terms, "términos");
+    requireSpanish(o.snapshot.exclusions, "exclusiones");
+    requireSpanish(o.paymentRequest.instructions, "instrucciones de pago");
+  }
+  return emailFrame(`<h1 style="color:#4E2069;font-size:24px">${es ? "Cotización final" : "Final quote"}</h1>
     <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
     <p>${es ? "Recolección (hora local del origen)" : "Pickup (origin-local time)"}: ${escape(formatAppointment(o.snapshot.agreedServiceStart, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
     <p>${es ? "Vence (hora local del origen)" : "Expires (origin-local time)"}: ${escape(formatAppointment(o.deadline, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
@@ -319,8 +330,15 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
     <p><strong>${es ? "Exclusiones" : "Exclusions"}:</strong> ${escape(o.snapshot.exclusions).replace(/\n/g, "<br>")}</p>
     <p>${es ? "Pago verificado del 100% en la moneda cotizada para confirmar. Aceptar o subir comprobante no confirma." : "Verified payment of 100% in the quoted currency is required to confirm. Acceptance or receipt upload does not confirm."}</p>
     <p>${escape(o.paymentRequest.instructions).replace(/\n/g, "<br>")}</p>
-    ${o.paymentRequest.hostedUrl ? `<p><a href="${escape(o.paymentRequest.hostedUrl)}">${es ? "Pagar mediante proveedor externo" : "Pay through external provider"}</a></p>` : ""}
-    <p>${es ? "Consulta el PDF adjunto de esta misma versión para inventario, alcance, horario, exclusiones, cargos y términos aprobados. Verifica vigencia antes de pagar." : "See this exact revision in the attached PDF for inventory, scope, timing, exclusions, fees and approved terms. Check expiry before paying."}</p>`;
+    ${o.paymentRequest.hostedUrl ? `<p>${emailButton(o.paymentRequest.hostedUrl, es ? "Pagar mediante proveedor externo" : "Pay through external provider")}</p>` : ""}
+    <p>${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión. La aceptación no sustituye el pago verificado." : "Reply to acknowledge this revision. Acknowledgment does not replace verified payment."}</p>
+    <p>${es ? "Consulta el PDF adjunto de esta misma versión para inventario, alcance, horario, exclusiones, cargos y términos aprobados. Verifica vigencia antes de pagar." : "See this exact revision in the attached PDF for inventory, scope, timing, exclusions, fees and approved terms. Check expiry before paying."}</p>`, language);
+}
+export function finalOfferSubject(o: any, language: "es" | "en" = "es") {
+  return `${language === "es" ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version} — ${o.amount} ${o.currency}`.replace(/[\r\n]/g, " ");
+}
+export function finalOfferText(html: string) {
+  return safeMailText(html.replace(/<\/(?:p|h1|td)>/g, "\n").replace(/<br\s*\/?>/g, "\n"));
 }
 type Transport = typeof sendAutomatedSupportEmail;
 async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string, messageId: string, reconciled = false) {
@@ -377,6 +395,7 @@ export async function reconcileFinalOffer(quoteId: string, offerId: string, acto
 }
 /** Hold the quote lock across provider dispatch: editing/reopening cannot overtake a send. */
 export async function sendFinalOffer(quoteId: string, offerId: string, actorId: string, language: "es" | "en", transport: Transport = sendAutomatedSupportEmail) {
+  language = deliveryLanguage(language);
   if (transport === sendAutomatedSupportEmail) {
     const mailbox = await mailboxStatus();
     if (!mailbox.sendReady || mailbox.transactionalPolicy !== "allow")
@@ -390,6 +409,9 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
+    if (s.deliveryLanguage && o.snapshot?.communicationVersion !== 2)
+      fail("Contenido histórico inmutable: prepara una nueva revisión autorizada en español.");
+    if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");
     await revalidateQuoteCoverage(q,tx);
     if (!(await paymentReadiness(tx, o, s)).ready) fail("Bind a ready approved payment link before sending");
@@ -407,9 +429,10 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
       const {revalidateQuoteCoverage}=await import("./serviceCoverage");
       await revalidateQuoteCoverage(q,tx);
       if (!(await paymentReadiness(tx, o, s)).ready) fail("Payment link is no longer ready");
-      const evidence = await transport(o.snapshot!.quote.contactEmail, `${o.snapshot!.quote.quoteNumber || q.id} v${o.version} — ${o.amount} ${o.currency}`,
-        finalOfferMessage(outgoingOffer(o, s), language), { filename: `Final_v${o.version}.pdf`, mimeType: "application/pdf", data: outgoingPdf(s, language) },
-        s.sendKey, { policy: "transactional", templateKey: "quote_pdf", quoteId });
+      const html = finalOfferMessage(outgoingOffer(o, s), language);
+      const evidence = await transport(o.snapshot!.quote.contactEmail, finalOfferSubject(o),
+        html, { filename: `Cotizacion_final_v${o.version}.pdf`, mimeType: "application/pdf", data: outgoingPdf(s, language) },
+        s.sendKey, { policy: "transactional", templateKey: "quote_pdf", quoteId, plainText: finalOfferText(html) });
       if (evidence.state !== "accepted" || !evidence.id) fail("Provider acceptance is unconfirmed");
       return recordAcceptance(tx, q, o, s, actorId, evidence.id);
     });

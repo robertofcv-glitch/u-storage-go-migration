@@ -2,9 +2,10 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { pool, getAccountDatabase, closeAccountDatabase } from "./db";
-import { users, userRoles, adminPermissions, platformRoles, platformRoleModules, supportMailboxes } from "@shared/schema";
+import { users, userRoles, adminPermissions, platformRoles, platformRoleModules, supportMailboxes, platformInvitations } from "@shared/schema";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import type { GmailProvider } from "./services/supportGmailProvider";
+import { simpleParser } from "mailparser";
 
 // Only disposable fixtures use injected Gmail. No workspace provider credentials
 // or real network calls are used. General application writes stay read-only.
@@ -49,6 +50,10 @@ test("existing-platform sends only the approved invitation through a scoped writ
     async send(raw: string) {
       sends++;
       assert.match(Buffer.from(raw, "base64url").toString(), /controlled-invitee@u-storage.com.mx/);
+      const parsed = await simpleParser(Buffer.from(raw, "base64url"));
+      assert.equal(parsed.subject, "U-Storage Go · Invitación de administrador");
+      assert.doesNotMatch(String(parsed.html) + parsed.text, /Administrator invitation|Preapproved role|Sign in with|Review invitation|Expires in|If unexpected/);
+      assert.match(String(parsed.html), /alt="U-Storage Go"/);
       // Even inside dispatch, ordinary application SQL and unrelated durable
       // operations cannot borrow the account writer.
       await assert.rejects(pool.query("UPDATE users SET full_name=full_name"), { code: "25006" });
@@ -62,6 +67,16 @@ test("existing-platform sends only the approved invitation through a scoped writ
   mock.method(invitationDelivery, "send", (row: any, token: string) => actualSend(row, token, provider));
   const actor = { id: owner.id, activeRole: "super_admin" };
   try {
+    await t.test("historical queued invitation versions cannot borrow a new composition or send identity", async () => {
+      const legacy = await savePlatformInvitation(actor, { fullName: "Legacy fixture", email: "legacy-fixture@u-storage.com.mx", roleSlug: selected.slug });
+      await database.update(platformInvitations).set({ status: "pending", deliveryStatus: "queued", issuerId: owner.id,
+        tokenHash: "historical-hash", expiresAt: new Date(Date.now() + 86400_000) }).where(eq(platformInvitations.id, legacy.id));
+      const [before] = await database.select().from(platformInvitations).where(eq(platformInvitations.id, legacy.id));
+      await assert.rejects(invitationDelivery.send(before, "unused-historical-token", provider), /nueva invitación autorizada en español/);
+      const [after] = await database.select().from(platformInvitations).where(eq(platformInvitations.id, legacy.id));
+      assert.deepEqual(after, before);
+      assert.equal(sends, 0);
+    });
     await t.test("general transactions are read-only before dispatch", async () => {
       assert.equal((await pool.query("SHOW default_transaction_read_only")).rows[0].default_transaction_read_only, "on");
       await assert.rejects(pool.query("INSERT INTO delivery_operations(key,provider,payload_hash) VALUES('denied','gmail','hash')"), { code: "25006" });

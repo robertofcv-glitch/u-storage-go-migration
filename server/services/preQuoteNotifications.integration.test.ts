@@ -7,7 +7,7 @@ import { db, pool, getAccountDatabase, closeAccountDatabase } from "../db";
 import { preQuoteNotifications, quotes } from "@shared/schema";
 import { initializePreQuoteNotifications, preQuoteNotificationSchemaReady, PRE_QUOTE_SCHEMA_DIGEST } from "./preQuoteNotificationSchema";
 import {
-  enqueuePreQuoteReceipts, renderPreQuoteReceipt, processPreQuoteNotifications,
+  enqueuePreQuoteReceipts, renderPreQuoteReceipt, renderPreQuoteReceiptPreview, processPreQuoteNotifications,
   preQuoteEmailAvailability, preQuoteAutomationStatus, closePreQuoteNotificationWriter,
 } from "./preQuoteNotifications";
 import { preQuoteTemplates, preQuoteTemplatePreview } from "@shared/preQuoteCommunications";
@@ -33,12 +33,14 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
     await t.test("templates are bilingual, escaped, truthful and independent of email for WhatsApp", async () => {
       const row = await quote();
       const es = renderPreQuoteReceipt(row, "email", "es");
-      const en = renderPreQuoteReceipt(row, "email", "en");
+      const en = renderPreQuoteReceiptPreview(row, "email", "en");
+      assert.equal(renderPreQuoteReceipt(row, "email", "en").language, "es");
       assert.match(es.subject, /Recibimos tu pre-cotización SYNTH-/);
       assert.match(es.text, /no es una cotización final/);
       assert.match(en.text, /not a final quote/);
       assert.ok(!es.html.includes("<script>"));
-      assert.ok(!es.html.includes("<img"));
+      assert.ok(!es.html.includes("<img src=x"));
+      assert.match(es.html, /alt="U-Storage Go"/);
       assert.match(es.html, /&lt;script&gt;/);
       assert.ok(es.text.includes("{{reference}}"), "Customer text must not be re-interpolated");
       assert.equal(renderPreQuoteReceipt(row, "whatsapp", "es").to, row.contactPhone);
@@ -53,7 +55,7 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
           items: [{ name: "Small", nameEs: "Chica", quantity: 4, unitPrice: "PRIVATE UNIT" }] }],
       };
       for (const language of ["es", "en"] as const) {
-        const full = renderPreQuoteReceipt(row, "email", language, details);
+        const full = renderPreQuoteReceiptPreview(row, "email", language, details);
         assert.equal(full.to, row.contactEmail);
         for (const text of [row.contactEmail!, row.contactPhone!, "2035-02-02", "× 3", "× 4", "{{name}}", "{{reference}}"])
           assert.ok(full.text.includes(text), text);
@@ -62,10 +64,10 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
         assert.match(full.text, language === "es" ? /sin confirmar/ : /not confirmed/);
         assert.ok(full.text.includes(language === "es" ? "Cajas (Chica × 4)" : "Boxes (Small × 4)"));
         assert.doesNotMatch(full.subject, /[\r\n]/);
-        assert.doesNotMatch(full.html, /<script>|<img/);
+        assert.doesNotMatch(full.html, /<script>|<img src=x/);
         assert.match(full.html, /&lt;script&gt;/);
         assert.doesNotMatch(JSON.stringify(full), /PRIVATE|987654/);
-        const minimal = renderPreQuoteReceipt({ ...row, contactName: null, contactPhone: null, contactEmail: null,
+        const minimal = renderPreQuoteReceiptPreview({ ...row, contactName: null, contactPhone: null, contactEmail: null,
           moveAvailabilityStart: null, moveAvailabilityEnd: null, preferredMoveDates: [], clientNotes: "  " }, "email", language);
         assert.equal(minimal.to, null);
         assert.doesNotMatch(minimal.text, /Inventario|inventory|adicionales|additional services|Notas|Customer notes|Disponibilidad|availability|Fechas preferidas|Preferred dates|Teléfono|Phone|Correo|Email|undefined|null/);
@@ -78,7 +80,7 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
     });
     await t.test("paused receipts remain held and have one immutable snapshot per quote/channel", async () => {
       const row = await quote();
-      const details = { inventory: [{ itemName: "Original chair", quantity: 3 }], services: [{ name: "Original service" }] };
+      const details = { inventory: [{ itemName: "Original chair", quantity: 3 }], services: [{ name: "Original service", nameEs: "Servicio original" }] };
       await db.transaction(tx => enqueuePreQuoteReceipts(tx, { ...row, clientNotes: "Original customer notes" }, "es", { state: "paused", reason: "migration_safeguards" }, details));
       await db.transaction(async tx => enqueuePreQuoteReceipts(tx, { ...row, contactEmail: "changed@example.test" }, "en", await ready()));
       const result = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, row.id));
@@ -87,7 +89,7 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
       assert.equal((result.find(item => item.channel === "email")!.payload as any).to, row.contactEmail);
       const payload = (result.find(item => item.channel === "email")!.payload as any);
       assert.match(payload.text, /Original chair × 3/);
-      assert.match(payload.text, /Original service/);
+      assert.match(payload.text, /Servicio original/);
       assert.match(payload.text, /Original customer notes/);
       let calls = 0;
       const output = await processPreQuoteNotifications(async () => { calls++; return { id: "unexpected", state: "accepted" }; }, ready);
@@ -110,7 +112,7 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
         calls.push(id);
         assert.equal(quoteId, row.id);
         assert.equal(to, row.contactEmail);
-        assert.match(subject, /We received your pre-quote/);
+        assert.match(subject, /Recibimos tu pre-cotización/);
         return { id: "synthetic-support-message", state: "accepted" };
       };
       await Promise.all([processPreQuoteNotifications(send, ready), processPreQuoteNotifications(send, ready)]);
@@ -139,6 +141,30 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
       assert.equal(calls, 1);
       const [saved] = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.id, `pre-quote:${row.id}:email`));
       assert.deepEqual(saved.payload, payload);
+    });
+    await t.test("a missing Spanish service label blocks communications without rolling back the saved request", async () => {
+      const row = await quote();
+      await db.transaction(async tx => enqueuePreQuoteReceipts(tx, row, "en", await ready(), { services: [{ name: "English only" }] }));
+      const saved = await db.query.preQuoteNotifications.findFirst({ where: eq(preQuoteNotifications.id, `pre-quote:${row.id}:email`) });
+      assert.equal(saved?.state, "review");
+      assert.match((saved?.payload as any).contentError, /Falta contenido en español/);
+      assert.equal((saved?.payload as any).html, "");
+      assert.equal((saved?.payload as any).source.details.services[0].name, "English only");
+      assert.ok(await db.query.quotes.findFirst({ where: eq(quotes.id, row.id) }));
+    });
+    await t.test("frozen English receipts require review without mutation or provider calls", async () => {
+      const row = await quote();
+      const payload = { to: row.contactEmail, language: "en", subject: "Frozen receipt",
+        text: "Frozen English body", html: "<p>Frozen English body</p>" };
+      const id = `pre-quote:${row.id}:email`;
+      await db.insert(preQuoteNotifications).values({ id, quoteId: row.id, channel: "email", payload,
+        state: "pending", expiresAt: new Date(Date.now() + 60_000) });
+      let calls = 0;
+      await processPreQuoteNotifications(async () => { calls++; return { id: "unexpected", state: "accepted" }; }, ready);
+      const saved = await db.query.preQuoteNotifications.findFirst({ where: eq(preQuoteNotifications.id, id) });
+      assert.equal(calls, 0);
+      assert.equal(saved?.state, "review");
+      assert.deepEqual(saved?.payload, payload);
     });
     await t.test("uncertain acceptance is parked for review, not sent again", async () => {
       const row = await quote();

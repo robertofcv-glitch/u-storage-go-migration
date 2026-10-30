@@ -6,6 +6,7 @@ import type { AiModel } from "@shared/schema";
 import { moverProfiles } from "@shared/schema";
 import { seedBranchesIfEmpty } from "./services/ustorageBranchService";
 import { recordMoverApplication } from "./services/moverLifecycle";
+import { applyUStorageGoEmailBrand } from "./emailService";
 
 function refuseStartupSeeding(): void {
   throw new Error("Startup seeding retired. Import the reviewed setup-only dataset; never create convenience accounts.");
@@ -1429,28 +1430,8 @@ async function migrateBrandingToUStorageGo() {
     }
   }
 
-  // Email templates: migrate only known legacy brand strings and styles.
-  const templates = await storage.getAllEmailTemplates();
-  for (const tpl of templates) {
-    const subjectEn = replaceBrandStrings(tpl.subjectEn) as string;
-    const subjectEs = replaceBrandStrings(tpl.subjectEs) as string;
-    const bodyHtmlEn = applySeededEmailBrand(replaceBrandStrings(tpl.bodyHtmlEn) as string);
-    const bodyHtmlEs = applySeededEmailBrand(replaceBrandStrings(tpl.bodyHtmlEs) as string);
-    if (
-      subjectEn !== tpl.subjectEn ||
-      subjectEs !== tpl.subjectEs ||
-      bodyHtmlEn !== tpl.bodyHtmlEn ||
-      bodyHtmlEs !== tpl.bodyHtmlEs
-    ) {
-      await storage.updateEmailTemplate(tpl.id, {
-        subjectEn,
-        subjectEs,
-        bodyHtmlEn,
-        bodyHtmlEs,
-      });
-      changes++;
-    }
-  }
+  // Stored templates are operator-owned. Inspect old/new in Plantillas and
+  // explicitly save a reviewed revision; startup must not overwrite content.
 
   // Website config: site name and domain
   const siteConfig = await storage.getWebsiteConfig();
@@ -1558,7 +1539,7 @@ const RAW_EMAIL_TEMPLATES = [
       <p><a href="{{dashboardLink}}" style="background-color: #EF7521; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px;">View Quote</a></p>
     </div>`,
     bodyHtmlEs: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-      <h1 style="color: #1A1A1A;">Solicitud de Cotización Confirmada</h1>
+      <h1 style="color: #1A1A1A;">Solicitud de cotización recibida</h1>
       <p>Hola {{userName}},</p>
       <p>Tu solicitud de cotización <strong>{{quoteNumber}}</strong> ha sido recibida.</p>
       <div style="background-color: #f5f5f5; padding: 16px; border-radius: 8px; margin: 16px 0;">
@@ -1567,6 +1548,7 @@ const RAW_EMAIL_TEMPLATES = [
         <p><strong>Fecha:</strong> {{moveDate}}</p>
       </div>
       <p>Nuestro equipo está revisando tu solicitud. Te notificaremos cuando se actualice tu cotización.</p>
+      <p>Este acuse no confirma precio, pago, reserva ni una cita.</p>
       <p><a href="{{dashboardLink}}" style="background-color: #EF7521; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Ver Cotización</a></p>
     </div>`,
   },
@@ -1850,8 +1832,8 @@ const applySeededEmailBrand = (html: string) => html
 
 const EMAIL_TEMPLATES = RAW_EMAIL_TEMPLATES.map(template => ({
   ...template,
-  bodyHtmlEn: applySeededEmailBrand(template.bodyHtmlEn),
-  bodyHtmlEs: applySeededEmailBrand(template.bodyHtmlEs),
+  bodyHtmlEn: applyUStorageGoEmailBrand(applySeededEmailBrand(template.bodyHtmlEn)),
+  bodyHtmlEs: applyUStorageGoEmailBrand(applySeededEmailBrand(template.bodyHtmlEs)),
 }));
 
 // Email event types catalog - defines all available events that can trigger emails

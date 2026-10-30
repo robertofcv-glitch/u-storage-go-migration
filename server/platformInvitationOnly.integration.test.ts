@@ -5,6 +5,7 @@ import { getAccountDatabase, pool, closeAccountDatabase } from "./db";
 import { users, userRoles, adminPermissions, platformRoles, platformRoleModules, platformInvitations } from "@shared/schema";
 import { SUPPORT_MAILBOX } from "@shared/emailInbox";
 import type { GmailProvider } from "./services/supportGmailProvider";
+import { simpleParser } from "mailparser";
 
 assert.ok(process.env.ISOLATED_TEST_MANIFEST);
 process.env.MIGRATION_MODE = "true";
@@ -40,6 +41,10 @@ test("approved production invitation delivery works while every general outbound
     get: async () => { throw new Error("No inbox reads allowed"); },
     send: async raw => {
       sends++; sentMime = Buffer.from(raw, "base64url").toString("utf8");
+      const parsed = await simpleParser(Buffer.from(raw, "base64url"));
+      assert.equal(parsed.subject, "U-Storage Go · Invitación de administrador");
+      assert.doesNotMatch(String(parsed.html) + parsed.text, /Administrator invitation|Preapproved role|Sign in with|Review invitation|Expires in|If unexpected/);
+      assert.match(String(parsed.html), /alt="U-Storage Go"/);
       if (mode === "timeout") throw new Error("Synthetic uncertain network outcome");
       return { id: `synthetic-gmail-${sends}`, threadId: `synthetic-thread-${sends}` };
     },

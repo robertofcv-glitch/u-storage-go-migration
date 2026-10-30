@@ -10,13 +10,13 @@ import { isStaffEmail } from "@shared/staffAccess";
 import { applicant, assignableRoles, canReviewStaff, lockReviewer, StaffAccessError, type StaffActor } from "./staffAccess";
 import { getCallerUserId, isAdminImpersonating, requireAuth } from "./authMiddleware";
 import { sendAutomatedSupportEmail } from "./services/supportInboxSend";
-import { applyUStorageGoEmailBrand } from "./emailService";
 import { DefinitiveRejection } from "./services/durableDelivery";
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { withPlatformInvitationPersistence } from "./services/platformInvitationPersistence";
 import type { GmailProvider } from "./services/supportGmailProvider";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import { invitationOnlyEnabled, invitationOnlyReadiness, sendInvitationOnlyEmail } from "./services/platformInvitationEmail";
+import { platformInvitationMessage } from "./services/platformInvitationMessage";
 
 type Invitation = typeof platformInvitations.$inferSelect;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -27,8 +27,6 @@ const versionInput = z.object({ version: z.number().int().positive() }).strict()
 const actor = (req: Request): StaffActor => ({ id: getCallerUserId(req) || "",
   activeRole: (req as any).session?.activePlatformRole, impersonating: isAdminImpersonating(req) });
 const fail = (code: string, status = 409): never => { throw new StaffAccessError(code, status); };
-const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;",
-  ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 function dto(row: Invitation) {
   const { tokenHash: _secret, roleFingerprint: _policy, ...safe } = row;
   return { ...safe, roleName: row.roleSlug };
@@ -86,16 +84,10 @@ export const invitationDelivery = {
   send: async (row: Invitation, token: string, provider?: GmailProvider) => {
     if (invitationOnlyEnabled()) return sendInvitationOnlyEmail(row.id, row.version, token, provider);
     const link = `${invitationOrigin()}/admin-invitation#${row.id}.${token}`;
-    return withPlatformInvitationPersistence(row.id, row.version, () => sendAutomatedSupportEmail(row.email, "U-Storage Go · Invitación de administrador / Administrator invitation",
-      applyUStorageGoEmailBrand(`<div style="font-family:Montserrat,Arial,sans-serif;color:#4E2069;padding:24px">
-      <h1>U-Storage Go</h1><h2>Invitación de administrador / Administrator invitation</h2>
-      <p>${escape(row.fullName)}</p><p>Rol aprobado / Preapproved role: <strong>${escape(row.roleSlug)}</strong></p>
-      <p>Inicia sesión con tu correo corporativo verificado y acepta en la aplicación.
-      Sign in with your verified corporate email and accept in the application.</p>
-      <p><a href="${escape(link)}">Revisar invitación / Review invitation</a></p>
-      <p>Caduca en 7 días. Expires in 7 days. Si no esperabas esta invitación, ignórala.
-      If unexpected, ignore this invitation.</p></div>`), undefined,
-      `platform-invitation:${row.id}:${row.version}`, { policy: "transactional", templateKey: "platform-admin-invitation" }, provider));
+    const message = platformInvitationMessage(row, link);
+    return withPlatformInvitationPersistence(row.id, row.version, () => sendAutomatedSupportEmail(row.email, message.subject,
+      message.html, undefined, `platform-invitation:${row.id}:${row.version}`,
+      { policy: "transactional", templateKey: "platform-admin-invitation", plainText: message.text }, provider));
   },
 };
 export async function sendPlatformInvitation(who: StaffActor, id: string, version: number, resend = false) {
@@ -117,7 +109,8 @@ export async function sendPlatformInvitation(who: StaffActor, id: string, versio
       version: current.version + 1, tokenHash: ready ? hash(token) : current.tokenHash,
       expiresAt: ready ? new Date(Date.now() + 7 * 86400_000) : current.expiresAt, updatedAt: new Date(),
     }).where(eq(platformInvitations.id, id)).returning();
-    await audit(tx, who.id, id, ready ? resend ? "resent_intent" : "send_intent" : "send_blocked", { version: updated.version });
+    await audit(tx, who.id, id, ready ? resend ? "resent_intent" : "send_intent" : "send_blocked",
+      { version: updated.version, communicationVersion: 2, language: "es" });
     return updated;
   });
   if (!ready) return dto(row);

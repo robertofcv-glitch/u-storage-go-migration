@@ -7,6 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import PreQuoteAutomation from "@/components/admin/PreQuoteAutomation";
+import { TemplateRevisionReview } from "@/components/admin/TemplateRevisionReview";
+import { CatalogTemplatePreview } from "@/components/admin/CatalogTemplatePreview";
+import CommunicationsSystemPreviews from "@/components/admin/CommunicationsSystemPreviews";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -84,6 +87,45 @@ interface EmailTemplate {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+interface EmailTemplatePreview {
+  subject?: string;
+  html?: string;
+  text?: string;
+  subjectLine?: string;
+  bodyHtml?: string;
+  body?: string;
+  bodyText?: string;
+}
+
+function getTemplateLifecycleNote(templateKey: string, isEs: boolean) {
+  const key = templateKey.toLowerCase();
+  if (["quote_received", "quote_confirmation"].includes(key)) {
+    return isEs
+      ? ["Acuse heredado", "No confirma pago."]
+      : ["Legacy acknowledgement", "Not a paid confirmation."];
+  }
+  if (["bid_received", "bid_accepted", "quote_invitation"].includes(key)) {
+    return isEs
+      ? ["Catálogo de ofertas", "Invitación/aceptación: el flujo usa contenido del sistema, no esta plantilla. Recepción: sin llamada automática."]
+      : ["Bidding catalog", "Invitation/acceptance uses system content, not this template. Receipt has no automatic caller."];
+  }
+  if (key.includes("review") || key.startsWith("rating_")) {
+    return isEs
+      ? ["Plantilla de reseña", "No existe un despachador automático."]
+      : ["Review template", "No automatic dispatcher is configured."];
+  }
+  const purposes: Record<string, [string, string]> = {
+    welcome: ["Bienvenida al registro; el correo real usa contenido del sistema.", "Registration welcome; actual email uses system content."],
+    password_reset: ["Restablecer acceso; el correo real usa contenido del sistema.", "Password reset; actual email uses system content."],
+    admin_approval: ["Aprobación de acceso; sin llamada automática a esta plantilla.", "Access approval; no automatic caller for this template."],
+    quote_status_update: ["Cambio de estado; sin llamada automática a esta plantilla.", "Status change; no automatic caller for this template."],
+  };
+  if (purposes[key]) return isEs ? ["Editable · envío manual", purposes[key][0]] : ["Editable · manual send", purposes[key][1]];
+  return isEs
+    ? ["Plantilla almacenada", "Editable / manual / campaña; no la genera el sistema de cotizaciones."]
+    : ["Stored template", "Editable / manual / campaign; not rendered by the quote system."];
 }
 
 interface EmailTrigger {
@@ -308,6 +350,21 @@ export default function AdminCommunications() {
     queryFn: async () => {
       const res = await fetch('/api/admin/email-templates');
       if (!res.ok) throw new Error('Failed to fetch templates');
+      return res.json();
+    },
+  });
+
+  const templatePreviewQuery = useQuery<EmailTemplatePreview>({
+    queryKey: ['/api/admin/email-templates/preview', editingTemplate?.id, previewLanguage],
+    enabled: showPreview && !!editingTemplate,
+    queryFn: async () => {
+      const res = await fetch(`/api/admin/email-templates/${editingTemplate!.id}/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ language: previewLanguage }),
+      });
+      if (!res.ok) throw new Error(`Failed to preview template (${res.status})`);
       return res.json();
     },
   });
@@ -1471,6 +1528,12 @@ export default function AdminCommunications() {
           </TabsContent>
 
           <TabsContent value="templates" className="space-y-4">
+            <CommunicationsSystemPreviews />
+            <p className="text-sm text-muted-foreground">
+              {isEs
+                ? "El envío manual del catálogo admite correo en español. Los disparadores y campañas guardados no tienen un despachador genérico. El correo usa el buzón compartido de soporte; seleccionar otro remitente aquí no cambia esa identidad. WhatsApp requiere una plantilla aprobada y no se envía desde este catálogo."
+                : "Catalog manual sending supports Spanish email. Saved triggers and campaigns have no generic dispatcher. Email uses the shared support mailbox; selecting another sender here does not change that identity. WhatsApp requires an approved template and is not sent from this catalog."}
+            </p>
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
@@ -1523,6 +1586,9 @@ export default function AdminCommunications() {
                               <Badge variant="outline" className="text-xs">
                                 {template.templateKey}
                               </Badge>
+                              <Badge variant="secondary" className="text-xs">
+                                {getTemplateLifecycleNote(template.templateKey, isEs)[0]}
+                              </Badge>
                               <span className="text-xs text-slate-500">
                                 {getCategoryLabel(template.category)}
                               </span>
@@ -1542,6 +1608,9 @@ export default function AdminCommunications() {
                                 </Badge>
                               )}
                             </div>
+                            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
+                              {getTemplateLifecycleNote(template.templateKey, isEs)[1]}
+                            </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -2032,6 +2101,20 @@ export default function AdminCommunications() {
 
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={async () => {
+                      try {
+                        const saved = templates?.find(template => template.id === editingTemplate.id);
+                        if (saved && ["subjectEs", "subjectEn", "bodyHtmlEs", "bodyHtmlEn", "bodyTextEs", "bodyTextEn"].some(
+                          field => (saved as any)[field] !== (editingTemplate as any)[field]
+                        )) throw new Error("Revisa y guarda tus cambios o cancela la edición antes de proponer la actualización de marca. No se descartaron tus cambios.");
+                        const response = await fetch(`/api/admin/email-templates/${editingTemplate.id}/brand-review`, { credentials: "include" });
+                        if (!response.ok) throw new Error("No se pudo preparar la revisión de marca.");
+                        const review = await response.json();
+                        setEditingTemplate({ ...editingTemplate, bodyHtmlEs: review.proposed.bodyHtmlEs, bodyHtmlEn: review.proposed.bodyHtmlEn });
+                      } catch (error: any) {
+                        toast({ title: "Revisión no disponible", description: error.message, variant: "destructive" });
+                      }
+                    }}>Revisar actualización de marca</Button>
                     <Button
                       variant={templateViewMode === 'html' ? 'default' : 'outline'}
                       size="sm"
@@ -2091,13 +2174,19 @@ export default function AdminCommunications() {
                           className="font-mono text-sm"
                         />
                       ) : (
-                        <div className="border rounded-lg p-4 bg-white min-h-[200px]">
-                          <div dangerouslySetInnerHTML={{ __html: editingTemplate.bodyHtmlEs }} />
-                        </div>
+                        <CatalogTemplatePreview content={editingTemplate} language="es" />
                       )}
                     </div>
                   </TabsContent>
                   <TabsContent value="english" className="space-y-4 mt-4">
+                    <div className="rounded-md border border-amber-300/70 bg-amber-50 px-3.5 py-3 text-sm leading-relaxed text-amber-950">
+                      <span className="font-semibold">
+                        {isEs ? 'Idioma futuro: no habilitado para envíos.' : 'Future language: not enabled for sending.'}
+                      </span>{" "}
+                      {isEs
+                        ? 'Estos campos se conservan para edición y vista sintética; el envío actual usa español.'
+                        : 'These fields are retained for editing and synthetic preview; current delivery uses Spanish.'}
+                    </div>
                     <div className="space-y-2">
                       <Label>{isEs ? 'Asunto (EN)' : 'Subject (EN)'}</Label>
                       <Input
@@ -2117,15 +2206,14 @@ export default function AdminCommunications() {
                           className="font-mono text-sm"
                         />
                       ) : (
-                        <div className="border rounded-lg p-4 bg-white min-h-[200px]">
-                          <div dangerouslySetInnerHTML={{ __html: editingTemplate.bodyHtmlEn }} />
-                        </div>
+                        <CatalogTemplatePreview content={editingTemplate} language="en" />
                       )}
                     </div>
                   </TabsContent>
                 </Tabs>
               </div>
             )}
+            {editingTemplate && <TemplateRevisionReview before={templates?.find(template => template.id === editingTemplate.id)} after={editingTemplate} />}
             <DialogFooter>
               <Button variant="outline" onClick={() => setEditingTemplate(null)}>
                 {isEs ? 'Cancelar' : 'Cancel'}
@@ -2171,19 +2259,69 @@ export default function AdminCommunications() {
             </DialogHeader>
             {editingTemplate && (
               <div className="space-y-4">
-                <div className="p-3 bg-slate-100 rounded-lg">
-                  <p className="text-sm text-slate-500">{isEs ? 'Asunto' : 'Subject'}:</p>
-                  <p className="font-medium">
-                    {previewLanguage === 'es' ? editingTemplate.subjectEs : editingTemplate.subjectEn}
-                  </p>
-                </div>
-                <div className="border rounded-lg p-4 bg-white">
-                  <div 
-                    dangerouslySetInnerHTML={{ 
-                      __html: previewLanguage === 'es' ? editingTemplate.bodyHtmlEs : editingTemplate.bodyHtmlEn 
-                    }} 
-                  />
-                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {isEs
+                    ? 'Vista sintética del servidor con datos de ejemplo; no se usan datos de clientes ni se envía correo.'
+                    : 'Server-generated synthetic fixture; no customer data is used and no email is sent.'}
+                </p>
+                {previewLanguage === 'en' && (
+                  <div className="rounded-md border border-amber-300/70 bg-amber-50 px-3.5 py-3 text-sm text-amber-950">
+                    {isEs
+                      ? 'English es una vista futura únicamente; no está habilitado para envíos.'
+                      : 'English is a future preview only; it is not enabled for sending.'}
+                  </div>
+                )}
+                {templatePreviewQuery.isLoading ? (
+                  <div className="space-y-3 rounded-lg border p-4 animate-pulse">
+                    <div className="h-4 w-36 rounded bg-muted" />
+                    <div className="h-[420px] rounded bg-muted/60" />
+                  </div>
+                ) : templatePreviewQuery.isError ? (
+                  <div className="rounded-lg border border-destructive/25 p-4">
+                    <p role="alert" className="text-sm text-destructive">
+                      {templatePreviewQuery.error instanceof Error
+                        ? templatePreviewQuery.error.message
+                        : (isEs ? 'No se pudo cargar la vista previa.' : 'Could not load the preview.')}
+                    </p>
+                    <Button className="mt-3" variant="outline" size="sm" onClick={() => void templatePreviewQuery.refetch()}>
+                      <RefreshCw className="mr-2 h-4 w-4" />
+                      {isEs ? 'Reintentar' : 'Retry'}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="rounded-lg border bg-muted/20 p-3">
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        {isEs ? 'Asunto sintético' : 'Synthetic subject'}
+                      </p>
+                      <p className="mt-1 break-words font-medium">
+                        {templatePreviewQuery.data?.subject ?? templatePreviewQuery.data?.subjectLine ?? ''}
+                      </p>
+                    </div>
+                    <iframe
+                      title={`${editingTemplate.templateKey} ${previewLanguage} synthetic email preview`}
+                      srcDoc={
+                        templatePreviewQuery.data?.html ??
+                        templatePreviewQuery.data?.bodyHtml ??
+                        templatePreviewQuery.data?.body ??
+                        ''
+                      }
+                      sandbox=""
+                      referrerPolicy="no-referrer"
+                      className="h-[520px] w-full rounded-lg border bg-white"
+                    />
+                    {(templatePreviewQuery.data?.text ?? templatePreviewQuery.data?.bodyText) && (
+                      <details className="rounded-md border">
+                        <summary className="min-h-12 cursor-pointer px-3 py-3 text-sm font-medium">
+                          {isEs ? 'Ver texto sin formato' : 'Inspect plain text'}
+                        </summary>
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t px-3 py-3 font-mono text-xs leading-relaxed text-muted-foreground">
+                          {templatePreviewQuery.data.text ?? templatePreviewQuery.data.bodyText}
+                        </pre>
+                      </details>
+                    )}
+                  </>
+                )}
               </div>
             )}
             <DialogFooter>
@@ -2629,9 +2767,7 @@ export default function AdminCommunications() {
                         data-testid="input-template-body-es"
                       />
                     ) : (
-                      <div className="border rounded-lg p-4 bg-white min-h-[150px]">
-                        <div dangerouslySetInnerHTML={{ __html: newTemplate.bodyHtmlEs || '<p class="text-slate-400">Vista previa vacía...</p>' }} />
-                      </div>
+                      <CatalogTemplatePreview content={newTemplate} language="es" />
                     )}
                     {newTemplate.channel === 'whatsapp' && (
                       <p className="text-xs text-slate-500">{newTemplate.bodyHtmlEs.length}/1024 {isEs ? 'caracteres' : 'characters'}</p>
@@ -2672,9 +2808,7 @@ export default function AdminCommunications() {
                         data-testid="input-template-body-en"
                       />
                     ) : (
-                      <div className="border rounded-lg p-4 bg-white min-h-[150px]">
-                        <div dangerouslySetInnerHTML={{ __html: newTemplate.bodyHtmlEn || '<p class="text-slate-400">Empty preview...</p>' }} />
-                      </div>
+                      <CatalogTemplatePreview content={newTemplate} language="en" />
                     )}
                     {newTemplate.channel === 'whatsapp' && (
                       <p className="text-xs text-slate-500">{newTemplate.bodyHtmlEn.length}/1024 {isEs ? 'caracteres' : 'characters'}</p>

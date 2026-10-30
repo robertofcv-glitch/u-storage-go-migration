@@ -25,7 +25,7 @@ import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
 import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess, isAssistedQuoteCreationReady } from "./quotePersistenceContext";
-import { 
+import {
   getActiveUserId, 
   getCallerUserId,
   requireAuth, 
@@ -3560,7 +3560,7 @@ export async function registerRoutes(
         }
       }
       
-      const lang = language === 'en' ? 'en' : 'es';
+      const lang = 'es';
       const doc = await saveQuotePdf(id, lang);
       
       res.json({ 
@@ -3782,7 +3782,7 @@ export async function registerRoutes(
 
       const offerIdentity = isAdmin ? (await assertQuoteOfferDeliverable(id)).offer.id : "customer";
       
-      const lang = language === 'en' ? 'en' : 'es';
+      const lang = 'es';
       
       // Generate and save PDF
       const doc = await saveQuotePdf(id, lang);
@@ -9456,8 +9456,34 @@ Return [] if no items found. Return ONLY the JSON array.`;
   });
 
   // ---------- EMAIL TEMPLATES ROUTES (Admin) ----------
+  app.get("/api/admin/communication-previews", requireAdmin, requirePlatformPermission("module:communications"), async (req, res) => {
+    const { communicationPreviews } = await import("./services/communicationPreviews");
+    res.json(communicationPreviews(req.query.language === "en" ? "en" : "es", req.query.content === "minimal" ? "minimal" : "full"));
+  });
+
+  // Read-only old/new review: nothing is applied or activated by this endpoint.
+  app.get("/api/admin/email-templates/:id/brand-review", requireAdmin, async (req, res) => {
+    const template = await storage.getEmailTemplate(req.params.id);
+    if (!template) return res.status(404).json({ message: "Plantilla no encontrada" });
+    const { applyUStorageGoEmailBrand } = await import("./emailService");
+    res.json({ before: template, proposed: { ...template,
+      bodyHtmlEs: applyUStorageGoEmailBrand(template.bodyHtmlEs),
+      bodyHtmlEn: applyUStorageGoEmailBrand(template.bodyHtmlEn) },
+      applied: false, instruction: "Revisa ambos contenidos. Solo guardar una revisión explícita puede modificar esta plantilla." });
+  });
 
   // Get all email templates
+  app.post("/api/admin/email-templates/preview-content", requireAdmin, async (req, res) => {
+    try {
+      const content = z.object({
+        subjectEs: z.string().max(998), subjectEn: z.string().max(998),
+        bodyHtmlEs: z.string().max(200_000), bodyHtmlEn: z.string().max(200_000),
+        bodyTextEs: z.string().max(100_000).nullable().optional(), bodyTextEn: z.string().max(100_000).nullable().optional(),
+      }).parse(req.body.content);
+      const { composeCatalogEmail, syntheticTemplateValues } = await import("./services/catalogEmail");
+      res.json({ ...composeCatalogEmail(content, syntheticTemplateValues, req.body.language, true), synthetic: true, deliveryLanguage: "es" });
+    } catch (error: any) { res.status(400).json({ message: error.message }); }
+  });
   app.get("/api/admin/email-templates", requireAdmin, async (req: Request, res: Response) => {
     try {
       const templates = await storage.getAllEmailTemplates();
@@ -9572,19 +9598,8 @@ Return the response as JSON with this exact format:
       if (!template) {
         return res.status(404).json({ message: "Template not found" });
       }
-      const { language = 'es', sampleData = {} } = req.body;
-      
-      // Replace placeholders with sample data
-      let subject = language === 'en' ? template.subjectEn : template.subjectEs;
-      let body = language === 'en' ? template.bodyHtmlEn : template.bodyHtmlEs;
-      
-      Object.entries(sampleData).forEach(([key, value]) => {
-        const regex = new RegExp(`{{${key}}}`, 'g');
-        subject = subject.replace(regex, String(value));
-        body = body.replace(regex, String(value));
-      });
-      
-      res.json({ subject, body, language });
+      const { composeCatalogEmail, syntheticTemplateValues } = await import("./services/catalogEmail");
+      res.json({ ...composeCatalogEmail(template, syntheticTemplateValues, req.body.language, true), synthetic: true, deliveryLanguage: "es" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -9603,6 +9618,11 @@ Return the response as JSON with this exact format:
       if (!template) {
         return res.status(404).json({ message: "Template not found" });
       }
+      const { composeCatalogEmail } = await import("./services/catalogEmail");
+      // Validate before selecting recipients or attempting any provider call.
+      if (template.channel !== "email") return res.status(409).json({ message: "Este envío solo admite correo electrónico; no activa WhatsApp." });
+      try { composeCatalogEmail(template, {}, req.body.language); }
+      catch (error: any) { return res.status(409).json({ message: error.message }); }
       
       // Get recipients based on audience using role system
       let recipients: Array<{ email: string; name: string; language: string }> = [];
@@ -9657,19 +9677,12 @@ Return the response as JSON with this exact format:
       let sentCount = 0;
       for (const recipient of uniqueRecipients) {
         try {
-          const lang = recipient.language === 'en' ? 'en' : 'es';
-          let subject = lang === 'en' ? template.subjectEn : template.subjectEs;
-          let body = lang === 'en' ? template.bodyHtmlEn : template.bodyHtmlEs;
-          
-          // Replace placeholders
-          subject = subject.replace(/{{userName}}/g, recipient.name);
-          subject = subject.replace(/{{userEmail}}/g, recipient.email);
-          body = body.replace(/{{userName}}/g, recipient.name);
-          body = body.replace(/{{userEmail}}/g, recipient.email);
+          const { subject, body, text } = composeCatalogEmail(template,
+            { userName: recipient.name, userEmail: recipient.email }, req.body.language);
           
           const accepted = await sendEmail(recipient.email, subject, body,
             req.get("idempotency-key") ? `${req.get("idempotency-key")}:${recipient.email}` : undefined,
-            { templateKey: template.templateKey, policy: template.category === "functional" || template.category === "transactional" ? "transactional" : "conversational" });
+            { templateKey: template.templateKey, plainText: text, policy: template.category === "functional" || template.category === "transactional" ? "transactional" : "conversational" });
           if (!accepted) throw new Error("Email acceptance unconfirmed; check durable operation before retry");
           
           // Log the email

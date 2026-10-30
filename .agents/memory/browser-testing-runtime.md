@@ -311,10 +311,8 @@ before attributing a timed-out access assertion to authorization.
 Completion validation can exceed its polling budget when many independent
 workflow groups all serialize on the same browser-validation lock.
 
-**Why:** A broad completion run timed out after several groups passed, while
-other groups had not started; that is incomplete validation, not a failing test.
+**Why:** Shared serialization can leave queued checks unstarted when a runner's
+time budget expires. Unstarted checks are incomplete validation, not failures.
 
-**How to apply:** Inspect per-group output and live processes before retrying.
-Preserve the lock and registered checks. Run the relevant configured group
-directly to obtain evidence, and explicitly audit any broader checks that cannot
-finish through the completion runner rather than claiming they passed.
+**How to apply:** Preserve registered checks and their isolation controls.
+Distinguish completed, failed and unstarted groups in reported evidence.

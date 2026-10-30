@@ -4,7 +4,7 @@ export const preQuoteTemplates = [
     channel: "email" as const,
     subjectEs: "Recibimos tu pre-cotización {{reference}} | U-Storage Go",
     subjectEn: "We received your pre-quote {{reference}} | U-Storage Go",
-    bodyEs: "Hola {{name}},\n\nRecibimos tu pre-cotización. Nuestro equipo revisará los detalles y se pondrá en contacto contigo.\n\nFolio: {{reference}}\n{{contact}}{{route}}{{dates}}{{inventory}}{{services}}{{notes}}\nEsta confirmación no es una cotización final ni confirma un precio, una mudanza, una reserva de bodega o un pago.\n\nSi necesitas corregir algún dato, responde a este correo e incluye tu folio.\n\nU-Storage Go",
+    bodyEs: "Hola {{name}},\n\nRecibimos tu pre-cotización. Nuestro equipo revisará los detalles y se pondrá en contacto contigo.\n\nFolio: {{reference}}\n{{contact}}{{route}}{{dates}}{{inventory}}{{services}}{{notes}}\nEsta confirmación no es una cotización final ni confirma un precio, una mudanza, una reserva de bodega, un pago o una cita.\n\nSi necesitas corregir algún dato, responde a este correo e incluye tu folio.\n\nU-Storage Go",
     bodyEn: "Hello {{name}},\n\nWe received your pre-quote. Our team will review the details and contact you.\n\nReference: {{reference}}\n{{contact}}{{route}}{{dates}}{{inventory}}{{services}}{{notes}}\nThis acknowledgement is not a final quote and does not confirm a price, a move, a storage reservation or a payment.\n\nTo correct any information, reply to this email and include your reference.\n\nU-Storage Go",
   },
   {

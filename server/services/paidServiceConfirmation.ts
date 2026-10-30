@@ -1,4 +1,5 @@
 import { formatAppointment } from "@shared/cityTime";
+import { requireSpanish, SpanishContentError } from "./communicationLanguage";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { operationalServices, quotes, quotePaymentReceipts, serviceConfirmations, quoteCancellations } from "@shared/schema";
@@ -10,6 +11,7 @@ import { commercialEvidence, QuoteLifecycleError } from "./quoteLifecycle";
 import { InboxError } from "./supportGmailProvider";
 import type { ReservationOutcome } from "./paidServiceReservations";
 import { currentPaidReservation } from "./paidServiceReservations";
+import { emailTextFrame } from "./emailPresentation";
 
 type Release = { ready: boolean; generation?: number | null; cutoff?: string | null; environment?: string };
 export async function confirmationRelease(): Promise<Release> {
@@ -33,6 +35,7 @@ export async function queueServiceConfirmation(tx: any, q: any, service: any, of
   const contact = service.snapshot?.contact || snapshot?.quote || {};
   const to = contact.email || snapshot?.quote?.contactEmail;
   const payload = {
+    language: "es", renderingVersion: 2,
     to: typeof to === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) ? to : null,
     quoteNumber: q.quoteNumber || q.id, serviceId: service.id,
     offerRevisionId: offer.id, offerVersion: offer.version, amount: offer.amount, currency: offer.currency,
@@ -55,40 +58,46 @@ export async function queueServiceConfirmation(tx: any, q: any, service: any, of
 }
 
 export function confirmationMessage(payload: any, reservation: ReservationOutcome) {
-  const localTime = formatAppointment(payload.serviceStart, payload.appointmentContext?.pickup || { timezone: payload.timezone }, "es");
+  return renderConfirmationPreview(payload, reservation, "es");
+}
+export function renderConfirmationPreview(payload: any, reservation: ReservationOutcome, language: "es" | "en") {
+  const es = language === "es";
+  const label = (spanish: string, english: string) => es ? spanish : english;
+  const localTime = formatAppointment(payload.serviceStart, payload.appointmentContext?.pickup || { timezone: payload.timezone }, language);
   const text = [
-    `Confirmación de servicio / Service confirmation — ${payload.quoteNumber}`,
-    `Servicio / Service: ${payload.serviceId}`,
-    `Oferta / Offer: ${payload.offerRevisionId} · v${payload.offerVersion}`,
-    `Pago verificado / Verified payment: ${payload.amount} ${payload.currency}`,
-    `Origen / Origin: ${payload.origin || "—"}`,
-    `Destino / Destination: ${payload.destination || "—"}`,
-    `Recolección (hora local del origen) / Pickup (origin-local time): ${localTime}`,
-    payload.appointmentContext?.destination && `Entrega / Delivery: ${payload.appointmentContext.destination.city} · ${payload.appointmentContext.destination.timezone}. Sin cita acordada / No agreed appointment.`,
+    `${label("Confirmación de servicio", "Service confirmation")} — ${payload.quoteNumber}`,
+    `${label("Servicio", "Service")}: ${payload.serviceId}`,
+    `${label("Oferta", "Offer")}: ${payload.offerRevisionId} · v${payload.offerVersion}`,
+    `${label("Pago verificado", "Verified payment")}: ${payload.amount} ${payload.currency}`,
+    `${label("Origen", "Origin")}: ${payload.origin || "—"}`,
+    `${label("Destino", "Destination")}: ${payload.destination || "—"}`,
+    `${label("Recolección (hora local del origen)", "Pickup (origin-local time)")}: ${localTime}`,
+    payload.appointmentContext?.destination && `${label("Entrega", "Delivery")}: ${payload.appointmentContext.destination.city} · ${payload.appointmentContext.destination.timezone}. ${label("Sin cita acordada", "No agreed appointment")}.`,
     // Never promise a mover based on old enqueue-time evidence. Assignment can
     // change between the claim commit and provider acceptance.
-    "La venta y el pago están confirmados; esto no garantiza vehículo o cuadrilla asignados. Operaciones confirmará la coordinación vigente. / Sale and payment are confirmed; this does not guarantee an assigned vehicle or crew. Operations will confirm current coordination.",
-    reservation.status === "confirmed" && "Se validó una reserva de recursos al confirmar la venta; su estado actual puede cambiar. / A resource reservation was validated when the sale was confirmed; current status may change.",
-    payload.details?.originAccess && `Acceso origen / Origin access: ${payload.details.originAccess}`,
-    payload.details?.destinationAccess && `Acceso destino / Destination access: ${payload.details.destinationAccess}`,
-    payload.details?.agreedHours && `Horario / Hours: ${payload.details.agreedHours}`,
-    payload.details?.specialRequirements && `Maniobras / Requirements: ${payload.details.specialRequirements}`,
-    payload.storage?.storageBranchName && `Bodega / Storage: ${payload.storage.storageBranchName}`,
-    payload.storage?.storageSizeLabel && `Tamaño / Size: ${payload.storage.storageSizeLabel}`,
-    payload.storage?.storageExistingAreaM2 && `Área / Area: ${payload.storage.storageExistingAreaM2} m²`,
-    ...(payload.services || []).map((service: any) => `Servicio / Service: ${service.nameEs || service.name || service.id}`),
+    label("La venta y el pago están confirmados; esto no garantiza vehículo o cuadrilla asignados. Operaciones confirmará la coordinación vigente.", "Sale and payment are confirmed; this does not guarantee an assigned vehicle or crew. Operations will confirm current coordination."),
+    reservation.status === "confirmed" && label("Se validó una reserva de recursos al confirmar la venta; su estado actual puede cambiar.", "A resource reservation was validated when the sale was confirmed; current status may change."),
+    payload.details?.originAccess && `${label("Acceso origen", "Origin access")}: ${payload.details.originAccess}`,
+    payload.details?.destinationAccess && `${label("Acceso destino", "Destination access")}: ${payload.details.destinationAccess}`,
+    payload.details?.agreedHours && `${label("Horario", "Hours")}: ${payload.details.agreedHours}`,
+    payload.details?.specialRequirements && `${label("Maniobras", "Requirements")}: ${payload.details.specialRequirements}`,
+    payload.storage?.storageBranchName && `${label("Bodega", "Storage")}: ${payload.storage.storageBranchName}`,
+    payload.storage?.storageSizeLabel && `${label("Tamaño", "Size")}: ${payload.storage.storageSizeLabel}`,
+    payload.storage?.storageExistingAreaM2 && `${label("Área", "Area")}: ${payload.storage.storageExistingAreaM2} m²`,
+    ...(payload.inventory || []).map((item: any) => `${label("Inventario", "Inventory")}: ${item.itemName} × ${item.quantity}`),
+    ...(payload.services || []).map((service: any) => `${label("Servicio", "Service")}: ${es ? requireSpanish(service.nameEs, "nombre del servicio") : service.name || service.nameEs || service.id}`),
     ...(payload.ancillaryBreakdown?.lines || []).map((line: any) =>
-      `Adicional / Add-on: ${line.nameEs || line.name || line.id} ${line.quantity ?? ""} ${(line.itemLines || []).map((item: any) => `${item.nameEs || item.name || item.itemId}: ${item.quantity}`).join(", ")}`),
-    ...(!payload.ancillaryBreakdown?.lines?.length ? payload.addOns || [] : []).map((item: any) => `Adicional / Add-on: ${item.nameEs || item.name || item.id}`),
-    payload.clientNotes && `Notas / Notes: ${payload.clientNotes}`,
-    "Atención / Support: 800 966 0000",
+      `${label("Adicional", "Add-on")}: ${es ? requireSpanish(line.nameEs, "nombre del adicional") : line.name || line.nameEs || line.id} ${line.quantity ?? ""} ${(line.itemLines || []).map((item: any) => `${es ? requireSpanish(item.nameEs, "nombre del artículo") : item.name || item.nameEs || item.itemId}: ${item.quantity}`).join(", ")}`),
+    ...(!payload.ancillaryBreakdown?.lines?.length ? payload.addOns || [] : []).map((item: any) => `${label("Adicional", "Add-on")}: ${es ? requireSpanish(item.nameEs, "nombre del adicional") : item.name || item.nameEs || item.id}`),
+    payload.clientNotes && `${label("Notas", "Notes")}: ${payload.clientNotes}`,
+    `${label("Atención", "Support")}: 800 966 0000`,
   ].filter(Boolean).join("\n");
-  return { subject: `U-Storage Go — Servicio confirmado / Service confirmed ${String(payload.quoteNumber).replace(/[\r\n]/g, " ")}`,
-    html: `<div style="white-space:pre-wrap;font-family:Arial,sans-serif">${escape(text)}</div>` };
+  return { subject: `U-Storage Go — ${label("Servicio confirmado", "Service confirmed")} ${String(payload.quoteNumber).replace(/[\r\n]/g, " ")}`,
+    text, html: emailTextFrame(text, language) };
 }
-type Sender = (to: string, subject: string, html: string, intent: string, quoteId: string) => Promise<{ id: string; state: string }>;
-const sender: Sender = (to, subject, html, intent, quoteId) =>
-  sendAutomatedSupportEmail(to, subject, html, undefined, intent, { policy: "transactional", quoteId, templateKey: "paid_service_confirmation" });
+type Sender = (to: string, subject: string, html: string, intent: string, quoteId: string, text?: string) => Promise<{ id: string; state: string }>;
+const sender: Sender = (to, subject, html, intent, quoteId, text) =>
+  sendAutomatedSupportEmail(to, subject, html, undefined, intent, { policy: "transactional", quoteId, templateKey: "paid_service_confirmation", plainText: text });
 
 /** Only committed rows are visible here. Commit the claim before any provider
  * call; a crash or unknown result is review, never an automatic retry. */
@@ -102,6 +111,14 @@ export async function dispatchServiceConfirmation(quoteId: string, send: Sender 
     const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
     const s = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, item.serviceId) });
     const p = item.payload as any;
+    // Legacy queued confirmations would otherwise be re-rendered under new copy.
+    // Retain their payload; require an authorized replacement instead.
+    if (p.language !== "es" || p.renderingVersion !== 2) {
+      await tx.update(serviceConfirmations).set({ status: "review",
+        safeError: "Contenido histórico inmutable: requiere una nueva revisión autorizada en español.", updatedAt: new Date() })
+        .where(eq(serviceConfirmations.id, item.id));
+      return null;
+    }
     const validRelease = release.ready && p.release?.ready && release.generation === p.release.generation &&
       release.cutoff === p.release.cutoff && release.environment === p.release.environment;
     const e = q ? await commercialEvidence(tx, q) : null;
@@ -121,14 +138,15 @@ export async function dispatchServiceConfirmation(quoteId: string, send: Sender 
     try {
       const p = row.payload as any;
       const message = confirmationMessage(p, row.reservation as ReservationOutcome);
-      const result = await send(p.to, message.subject, message.html, `service-confirmation:${row.id}`, quoteId);
+      const result = await send(p.to, message.subject, message.html, `service-confirmation:${row.id}`, quoteId, message.text);
       if (result.state !== "accepted" || !result.id) throw new Error("Acceptance unconfirmed");
       await db.update(serviceConfirmations).set({ status: "provider_accepted", providerId: result.id, safeError: null, updatedAt: new Date() })
         .where(and(eq(serviceConfirmations.id, row.id), eq(serviceConfirmations.status, "sending")));
     } catch (error) {
       const paused = error instanceof InboxError && ["OUTBOUND_PAUSED", "PRELAUNCH_PAUSED", "TRANSACTIONAL_POLICY_PAUSED", "CONTROLLED_TEST_ONLY", "OLD_INTENT_DENIED", "HISTORICAL_SOURCE_DENIED"].includes(error.code);
       await db.update(serviceConfirmations).set({ status: paused ? "suppressed" : error instanceof DefinitiveRejection ? "failed" : "review",
-        safeError: paused ? "Customer send suppressed by outbound safeguards; no automatic replay" :
+        safeError: error instanceof SpanishContentError ? error.message + " Requiere una nueva revisión autorizada; el contenido congelado no se modifica." :
+          paused ? "Customer send suppressed by outbound safeguards; no automatic replay" :
           error instanceof DefinitiveRejection ? "Provider explicitly rejected the send; safe retry available" : "Provider acceptance uncertain; review required, do not resend",
         updatedAt: new Date() }).where(and(eq(serviceConfirmations.id, row.id), eq(serviceConfirmations.status, "sending")));
     }

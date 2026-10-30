@@ -5,11 +5,13 @@ import { mailboxStatus } from './services/supportMailboxControl';
 export type { GmailConnectionStatus } from './services/gmailConnectionStatus';
 import { SUPPORT_MAILBOX } from '@shared/emailInbox';
 import type { StorageMoveContext } from '@shared/storageMoveContext';
+import { emailFrame } from "./services/emailPresentation";
+import { deliveryLanguage } from "./services/communicationLanguage";
 
 /** Shared operational context rendered in every quote-related message. */
 export function renderStorageMoveContext(context: StorageMoveContext | undefined, language: string = 'es'): string {
   if (!context) return '';
-  const es = language === 'es';
+  const es = deliveryLanguage(language) === 'es';
   const label = es ? context.labels.serviceEs : context.labels.serviceEn;
   const direction = es ? context.labels.directionEs : context.labels.directionEn;
   const branch = context.branch;
@@ -23,14 +25,20 @@ export function renderStorageMoveContext(context: StorageMoveContext | undefined
 }
 
 export function applyUStorageGoEmailBrand(html: string): string {
-  return html
+  if (html.includes("data:image/png;base64,")) return html;
+  const content = html.replace(/<\/?html[^>]*>|<!doctype[^>]*>/gi, "")
+    .replace(/<head[\s\S]*?<\/head>/gi, head => (head.match(/<style[^>]*>[\s\S]*?<\/style>/gi) || []).join(""))
+    .replace(/<\/?body[^>]*>/gi, "")
+    .replace(/<h1[^>]*>\s*U-Storage Go\s*<\/h1>/gi, "");
+  return emailFrame(content
     .replace(/Arial,\s*sans-serif/gi, "'Montserrat', Arial, sans-serif")
     .replace(/#1A1A1A/gi, '#24152E')
     .replace(/#EF7521/gi, '#FF6C00')
     .replace(/#502864/gi, '#4E2069')
     .replace(/background:\s*#FF6C00;\s*color:\s*white/gi, 'background: #FF6C00; color: #24152E')
     .replace(/background-color:\s*#FF6C00;\s*color:\s*white/gi, 'background-color: #FF6C00; color: #24152E')
-    .replace(/border-radius:\s*5px/gi, 'border-radius: 8px');
+    .replace(/border-radius:\s*5px/gi, 'border-radius: 8px')
+    .replace(/padding:\s*12px 30px/gi, 'min-height:24px;padding:12px 30px'));
 }
 
 export async function checkGmailConnectionStatus() {
@@ -76,6 +84,7 @@ export async function sendEmail(to: string, subject: string, htmlBody: string, o
 }
 
 export async function sendPasswordResetEmail(to: string, resetLink: string, language: string = 'es'): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -128,6 +137,7 @@ export async function sendPasswordResetEmail(to: string, resetLink: string, lang
 }
 
 export async function sendAdminApprovalEmail(to: string, fullName: string, passwordSetupLink: string, language: string = 'es'): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -182,6 +192,7 @@ export async function sendAdminApprovalEmail(to: string, fullName: string, passw
 }
 
 export async function sendAdminAccessDeniedEmail(to: string, fullName: string, reason: string | null, language: string = 'es'): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -250,6 +261,7 @@ export async function sendWelcomeEmail(
   dashboardLink: string,
   language: string = 'es'
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -326,6 +338,7 @@ export async function sendQuoteConfirmationEmail(
   language: string = 'es',
   moveContext?: StorageMoveContext
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -414,6 +427,7 @@ export async function sendQuoteInvitationEmail(
   language: string = 'es',
   moveContext?: StorageMoveContext
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -499,6 +513,7 @@ export async function sendBidReceivedEmail(
   language: string = 'es',
   moveContext?: StorageMoveContext
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -574,6 +589,7 @@ export async function sendBidAcceptedEmail(
   language: string = 'es',
   moveContext?: StorageMoveContext
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 
@@ -663,6 +679,7 @@ export async function sendQuoteStatusUpdateEmail(
   language: string = 'es',
   moveContext?: StorageMoveContext
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const statusLabels: Record<string, { es: string; en: string; color: string; icon: string }> = {
@@ -776,6 +793,7 @@ export async function sendQuotePdfEmail(
   operationId?: string,
   quoteId?: string,
 ): Promise<boolean> {
+  language = deliveryLanguage(language);
   const isSpanish = language === 'es';
   
   const subject = isSpanish 

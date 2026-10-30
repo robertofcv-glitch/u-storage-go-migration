@@ -15,7 +15,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { PreQuoteAutomationStatus } from "../../../../shared/preQuoteCommunications";
-import { preQuoteTemplatePreview } from "@shared/preQuoteCommunications";
 
 const statusQueryKey = ["/api/admin/pre-quote-communications"];
 const pauseReasons: Record<string, [string, string]> = {
@@ -46,66 +45,6 @@ function humanizeCountKey(key: string, isEs: boolean) {
   return key
     .replace(/[_-]+/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function TemplatePreview({
-  template,
-  isEs,
-}: {
-  template: PreQuoteAutomationStatus["templates"][number];
-  isEs: boolean;
-}) {
-  const isEmail = template.channel === "email";
-  return (
-    <article className="min-w-0 rounded-lg border border-border/70 bg-background/70 p-4 sm:p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-md bg-muted text-foreground">
-            {isEmail ? <Mail className="h-4 w-4" /> : <MessageSquareText className="h-4 w-4" />}
-          </span>
-          <div>
-            <h3 className="font-medium text-foreground">{isEmail ? "Email" : "WhatsApp"}</h3>
-            <p className="text-xs text-muted-foreground">
-              {isEs ? "Vista previa bilingüe" : "Bilingual preview"}
-            </p>
-          </div>
-        </div>
-        <Badge variant="outline" className="shrink-0 text-[11px] font-normal">
-          {isEs ? "Sistema" : "System-managed"}
-        </Badge>
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        {(["es", "en"] as const).map((language) => {
-          const spanish = language === "es";
-          const subject = isEmail
-            ? (spanish ? template.subjectEs : template.subjectEn)
-            : (spanish ? template.subjectEs : template.subjectEn);
-          const body = preQuoteTemplatePreview(spanish ? template.bodyEs : template.bodyEn, language);
-          return (
-            <section
-              key={language}
-              lang={language}
-              className="rounded-md border border-border/60 bg-card px-3.5 py-3"
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  {spanish ? "Español" : "English"}
-                </span>
-                <span className="font-mono text-[10px] text-muted-foreground/80">
-                  {language.toUpperCase()}
-                </span>
-              </div>
-              <p className="mb-2 text-sm font-medium leading-snug text-foreground">{subject}</p>
-              <p className="whitespace-pre-wrap break-words text-xs leading-[1.65] text-muted-foreground">
-                {body}
-              </p>
-            </section>
-          );
-        })}
-      </div>
-    </article>
-  );
 }
 
 export default function PreQuoteAutomation() {
@@ -320,26 +259,26 @@ export default function PreQuoteAutomation() {
           </section>
         )}
 
-        <section className="space-y-3">
-          <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-end">
-            <div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                <h3 className="text-sm font-medium">
-                  {isEs ? "Contenido de confirmación" : "Acknowledgement content"}
-                </h3>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
+        <section className="rounded-lg border border-primary/20 bg-primary/[0.035] p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold">
+                {isEs ? "Idioma de entrega y vistas" : "Delivery language and previews"}
+              </h3>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                 {isEs
-                  ? "Plantillas del sistema. Los datos se fijan al enviar la solicitud; las secciones opcionales vacías se omiten."
-                  : "System-managed templates. Details are frozen on submission; empty optional sections are omitted."}
+                  ? "El contenido enviado se entrega en español. English solo está disponible como vista sintética futura y no está habilitado para envíos."
+                  : "Delivered content is sent in Spanish. English is available only as a future synthetic preview and is not enabled for sending."}
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                {isEs
+                  ? "Para inspeccionar los mensajes reales del ciclo de cotización, abre Plantillas → Mensajes gestionados por el sistema. Las plantillas editables heredadas se identifican por separado."
+                  : "To inspect real quote-lifecycle messages, open Templates → System-managed messages. Legacy editable templates are classified separately."}
               </p>
             </div>
-          </div>
-          <div className="grid gap-3 xl:grid-cols-2">
-            {data.templates.map((template) => (
-              <TemplatePreview key={template.channel} template={template} isEs={isEs} />
-            ))}
           </div>
         </section>
 

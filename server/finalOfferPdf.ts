@@ -1,10 +1,13 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import PDFDocument from "pdfkit";
+import { EMAIL_LOGO_PATH } from "./services/emailPresentation";
+import { getStorageMoveContext } from "@shared/storageMoveContext";
 import path from "node:path";
 import { paymentPolicyText } from "@shared/quoteFinance";
 import { PLATFORM_PHONE } from "@shared/platformContact";
 import { formatAppointment } from "@shared/cityTime";
+import { requireSpanish } from "./services/communicationLanguage";
 
 /** No live quote/catalog reads: the customer gets exactly the approved revision. */
 export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
@@ -22,7 +25,10 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
     const line = (label: string, value: any) => doc.text(`${label}: ${value ?? (es ? "No declarado" : "Not declared")}`, { width: 510 }).moveDown(0.5);
-    doc.fontSize(18).text(es ? "U-Storage Go — Cotización final" : "U-Storage Go — Final quote").moveDown();
+    doc.image(EMAIL_LOGO_PATH, 50, 40, { width: 180 });
+    doc.y = 110;
+    doc.fontSize(18).fillColor("#4E2069").text(es ? "Cotización final" : "Final quote").moveDown();
+    doc.fillColor("#24152E");
     doc.fontSize(10);
     line(es ? "Versión" : "Version", `${s.quote.quoteNumber || s.quote.id} / v${offer.version}`);
     line(es ? "Preparada" : "Prepared", new Date(offer.preparedAt).toISOString());
@@ -42,7 +48,7 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
       if (s.deadlineOverride) line(es ? "Excepción autorizada de vigencia" : "Authorized validity exception", formatAppointment(offer.deadline, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
     }
     line(es ? "Cliente" : "Customer", s.quote.contactName);
-    line("Email", s.quote.contactEmail);
+    line(es ? "Correo" : "Email", s.quote.contactEmail);
     line(es ? "Teléfono" : "Phone", s.quote.contactPhone);
     line(es ? "Origen" : "Origin", s.quote.fromAddress);
     line(es ? "Acceso origen (piso, elevador, estacionamiento)" : "Origin access (floor, elevator, parking)", s.details.originAccess);
@@ -53,7 +59,8 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Disponibilidad" : "Availability", `${s.quote.moveAvailabilityStart || "—"} / ${s.quote.moveAvailabilityEnd || "—"}`);
     line(es ? "Fechas en orden de preferencia" : "Ranked dates", s.quote.preferredMoveDates?.join(", ") || "—");
     line(es ? "Fechas bloqueadas" : "Blocked dates", s.quote.blockedMoveDates?.join(", ") || "—");
-    line(es ? "Tipo de servicio" : "Service type", s.quote.serviceMode);
+    const moveContext = getStorageMoveContext(s.quote);
+    line(es ? "Tipo de servicio" : "Service type", es ? moveContext.labels.serviceEs : moveContext.labels.serviceEn);
     line(es ? "Bodega" : "Storage branch", s.quote.storageBranchName || s.quote.storageOption || "—");
     if (s.quote.storageExistingAreaM2 != null || s.quote.storageExistingHeightM != null)
       line(es ? "Bodega existente (área × altura estimada)" : "Existing unit (area × estimated height)",
@@ -63,16 +70,16 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     doc.moveDown().text(es ? "Inventario y cantidades" : "Inventory and quantities").moveDown();
     for (const item of s.inventory)
       line(item.itemName, `${formatQuantity(item.quantity, language)} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
-    line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
-    line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? x.nameEs || x.name : x.name).join(", ") || "—");
+    line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? requireSpanish(x.nameEs, "nombre del servicio") : x.name).join(", ") || "—");
+    line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? requireSpanish(x.nameEs, "nombre del adicional") : x.name).join(", ") || "—");
     if (s.ancillaryBreakdown) {
       line(es ? "Subtotal base" : "Base subtotal", `${formatAmount(s.ancillaryBreakdown.baseSubtotal, language)} ${offer.currency}`);
       for (const item of s.ancillaryBreakdown.lines) {
-        line(es ? item.nameEs || item.name : item.name, `${formatAmount(item.amount, language)} ${item.currency}`);
+        line(es ? requireSpanish(item.nameEs, "nombre del adicional") : item.name, `${formatAmount(item.amount, language)} ${item.currency}`);
         if (item.pricingMode === "percentage")
           line(`${formatQuantity(item.percentageRate, language)}%`, `${es ? "Base antes de impuestos y adicionales" : "Base before taxes and extras"}: ${formatAmount(item.percentageBase, language)} ${item.currency}`);
         for (const entry of item.itemLines || [])
-          line(`  ${es ? entry.nameEs || entry.name : entry.name} × ${formatQuantity(entry.quantity, language)}`,
+          line(`  ${es ? requireSpanish(entry.nameEs, "nombre del artículo") : entry.name} × ${formatQuantity(entry.quantity, language)}`,
             `${formatAmount(entry.unitPrice, language)} ${item.currency} → ${formatAmount(entry.amount, language)} ${item.currency}`);
       }
       line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${formatAmount(s.ancillaryBreakdown.addOnTotal, language)} ${offer.currency}`);

@@ -12,6 +12,8 @@ import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { preQuoteNotificationSchemaReady } from "./preQuoteNotificationSchema";
 import { logEvent } from "../privateLogging";
 import { trackWorker } from "./workerExecution";
+import { emailTextFrame } from "./emailPresentation";
+import { deliveryLanguage, assertFrozenSpanish, requireSpanish, SpanishContentError } from "./communicationLanguage";
 
 type Quote = typeof quotes.$inferSelect;
 type ReceiptPayload = {
@@ -21,12 +23,16 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 
 export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}): ReceiptPayload {
+  return renderPreQuoteReceiptPreview(quote, channel, deliveryLanguage(language), details);
+}
+/** Only synthetic fixtures may be used for future-language previews. */
+export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}): ReceiptPayload {
   const template = preQuoteTemplates.find(item => item.channel === channel)!;
   const es = language === "es";
   const line = (label: string, value?: string | null) => value?.trim() ? `${label}: ${value.trim()}\n` : "";
   const section = (label: string, rows: string[]) => rows.length ? `\n${label}:\n${rows.map(row => `- ${row}`).join("\n")}\n` : "";
   const email = quoteContactEmailSchema.safeParse(quote.contactEmail);
-  const serviceName = (item: { name: string; nameEs?: string | null }) => (es ? item.nameEs || item.name : item.name).trim();
+  const serviceName = (item: { name: string; nameEs?: string | null }) => (es ? requireSpanish(item.nameEs, "nombre del servicio o artículo") : item.name).trim();
   // Replace once, before HTML escaping: user input cannot inject placeholders,
   // markup, links, mail headers or script into the acknowledgement.
   const values: Record<string, string> = {
@@ -55,8 +61,7 @@ export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp
   return {
     to: channel === "email" ? (email.success ? email.data : null) : quote.contactPhone?.trim() || null,
     language, subject, text,
-    html: `<div style="font-family:Montserrat,Arial,sans-serif;max-width:640px;margin:auto;color:#24152E">
-      <h1 style="color:#4E2069">U-Storage Go</h1><div style="border-top:4px solid #FF6C00;white-space:pre-wrap;padding-top:20px">${escapeHtml(text)}</div></div>`,
+    html: emailTextFrame(text, language),
   };
 }
 
@@ -88,10 +93,25 @@ export async function enqueuePreQuoteReceipts(
   }
   const expiresAt = new Date(Date.now() + 24 * 60 * 60_000);
   for (const channel of ["email", "whatsapp"] as const) {
-    const payload = renderPreQuoteReceipt(quote, channel, language, details);
+    let payload: ReceiptPayload | Record<string, unknown>;
+    let contentBlocked = false;
+    try {
+      payload = renderPreQuoteReceipt(quote, channel, language, details);
+    } catch (error) {
+      if (!(error instanceof SpanishContentError)) throw error;
+      // A translation gap must block communications, not roll back a saved
+      // customer request. Retain its source without composing an English body.
+      contentBlocked = true;
+      payload = { language: "es", to: quote.contactEmail, subject: "", text: "", html: "",
+        contentError: error.message, source: { details, contactName: quote.contactName,
+          contactEmail: quote.contactEmail, contactPhone: quote.contactPhone,
+          fromAddress: quote.fromAddress, toAddress: quote.toAddress, clientNotes: quote.clientNotes,
+          preferredMoveDates: quote.preferredMoveDates, moveAvailabilityStart: quote.moveAvailabilityStart,
+          moveAvailabilityEnd: quote.moveAvailabilityEnd } };
+    }
     await tx.insert(preQuoteNotifications).values({
       id: `pre-quote:${quote.id}:${channel}`, quoteId: quote.id, channel, payload, expiresAt,
-      state: channel === "whatsapp" ? "not_configured" : !payload.to ? "skipped" : email.state === "ready" ? "pending" : "held",
+      state: contentBlocked ? "review" : channel === "whatsapp" ? "not_configured" : !payload.to ? "skipped" : email.state === "ready" ? "pending" : "held",
     }).onConflictDoNothing();
   }
 }
@@ -127,10 +147,10 @@ export async function preQuoteAutomationStatus(): Promise<PreQuoteAutomationStat
   };
 }
 
-export type NotificationSender = (to: string, subject: string, html: string, operationId: string, quoteId: string) => Promise<{ id: string; state: string }>;
-const sendReceipt: NotificationSender = (to, subject, html, operationId, quoteId) =>
+export type NotificationSender = (to: string, subject: string, html: string, operationId: string, quoteId: string, text?: string) => Promise<{ id: string; state: string }>;
+const sendReceipt: NotificationSender = (to, subject, html, operationId, quoteId, text) =>
   sendAutomatedSupportEmail(to, subject, html, undefined, operationId,
-    { policy: "transactional", quoteId, templateKey: PRE_QUOTE_EVENT });
+    { policy: "transactional", quoteId, templateKey: PRE_QUOTE_EVENT, plainText: text });
 
 /** Claim before calling Gmail; uncertainty requires review, never blind retry.
  * No draft, historical quote scan, held receipt or WhatsApp is dispatchable.
@@ -162,12 +182,13 @@ export async function processPreQuoteNotifications(
     if (!row) break;
     try {
       const payload = row.payload as ReceiptPayload;
+      assertFrozenSpanish(payload.language);
       if (!payload.to || new Date(row.expiresAt).getTime() <= Date.now()) {
         await database.update(preQuoteNotifications).set({ state: "expired", updatedAt: new Date() })
           .where(eq(preQuoteNotifications.id, row.id));
         continue;
       }
-      const accepted = await send(payload.to, payload.subject, payload.html, row.id, row.quoteId);
+      const accepted = await send(payload.to, payload.subject, payload.html, row.id, row.quoteId, payload.text);
       if (accepted.state !== "accepted" || !accepted.id) throw new Error("Acceptance unconfirmed");
       await database.update(preQuoteNotifications).set({
         state: "accepted", supportMessageId: accepted.id, updatedAt: new Date(),

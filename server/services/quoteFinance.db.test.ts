@@ -707,7 +707,7 @@ for (const mode of ["valid", "released", "conflict", "capacity", "proposed", "ex
 }
 
 const syntheticRelease = { ready: true, generation: 7, cutoff: "2020-01-01T00:00:00.000Z", environment: "synthetic" };
-async function pendingConfirmationFixture() {
+async function pendingConfirmationFixture(legacy = false) {
   const f = await fixture();
   const receipt: any = await f.receive();
   // Fixture construction uses the same ledger and handoff services, with an
@@ -719,10 +719,37 @@ async function pendingConfirmationFixture() {
     const q = (await tx.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
     const confirmed = await applyCommercialStage(tx, q, "confirmed", f.admin.id, "synthetic paid fixture");
     const service = await ensureAcceptedServiceTx(tx, confirmed, f.admin.id);
-    await queueServiceConfirmation(tx, q, service, f.offer, { status: "pending_operations", issues: ["missing_assignment"] }, syntheticRelease);
+    if (legacy) {
+      await tx.insert(serviceConfirmations).values({ quoteId: q.id, serviceId: service.id,
+        status: "pending", payload: { language: "en", subject: "Historical English", text: "Frozen body", release: syntheticRelease },
+        reservation: { status: "pending_operations", issues: ["missing_assignment"] } });
+    } else {
+      await queueServiceConfirmation(tx, q, service, f.offer, { status: "pending_operations", issues: ["missing_assignment"] }, syntheticRelease);
+    }
   });
   return f;
 }
+test("historical paid confirmations enter review without rewriting or dispatching their frozen payload", async () => {
+  const f = await pendingConfirmationFixture(true);
+  const before = (await getPaidHandoff(f.q.id)).confirmation;
+  execFileSync(process.execPath, ["--import", "tsx", "--import", "./scripts/test-preload.mjs", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    const { pool } = await import("./server/db.ts");
+    process.env.MIGRATION_MODE = "false";
+    const { dispatchServiceConfirmation } = await import("./server/services/paidServiceConfirmation.ts");
+    try {
+      let calls = 0;
+      const result = await dispatchServiceConfirmation(${JSON.stringify(f.q.id)},
+        async () => { calls++; throw new Error("Must not send historical English"); },
+        async () => (${JSON.stringify(syntheticRelease)}));
+      assert.equal(calls, 0);
+    } finally { await pool.end(); }
+  `], { env: process.env, stdio: "pipe" });
+  const after = (await getPaidHandoff(f.q.id)).confirmation;
+  assert.equal(after?.status, "review");
+  assert.deepEqual(after?.payload, before?.payload);
+  assert.equal(after?.attempts, 0);
+});
 test("existing-platform worker sends new pending confirmations only after release; migration and pause remain inert", async () => {
   const f = await pendingConfirmationFixture();
   // Parent suite is deliberately in migration mode. Even a synthetic ready

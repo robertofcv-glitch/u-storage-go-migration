@@ -3,7 +3,9 @@
 ## Behavior
 
 After a public guest or signed-in quote is successfully finalized, capture an
-immutable bilingual receipt snapshot in the same transaction. Draft saves,
+immutable Spanish receipt snapshot in the same transaction. English rendering
+is retained only for synthetic future-language previews; see the
+[branding and delivery review](communications-brand-review.md). Draft saves,
 failed finalization, historical quotes and repeat submissions do not create new
 messages. Quote ownership and email verification requirements are unchanged.
 

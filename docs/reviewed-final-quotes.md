@@ -1,5 +1,10 @@
 # Reviewed final quotes
 
+Current language/presentation policy: [communications branding review](communications-brand-review.md).
+New sends and selected attachments are Spanish only. Retained English PDF fields
+are future capacity, not permission to deliver English; frozen historical
+artifacts are never rewritten.
+
 For the separate intake acknowledgment, sender/recipient contract and evidence
 limits, see [quote-email verification](quote-email-verification.md) and
 [pre-quote communications](pre-quote-communications.md). Submitting a pre-quote
@@ -38,7 +43,7 @@ remain the authority for APIs, callbacks and reporting.
    customer-facing content and payment request; it does not send or assign a mover.
 7. Send the revision to its frozen recipient. The email has the same amount,
    currency, version, expiry and payment instructions, with the exact stored
-   bilingual PDF attachment. Existing mailbox activation, migration isolation
+   Spanish PDF attachment. English PDF fields remain future-only. Existing mailbox activation, migration isolation
    and transactional sending approvals remain in place. No real send is
    authorized by this implementation or its synthetic tests.
 

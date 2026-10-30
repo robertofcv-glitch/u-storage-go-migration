@@ -4,6 +4,7 @@ import sanitizeHtml from "sanitize-html";
 import { randomUUID } from "node:crypto";
 import { emailAddress, SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, type InboxAttachment } from "@shared/emailInbox";
 import { InboxError } from "./supportGmailProvider";
+import { EMAIL_LOGO } from "./emailPresentation";
 
 export const safeMailText = (html: string) => sanitizeHtml(html, {
   allowedTags: [], allowedAttributes: {}, nonTextTags: ["script", "style", "textarea", "iframe", "object"],
@@ -38,18 +39,26 @@ export async function buildMime(input: {
 }) {
   if (/[\r\n]/.test(input.subject) || input.subject.length > 998)
     throw new InboxError("INVALID_HEADER", "Invalid email subject", 400);
+  // MailComposer (unlike the higher-level Nodemailer transport) does not
+  // implement attachDataUrls. Embed only our exact official asset explicitly.
+  const hasBrandLogo = input.html?.includes(EMAIL_LOGO);
+  const logoCid = "official-logo@u-storage-go";
   const mime = new MailComposer({
     from: { name: SUPPORT_SENDER_NAME, address: SUPPORT_MAILBOX },
     replyTo: SUPPORT_MAILBOX,
     to: input.to.map(address => ({ address: emailAddress.parse(address), name: "" })),
     cc: input.cc.map(address => ({ address: emailAddress.parse(address), name: "" })),
-    subject: input.subject, text: input.body, html: input.html,
+    subject: input.subject, text: input.body, html: hasBrandLogo ? input.html!.split(EMAIL_LOGO).join(`cid:${logoCid}`) : input.html,
     messageId: validateRfcId(input.messageId),
     inReplyTo: input.parentRfcId ? validateRfcId(input.parentRfcId) : undefined,
     references: input.references.map(validateRfcId),
     headers: input.environment && ["development", "production"].includes(input.environment)
       ? { "X-UStorage-Environment": input.environment } : undefined,
-    attachments: input.attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: Buffer.from(a.data!, "base64") })),
+    attachments: [
+      ...input.attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: Buffer.from(a.data!, "base64") })),
+      ...(hasBrandLogo ? [{ filename: "U-Storage-Go.png", contentType: "image/png",
+        content: Buffer.from(EMAIL_LOGO.split(",")[1], "base64"), cid: logoCid, contentDisposition: "inline" as const }] : []),
+    ],
     disableFileAccess: true, disableUrlAccess: true,
   }).compile();
   const raw = await new Promise<Buffer>((resolve, reject) => mime.build((error, bytes) => error ? reject(error) : resolve(bytes)));

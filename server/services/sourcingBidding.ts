@@ -12,6 +12,8 @@ import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { DefinitiveRejection } from "./durableDelivery";
 import { setAuditActor } from "./quoteLifecycle";
+import { emailFrame } from "./emailPresentation";
+import { requireSpanish, SpanishContentError } from "./communicationLanguage";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { SourcingError, commandFields, directSelectionInput, sourcingHash as hash, lockedQuote,
   versions, protect, replay, record, sourcingJob, currentSourcing } from "./quoteSourcing";
@@ -133,13 +135,19 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     for (const moverProfileId of b.partnerIds) {
       const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, moverProfileId) });
       const recipient = partner!.businessEmail;
+      let body = "", contentError: string | undefined;
+      try { body = invitationMessage(r); }
+      catch (error) {
+        if (!(error instanceof SpanishContentError)) throw error;
+        contentError = error.message;
+      }
       await tx.insert(quoteInvitations).values({
         quoteId, roundId: r.id, moverProfileId, invitedBy: actorId, dueAt: b.deadline,
         quotedAmount: null, quotedCurrency: q.estimatedCurrency,
-        emailStatus: recipient ? delivery : "suppressed",
-        deliveryEvidence: { recipient, language: "es", reason: recipient ? mailbox.reason : "missing_recipient",
-          subject: `${q.quoteNumber || q.id} — Invitación a licitar / Bid invitation`,
-          body: invitationMessage(r), jobHash: r.jobHash },
+        emailStatus: recipient && !contentError ? delivery : "suppressed",
+        deliveryEvidence: { recipient, language: "es", communicationVersion: 2, reason: recipient ? mailbox.reason : "missing_recipient",
+          subject: `${String(q.quoteNumber || q.id).replace(/[\r\n]/g, " ")} — Invitación a licitar`,
+          body, contentError, jobHash: r.jobHash },
       });
     }
     return record(tx, q, "open_round", b, actorId, payloadHash, r);
@@ -149,18 +157,17 @@ const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export function invitationMessage(r: any) {
   const range = r.packet.preliminaryRange;
-  return `<h1>Invitación a licitar / Bid invitation</h1><p>${escape(r.packet.quote.quoteNumber || r.quoteId)}</p>
+  return emailFrame(`<h1 style="color:#4E2069">Invitación a licitar</h1><p>${escape(r.packet.quote.quoteNumber || r.quoteId)}</p>
     <p>${escape(range.low)} – ${escape(range.high)} ${escape(range.currency)}</p>
-    <p>Rango preliminar de referencia; no es oferta final, límite de propuesta ni pago prometido.
-    Preliminary reference range; not a final offer, bid cap or promised payout.</p>
+    <p>Rango preliminar de referencia; no es oferta final, límite de propuesta ni pago prometido.</p>
     <p>${escape(r.packet.quote.fromAddress)} → ${escape(r.packet.quote.toAddress)}</p>
-    <p>Servicio / Service: ${escape(r.packet.quote.moveDate)} · ${escape(r.packet.details?.agreedHours)}</p>
-    <p>Inventario / Inventory: ${(r.packet.inventory || []).map((i: any) => `${escape(i.quantity)} × ${escape(i.itemName)}`).join("; ")}</p>
-    <p>Servicios requeridos / Required services: ${(r.packet.services || []).map((s: any) => escape(s.nameEs || s.name || s.serviceId)).join("; ")}</p>
-    <p>Adicionales / Add-ons: ${(r.packet.ancillarySelections || []).map((s: any) => escape(s.nameEs || s.name || s.id)).join("; ")}</p>
+    <p>Servicio: ${escape(r.packet.quote.moveDate)} · ${escape(r.packet.details?.agreedHours)}</p>
+    <p>Inventario: ${(r.packet.inventory || []).map((i: any) => `${escape(i.quantity)} × ${escape(i.itemName)}`).join("; ")}</p>
+    <p>Servicios requeridos: ${(r.packet.services || []).map((s: any) => escape(requireSpanish(s.nameEs, "nombre del servicio"))).join("; ")}</p>
+    <p>Adicionales: ${(r.packet.ancillarySelections || []).map((s: any) => escape(requireSpanish(s.nameEs, "nombre del adicional"))).join("; ")}</p>
     <p>${escape(r.packet.details?.specialRequirements)}</p>
     <p>${escape(new Date(r.deadline).toISOString())} · ${escape(r.timezone)}</p>
-    <p>Consulta el trabajo revisado en tu cuenta de Mover. Review the exact job in your Mover account.</p>`;
+    <p>Consulta el trabajo revisado en tu cuenta de Mover.</p>`);
 }
 export async function closeRound(quoteId: string, input: unknown, actorId: string) {
   const b = roundCommand.parse(input), payloadHash = hash({ b, actorId, kind: "close_round" });
@@ -357,6 +364,9 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
     await roundCurrent(tx, q, r);
     await lockPartnerParticipation(tx, i!.moverProfileId); await assertPartnerEligibility(i!.moverProfileId, "bidding", tx);
     if (!["queued", "failed"].includes(i!.emailStatus || "")) fail("Invitation is suppressed, accepted or unresolved; do not replay");
+    const evidence = i!.deliveryEvidence as any;
+    if (evidence?.language !== "es" || evidence?.communicationVersion !== 2)
+      fail("Contenido histórico inmutable: requiere una nueva invitación autorizada en español.");
     await setAuditActor(tx, actorId || r.openedBy, "sourcing.invitation_send");
     const { quoteActivityLog } = await import("@shared/schema");
     await tx.insert(quoteActivityLog).values({ quoteId, actionType: "sourcing.invitation_send", actorType: "admin",

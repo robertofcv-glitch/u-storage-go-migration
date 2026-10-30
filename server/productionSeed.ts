@@ -531,19 +531,9 @@ export async function seedProductionConfig(config: ExportedConfig): Promise<void
       const prodSenderId = item.senderId ? (emailSenderIdMap[item.senderId] || item.senderId) : null;
       const existing = await db.select().from(emailTemplates).where(eq(emailTemplates.templateKey, item.templateKey)).limit(1);
       if (existing.length > 0) {
-        await db.update(emailTemplates).set({
-          category: item.category,
-          subjectEn: item.subjectEn,
-          subjectEs: item.subjectEs,
-          bodyHtmlEn: item.bodyHtmlEn,
-          bodyHtmlEs: item.bodyHtmlEs,
-          bodyTextEn: item.bodyTextEn,
-          bodyTextEs: item.bodyTextEs,
-          senderId: prodSenderId,
-          triggerId: item.triggerId,
-          sendMode: item.sendMode,
-          isActive: item.isActive,
-        }).where(eq(emailTemplates.templateKey, item.templateKey));
+        // Preserve local content, activation, trigger and sender selections.
+        // Any refresh requires an explicit old/new review, not data import.
+        continue;
       } else {
         await db.insert(emailTemplates).values({ ...item, senderId: prodSenderId });
       }

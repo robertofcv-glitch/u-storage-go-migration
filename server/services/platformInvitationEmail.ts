@@ -4,11 +4,11 @@ import { getAccountDatabase } from "../db";
 import { platformInvitations } from "@shared/schema";
 import { isStaffEmail } from "@shared/staffAccess";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
-import { applyUStorageGoEmailBrand } from "../emailService";
 import { withPlatformInvitationPersistence } from "./platformInvitationPersistence";
 import { classifyProviderCall, durableDelivery, fingerprint } from "./durableDelivery";
-import { buildMime, safeMailText } from "./supportInboxMime";
+import { buildMime } from "./supportInboxMime";
 import { gmailProvider, InboxError, type GmailProvider } from "./supportGmailProvider";
+import { platformInvitationMessage } from "./platformInvitationMessage";
 
 // Independent, owner-approved production capability. This never changes
 // MIGRATION_MODE, shared mailbox activation, workers or general email policy.
@@ -54,8 +54,6 @@ export async function invitationOnlyReadiness(provider: GmailProvider = gmailPro
   }
 }
 
-const escape = (value: string) => value.replace(/[&<>"']/g, c =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 /** No generic recipients, templates or payloads can use this capability. The
  * persisted invitation and its token determine the entire outgoing message. */
@@ -75,15 +73,7 @@ export async function sendInvitationOnlyEmail(
     const key = `platform-admin-invitation:production:${fingerprint(operation)}`;
     const messageId = `<admin-invitation.${id}.${version}@u-storagelogistics.com>`;
     const link = `${origin}/admin-invitation#${id}.${token}`;
-    const subject = "U-Storage Go · Invitación de administrador / Administrator invitation";
-    const html = applyUStorageGoEmailBrand(`<h1>Invitación de administrador / Administrator invitation</h1>
-      <p>${escape(row.fullName)}</p><p>Rol aprobado / Preapproved role: <strong>${escape(row.roleSlug)}</strong></p>
-      <p>Inicia sesión con tu correo corporativo verificado y acepta en la aplicación.
-      Sign in with your verified corporate email and accept in the application.</p>
-      <p><a href="${escape(link)}">Revisar invitación / Review invitation</a></p>
-      <p>Caduca en 7 días. Expires in 7 days. Si no esperabas esta invitación, ignórala.
-      If unexpected, ignore this invitation.</p>`);
-    const body = safeMailText(html);
+    const { subject, html, text: body } = platformInvitationMessage(row, link);
     const payloadHash = fingerprint([row.email, subject, html]);
     const evidenceId = `admin-invitation:${id}:${version}`;
     // Persist only this new invitation. Never scan/replay an old email queue.

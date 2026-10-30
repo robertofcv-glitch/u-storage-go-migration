@@ -1,5 +1,9 @@
 # Quote email verification
 
+For the current complete catalog mapping, Spanish-only policy, presentation
+changes and synthetic verification boundaries, see
+[communications branding review](communications-brand-review.md).
+
 Verified 2026-10-29 in the task workspace. No real recipient sends, provider
 lookups, mailbox reconnection/activation, production queries, production schema
 changes or historical replay were performed.
