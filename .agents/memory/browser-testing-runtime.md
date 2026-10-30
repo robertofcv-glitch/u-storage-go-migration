@@ -287,3 +287,25 @@ to the final application behavior.
 **How to apply:** Batch edits first, then run browser checks against stable
 sources. If hot reload interrupted a run, use a clean run as the verification
 result rather than weakening its assertions.
+
+Alternate full-App test entries must reproduce startup initialization before
+rendering, not just import the App component.
+
+**Why:** Missing language initialization in a new entry produced an undefined
+language and a test-only crash in the session boundary, before any identity
+request. That was fixture setup failure, not a deployed access defect.
+
+**How to apply:** Compare alternate entries with the real startup side effects
+and initialize translations before rendering. Inspect the first browser error
+before attributing a timed-out access assertion to authorization.
+
+Completion validation can exceed its polling budget when many independent
+workflow groups all serialize on the same browser-validation lock.
+
+**Why:** A broad completion run timed out after several groups passed, while
+other groups had not started; that is incomplete validation, not a failing test.
+
+**How to apply:** Inspect per-group output and live processes before retrying.
+Preserve the lock and registered checks. Run the relevant configured group
+directly to obtain evidence, and explicitly audit any broader checks that cannot
+finish through the completion runner rather than claiming they passed.

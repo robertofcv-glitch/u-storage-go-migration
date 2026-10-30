@@ -83,11 +83,26 @@ test("rendered editor manages builtin/custom roles, partial grants, stale saves 
     await stale.close();
     // Builtin names are editable, identities remain stable, and System isn't a delete prohibition.
     const builtin = await roleDefinition("operations");
+    for (const [locale, label] of [["es", "Operaciones"], ["en", "Operations"], ["es-MX", "Operaciones"]]) {
+      await page.goto(`${origin}/admin/dashboard/roles/${builtin.id}?locale=${locale}`);
+      await page.getByRole("heading", { name: label, exact: true }).waitFor();
+      assert.equal(await page.locator("#role-name").inputValue(), builtin.name);
+      assert.ok(await page.locator("#role-name-help").isVisible());
+      assert.equal(await page.getByRole("button", { name: locale.startsWith("es") ? "Guardar rol" : "Save role", exact: true }).isDisabled(), true);
+      // Locale changes must never alter the stored default name.
+      assert.equal((await roleApi(builtin.id)).name, builtin.name);
+    }
     await page.goto(`${origin}/admin/dashboard/roles/${builtin.id}`);
     await page.getByLabel("Name", { exact: true }).fill("Regional dispatch");
     await page.getByRole("button", { name: "Save role", exact: true }).click();
     await page.getByText("Role saved", { exact: true }).waitFor();
     assert.equal((await roleApi(builtin.id)).name, "Regional dispatch");
+    for (const locale of ["es", "en"]) {
+      await page.goto(`${origin}/admin/dashboard/roles/${builtin.id}?locale=${locale}`);
+      await page.getByRole("heading", { name: "Regional dispatch", exact: true }).waitFor();
+      assert.equal(await page.locator("#role-name").inputValue(), "Regional dispatch");
+    }
+    await page.goto(`${origin}/admin/dashboard/roles/${builtin.id}`);
     await page.getByRole("button", { name: "Delete role", exact: true }).waitFor();
     // Duplicate preview is target-specific and never applied merely by opening.
     await page.goto(`${origin}/admin/dashboard/roles/${custom.id}`);

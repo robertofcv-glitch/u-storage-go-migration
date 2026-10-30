@@ -75,6 +75,12 @@ nothing. No policy expansion or production consolidation was applied here.
 
 ## Verification and release boundary
 
+The read-only published-account investigation and its unresolved browser-context
+blocker are documented in `docs/operations-access-investigation.md`. Read-only
+database evidence is separate from authenticated published-page verification.
+The role name input edits the stored name; canonical Operations display labels
+are localized consistently without changing slugs or saved policy.
+
 Run `npm run check` and the registered `platform-roles` validation packet.
 It includes real-API rendered editor tests, backend role lifecycle/concurrency
 and audit rollback tests, selected-role permission tests, Operations

@@ -99,7 +99,7 @@ const labels: Record<string, [string, string]> = {
 
 export default function AdminPlatformRoles() {
   const { i18n } = useTranslation();
-  const es = i18n.language === "es";
+  const es = i18n.language.startsWith("es");
   const qc = useQueryClient();
   const { toast } = useToast();
   const [location, setLocation] = useLocation();
@@ -769,7 +769,7 @@ export default function AdminPlatformRoles() {
                 {es ? "Control de acceso" : "Access control"}
               </p>
               <h1 className="mt-2 text-3xl font-bold sm:text-4xl">
-                {selected?.name || (es ? "Nuevo rol" : "New role")}
+                {selected ? platformRoleLabel(selected, i18n.language) : (es ? "Nuevo rol" : "New role")}
               </h1>
               <p className="mt-2 max-w-xl text-sm text-primary-foreground/80 sm:text-base">
                 {es
@@ -821,10 +821,16 @@ export default function AdminPlatformRoles() {
                     <Label htmlFor="role-name">{es ? "Nombre" : "Name"}</Label>
                     <Input
                       id="role-name"
+                      aria-describedby="role-name-help"
                       value={displayed.name}
                       placeholder={es ? "Ej. Coordinación operativa" : "e.g. Operations coordination"}
                       onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
                     />
+                    <p id="role-name-help" className="text-xs text-muted-foreground">
+                      {es
+                        ? "Nombre guardado. El nombre predeterminado de Operaciones se traduce al mostrarse; los nombres personalizados se conservan."
+                        : "Stored name. The default Operations name is translated for display; custom names are preserved."}
+                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="role-slug">Slug</Label>

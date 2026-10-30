@@ -7,7 +7,7 @@ import { Toaster } from "../../client/src/components/ui/toaster";
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
 
-await i18n.changeLanguage("en");
+await i18n.changeLanguage(new URLSearchParams(window.location.search).get("locale") || "en");
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey, signal }) => {
   const response = await fetch(String(queryKey[0]), { signal });
   if (!response.ok) throw new Error("Could not read role fixture");
