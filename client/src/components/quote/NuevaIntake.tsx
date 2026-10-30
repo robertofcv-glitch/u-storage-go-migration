@@ -207,7 +207,7 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
           <div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{copy(lang, "Intake guardado", "Saved intake")}</p><CardTitle className="mt-1 text-lg text-[#24152e]">{copy(lang, "Solicitud nueva · revisión de entrada", "New request · intake review")}</CardTitle></div>
           <Badge variant="outline" className="border-[#d9d0df] text-[#62556a]">{quote?.isPartial === true ? copy(lang, "Parcial", "Partial") : quote?.isPartial === false ? copy(lang, "Recibida", "Submitted") : notProvided}</Badge>
         </div>
-        <p className="max-w-3xl text-sm text-[#6d6075]">{copy(lang, "Consulta la información original del cliente. Las estimaciones y las coincidencias de disponibilidad son orientativas; todavía no hay fecha final acordada.", "Review the customer's saved request. Estimates and availability matches are indicative; no final move date has been agreed.")}</p>
+        <p className="max-w-3xl text-sm text-[#6d6075]">{copy(lang, "Consulta la información original del cliente. Las estimaciones y las coincidencias de disponibilidad son orientativas; no sustituyen fechas ni compromisos ya acordados.", "Review the customer's saved request. Estimates and availability matches are indicative; they do not replace dates or commitments already agreed.")}</p>
       </CardHeader>
       <CardContent className="space-y-5 p-4 sm:p-5">
         <section aria-labelledby="nueva-contact" className="grid gap-4 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-[1fr_1.5fr]">
@@ -347,12 +347,12 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
     <Card className="border-[#ff6c00]/30 bg-[#fff8f1]">
       <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div><p className="font-semibold text-[#24152e]">{copy(lang, "Tomar responsabilidad de revisión", "Take review ownership")}</p><p className="mt-1 text-sm text-[#6d6075]">{copy(lang, "La acción asigna esta solicitud a tu usuario y la mueve a revisión.", "This assigns the request to your user and moves it into review.")}</p></div>
-        <Button disabled={commercial.isLoading || commercial.isError || commercial.data?.stage !== "submitted_new" || !!commercial.data?.intakeBlockedReason || claim.isPending} onClick={() => { setConfirmed(false); setConflictOwner(undefined); setClaimOpen(true); }}>
+        <Button disabled={commercial.isLoading || commercial.isError || commercial.data?.stage !== "submitted_new" || claim.isPending} onClick={() => { setConfirmed(false); setConflictOwner(undefined); setClaimOpen(true); }}>
           <Check className="mr-2 h-4 w-4" />{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Pasar a Revisión", "Move to review")}
         </Button>
       </CardContent>
       {commercial.isError && <p role="alert" className="px-4 pb-4 text-sm text-destructive">{copy(lang, "No se pudo verificar la etapa comercial.", "Could not verify commercial stage.")}</p>}
-      {commercial.data?.intakeBlockedReason && <p role="status" className="px-4 pb-4 text-sm">{copy(lang, "Los compromisos comerciales, fondos o servicios existentes bloquean la revisión de entrada. Consulta Finanzas y Actividad para revisar la evidencia sin modificarla.", "Existing commitments, funds or services block intake review. Check Finance and Activity to review the evidence without changing it.")}</p>}
+      <p className="px-4 pb-4 text-sm">{copy(lang, "Entrar a revisión no modifica ofertas, pagos, servicios ni compromisos existentes. Las acciones posteriores conservan sus validaciones.", "Entering review does not change existing offers, payments, services or commitments. Later actions retain their safeguards.")}</p>
       {claim.error && <p role="alert" className="px-4 pb-4 text-sm text-destructive">{claim.error.message}<span className="mt-1 block text-[#6d6075]">{copy(lang, "Responsable actual", "Current owner")}: {currentOwnerName}{currentOwner?.email && currentOwner?.fullName ? ` · ${currentOwner.email}` : ""}</span></p>}
     </Card>
     <Dialog open={claimOpen} onOpenChange={open => { setClaimOpen(open); if (!open) setConfirmed(false); }}>
@@ -361,7 +361,7 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
         <div className="rounded-lg border bg-muted/40 p-3 text-sm"><p className="font-medium">{copy(lang, "Responsable registrado", "Current owner")}</p><p>{currentOwnerName}</p>{currentOwner?.email && currentOwner.fullName && <p className="text-muted-foreground">{currentOwner.email}</p>}</div>
         <label className="flex cursor-pointer items-start gap-3 text-sm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><span>{copy(lang, "Entiendo que esta acción me asignará la revisión y cambiará la etapa comercial.", "I understand this will assign the review to me and change the commercial stage.")}</span></label>
         {claim.error && <p role="alert" className="text-sm text-destructive">{claim.error.message}<span className="mt-1 block text-[#6d6075]">{copy(lang, "Responsable actual", "Current owner")}: {currentOwnerName}</span></p>}
-        <DialogFooter><Button variant="outline" onClick={() => setClaimOpen(false)}>{copy(lang, "Cancelar", "Cancel")}</Button><Button disabled={!confirmed || claim.isPending || commercial.isError || !!commercial.data?.intakeBlockedReason || commercial.data?.stage !== "submitted_new"} onClick={() => claim.mutate()}>{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Confirmar y reclamar", "Confirm and claim")}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => setClaimOpen(false)}>{copy(lang, "Cancelar", "Cancel")}</Button><Button disabled={!confirmed || claim.isPending || commercial.isFetching || commercial.isError || commercial.data?.stage !== "submitted_new"} onClick={() => claim.mutate()}>{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Confirmar y reclamar", "Confirm and claim")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;

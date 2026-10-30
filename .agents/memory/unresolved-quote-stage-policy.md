@@ -13,11 +13,37 @@ again after the missing-evidence warning explicitly refused Nueva allocation.
 **How to apply:** This supersedes the blanket historical-review-stage policy for
 unresolved submitted quotes. Separate successful quote loading and workflow
 placement from optional evidence readiness in list, detail, filters and Kanban.
-Keep evidence warnings and strict mutation/payment/service guards; a Nueva label
+Keep evidence warnings and strict downstream payment/service guards; a Nueva label
 is not proof of no obligations. Preserve verified formal stages, explicit
 completed-stage proof requirements and drafts. A failed quote-list request is
 still an error, not an empty/new record. Do not run a live backfill without its
 existing target-specific approval.
+
+Authorized staff may claim any submitted Nueva for En revisión despite existing
+offers, funds, services or outcome evidence. Optional evidence-read failure must
+not block the core stage/owner transaction. This exception is only review entry,
+not reopening, submission, financial reconciliation or frozen-offer edit authority.
+
+**Why:** The owner explicitly superseded obligation-based review-entry restrictions.
+
+**How to apply:** Keep permission, owner acknowledgment, locking, version checks,
+idempotency and audit requirements. Retain verified other stages and all existing
+obligations. Review editing must distinguish commitments retained at entry from
+new offers prepared later; otherwise a normal review label can unlock an old
+frozen agreement. Never apply the reviewed migration to a live target without
+separate approval.
+
+Optional-table independence must be verified against installed database guards,
+not just application code or schema metadata.
+
+**Why:** PostgreSQL resolves subqueries in compound guard conditions even when a
+different boolean term appears to exclude that branch. An unrelated completion
+lookup can therefore break a core-only review update when optional tables are absent.
+
+**How to apply:** Rehearse explicit and unresolved review claims with optional
+tables removed on disposable databases, preserving all later-stage guard tests.
+Use procedural isolation for irrelevant evidence branches rather than relying
+on boolean short-circuit evaluation.
 
 Fallback initialization is a classification correction, not a new customer
 submission. Keep it separate from submission/conversion evidence and retain

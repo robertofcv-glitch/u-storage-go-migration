@@ -15,6 +15,8 @@ test("commercial foundation guards all writers and atomically appends audit", as
   const [legacy] = await db.insert(quotes).values({ fromAddress: "Historical origin", toAddress: "Historical destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowStatus: "unknown_custom_legacy", isPartial: false }).returning();
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0072_review_entry_ownership.sql", "utf8")));
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy.id) }))?.commercialStage, null, "DDL never backfills historical truth");
   const [actor] = await db.insert(users).values({ fullName: "Synthetic admin", userType: "admin" }).returning();
   await db.insert(userRoles).values({ userId: actor.id, role: "admin", isActive: true });

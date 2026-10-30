@@ -39,7 +39,7 @@ test("detail evidence failure recovers to historical Nueva without a mutation in
       reads++;
       return route.fulfill({ status: available ? 200 : 503, json: available ? {
         stage: "submitted_new", fallback: true, version: 1, ownerId: null,
-        safeguards: {}, transitions: [], audit: [], intakeBlockedReason: null,
+        safeguards: { evidenceUnavailable: true }, transitions: [], audit: [], intakeBlockedReason: null,
       } : { code: "commercial_evidence_schema_unavailable" } });
     }
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "admin-fixture",
@@ -67,7 +67,10 @@ test("detail evidence failure recovers to historical Nueva without a mutation in
         .getByRole("button", { name: es ? "Reintentar" : "Retry", exact: true }).click();
       await page.getByTestId("historical-evidence-warning").waitFor();
       assert.ok(reads > before);
-      await page.getByRole("button", { name: es ? "Pasar a Revisión" : "Move to review", exact: true }).waitFor();
+      const reviewEntry = page.getByRole("button", { name: es ? "Pasar a Revisión" : "Move to review", exact: true });
+      await reviewEntry.waitFor();
+      assert.equal(await reviewEntry.isEnabled(), true, "optional evidence warning cannot prevent ownership");
+      assert.equal(await page.getByText(/if there are no outstanding commitments|si no hay compromisos pendientes/).count(), 0);
       assert.equal(await page.getByText(es ? "Etapa no verificada" : "Stage unverified", { exact: true }).count(), 0);
     }
     assert.deepEqual(mutations, []);

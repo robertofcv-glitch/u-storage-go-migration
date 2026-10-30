@@ -290,6 +290,11 @@ export async function recalculateReviewedQuoteEstimate(input: {
     if (service || stage !== QUOTE_STAGE.UNDER_REVIEW) {
       throw new ServiceOperationError(service ? "Quote has an operational service" : `Quote is ${stage} and cannot be recalculated`, 409);
     }
+    const { commercialEvidence, retainedReviewOfferLocked } = await import("./quoteLifecycle");
+    const evidence = await commercialEvidence(tx, quote);
+    if (evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || evidence.hasOutcomeEvidence ||
+      await retainedReviewOfferLocked(tx, quote))
+      throw new ServiceOperationError("Existing commitments remain protected; review ownership does not authorize recalculation", 409);
     if (quote.quoteReviewVersion !== input.expectedReviewVersion) {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
     }

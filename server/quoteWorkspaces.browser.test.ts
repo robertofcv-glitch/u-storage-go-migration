@@ -416,7 +416,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         intakeBlocked = true;
         await page.reload();
         await checkLifecycle(lang, "submitted_new");
-        assert.equal(await button.isEnabled(), false, "New classification must not remove obligation-specific restrictions");
+        assert.equal(await button.isEnabled(), true, "retained obligations do not block review ownership");
         intakeBlocked = false;
       }
       legacyFallback = false;

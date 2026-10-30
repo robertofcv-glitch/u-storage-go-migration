@@ -23,7 +23,7 @@ import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConf
 import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./serviceOperations";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });

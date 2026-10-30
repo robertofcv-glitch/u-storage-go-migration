@@ -16,6 +16,7 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
   await seedCityTimeFixture(pool);
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
   await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
+   await db.execute(sql.raw(await readFile("migrations/0072_review_entry_ownership.sql", "utf8")));
   const makeActor = async (name: string, role: string, manage = true) => {
     const [user] = await db.insert(users).values({ fullName: name, userType: "admin", isActive: true }).returning();
     await db.insert(userRoles).values({ userId: user.id, role, isActive: true });
@@ -113,6 +114,43 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
     assert.equal(stale.status, 409);
     assert.equal((await stale.json()).currentOwner.id, sales.id);
     assert.equal((await post(sales.id, { ...payload, actorId: alice.id, key: "http-spoofed-actor" })).status, 400);
+     const optional = await create();
+     await db.execute(sql`ALTER TABLE quote_finance_events RENAME TO fixture_retained_finance_events`);
+     try {
+       const read = await fetch(`${base}/${optional.id}/commercial`, { headers: headers(sales.id) });
+       assert.equal(read.status, 200);
+       const projection = await read.json();
+       assert.equal(projection.stage, "submitted_new");
+       assert.equal(projection.version, optional.commercialVersion);
+       assert.equal(projection.owner.id, alice.id);
+       assert.equal(projection.intakeBlockedReason, null);
+       const { actorId, quoteId, ...body } = command(optional, sales.id, "missing-optional-table");
+       const save = await post(sales.id, body, optional.id);
+       assert.equal(save.status, 200, await save.clone().text());
+       const reload = await (await fetch(`${base}/${optional.id}/commercial`, { headers: headers(sales.id) })).json();
+       assert.equal(reload.stage, "under_review");
+       assert.equal(reload.owner.id, sales.id);
+     } finally {
+       await db.execute(sql`ALTER TABLE fixture_retained_finance_events RENAME TO quote_finance_events`);
+     }
+     const rollback = await create();
+     await db.execute(sql.raw(`CREATE FUNCTION fixture_reject_claim_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN IF NEW.action_type='claim_to_review' THEN RAISE EXCEPTION 'Synthetic audit failure'; END IF; RETURN NEW; END $$;
+       CREATE TRIGGER fixture_reject_claim_audit BEFORE INSERT ON quote_activity_log
+       FOR EACH ROW EXECUTE FUNCTION fixture_reject_claim_audit()`));
+     const { actorId: rollbackActor, quoteId: rollbackId, ...rollbackBody } = command(rollback, sales.id, "retry-audit-failure");
+     try {
+       const failed = await post(sales.id, rollbackBody, rollback.id);
+       assert.equal(failed.status, 500, "failed saving/auditing must not report success");
+       const afterFailure = (await db.query.quotes.findFirst({ where: eq(quotes.id, rollback.id) }))!;
+       assert.equal(afterFailure.commercialStage, "submitted_new");
+       assert.equal(afterFailure.followUpOwnerId, alice.id);
+       assert.equal(afterFailure.commercialVersion, rollback.commercialVersion);
+       assert.equal((await db.select().from(quoteBusinessActions).where(eq(quoteBusinessActions.quoteId, rollback.id))).length, 0);
+     } finally {
+       await db.execute(sql.raw("DROP TRIGGER fixture_reject_claim_audit ON quote_activity_log; DROP FUNCTION fixture_reject_claim_audit()"));
+     }
+     assert.equal((await post(sales.id, rollbackBody, rollback.id)).status, 200, "same key remains retryable after rollback");
     // Commercial access permits only this minimal read, not dispatch APIs.
     const freshSaved = (await db.query.quotes.findFirst({ where: eq(quotes.id, fresh.id) }))!;
     await db.update(quotes).set({ finalReview: { ...freshSaved.finalReview, preparationDraft: cityAppointmentFixture } }).where(eq(quotes.id, fresh.id));

@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteCustomerDecisions,
-  operationalServices, serviceCollections, quoteActivityLog, quoteAuditEvents, quoteStatusHistory, quoteFinanceEvents } from "@shared/schema";
+   operationalServices, serviceCollections, quoteActivityLog, quoteAuditEvents, quoteStatusHistory, quoteFinanceEvents,
+   quoteServiceCompletions, quoteCancellations } from "@shared/schema";
 import { commercialEvidence, commercialQuoteReadProjection, quoteCommand } from "./quoteLifecycle";
 import { classifyHistoricalQuote } from "@shared/quoteLifecycle";
 import { storage } from "../storage";
@@ -22,10 +23,10 @@ test("unresolved classification and guarded intake initialization retain obligat
   await db.insert(adminPermissions).values({ userId: actor.id, isSuperAdmin: true, canManageQuotes: true });
   const oldTime = new Date("2020-01-02T12:00:00Z");
   // Before guard installation: these are synthetic legacy rows, not a backfill.
-  const legacy = await db.insert(quotes).values(Array.from({ length: 17 }, (_, n) => ({
+   const legacy = await db.insert(quotes).values(Array.from({ length: 21 }, (_, n) => ({
     id: `legacy-${n}`, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
-    homeSize: "studio", serviceMode: "general_point_to_point", isPartial: n === 3,
-    commercialStage: n === 1 ? "invalid-stage" : null, workflowStatus: n === 2 ? "completed" : "unknown_legacy",
+     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: n === 3,
+     commercialStage: n === 1 ? "invalid-stage" : [18, 20].includes(n) ? "submitted_new" : null, workflowStatus: n === 2 ? "completed" : "unknown_legacy",
     quoteOrigin: "manual_admin",
     createdByAdminId: actor.id, actingEmployeeId: actor.id, createdAt: oldTime, updatedAt: oldTime,
     priceProposalVersion: 1, priceProposalAmount: "100.00", priceProposalCurrency: "MXN",
@@ -48,16 +49,30 @@ test("unresolved classification and guarded intake initialization retain obligat
     currency: "MXN", sentBy: actor.id, snapshot: { quote: { contactEmail: "synthetic@example.test" } } as any });
   await db.insert(quoteFinanceEvents).values({ quoteId: legacy[16].id, type: "toku.chargeback",
     reason: "synthetic-reversal-with-incomplete-receipt-history", data: {} });
+   const refundedOffer = await offerFor(legacy[17]);
+   const [refundedService] = await db.insert(operationalServices).values({ quoteId: legacy[17].id, snapshot: {} }).returning();
+   await db.insert(serviceCollections).values({ serviceId: refundedService.id, offerRevisionId: refundedOffer.id,
+     status: "refunded", amount: "100.00", currency: "MXN", method: "bank_transfer", verifiedAt: oldTime });
+   await db.insert(quoteCancellations).values({ quoteId: legacy[18].id, status: "cancelled", reasonCode: "synthetic",
+     reason: "Synthetic retained cancellation", initiator: "customer", requestedBy: actor.id, evidenceReference: "synthetic",
+     policy: {}, calculation: {}, refundStatus: "pending", refundAmount: "100.00" });
+   const [completedService] = await db.insert(operationalServices).values({ quoteId: legacy[19].id, snapshot: {} }).returning();
+   await db.insert(quoteServiceCompletions).values({ quoteId: legacy[19].id, serviceId: completedService.id,
+     actorId: actor.id, evidenceReference: "synthetic-retained-performance" });
+   const explicitSent = await offerFor(legacy[20]);
+   await db.insert(quoteCustomerDecisions).values({ quoteId: legacy[20].id, offerRevisionId: explicitSent.id,
+     decision: "offer_sent", actorId: actor.id });
   // A previous-version sent commitment must block a destructive intake restart.
   const oldOffer = await offerFor(legacy[9]);
   await db.insert(quoteCustomerDecisions).values({ quoteId: legacy[9].id, offerRevisionId: oldOffer.id, decision: "offer_sent", actorId: actor.id });
   await db.update(quotes).set({ priceProposalVersion: 2 }).where(eq(quotes.id, legacy[9].id));
   legacy[9] = (await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[9].id) }))!;
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
-    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql"])
+     "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql",
+     "0072_review_entry_ownership.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
   // Migration is idempotent and never rewrites any quote.
-  await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
+   await db.execute(sql.raw(await readFile("migrations/0072_review_entry_ownership.sql", "utf8")));
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[0].id) }))!.commercialStage, null);
   const state = async (q: any) => classifyHistoricalQuote(q, await commercialEvidence(db, q));
   for (const n of [0, 1, 2, 5, 6, 8, 9]) assert.equal((await state(legacy[n])).stage, "submitted_new", String(n));
@@ -75,10 +90,38 @@ test("unresolved classification and guarded intake initialization retain obligat
   const command = (q: any, key: string, actorId = actor.id) => ({
     quoteId: q.id, actorId, command: "claim_review" as const, expectedVersion: q.commercialVersion, key, reason: "claim_to_review",
   });
-  for (const n of [3, 4, 5, 6, 7, 8, 9, 15, 16]) {
+   for (const n of [3, 4, 7]) {
     await assert.rejects(quoteCommand(command(legacy[n], `blocked-${n}`)));
     assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[n].id) }))!.commercialStage, null);
   }
+   const obligations = async () => (await db.execute(sql`select
+     (select jsonb_agg(to_jsonb(o) order by id) from quote_offer_revisions o) offers,
+     (select jsonb_agg(to_jsonb(d) order by id) from quote_customer_decisions d) decisions,
+     (select jsonb_agg(to_jsonb(s) order by id) from operational_services s) services,
+     (select jsonb_agg(to_jsonb(c) order by id) from service_collections c) collections,
+     (select jsonb_agg(to_jsonb(f) order by id) from quote_finance_events f) finance,
+     (select jsonb_agg(to_jsonb(c) order by id) from quote_cancellations c) cancellations,
+     (select jsonb_agg(to_jsonb(c) order by id) from quote_service_completions c) completions`)).rows;
+   const retained = await obligations();
+   for (const n of [5, 6, 8, 9, 15, 16, 17, 18, 19, 20]) {
+     const result = await quoteCommand(command(legacy[n], `retained-${n}`));
+     assert.equal(result.commercialStage, "under_review");
+     assert.equal(result.followUpOwnerId, actor.id);
+     const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[n].id) }))!;
+     const unchanged = (row: any) => Object.fromEntries(Object.entries(row).filter(([key]) =>
+       !["commercialStage", "commercialVersion", "workflowStatus", "followUpOwnerId", "updatedAt"].includes(key)));
+     assert.deepEqual(unchanged(saved), unchanged(legacy[n]), "only workflow, ownership and their version/timestamp can change");
+   }
+   assert.deepEqual(await obligations(), retained, "review ownership cannot rewrite retained obligations");
+   const { retainedReviewOfferLocked } = await import("./quoteLifecycle");
+   assert.equal(await retainedReviewOfferLocked(db, legacy[15]), true);
+   const { saveFinalReview } = await import("./finalOffers");
+   const frozenClaim = (await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[15].id) }))!;
+   await assert.rejects(saveFinalReview(frozenClaim.id, {
+     expectedReviewVersion: frozenClaim.quoteReviewVersion,
+     details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" },
+     contactOutcome: "", validate: [],
+   }, actor.id), /commitments/);
   await assert.rejects(quoteCommand(command(legacy[0], "permission-denied", denied.id)), /capability/);
   await assert.rejects(quoteCommand({ ...command(legacy[0], "generic-bypass"), command: "transition", toStage: "under_review" }), /claim-to-review/);
   await assert.rejects(db.update(quotes).set({ commercialStage: "submitted_new" }).where(eq(quotes.id, legacy[0].id)));
@@ -139,7 +182,8 @@ test("unresolved classification and guarded intake initialization retain obligat
     await ready;
     const claim = quoteCommand(command(legacy[n], `late-evidence-${n}`));
     release(); await change;
-    await assert.rejects(claim, stageChange ? /changed/ : /obligations/);
+     if (stageChange) await assert.rejects(claim, /changed/);
+     else assert.equal((await claim).commercialStage, "under_review");
   }
   let paymentAcquired!: () => void, releasePayment!: () => void;
   const paymentReady = new Promise<void>(r => { paymentAcquired = r; });
@@ -154,13 +198,14 @@ test("unresolved classification and guarded intake initialization retain obligat
   await paymentReady;
   const paymentClaim = quoteCommand(command(legacy[13], "late-payment-claim"));
   releasePayment(); await latePayment;
-  await assert.rejects(paymentClaim, /obligations/);
+   assert.equal((await paymentClaim).commercialStage, "under_review");
   await db.execute(sql`ALTER TABLE quote_finance_events RENAME COLUMN type TO fixture_retained_type`);
   await assert.rejects(commercialEvidence(db, legacy[12]));
   assert.equal((await commercialQuoteReadProjection(legacy[12])).commercialState, "submitted_new");
   assert.equal((await commercialQuoteReadProjection(legacy[12])).commercialEvidenceUnavailable, true);
-  await assert.rejects(quoteCommand(command(legacy[12], "incomplete-evidence")));
-  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[12].id) }))!.commercialStage, null);
+   const incompleteClaim = command(legacy[12], "incomplete-evidence");
+   assert.equal((await quoteCommand(incompleteClaim)).commercialStage, "under_review");
+   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, legacy[12].id) }))!.followUpOwnerId, actor.id);
   await db.execute(sql`ALTER TABLE quote_finance_events RENAME COLUMN fixture_retained_type TO type`);
-  assert.equal((await quoteCommand(command(legacy[12], "retry-after-repair"))).commercialStage, "under_review");
+   assert.equal((await quoteCommand(incompleteClaim)).commercialStage, "under_review");
 });

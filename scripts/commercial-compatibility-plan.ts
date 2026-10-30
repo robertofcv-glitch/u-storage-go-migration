@@ -15,4 +15,5 @@ export const commercialCompatibilityMigrations = [
   "0062_service_execution.sql",
   "0063_commercial_outcomes.sql",
   "0064_unresolved_quote_intake.sql",
+  "0072_review_entry_ownership.sql",
 ] as const;

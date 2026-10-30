@@ -5355,8 +5355,9 @@ export async function registerRoutes(
       .from(quoteAddOns).innerJoin(addOns, eq(quoteAddOns.addOnId, addOns.id)).where(eq(quoteAddOns.quoteId, quoteId));
     const stage = await commercialQuoteState(quote);
     const evidence = await commercialEvidence(db, quote);
+    const retainedOffer = await (await import("./services/quoteLifecycle")).retainedReviewOfferLocked(db, quote);
     const editable = (["draft", "under_review"] as string[]).includes(stage) && !service &&
-      !evidence.hasFundsOrUncertainty && !evidence.hasSentCommitment;
+      !evidence.hasFundsOrUncertainty && !evidence.hasSentCommitment && !evidence.hasOutcomeEvidence && !retainedOffer;
     return {
       quote: { ...quote, inventoryItems: items, services: selectedServices, addOns: selectedAddOns },
       editable,
@@ -5396,7 +5397,9 @@ export async function registerRoutes(
         const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
         const evidence = await commercialEvidence(tx, quote);
         const stage = quote.isPartial ? "draft" : quote.commercialStage;
-        if (service || evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || !(["draft", "under_review"] as any[]).includes(stage)) {
+        if (service || evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || evidence.hasOutcomeEvidence ||
+          await (await import("./services/quoteLifecycle")).retainedReviewOfferLocked(tx, quote) ||
+          !(["draft", "under_review"] as any[]).includes(stage)) {
           throw Object.assign(new Error(service ? "Quote has an operational service" : `Quote is ${stage} and cannot be edited`), { status: 409 });
         }
         if (quote.quoteReviewVersion !== body.expectedReviewVersion) {

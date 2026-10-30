@@ -5,7 +5,7 @@ import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
   quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
 import { z } from "zod";
-import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
+import { commercialEvidence, retainedReviewOfferLocked, setAuditActor } from "./quoteLifecycle";
 import { finalOfferPdf } from "../finalOfferPdf";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { inboxPool, sharedMailboxKey } from "./supportInboxStore";
@@ -113,7 +113,8 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, body.expectedReviewVersion);
     const e = await commercialEvidence(tx, q);
-    if (e.service) fail("Resolve the linked service before reviewing");
+    if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
+      fail("Existing commitments remain protected; review ownership does not authorize editing them");
     const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
     const finalReview = { ...q.finalReview, fingerprintVersion: selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : Math.max(2, q.finalReview?.fingerprintVersion || 1), details: body.details, contactOutcome: body.contactOutcome,
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
@@ -162,6 +163,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
   return db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
+    if (await retainedReviewOfferLocked(tx, q))
+      fail("Existing frozen commitments remain protected; use controlled reopening before replacing an offer");
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");
     await revalidateQuoteCoverage(q,tx);
     let sourcing;

@@ -87,8 +87,8 @@ export function transitionBlockedReason(from: CommercialState, to: CommercialSta
 }
 
 /** A fallback is workflow classification, never a new submission or evidence of
- * no obligations. Mutation callers must load authoritative evidence first;
- * read-only projections may classify with evidence explicitly unavailable. */
+ * no obligations. Review entry tolerates unavailable optional evidence; later
+ * commercial commands must still load their own authoritative evidence. */
 export function classifyHistoricalQuote(q: {
   isPartial?: boolean | null; workflowStatus?: string | null; commercialStage?: string | null;
 }, e: Pick<LifecycleEvidence, "currentSend" | "fullyPaid" | "successfulServiceCompletion" | "cancelled" | "previouslyConfirmed">): { stage: CommercialState; ambiguous: boolean; reason: string; fallback?: boolean } {

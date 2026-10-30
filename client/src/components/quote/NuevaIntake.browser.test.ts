@@ -57,7 +57,8 @@ test("Nueva intake renders complete and missing records in both languages, with 
         stage = "under_review";
         return route.fulfill({ json: { id: "nueva-fixture", commercialStage: stage, commercialVersion: 8, followUpOwnerId: "signed-in", owner: { id: "signed-in", fullName: "Signed-in reviewer", email: "reviewer@example.test" } } });
       }
-      return route.fulfill({ json: { stage, version: commercialVersion, ownerId: "owner-current" } });
+       return route.fulfill({ json: { stage, version: commercialVersion, ownerId: "owner-current",
+         intakeBlockedReason: "Existing obligations retained", safeguards: { evidenceUnavailable: true } } });
     }
     if (url.pathname.endsWith("/final-review")) return route.fulfill({ json: missingMode ? { details: {}, contactOutcome: null } : { details: { originAccess: "Elevator at origin", destinationAccess: "Three flights of stairs", agreedHours: "Morning", specialRequirements: "Call on arrival" }, contactOutcome: "Not yet contacted" } });
     if (url.pathname.endsWith("/attachments")) return route.fulfill({ json: { attachments: [{ id: "attachment-1", fileName: "inventory.pdf", mimeType: "application/pdf", fileSize: 2048, createdAt: "2026-10-01T12:00:00Z" }] } });
@@ -104,6 +105,9 @@ test("Nueva intake renders complete and missing records in both languages, with 
     await page.getByText("Evidence freshness unknown").waitFor();
     assert.match(await page.getByText(/Availability candidates/).textContent() || "", /Availability candidates/);
     assert.equal(await page.getByRole("button", { name: "Move to review" }).count(), 1);
+     assert.equal(await page.getByRole("button", { name: "Move to review" }).isEnabled(), true,
+       "optional evidence and retained obligations cannot disable entry");
+     assert.equal(await page.getByText(/Existing commitments, funds or services block/).count(), 0);
 
     const previewRequest = context.waitForEvent("request", request => request.url().includes("/attachments/attachment-1/content"));
     await page.getByRole("button", { name: "Preview" }).click();

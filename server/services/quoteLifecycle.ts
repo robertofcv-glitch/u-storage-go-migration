@@ -19,15 +19,23 @@ export async function commercialQuoteState(quote: any) {
 
 /** Workflow placement is separate from evidence readiness. Submitted records
  * without a formal stage start in Nueva even during an optional schema outage.
- * This is not evidence of no obligations; mutation paths remain strict.
+ * This is not evidence of no obligations; downstream commercial commands remain strict.
  */
 export async function commercialQuoteReadProjection(quote: any, schemaReady?: boolean) {
    const needsEvidence = quote.commercialStage === "completed" || (!quote.isPartial && quote.commercialStage !== "draft" &&
      !COMMERCIAL_STAGES.includes(quote.commercialStage));
-  const available = !needsEvidence || (schemaReady ?? await commercialReadSchemaReady());
-  const evidence = needsEvidence && available
-    ? await commercialEvidence(db, quote)
-    : { currentSend: false, fullyPaid: false, previouslyConfirmed: !!quote.commercialConfirmedAt };
+   let available = !needsEvidence;
+   let evidence: any = { currentSend: false, fullyPaid: false, previouslyConfirmed: !!quote.commercialConfirmedAt };
+   if (needsEvidence) {
+     try {
+       available = schemaReady ?? await commercialReadSchemaReady();
+       if (available) evidence = await commercialEvidence(db, quote);
+     } catch {
+       // Optional verification is not the core workflow read. Never report its
+       // absence as proof that financial or operational obligations do not exist.
+       available = false;
+     }
+   }
   const classification = classifyHistoricalQuote(quote, evidence);
   return {
     commercialState: classification.stage,
@@ -87,6 +95,30 @@ export async function commercialEvidence(tx: any, quote: any) {
 export async function setAuditActor(tx: any, actorId: string | null, reason?: string) {
   await tx.execute(sql`select set_config('app.quote_actor', ${actorId || ""}, true),
     set_config('app.quote_reason', ${reason || ""}, true)`);
+}
+
+/** Review entry is not controlled reopening. A pre-entry frozen revision must
+ * stay locked, even though the workflow now says under_review. Normal offers
+ * prepared after an ordinary claim are not locked by this transition policy. */
+export async function retainedReviewOfferLocked(tx: any, quote: any): Promise<boolean> {
+  const claim = await tx.query.quoteActivityLog.findFirst({ where: and(
+    eq(quoteActivityLog.quoteId, quote.id), eq(quoteActivityLog.actionType, "claim_to_review"),
+  ), orderBy: desc(quoteActivityLog.createdAt) });
+  const throughVersion = claim?.metadata?.retainedOfferThroughVersion;
+  if (!Number.isSafeInteger(throughVersion)) return false;
+  const retained = await tx.select().from(quoteOfferRevisions).where(and(
+    eq(quoteOfferRevisions.quoteId, quote.id),
+    sql`(${quoteOfferRevisions.version} <= ${throughVersion} OR coalesce(${quoteOfferRevisions.preparedAt}, ${quoteOfferRevisions.sentAt}) <=
+      (select created_at from quote_activity_log where id = ${claim.id}))`,
+    sql`${quoteOfferRevisions.snapshot} is not null`,
+  ));
+  for (const offer of retained) {
+    const state = await tx.query.quoteFinalOfferStates.findFirst({
+      where: eq(quoteFinalOfferStates.offerRevisionId, offer.id),
+    });
+    if (!state?.supersededAt) return true;
+  }
+  return false;
 }
 
 /** Called only inside the locked, readiness-validated operational perform command.
@@ -198,14 +230,22 @@ export async function quoteCommand(input: {
       });
       result = quote;
     } else if (input.command === "claim_review") {
-      const evidence = await commercialEvidence(tx, quote);
-      const classification = classifyHistoricalQuote(quote, evidence);
+      let classification = classifyHistoricalQuote(quote, {
+        currentSend: false, fullyPaid: false, previouslyConfirmed: !!quote.commercialConfirmedAt,
+      });
+      if (classification.fallback) {
+        // Preserve positively verified historical stages when evidence can be
+        // read, but optional verification must never be required to claim Nueva.
+        // A savepoint prevents a failed optional SELECT aborting the core write.
+        try {
+          classification = await tx.transaction(async optional =>
+            classifyHistoricalQuote(quote, await commercialEvidence(optional, quote)));
+        } catch { /* unresolved Nueva remains claimable; downstream checks stay strict */ }
+      }
       if (quote.isPartial || classification.stage !== "submitted_new")
         throw new QuoteLifecycleError("Only a verified submitted New quote can be claimed for review", 409, {
           currentOwner: owner, commercialVersion: quote.commercialVersion, commercialStage: quote.commercialStage,
         });
-      if (evidence.service || evidence.hasOutcomeEvidence || evidence.hasFrozenOffer || evidence.hasSentCommitment || evidence.currentSend || evidence.fullyPaid || evidence.hasFundsOrUncertainty)
-        throw new QuoteLifecycleError("Existing commercial or operational obligations prevent an intake claim");
       if (classification.fallback) {
         // Explicit command only: keep the legacy workflow/timestamps intact,
         // and never append a submission/conversion event.
@@ -231,7 +271,8 @@ export async function quoteCommand(input: {
       await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: input.actorId, actorType: "admin",
         actionType: "claim_to_review", description: "Request claimed for review", descriptionEs: "Solicitud tomada para revisión",
         metadata: { previousOwnerId: quote.followUpOwnerId, followUpOwnerId: input.actorId, reason: input.reason,
-          fromStage: "submitted_new", toStage: "under_review" } });
+           fromStage: "submitted_new", toStage: "under_review",
+           retainedOfferThroughVersion: Number.isSafeInteger(quote.priceProposalVersion) ? quote.priceProposalVersion : 0 } });
     } else if (input.command === "assign") {
       if (input.ownerId && !(await eligibleQuoteOwners()).some(u => u.id === input.ownerId))
         throw new QuoteLifecycleError("Owner must be an active admin with quote access", 400);

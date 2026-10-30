@@ -106,15 +106,19 @@ export function registerServiceOperationsRouter() {
     try {
       const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!quote) return res.status(404).json({ message: "Quote not found" });
-      if (!await commercialReadSchemaReady()) {
+      const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
+        columns: { id: true, fullName: true, email: true } }) : null;
+      const core = async () => {
         const projection = await commercialQuoteReadProjection(quote, false);
         return res.json({
-          ...projection, stage: projection.commercialState, version: quote.commercialVersion,
-          ownerId: quote.followUpOwnerId, owner: null, fullyPaid: null,
+          ...projection, commercialEvidenceUnavailable: true, stage: projection.commercialState, version: quote.commercialVersion,
+          ownerId: quote.followUpOwnerId, owner, fullyPaid: null,
           transitions: [], safeguards: { evidenceUnavailable: true }, audit: [],
-          intakeBlockedReason: "La verificación de evidencia está pendiente; las acciones comerciales siguen protegidas. / Evidence verification is pending; commercial actions remain protected.",
+          intakeBlockedReason: null,
         });
-      }
+      };
+      try {
+      if (!await commercialReadSchemaReady()) return core();
       const evidence = await commercialEvidence(db, quote);
       const classification = classifyHistoricalQuote(quote, evidence);
       const audit = await db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quote.id)).orderBy(desc(quoteAuditEvents.createdAt)).limit(100);
@@ -122,8 +126,6 @@ export function registerServiceOperationsRouter() {
         eq(quoteCancellationAuthorizations.quoteId, quote.id), eq(quoteCancellationAuthorizations.expectedVersion, quote.commercialVersion),
         eq(quoteCancellationAuthorizations.approvedBy, getActiveUserId(req)!),
       ) });
-      const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
-        columns: { id: true, fullName: true, email: true } }) : null;
        const completion = await db.query.quoteServiceCompletions.findFirst({ where: eq(quoteServiceCompletions.quoteId, quote.id) });
        res.json({ ...classification, completion, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
@@ -136,13 +138,16 @@ export function registerServiceOperationsRouter() {
           hasSentCommitment: evidence.hasSentCommitment,
           linkedService: !!evidence.service,
         },
-        intakeBlockedReason: classification.stage === "submitted_new" &&
-          (evidence.service || evidence.hasOutcomeEvidence || evidence.hasFrozenOffer || evidence.hasSentCommitment || evidence.hasFundsOrUncertainty || evidence.fullyPaid)
-          ? "Existing commercial or operational obligations prevent an intake claim" : null,
+        intakeBlockedReason: null,
         reopenBlockedReason: evidence.hasFundsOrUncertainty || evidence.service
           ? "Financial or operational obligations must be resolved before reopening" : null,
         paidCancellationAuthorization: approval ? { id: approval.id, policyVersion: approval.policyVersion } : null,
         audit });
+      } catch {
+        // The quote, version and owner above are core reads and must succeed.
+        // Optional commercial evidence failure does not disable intake ownership.
+        return core();
+      }
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {

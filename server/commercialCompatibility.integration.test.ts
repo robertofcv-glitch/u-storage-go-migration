@@ -24,7 +24,9 @@ test("retained 88-gap schema repairs forward with guarded review and no historic
     // argument or reusable production migration executor.
     await db.transaction(async tx => {
       for (const file of commercialCompatibilityMigrations)
-        await tx.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
+         await tx.execute(sql.raw(await readFile(`migrations/${file}`, "utf8"))).catch((error: any) => {
+           throw new Error(`${file}: ${error.cause?.message}`, { cause: error });
+         });
     });
   };
   const gaps = async () => {
@@ -101,11 +103,16 @@ test("retained 88-gap schema repairs forward with guarded review and no historic
     assert.equal(list.find(q => q.id === "explicit")?.commercialState, "under_review");
     assert.equal(list.find(q => q.id === "sent")?.commercialState, "sent");
     assert.equal((await storage.getAdminQuotesList("submitted_new")).length, 4);
-    for (const id of ["linked", "funds", "sent", "draft", "explicit"]) {
+     for (const id of ["sent", "draft", "explicit"]) {
       const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, id) }))!;
       await assert.rejects(quoteCommand({ quoteId: id, actorId: actor.id, command: "claim_review",
         expectedVersion: q.commercialVersion, key: `blocked-${id}`, reason: "claim_to_review" }));
     }
+     for (const id of ["linked", "funds"]) {
+       const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, id) }))!;
+       assert.equal((await quoteCommand({ quoteId: id, actorId: actor.id, command: "claim_review",
+         expectedVersion: q.commercialVersion, key: `retained-${id}`, reason: "claim_to_review" })).commercialStage, "under_review");
+     }
     // Guards, not just column presence: sent history is immutable and neither
     // generic initialization nor payment/completion promotion may bypass proof.
     await assert.rejects(db.execute(sql`UPDATE quote_customer_decisions SET decision='accepted' WHERE quote_id='sent'`));
@@ -126,7 +133,7 @@ test("retained 88-gap schema repairs forward with guarded review and no historic
     await db.execute(sql`ALTER TABLE quote_offer_revisions RENAME COLUMN snapshot TO retained_snapshot`);
     const invalid = (await db.query.quotes.findFirst({ where: eq(quotes.id, "invalid") }))!;
     assert.equal((await commercialQuoteReadProjection(invalid)).commercialEvidenceUnavailable, true);
-    await assert.rejects(commercialQuoteReadProjection(invalid, true));
+     assert.equal((await commercialQuoteReadProjection(invalid, true)).commercialEvidenceUnavailable, true);
     await db.execute(sql`ALTER TABLE quote_offer_revisions RENAME COLUMN retained_snapshot TO snapshot`);
     assert.equal((await commercialQuoteReadProjection(invalid)).commercialState, "submitted_new");
     assert.equal((await commercialEvidence(db, invalid)).hasFundsOrUncertainty, false);
@@ -156,7 +163,28 @@ test("retained 88-gap schema repairs forward with guarded review and no historic
     const funds = await commercialEvidence(db, frozen);
     assert.equal(funds.fullyPaid, false);
     assert.equal(funds.hasFundsOrUncertainty, true);
-    await assert.rejects(quoteCommand({ quoteId: frozen.id, actorId: actor.id, command: "claim_review",
-      expectedVersion: frozen.commercialVersion, key: "frozen-denied", reason: "claim_to_review" }), /obligations/);
+     assert.equal((await quoteCommand({ quoteId: frozen.id, actorId: actor.id, command: "claim_review",
+       expectedVersion: frozen.commercialVersion, key: "frozen-review", reason: "claim_to_review" })).commercialStage, "under_review");
+     assert.deepEqual(await retainedEvidence(), frozenBefore);
+     await assert.rejects(db.execute(sql`UPDATE quote_offer_revisions SET snapshot='{}' WHERE id=${offer.id}`));
+     await assert.rejects(quoteCommand({ quoteId: frozen.id, actorId: actor.id, command: "transition", toStage: "confirmed",
+       expectedVersion: frozen.commercialVersion + 1, key: "review-is-not-payment", reason: "synthetic" }), /structured/);
+     const [missingOptional] = await db.insert(quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+       homeSize: "studio", serviceMode: "general_move", isPartial: false }).returning();
+     const optionalTables = ["quote_payment_receipts", "quote_service_completions", "quote_cancellations",
+       "service_physical_completions", "quote_finance_events", "quote_additional_charge_receipts"];
+     for (const table of optionalTables) await db.execute(sql.raw(`ALTER TABLE ${table} RENAME TO fixture_retained_${table}`));
+     try {
+       const entered = await quoteCommand({ quoteId: missingOptional.id, actorId: actor.id, command: "claim_review",
+         expectedVersion: missingOptional.commercialVersion, key: "missing-receipts-review", reason: "claim_to_review" })
+         .catch((error: any) => { throw new Error(`Core claim failed: ${error.cause?.message}; ${error.cause?.where}`, { cause: error }); });
+       assert.equal(entered.commercialStage, "under_review", "full guards do not require optional receipt storage for review entry");
+       const historicalWithoutEvidence = (await db.query.quotes.findFirst({ where: eq(quotes.id, "invalid") }))!;
+       const historicalClaim = await quoteCommand({ quoteId: historicalWithoutEvidence.id, actorId: actor.id, command: "claim_review",
+         expectedVersion: historicalWithoutEvidence.commercialVersion, key: "historical-missing-optional", reason: "claim_to_review" });
+       assert.equal(historicalClaim.commercialStage, "under_review");
+     } finally {
+       for (const table of optionalTables) await db.execute(sql.raw(`ALTER TABLE fixture_retained_${table} RENAME TO ${table}`));
+     }
   } finally { restore(); await pool.end(); }
 });

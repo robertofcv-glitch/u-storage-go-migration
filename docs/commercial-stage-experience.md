@@ -315,18 +315,25 @@ evidence only; submit must reauthorize. An unavailable flag is denied, not true.
 
 ## 6. Command and integration contracts
 
-### 6.1 Atomic claim-to-review (required extension, not an existing command)
+### 6.1 Atomic claim-to-review
 
-Extend the single commercial command boundary with a semantic
-`claim_to_review` command. Request: quote ID, expected commercial version,
-expected review version, previously displayed owner (nullable), idempotency key
-and explicit claim confirmation. The **server session supplies actor identity**;
+The single commercial command boundary implements the semantic
+`claim_review` command. Request: quote ID, expected commercial version,
+idempotency key and reason. The UI shows the current owner and requires explicit
+claim confirmation; the commercial version protects against an intervening owner
+change. The **server session supplies actor identity**;
 no client-supplied owner may choose a different reviewer.
 
 Under the existing quote lock/transaction: reauthorize active actor and ownership
 eligibility; replay an identical prior key before stale-version rejection; reject
-key reuse with a different actor/payload; require verified `submitted_new`, no
-unexpected financial/operational obligation and matching versions/observed owner.
+key reuse with a different actor/payload; require a submitted `submitted_new`
+workflow classification (including unresolved historical Nueva) and matching
+commercial version. Existing offers, frozen/sent commitments, receipts, uncertain
+or refunded funds, services and outcome evidence do not block this transition.
+Optional commercial evidence schema/verification failure does not prevent the
+core stage-and-owner save. Core quote, owner, authorization and persistence errors
+remain errors. Positively verified other stages and drafts remain ineligible.
+Historical initialization is not a submission or new employee sales credit.
 Set follow-up owner to actor and commercial/workflow stage to Review atomically,
 advance the authoritative concurrency version through the existing guard mechanism,
 and append audit/activity/history with previous/new owner, stage, actor and time.
@@ -341,6 +348,15 @@ Review or reject that move. Do not chain `assign` and `transition` HTTP requests
 Later reassignment is an explicit, reasoned, audited command, not opening,
 reading, responding to a customer or entering a tab. Original creator and
 historical owner-at-send/confirmation attribution are never rewritten.
+
+`0072_review_entry_ownership.sql` replaces only the unresolved-initialization
+helper from `0064`; it performs no data changes. Install it only through a
+separately approved target-specific rollout, never via startup or a staff request.
+The claim audit retains the pre-entry offer version/time boundary. Existing frozen
+revisions at or before that boundary keep the review editor, recalculation and
+replacement-offer paths locked unless separately superseded by an authorized
+workflow. No offer is superseded, no payment status is reset, and no service is
+created or removed when taking review ownership.
 
 ### 6.2 Review invalidation and immutable revisions
 
@@ -579,7 +595,7 @@ documentation task.
 | ID | Setup / action | Expected observable result and invariant |
 | --- | --- | --- |
 | N1 | Public/partner/assisted submitted quote; open New | Full intake, files and provenance visible read-only; exactly one primary Move to review; no owner/stage/service/network side effect |
-| N2 | Wizard draft, ambiguous historical label, failed stage query | Draft stays capture; historical needs review stays explicit; error has Retry. None becomes verified New or is claimable by fallback |
+| N2 | Wizard draft, unresolved historical Nueva, failed core stage query | Draft stays capture; unresolved Nueva can be claimed without optional evidence; core read error has Retry and cannot claim |
 | N3 | Two active eligible operators claim same New/version | One atomic owner+Review commit; loser sees current owner; no split assignment/transition or attribution rewrite |
 | N4 | Claim timeout/double click; replay; same key changed payload; audit insert fails | Identical replay returns original result; changed payload rejected; audit failure rolls back both writes. Generic transition cannot bypass claim |
 | N5 | Inactive/no-Q/ineligible actor; changed preassigned owner | Server denies or conflicts even with direct request; no hidden takeover; later authorized reassignment has reason/before-after audit |
