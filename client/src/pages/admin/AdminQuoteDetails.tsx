@@ -58,6 +58,7 @@ import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
+import { ReservationSummaryDownload } from "@/components/quote/ReservationSummaryDownload";
 
 interface CrmOutboxEntry {
   id: string;
@@ -900,6 +901,7 @@ function ManagedQuoteDetails() {
               <Clock className="h-4 w-4 mr-2" />
               {lang === 'es' ? 'Registrar contacto' : 'Record contact'}
             </Button>}
+            <ReservationSummaryDownload quoteId={quote.id} lang={lang} />
             {isWon && (
               <Button onClick={() => setLocation('/admin/dashboard/services')} data-testid="button-manage-service">
                 <Truck className="h-4 w-4 mr-2" />
@@ -914,7 +916,7 @@ function ManagedQuoteDetails() {
                 data-testid="button-download-pdf"
               >
                 <Download className="h-4 w-4 mr-2" />
-                {lang === 'es' ? 'Descargar PDF' : 'Download PDF'}
+                {lang === 'es' ? 'Descargar PDF histórico' : 'Download historical PDF'}
               </Button>
             )}
           </div>

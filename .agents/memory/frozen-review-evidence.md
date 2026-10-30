@@ -13,3 +13,16 @@ would make an immutable, successfully sent financial commitment appear stale.
 **How to apply:** Preserve the historical evidence shape for unchanged frozen
 offers. New reviews may adopt expanded evidence, and actual material edits must
 still invalidate preparation and require a fresh reviewed revision.
+
+For informational exports, missing initial-estimate history is unknown, not
+evidence that today's mutable range was the original estimate. Keep current
+request scope and frozen offer scope separate even when the current form has
+changed since preparation.
+
+**Why:** Historical display compatibility may fall back to current estimates;
+that convenience must not become a claim of original pricing or rewrite an
+agreed commercial scope.
+
+**How to apply:** Export preserved historical evidence only under original/agreed
+labels, identify missing history explicitly, and keep read-only summaries
+independent from legacy contractual-document generation protections.

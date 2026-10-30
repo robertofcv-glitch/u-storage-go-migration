@@ -4,6 +4,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrManagement } from "./quoteViewingAccess";
+import { reservationSummaryRouter } from "./reservationSummaryRouter";
 import { loadQuoteAssociations } from "./services/quoteAssociations";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
@@ -386,6 +387,7 @@ export async function registerRoutes(
   app.use("/api", registerTokuRouter());
   startTokuWorker();
   app.use("/api", registerFinalOfferRouter());
+  app.use("/api", reservationSummaryRouter());
   if (!migrationMode) startCollectionExpiryWorker();
   const guardAdminModule = (permission: string, prefixes: string[]) => {
     for (const prefix of prefixes) {

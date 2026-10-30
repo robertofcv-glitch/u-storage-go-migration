@@ -27,6 +27,7 @@ test("restricted Sales opens direct details without management helpers, with dis
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
   const context = await browser.newContext();
   let role = "operaciones_custom", permission = ["module:quotes"], status = 200, documentFailure = false;
+  let summaryFailure = false, summaryDelay = 0, summaryRequests = 0;
   const reads: string[] = [], mutations: string[] = [], errors: string[] = [];
   const quote = { id: "view-fixture", quoteNumber: "VIEW-001", commercialState: "submitted_new", isPartial: false,
     contactName: "Synthetic viewing customer", fromAddress: "Synthetic pickup", toAddress: "Synthetic delivery",
@@ -41,6 +42,14 @@ test("restricted Sales opens direct details without management helpers, with dis
       return route.fulfill({ status: 403, json: {} });
     }
     reads.push(p);
+    if (p.endsWith("/summary.pdf")) {
+      summaryRequests++;
+      if (summaryDelay) await new Promise(resolve => setTimeout(resolve, summaryDelay));
+      return route.fulfill(summaryFailure ? { status: 503, json: { message: "Unavailable" } } : {
+        contentType: "application/pdf", headers: { "Content-Disposition": 'attachment; filename="Summary_VIEW-001.pdf"', "Cache-Control": "no-store" },
+        body: "%PDF-1.4 synthetic download fixture",
+      });
+    }
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: {
       id: "view-staff", email: "synthetic@example.test", roles: [{ role: "admin" }], platformRoles: [role],
       activePlatformRole: role, effectivePermissions: permission,
@@ -74,6 +83,21 @@ test("restricted Sales opens direct details without management helpers, with dis
       await page.getByText("Synthetic chair · 2", { exact: true }).waitFor();
       await page.getByRole("link", { name: "Synthetic document.pdf" }).waitFor();
       await page.getByRole("link", { name: "Synthetic intake.txt" }).waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      const button = page.getByTestId("button-download-summary");
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox(); assert.ok(box && box.x >= 0 && box.x + box.width <= 375);
+      summaryFailure = true; await button.click();
+      await page.getByRole("alert").filter({ hasText: lang === "es" ? "Vuelve a pulsar" : "Click again" }).waitFor();
+      summaryFailure = false; summaryDelay = 250;
+      const count = summaryRequests;
+      const downloaded = page.waitForEvent("download");
+      await button.click();
+      assert.equal(await button.isDisabled(), true);
+      const download = await downloaded;
+      assert.equal(download.suggestedFilename(), "Summary_VIEW-001.pdf");
+      assert.equal(summaryRequests, count + 1);
+      summaryDelay = 0; await page.setViewportSize({ width: 1280, height: 900 });
       assert.equal(await page.getByTestId("button-record-follow-up").count(), 0);
       assert.equal(await page.getByTestId("commercial-guard-controls").count(), 0);
       assert.ok(!(await page.locator("body").innerText()).includes("No generated documents."));
@@ -89,25 +113,39 @@ test("restricted Sales opens direct details without management helpers, with dis
     documentFailure = false;
     for (const deniedRole of ["excluded", "stale-selected-role"]) {
       role = deniedRole; permission = []; status = 403; await page.reload();
-      await page.getByText("Your active role cannot view this quote.", { exact: true }).waitFor();
+      // The outer AdminRoute can reject the module before the quote boundary mounts.
+      await page.getByText(/^(Your active role cannot view this quote\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor();
       assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);
     }
-    status = 503; await page.reload();
+    role = "operaciones_custom"; permission = ["module:quotes"]; status = 503; await page.reload();
     await page.getByText(/Information unavailable. Verification failed/).waitFor();
     await page.goto(`${base}/admin/dashboard/quotes?lang=en`);
     await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     role = "excluded"; permission = []; status = 403;
     await page.reload();
-    await page.getByText("Your active role cannot view quotes.", { exact: true }).waitFor();
+    await page.getByText(/^(Your active role cannot view quotes\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor();
     role = "operaciones_custom"; permission = ["module:quotes"]; status = 200;
     await page.goto(`${base}/admin/dashboard/quotes/view-fixture?lang=en`);
     await page.getByRole("heading", { name: "VIEW-001" }).waitFor();
+    summaryDelay = 1000;
+    let staleDownloads = 0;
+    page.on("download", () => staleDownloads++);
+    const pendingSummary = page.waitForRequest(request => request.url().includes("/summary.pdf"));
+    await page.getByTestId("button-download-summary").click();
+    await pendingSummary;
     // The identity hook polls the active server role. No reload or navigation
     // may be needed to retire the previous role's visible quote.
     role = "excluded"; permission = []; status = 403;
-    await page.getByText("Your active role cannot view this quote.", { exact: true }).waitFor({ timeout: 25_000 });
+    await page.evaluate(() => (window as any).fixtureRefreshIdentity());
+    await page.getByText(/^(Your active role cannot view this quote\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor({ timeout: 25_000 });
+    await page.waitForTimeout(1100);
+    assert.equal(staleDownloads, 0, "workspace change retires the in-flight download");
     assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);
     assert.deepEqual(mutations, []); assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Synthetic viewing screen at failure:", await page.locator("body").innerText());
+    console.error("Synthetic browser errors:", errors);
+    throw error;
   } finally {
     await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

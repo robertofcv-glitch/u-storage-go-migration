@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { adminPermissions, freshLaunchState, platformRoles, platformRoleModules, quotes, users, userRoles } from "@shared/schema";
+import { adminPermissions, freshLaunchState, platformRoles, platformRoleModules, quotes, users, userRoles, quoteOfferRevisions, quoteFinalOfferStates, quoteDocuments, quoteActivityLog } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
+import { generateQuotePdf } from "./pdfService";
+import { PDFParse } from "pdf-parse";
 
 test("restricted custom Operaciones reads Sales without acquiring action or customer authority", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -65,9 +67,50 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     assert.equal((await activate(role.slug)).status, 200);
     const base = `/api/admin/quotes/${submitted.id}`;
     const reads = ["/api/admin/quotes", "/api/admin/quotes/viewing-access", base,
+      `${base}/summary.pdf`,
       `${base}/history`, `${base}/activity-log`, `${base}/documents`, `${base}/attachments`, `${base}/timeline`, `${base}/commercial`,
       `/api/quotes/${submitted.id}`, `/api/quotes/${submitted.id}/pdf`];
     for (const path of reads) assert.equal((await request(path)).status, 200, path);
+    const beforeSummary = await db.query.quotes.findFirst({ where: eq(quotes.id, submitted.id) });
+    for (const language of ["es", "en"]) {
+      const response = await request(`${base}/summary.pdf?language=${language}`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("Content-Type")!, /application\/pdf/);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.match(response.headers.get("Content-Disposition")!, /^attachment; filename="(Resumen|Summary)_[a-zA-Z0-9_-]+\.pdf"$/);
+      assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    }
+    assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, submitted.id) }), beforeSummary);
+    assert.equal((await request(`${base}/summary.pdf?language=fr`)).status, 400);
+    assert.equal((await request(`/api/admin/quotes/${draft.id}/summary.pdf`, "client")).status, 403);
+    const [frozen] = await db.insert(quoteOfferRevisions).values({ quoteId: submitted.id, version: 1,
+      amount: "4500", currency: "MXN", preparedAt: new Date(), deadline: new Date("2040-01-01T00:00:00Z"),
+      snapshot: { quote: { ...submitted, fromAddress: "Frozen pickup" }, inventory: [], services: [], addOns: [],
+        details: {}, terms: "Frozen terms unchanged", subtotal: "4000", taxes: "500", fees: "0" } }).returning();
+    await db.insert(quoteFinalOfferStates).values({ quoteId: submitted.id, offerRevisionId: frozen.id,
+      sendKey: "summary-frozen-fixture", pdfEs: "CONTRACT_ES_UNCHANGED", pdfEn: "CONTRACT_EN_UNCHANGED" });
+    await db.update(quotes).set({ priceProposalVersion: 1, estimatedCost: "1800", estimatedCostHigh: "2200",
+      finalReview: { estimateHistory: { original: { low: "1000", high: "1200", currency: "MXN" } } } }).where(eq(quotes.id, submitted.id));
+    const documentsBefore = await db.select().from(quoteDocuments).where(eq(quoteDocuments.quoteId, submitted.id));
+    const activityBefore = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, submitted.id));
+    const frozenResponse = await request(`${base}/summary.pdf?language=en`);
+    assert.equal(frozenResponse.status, 200);
+    const parser = new PDFParse({ data: Buffer.from(await frozenResponse.arrayBuffer()) });
+    try {
+      const text = (await parser.getText()).text;
+      assert.match(text, /Frozen pickup/); assert.match(text, /Synthetic origin/);
+      assert.match(text, /4,500.00 MXN/); assert.match(text, /1,000.00 MXN/); assert.match(text, /1,800.00 MXN/);
+    } finally { await parser.destroy(); }
+    assert.deepEqual(await db.select().from(quoteDocuments).where(eq(quoteDocuments.quoteId, submitted.id)), documentsBefore);
+    assert.deepEqual(await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, submitted.id)), activityBefore);
+    const stored = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, frozen.id) });
+    assert.equal(stored?.pdfEs, "CONTRACT_ES_UNCHANGED"); assert.equal(stored?.pdfEn, "CONTRACT_EN_UNCHANGED");
+    await assert.rejects(() => generateQuotePdf(submitted.id), (error: any) => error.status === 409);
+    // A failed essential source is unavailable, not a summary falsely claiming no charges.
+    await db.execute(sql`ALTER TABLE quote_additional_charges RENAME TO summary_unavailable_fixture`);
+    try { assert.equal((await request(`${base}/summary.pdf`)).status, 503); }
+    finally { await db.execute(sql`ALTER TABLE summary_unavailable_fixture RENAME TO quote_additional_charges`); }
+    assert.equal((await request(`${base}/summary.pdf`)).status, 200, "retry recovers without mutation");
     assert.deepEqual(await (await request("/api/admin/quotes/viewing-access")).json(), { canManage: false });
     const list = await (await request("/api/admin/quotes")).json();
     assert.ok(list.quotes.some((q: any) => q.id === submitted.id));

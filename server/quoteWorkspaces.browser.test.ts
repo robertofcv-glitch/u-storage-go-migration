@@ -74,6 +74,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const p = url.pathname;
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "admin-fixture", fullName: "Owner fixture", email: "admin@example.test", roles: [{ role: "super_admin" }], platformRoles: ["super_admin"], activePlatformRole: "super_admin", effectivePermissions: ["*"] } } });
+    if (p.endsWith("/summary.pdf")) return route.fulfill({
+      contentType: "application/pdf", headers: { "Content-Disposition": 'attachment; filename="Summary_QUOTE-FIXTURE.pdf"' },
+      body: "%PDF-1.4 synthetic summary download",
+    });
     if (p.endsWith("/commercial")) {
       if (commercialDelayMs) await new Promise(resolve => setTimeout(resolve, commercialDelayMs));
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
@@ -236,6 +240,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           if (intakeMatrixOnly) console.info("Intake matrix page loaded");
            const tabs = page.locator('nav[role="tablist"]');
            await tabs.getByRole("tab").nth(3).waitFor();
+           const summaryDownload = page.getByTestId("button-download-summary");
+           assert.equal(await summaryDownload.count(), 1, "summary exists at every stage without documents");
+           if (stage === "submitted_new") {
+             const downloading = page.waitForEvent("download");
+             await summaryDownload.click();
+             assert.equal((await downloading).suggestedFilename(), "Summary_QUOTE-FIXTURE.pdf");
+           }
           assert.equal(await tabs.getByRole("tab").count(), 4);
            const stageTab = tabs.getByRole("tab").nth(0);
            const stageLabel = stageTab.locator("span").nth(1);

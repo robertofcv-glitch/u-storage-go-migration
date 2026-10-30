@@ -12,6 +12,7 @@ import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle"
 import { StorageMoveContext } from "./StorageMoveContext";
 import { AncillarySelectionSummary } from "./AncillarySelectionSummary";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { ReservationSummaryDownload } from "./ReservationSummaryDownload";
 
 async function read(path: string, signal: AbortSignal) {
   const response = await fetch(path, { credentials: "include", cache: "no-store", signal });
@@ -77,7 +78,10 @@ function ReadOnlyQuote({ context }: { context: string }) {
         : "Read-only. Viewing quotes does not authorize editing, reassignment, financial decisions, dispatch or service management."}</p>
       {quote.isError ? <Failure error={quote.error} es={es} retry={() => void quote.refetch()} />
         : !q ? <p role="status">{es ? "Cargando cotización…" : "Loading quote…"}</p> : <>
-          <h1 className="text-2xl font-bold">{q.quoteNumber || q.id}</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-bold">{q.quoteNumber || q.id}</h1>
+            <ReservationSummaryDownload quoteId={q.id} lang={lang} />
+          </div>
           <section className="rounded-xl border p-4 space-y-2">
             <h2 className="font-semibold">{es ? "Detalles de cotización" : "Quote details"}</h2>
             <p>{q.contactName || q.user?.fullName || "—"}</p>
