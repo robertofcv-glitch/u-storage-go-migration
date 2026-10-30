@@ -337,6 +337,7 @@ test("Toku declarations preserve pending evidence but never allow human finance 
 });
 test("receipt upload and staff quote permission never verify money; full evidence confirms once without assignment", async () => {
   const f = await fixture();
+  await db.update(quotes).set({ followUpOwnerId: f.operator.id }).where(eq(quotes.id, f.q.id));
   const r: any = await f.receive();
   assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).balance, "10000.00");
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
@@ -346,6 +347,12 @@ test("receipt upload and staff quote permission never verify money; full evidenc
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   assert.equal(q.commercialStage, "confirmed");
   assert.ok(q.commercialConfirmedAt);
+  const confirmedEvent = (await db.select().from(quoteFinanceEvents).where(and(
+    eq(quoteFinanceEvents.quoteId, q.id), eq(quoteFinanceEvents.type, "payment.confirmed"))))[0];
+  assert.equal(confirmedEvent.actorId, f.admin.id, "payment verifier remains the command actor");
+  assert.equal((confirmedEvent.data as any).bookingSalespersonId, f.operator.id, "booking credit snapshots the owner, not the verifier");
+  assert.equal((confirmedEvent.data as any).offerRevisionId, f.offer.id);
+  assert.equal(q.ownerAtConfirmationId, f.operator.id);
   const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
   assert.equal(services.length, 1);
   assert.equal(services[0].assignmentId, null);

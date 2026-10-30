@@ -20,12 +20,20 @@ export function projectSalesAttribution(records: AttributionQuote[], events: Sub
     return typeof revision === "number" && Number.isInteger(revision) && revision >= 0
       ? [JSON.stringify([event.quoteId, revision])] : [];
   }));
+  const submissionRevisions = new Set(events.flatMap(event => {
+    const revision = (event.metadata as { submissionRevision?: unknown } | null)?.submissionRevision;
+    return event.actionType === "quote_submitted" && typeof revision === "number" && Number.isInteger(revision)
+      ? [JSON.stringify([event.quoteId, revision])] : [];
+  }));
   const auditSubmissions: Submission[] = audits.flatMap(a => {
     const changes = a.changes as { commercial_stage?: { before?: unknown; after?: unknown } } | null;
     if (!a.eventType.startsWith("quotes.") || changes?.commercial_stage?.after !== "submitted_new") return [];
     // A claim initializes historical workflow, not a new customer submission.
     // Match the exact quote/revision; keep genuine earlier/later submissions.
     if (a.revision != null && initializedRevisions.has(JSON.stringify([a.quoteId, a.revision]))) return [];
+    // The role-typed event and generic audit describe the same new submission.
+    // Prefer exact revision evidence, never a later unrelated employee action.
+    if (a.revision != null && submissionRevisions.has(JSON.stringify([a.quoteId, a.revision]))) return [];
     // Audit triggers record a generic "user", not a staff role. Only immutable
     // creator provenance can resolve that generic identity as staff, as in the
     // opportunity timeline. A non-creator generic actor remains unknown.

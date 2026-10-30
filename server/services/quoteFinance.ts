@@ -113,7 +113,13 @@ export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
       note: reservation.status, metadata: { ...reservation, offerRevisionId: e.offer!.id } });
     await (await import("./paidServiceConfirmation")).queueServiceConfirmation(tx, q, service, e.offer!, reservation);
   }
-  if (!alreadyConfirmed) await event(tx, q.id, "payment.confirmed", actorId, "full_verified_payment", service.id);
+  if (!alreadyConfirmed) await event(tx, q.id, "payment.confirmed", actorId, "full_verified_payment", service.id, undefined, {
+    // Commercial responsibility is not the payment verifier/automated actor.
+    // These snapshots are new event-time evidence, never a historical backfill.
+    evidenceVersion: "verified-booking-v1", bookingSalespersonId: q.commercialConfirmedAt
+      ? q.ownerAtConfirmationId ?? null : q.followUpOwnerId ?? null,
+    offerRevisionId: e.offer!.id, amount: e.offer!.amount, currency: e.offer!.currency,
+  });
 }
 async function current(tx: any, q: any) {
   return tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, q.id), eq(quoteOfferRevisions.version, q.priceProposalVersion)) });

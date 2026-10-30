@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { chromium, type Route } from "playwright";
 import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
+import { aggregateLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
 
 test("sales landing: bilingual personal drilldowns, collection parity, read-only stages, drafts and explicit failures", { timeout: 240_000 }, async () => {
@@ -93,6 +94,25 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       id: "admin-fixture", email: "fixture@example.test", roles: [{ role: "admin" }], platformRoles: [role],
       activePlatformRole: role, effectivePermissions: permission,
     } } });
+    if (p === "/api/admin/assisted-quotes/create-access") return route.fulfill({ json: { canCreate: true } });
+    if (p === "/api/admin/quotes/lead-generator-report") {
+      if (holdAttribution) await new Promise<void>(resolve => { releaseAttribution = resolve; });
+      if (failAttribution || denyReport) return route.fulfill({ status: denyReport ? 403 : 503, json: {} });
+      const now = new Date(), submitted = new Date(now); submitted.setUTCDate(2);
+      const personalIds = zero ? [] : [...COMMERCIAL_STAGES, "review", ...(submittedDraft ? ["draft-6"] : [])];
+      return route.fulfill({ json: aggregateLeadGeneratorReport({
+        leads: personalIds.map(quoteId => ({ quoteId, submittedAt: submitted, leadGeneratorId: "admin-fixture",
+          generatorKind: "staff" as const, name: "Synthetic generator", bookingSalespersonId: "different-closer",
+          commercialStage: quoteId, commercialConfirmedAt: ["confirmed", "completed", "cancelled"].includes(quoteId) ? now : null,
+          priceProposalVersion: 1, userId: null })),
+        undatedSubmitted: 1,
+        finance: failResults ? null : { offers: [], receipts: [], decisions: [], collections: [], services: [],
+          events: ["confirmed", "completed", "cancelled"].map(quoteId => ({
+            quoteId, type: "payment.confirmed", reason: "full_verified_payment", createdAt: now,
+          })) },
+        outcomes: { completions: [], physical: [] },
+      }, "admin-fixture", {}, now) });
+    }
     if (p === "/api/admin/quotes") {
       listReads++;
       if (holdQuotes) await new Promise<void>(resolve => { releaseQuotes = resolve; });
@@ -187,7 +207,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.match(await disclosure.innerText(), es ? /no a tu asignación de seguimiento/ : /not follow-up assignment/);
       await page.keyboard.press("Enter");
       assert.equal(await disclosure.getAttribute("open"), null);
-      const gridRows = await page.locator(".sales-summary-grid > button").evaluateAll(nodes => {
+      const gridRows = await page.locator("[data-testid=personal-lead-metrics] > div").evaluateAll(nodes => {
         const rows = new Map<number, number>();
         for (const node of nodes) {
           // Layout position ignores the deliberate hover translate on a tile.
@@ -197,7 +217,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         return [...rows.values()];
       });
       assert.equal(new Set(gridRows).size, 1, `${width}/${lang} summary rows have no orphan cards`);
-      assert.ok(await page.locator(".sales-summary-grid > button").evaluateAll(nodes =>
+      assert.ok(await page.locator("[data-testid=personal-lead-metrics] > div").evaluateAll(nodes =>
         nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), `${width}/${lang} summary labels do not clip`);
       if (lang === "es" && [1440, 768, 390].includes(width)) {
         await mkdir("generated-artifacts", { recursive: true });
@@ -271,32 +291,29 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         assert.deepEqual([listReads, draftReads, capabilityReads, attributionReads, outcomeReads, metricsReads], beforeAssisted, "creation-only entry does not request collections, discard capabilities or reports");
        assert.equal(await page.locator(".sales-summary-grid").count(), 0);
        await navigateSalesSection(page, "commercial-overview");
-      await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
-      const total = page.getByRole("button", { name: es ? /^Mis cotizaciones enviadas: 8/ : /^My submitted quotes: 8/ });
-      await total.waitFor();
+      await page.getByRole("heading", { name: es ? "Tu progreso personal" : "Your personal progress" }).waitFor();
+      const personalRegion = page.getByRole("region", { name: es ? "Tu progreso personal" : "Your personal progress" });
+      assert.match(await personalRegion.innerText(), /8/);
+      await page.getByTestId("my-generator-row").waitFor();
+      assert.match(await page.getByTestId("my-generator-row").innerText(), /37[.,]5%/);
       if (lang === "es" && [1440, 768, 390].includes(width)) {
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: `generated-artifacts/sales-assisted-${width}.png` });
       }
-      const outcomeResults = page.getByTestId("commercial-outcome-results");
-      await outcomeResults.getByRole("heading", { name: es ? "Resultados de venta · cohorte de solicitudes" : "Sales results · submission cohort" }).waitFor();
-      await outcomeResults.getByRole("status").getByText(es ? /pendiente de aprobación del propietario/ : /pending owner approval/).waitFor();
-      await outcomeResults.getByText(es ? /Valor contratado de servicios realizados/ : /Completed-service contract value/).waitFor();
-      for (const name of [es ? /^Activas: 4/ : /^Active: 4/, es ? /^Servicios realizados: 1/ : /^Completed services: 1/,
-        es ? /^Reservas confirmadas: 1/ : /^Confirmed bookings: 1/,
-        es ? /^Canceladas \/ perdidas: 2/ : /^Cancelled \/ lost: 2/, es ? /^Requieren revisión: 0/ : /^Needs review: 0/])
-        await page.getByRole("button", { name }).waitFor();
-      await page.getByText(es ? /1 cotización.*no tienen atribución/ : /1 submitted quote.*no verifiable/).waitFor();
-      await total.focus(); await page.keyboard.press("Enter");
+      assert.equal(await page.getByTestId("commercial-outcome-results").count(), 0, "overview does not display booking-owner sales credit");
+      await page.getByRole("button", { name: es ? "Encontrar mi posición" : "Find my ranking" }).click();
+      assert.equal(await page.getByTestId("my-generator-row").evaluate(node => node === document.activeElement), true);
+      await page.evaluate(() => (window as any).fixtureNavigate("/admin/dashboard/quotes?cohort=mine&stage=all"));
+      await page.getByTestId("quote-row-submitted_new").waitFor();
        assert.equal(new URL(page.url()).searchParams.get("cohort"), "mine");
       assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort(), "personal total excludes team assignment-only records");
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
       assert.deepEqual(await ids(), [...COMMERCIAL_STAGES, "review"].sort());
-       await navigateSalesSection(page, "commercial-overview");
-      await page.getByRole("button", { name: es ? /^Activas: 4/ : /^Active: 4/ }).click();
+      await page.evaluate(() => (window as any).fixtureNavigate("/admin/dashboard/quotes?cohort=mine&stage=active"));
+      await page.getByTestId("quote-row-submitted_new").waitFor();
       assert.deepEqual(await ids(), ["review", "sent", "submitted_new", "under_review"]);
-       await navigateSalesSection(page, "commercial-overview");
-      await page.getByRole("button", { name: `${COMMERCIAL_LABELS.cancelled[lang]} 1`, exact: true }).click();
+      await page.evaluate(() => (window as any).fixtureNavigate("/admin/dashboard/quotes?cohort=mine&stage=cancelled"));
+      await page.getByTestId("quote-row-cancelled").waitFor();
       assert.deepEqual(await ids(), ["cancelled"]);
       const readsBeforeGuide = [listReads, attributionReads];
       await navigateSalesSection(page, "quote-stages");
@@ -321,7 +338,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.goForward();
       await page.getByRole("heading", { name: es ? "Etapas de cotización" : "Quote stages", level: 1, exact: true }).waitFor();
        await navigateSalesSection(page, "commercial-overview");
-      await page.getByRole("heading", { name: es ? "Mi resumen comercial" : "My sales overview" }).waitFor();
+      await page.getByRole("heading", { name: es ? "Tu progreso personal" : "Your personal progress" }).waitFor();
       if (width === 1440 && lang === "en") {
         await mkdir("generated-artifacts", { recursive: true });
         await page.screenshot({ path: "generated-artifacts/quote-sales-overview.png", fullPage: true });
@@ -422,7 +439,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     await navigateSalesSection(page, "assisted-sales");
     assert.equal(await page.getByTestId("assisted-draft-draft-6").count(), 0);
     await navigateSalesSection(page, "commercial-overview");
-    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
+    await page.getByTestId("my-generator-row").waitFor();
+    assert.match(await page.getByTestId("my-generator-row").innerText(), /9/);
     // Evidence recovery must retain Nueva placement across list, board and
     // filters, not require another stage change or remove the record.
     for (const lang of ["es", "en"]) {
@@ -456,38 +474,38 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     assert.equal(await page.getByRole("alert").count(), 0, "collection failure cannot block starting");
     assert.deepEqual([attributionReads, outcomeReads, metricsReads], beforeOperationalFailure, "reporting outages do not trigger reporting reads on operational pages");
     await navigateSalesSection(page, "commercial-overview");
-    await page.getByText("Personal overview unavailable", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
+    await page.getByText("We couldn't load the report", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("my-generator-row").count(), 0);
     failAttribution = false; failDrafts = false;
-    await page.getByRole("button", { name: "Retry both queries" }).click();
-    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByTestId("my-generator-row").waitFor();
     failResults = true;
-    await page.getByRole("button", { name: "Refresh overview" }).click();
-    await page.getByText("Your sales results could not be verified. They are not shown as zero.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("heading", { name: "Outcome coverage" }).waitFor();
     assert.equal(await page.getByTestId("commercial-outcome-results").count(), 0, "failed refetch must not retain stale outcomes as current");
     denyReport = true; failResults = false;
-    await page.getByRole("button", { name: "Retry results" }).click();
-    await page.getByText("Your active role cannot view sales results.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Your active role cannot view this report.", { exact: true }).waitFor();
     denyReport = false;
-    await page.getByRole("button", { name: "Retry results" }).click();
-    await page.getByTestId("commercial-outcome-results").waitFor();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByTestId("my-generator-row").waitFor();
     await page.reload();
     await page.getByRole("heading", { level: 1, name: "Commercial overview", exact: true }).waitFor();
-    await page.getByRole("button", { name: /^My submitted quotes: 9/ }).waitFor();
+    await page.getByTestId("my-generator-row").waitFor();
     failQuotes = true; await visit(); await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     assert.equal(await page.getByText("No submitted quotes yet", { exact: true }).count(), 0);
     failQuotes = false; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByTestId("quote-row-team").waitFor();
     await page.getByTestId("input-search-quotes").fill("no synthetic match anywhere");
     await page.getByText("No matching work", { exact: true }).waitFor();
-    zero = true; holdAttribution = true; holdQuotes = true;
+    zero = true; holdAttribution = true;
     await page.goto(`${base}/admin/dashboard/commercial-overview?lang=en`);
-    await page.getByLabel("Loading personal overview", { exact: true }).waitFor();
+    await page.getByLabel("Loading metrics", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^My submitted quotes:/ }).count(), 0);
     assert.equal(await page.getByText("There are no Started quotes right now.", { exact: true }).count(), 0);
-    holdAttribution = false; holdQuotes = false; releaseAttribution!(); releaseQuotes!();
-    await page.getByRole("button", { name: /^My submitted quotes: 0/ }).waitFor();
-    await page.getByText("You have no verified personal submissions yet.", { exact: true }).waitFor();
+    holdAttribution = false; releaseAttribution!();
+    await page.getByRole("button", { name: "Create your first lead" }).waitFor();
+    await page.getByText("No leads are attributed to you in this period yet. Start when an opportunity comes your way.", { exact: true }).waitFor();
     await navigateSalesSection(page, "assisted-sales");
     await page.getByRole("button", { name: "New assisted sale", exact: true }).waitFor();
     assert.equal(await page.getByText(/no Started quotes/i).count(), 0, "creation entry has no empty collection messaging");

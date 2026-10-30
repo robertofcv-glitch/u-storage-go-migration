@@ -17,6 +17,11 @@ export function setQuotePersistenceReady(ready: boolean, diagnostic?: { reason: 
   approvedAndReady = ready;
   readinessDiagnostic = { reason: diagnostic?.reason ?? "quote-initializing", missingIdentifiers: diagnostic?.missingIdentifiers ?? [] };
 }
+/** Read-only counterpart of assistedPersistenceAccess; it grants no write scope. */
+export function isAssistedQuoteCreationReady() {
+  return process.env.FRESH_LAUNCH_MODE === "true" ||
+    process.env.CLERK_ACCOUNT_MODE !== "existing-platform" || approvedAndReady;
+}
 export function hasQuoteWriteScope() {
   const scope = context.getStore();
   return scope?.active === true && (scope.operation === "discard" ? isAssistedDiscardApproved() : approvedAndReady);

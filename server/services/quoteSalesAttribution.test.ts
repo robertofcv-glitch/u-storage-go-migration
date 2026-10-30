@@ -36,6 +36,15 @@ test("an unknown first submission is never overwritten by a later staff event", 
   });
 });
 
+test("exact-revision event-time staff evidence resolves its generic audit without claiming unrelated history", () => {
+  const audit = { id: "audit", quoteId: "phone", revision: 3, actorId: "operator", actorType: "user",
+    eventType: "quotes.update", createdAt: "2026-10-01T10:00:00Z", changes: { commercial_stage: { after: "submitted_new" } } };
+  const event = { id: "event", quoteId: "phone", actorId: "operator", actorType: "admin", actionType: "quote_submitted",
+    createdAt: "2026-10-01T10:00:01Z", metadata: { submissionRevision: 3 } };
+  assert.deepEqual(projectSalesAttribution([{ id: "phone" }], [event], "operator", [audit]).mine, ["phone"]);
+  assert.deepEqual(projectSalesAttribution([{ id: "phone" }], [{ ...event, metadata: { submissionRevision: 4 } }], "operator", [audit]).unknown, ["phone"]);
+});
+
 test("historical initialization never credits its reviewer/creator, while genuine submission revisions retain credit", () => {
   const records = [{ id: "historical", quoteOrigin: "manual_admin", createdByAdminId: "reviewer" },
     { id: "genuine", quoteOrigin: "manual_admin", createdByAdminId: "reviewer" }];

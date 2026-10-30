@@ -23,7 +23,7 @@ import { audioConfigured, getServiceReadiness } from "./services/serviceReadines
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
-import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess } from "./quotePersistenceContext";
+import { quotePersistenceAccess, assistedPersistenceAccess, authorizedIntakePersistenceAccess, assistedDiscardAccess, isAssistedQuoteCreationReady } from "./quotePersistenceContext";
 import { 
   getActiveUserId, 
   getCallerUserId,
@@ -124,6 +124,8 @@ import { claraAncillaryPrompt, loadClaraAncillary, validateClaraAncillaryChanges
 import { logEvent } from "./privateLogging";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
+import { leadReportFiltersSchema } from "@shared/leadGeneratorReport";
+import { getLeadGeneratorReport, leadReportDependencyReason } from "./services/leadGeneratorReport";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
@@ -3937,6 +3939,9 @@ export async function registerRoutes(
   // All staff with access to the Sales workspace can use assisted sales.
   // Never creates an account for walk-in/phone-only leads.
   const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), assistedPersistenceAccess] as any;
+  app.get("/api/admin/assisted-quotes/create-access", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), (_req, res) => {
+    res.set("Cache-Control", "no-store").json({ canCreate: isAssistedQuoteCreationReady() });
+  });
   // Sales can collaborate on started public/assisted requests. Discard remains
   // a separate creator/superadmin-only operation with its original guard.
   const assistedDraftGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"),
@@ -4304,7 +4309,7 @@ export async function registerRoutes(
         quoteId: quote.id, actionType: "assisted_draft_finalized", actorType: "admin", actorId: getCallerUserId(req),
         description: "Assisted quote finalized",
       });
-      await assistedEvent(quote.id, "quote_submitted", getCallerUserId(req));
+      await assistedEvent(quote.id, "quote_submitted", getCallerUserId(req), { submissionRevision: finalized.commercialVersion });
       return finalized;
       }, { allowSubmitted: true, allowPublic: true });
       res.json({ quote: finalized });
@@ -4337,6 +4342,18 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/admin/quotes/lead-generator-report", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    const filters = leadReportFiltersSchema.safeParse(req.query);
+    if (!filters.success) return res.status(400).json({ code: "INVALID_LEAD_REPORT_FILTERS" });
+    try {
+      res.json(await getLeadGeneratorReport(getCallerUserId(req)!, filters.data));
+    } catch (error) {
+      logEvent("quote.list_failed", { error, stage: "lead-generator-report", status: 503 }, "error");
+      res.status(503).json({ code: "LEAD_REPORT_UNAVAILABLE", reason: leadReportDependencyReason(error),
+        message: "Submission cohort and attribution could not be verified. No data was changed." });
+    }
+  });
   app.get("/api/admin/quotes/my-sales-results", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
     try {

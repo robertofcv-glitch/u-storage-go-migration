@@ -16,12 +16,8 @@ localPort = 5000
 externalPort = 80
 
 [[ports]]
-localPort = 5001
-externalPort = 3000
-
-[[ports]]
 localPort = 24678
-externalPort = 3001
+externalPort = 3000
 
 [env]
 PORT = "5000"
@@ -81,6 +77,10 @@ args = "mover-quality"
 [[workflows.workflow.tasks]]
 task = "workflow.run"
 args = "platform-roles"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "lead-generator-metrics"
 
 [[workflows.workflow]]
 name = "Start application"
@@ -214,6 +214,17 @@ isValidation = true
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/platformRoleSeeding.test.ts server/platformRoleManagement.browser.test.ts server/platformRoleManagement.integration.test.ts server/platformAdmin.test.ts server/platformRoleReconciliation.test.ts server/operationsRoleConsolidation.test.ts server/adminAccess.integration.test.ts server/assistedSalesAccess.integration.test.ts server/assistedSalesAccess.browser.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts"
+
+[[workflows.workflow]]
+name = "lead-generator-metrics"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/lead-generator-validation.lock node scripts/run-isolated-tests.mjs shared/leadGeneratorReport.test.ts server/services/leadGeneratorReport.test.ts server/leadGeneratorReport.integration.test.ts server/leadGeneratorReport.browser.test.ts server/services/quoteSalesAttribution.test.ts server/services/quoteSalesAttribution.db.test.ts server/services/quoteFinance.db.test.ts server/quoteSalesWorkspace.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 mockupState = "FULLSTACK"

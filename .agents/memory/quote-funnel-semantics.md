@@ -28,3 +28,17 @@ the existing historical reporting and immutable employee credit.
 **How to apply:** Keep summary cohorts and definitions explicit, disclose unknown
 attribution, and do not silently reuse team metrics or current-owner filters as
 personal submission totals.
+
+The commercial overview tracks both generator and booking-salesperson evidence,
+but displays and ranks only the lead generator. Its explicit local-month
+submission cohorts are separate from the existing UTC funnel contract; undated
+history must not be assigned a fabricated current-period submission date.
+
+**Why:** The user's exact direction is “track both but here display only the
+lead generator.” They want confirmed moves prioritized over raw lead volume
+without commissions or punitive scoring.
+
+**How to apply:** Keep generator and original booking-owner credit independent;
+never infer either from a payment actor or later reassignment. Preserve genuine
+zero activity separately from missing schema/evidence, and reconcile all
+unranked segments into overall team counts.

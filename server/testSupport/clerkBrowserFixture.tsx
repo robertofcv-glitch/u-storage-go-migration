@@ -5,6 +5,10 @@ const Context = createContext<any>(null);
 export function ClerkProvider({children}: any) {
   const [state,setState] = useState({isLoaded:false,isSignedIn:false,sessionId:null});
   useEffect(()=>{fetch("/__fixture/provider-session").then(r=>r.json()).then(setState);},[]);
+  useEffect(() => {
+    (window as any).fixtureSession = (next: any) => setState(next);
+    return () => { delete (window as any).fixtureSession; };
+  }, []);
   return <Context.Provider value={{...state, signOut:async({redirectUrl}:any={})=>{
     await fetch("/__fixture/sign-out",{method:"POST"});
     setState({isLoaded:true,isSignedIn:false,sessionId:null});
