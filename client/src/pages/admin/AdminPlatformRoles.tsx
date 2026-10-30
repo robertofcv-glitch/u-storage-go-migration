@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { platformRoleLabel } from "@shared/platformAdmin";
+import { RoleRetirementDialog } from "@/components/admin/RoleRetirementDialog";
+import { OperationsRoleReview } from "@/components/admin/OperationsRoleReview";
 import {
   CheckCircle2,
   ChevronDown,
@@ -29,7 +31,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { SERVICE_CAPABILITIES } from "@shared/platformAdmin";
+import { SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -59,22 +61,26 @@ import {
   type AdminWorkspaceLayoutItem,
 } from "@shared/adminWorkspaces";
 
-type Role = { id: string; slug: string; name: string; description?: string; isSystem: boolean; isActive: boolean; modules: string[]; assignedUsers: number };
+type Role = { id: string; slug: string; name: string; description?: string; isSystem: boolean; isActive: boolean; modules: string[]; assignedUsers: number; revision: string };
 type RolesResponse = { roles: Role[]; availableModules: string[] };
-type RoleDraft = { name: string; slug: string; description: string; modules: string[] };
+type RoleDraft = { name: string; slug: string; description: string; modules: string[]; isActive: boolean };
 
-const emptyDraft = (): RoleDraft => ({ name: "", slug: "", description: "", modules: [] });
+const emptyDraft = (): RoleDraft => ({ name: "", slug: "", description: "", modules: [], isActive: true });
 const roleDraft = (role: Role): RoleDraft => ({
   name: role.name,
   slug: role.slug,
   description: role.description || "",
   modules: [...role.modules],
+  isActive: role.isActive,
 });
 const comparableDraft = (draft: RoleDraft) => JSON.stringify({
   ...draft,
   modules: [...draft.modules].sort(),
 });
 const labels: Record<string, [string, string]> = {
+  "capability:movers:lifecycle_manage": ["Movers · Manage lifecycle", "Movers · Gestionar ciclo de vida"],
+  "capability:quotes:assisted": ["Legacy assisted grant", "Permiso histórico de captura asistida"],
+  "module:role_management": ["Historical role marker (does not grant role management)", "Marcador histórico (no concede gestión de roles)"],
   "capability:services:read": ["Shared services · Read", "Servicios compartidos · Consultar"],
   "capability:services:operations_prepare": ["Services · Operations preparation", "Servicios · Preparación de Operaciones"],
   "capability:services:operations_execute": ["Services · Operations execution", "Servicios · Ejecución de Operaciones"],
@@ -97,7 +103,7 @@ export default function AdminPlatformRoles() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [location, setLocation] = useLocation();
-  const { data } = useQuery<RolesResponse>({ queryKey: ["/api/admin/platform-roles"] });
+  const { data, isError, refetch } = useQuery<RolesResponse>({ queryKey: ["/api/admin/platform-roles"] });
   const { data: workspaceLayoutData } = useQuery<{ layout: AdminWorkspaceLayoutItem[] }>({
     queryKey: ["/api/admin/workspace-layout"],
   });
@@ -125,6 +131,8 @@ export default function AdminPlatformRoles() {
   const selectedId = !isRoleIndex && !isCreating ? decodeURIComponent(routeSuffix) : null;
   const selected = data?.roles.find((role) => role.id === selectedId);
   const [draft, setDraft] = useState<RoleDraft>(emptyDraft);
+  const [editorRevision, setEditorRevision] = useState<string>();
+  const [editorIdentity, setEditorIdentity] = useState<string | null>(null);
   const beginEdit = (role: Role) => {
     setLocation(`${rolesBasePath}/${encodeURIComponent(role.id)}`);
   };
@@ -172,9 +180,12 @@ export default function AdminPlatformRoles() {
   useEffect(() => {
     if (isCreating) {
       setDraft(emptyDraft());
+      setEditorIdentity("new");
       setOpenWorkspaces(new Set());
     } else if (selected) {
       setDraft(roleDraft(selected));
+      setEditorRevision(selected.revision);
+      setEditorIdentity(selected.id);
       setOpenWorkspaces(new Set());
     }
   }, [isCreating, selected?.id]);
@@ -285,18 +296,14 @@ export default function AdminPlatformRoles() {
   const mutation = useMutation({
     mutationFn: async () => {
       const url = selected ? `/api/admin/platform-roles/${selected.id}` : "/api/admin/platform-roles";
-      const response = await apiRequest(selected ? "PATCH" : "POST", url, displayed);
+      const response = await apiRequest(selected ? "PATCH" : "POST", url, { ...displayed, ...(selected ? { revision: editorRevision } : {}) });
       return response.json() as Promise<Role>;
     },
     onSuccess: async (savedRole) => {
       await qc.invalidateQueries({ queryKey: ["/api/admin/platform-roles"] });
       await qc.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
-      setDraft({
-        name: savedRole.name,
-        slug: savedRole.slug,
-        description: savedRole.description || "",
-        modules: [...savedRole.modules],
-      });
+      setDraft(roleDraft(savedRole));
+      setEditorRevision(savedRole.revision);
       const savedRolePath = `${rolesBasePath}/${encodeURIComponent(savedRole.id)}`;
       consumeHistorySentinel(() => {
         if (savedRolePath !== location) setLocation(savedRolePath);
@@ -307,17 +314,6 @@ export default function AdminPlatformRoles() {
       });
     },
     onError: (error: any) => toast({ title: es ? "No se pudo guardar" : "Could not save", description: error.message, variant: "destructive" }),
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/admin/platform-roles/${id}`),
-    onSuccess: async () => {
-      setDeleteDialogOpen(false);
-      setDraft(emptyDraft());
-      await qc.invalidateQueries({ queryKey: ["/api/admin/platform-roles"] });
-      consumeHistorySentinel(() => setLocation(rolesBasePath));
-      toast({ title: es ? "Rol eliminado" : "Role deleted" });
-    },
-    onError: (error: any) => toast({ title: es ? "No se pudo eliminar" : "Could not delete", description: error.message, variant: "destructive" }),
   });
   const modules = useMemo(() => data?.availableModules || [], [data]);
   const workspaces = useMemo(
@@ -466,6 +462,7 @@ export default function AdminPlatformRoles() {
               )}
             </div>
           </header>
+          {isError && <p role="alert">{es ? "No se pudo cargar el catálogo de roles." : "Could not load the role catalog."} <Button onClick={() => refetch()}>{es ? "Reintentar" : "Retry"}</Button></p>}
 
           <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-2 sm:flex-row" role="tablist">
             <Button
@@ -541,10 +538,12 @@ export default function AdminPlatformRoles() {
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold">{platformRoleLabel(role, i18n.language)}</span>
+                          <Badge variant="outline">{role.isActive ? (es ? "Activo" : "Active") : (es ? "Inactivo" : "Inactive")}</Badge>
                           {role.isSystem && (
                             <Badge variant="secondary">{es ? "Sistema" : "System"}</Badge>
                           )}
                         </span>
+                        <span className="block text-xs text-muted-foreground">{role.slug} · {role.id} · {role.modules.join(", ") || (es ? "Sin permisos" : "No grants")}</span>
                         <span className="mt-1 line-clamp-2 block max-w-2xl text-sm leading-relaxed text-muted-foreground">
                           {role.description || (es ? "Sin descripción." : "No description.")}
                         </span>
@@ -745,6 +744,12 @@ export default function AdminPlatformRoles() {
     );
   }
 
+  if (isError || editorIdentity !== (isCreating ? "new" : selected?.id)) {
+    return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
+      {isError ? <div role="alert">{es ? "No se pudo cargar el rol." : "Could not load the role."} <Button onClick={() => refetch()}>{es ? "Reintentar" : "Retry"}</Button></div>
+        : <p role="status">{es ? "Cargando rol…" : "Loading role…"}</p>}
+    </DashboardLayout>;
+  }
   return (
     <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
       <div className="mx-auto max-w-7xl space-y-6">
@@ -816,8 +821,7 @@ export default function AdminPlatformRoles() {
                     <Label htmlFor="role-name">{es ? "Nombre" : "Name"}</Label>
                     <Input
                       id="role-name"
-                      value={selected?.slug === "operations" ? platformRoleLabel(selected, i18n.language) : displayed.name}
-                      disabled={isSuperAdminRole || selected?.slug === "operations"}
+                      value={displayed.name}
                       placeholder={es ? "Ej. Coordinación operativa" : "e.g. Operations coordination"}
                       onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
                     />
@@ -847,17 +851,25 @@ export default function AdminPlatformRoles() {
                   <Textarea
                     id="role-description"
                     value={displayed.description}
-                    disabled={isSuperAdminRole}
                     className="min-h-24 resize-y"
                     placeholder={es ? "Explica para quién es este rol y qué responsabilidad cubre." : "Explain who this role is for and what responsibility it covers."}
                     onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))}
                   />
                 </div>
+                <label className="flex items-center gap-3 text-sm">
+                  <Checkbox checked={displayed.isActive} disabled={isSuperAdminRole} onCheckedChange={value => setDraft(current => ({ ...current, isActive: value === true }))} />
+                  {es ? "Rol activo" : "Active role"}
+                </label>
+                <p className="text-xs text-muted-foreground">{es ? "Desactivar bloquea inmediatamente el acceso seleccionado. Sistema indica el origen, no una prohibición de edición." : "Deactivation immediately blocks selected-role access. System indicates origin, not an editing restriction."}</p>
+                {selected && !isSuperAdminRole && <OperationsRoleReview key={selected.id} sourceId={selected.id} es={es} onApplied={() => consumeHistorySentinel(() => setLocation(rolesBasePath))} />}
               </section>
 
-              <section aria-label={es ? "Acciones de servicios" : "Service actions"} className="space-y-3 border-t pt-6">
-                <h2 className="text-sm font-semibold">{es ? "Acciones de servicios (independientes del acceso a cotizaciones)" : "Service actions (independent of quote access)"}</h2>
-                {SERVICE_CAPABILITIES.filter(key => modules.includes(key)).map(key =>
+              <section aria-label={es ? "Permisos de acciones" : "Action permissions"} className="space-y-3 border-t pt-6">
+                <h2 className="text-sm font-semibold">{es ? "Acciones y permisos históricos (independientes del acceso a secciones)" : "Actions and historical grants (independent of section access)"}</h2>
+                {[...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE,
+                  ...(selected?.slug === "legacy_admin" && selected.modules.includes("module:role_management") ? ["module:role_management"] : []),
+                  ...(selected?.modules.includes(PLATFORM_CAPABILITIES.ASSISTED_QUOTES) ? [PLATFORM_CAPABILITIES.ASSISTED_QUOTES] : [])]
+                  .filter(key => modules.includes(key) || selected?.modules.includes(key)).map(key =>
                   <label key={key} className="flex items-center gap-3 text-sm">
                     <Checkbox checked={selectedModules.includes(key)} disabled={isSuperAdminRole} onCheckedChange={() => toggle(key)} />
                     {labels[key]?.[es ? 1 : 0] || key}
@@ -893,7 +905,7 @@ export default function AdminPlatformRoles() {
                     <div>
                       <p className="font-semibold">{es ? "Acceso total protegido" : "Protected full access"}</p>
                       <p className="mt-1 text-muted-foreground">
-                        {es ? "Super Admin es inmutable y siempre puede acceder a todas las secciones." : "Super Admin is immutable and always has access to every section."}
+                        {es ? "Super Admin conserva acceso total a secciones actuales y futuras. No se puede desactivar, retirar ni reducir sus permisos; su nombre y descripción sí se pueden editar." : "Super Admin retains full access to current and future sections. It cannot be disabled, retired or reduced; its name and description can be edited."}
                       </p>
                     </div>
                   </div>
@@ -998,7 +1010,7 @@ export default function AdminPlatformRoles() {
 
             <div className="sticky bottom-0 z-10 flex flex-col-reverse gap-3 border-t bg-card/95 p-4 backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div>
-                {selected && !selected.isSystem && (
+                {selected && !isSuperAdminRole && (
                   <Button variant="ghost" className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive sm:w-auto" onClick={() => setDeleteDialogOpen(true)}>
                     <Trash2 className="mr-2 h-4 w-4" />
                     {es ? "Eliminar rol" : "Delete role"}
@@ -1007,13 +1019,18 @@ export default function AdminPlatformRoles() {
               </div>
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
                 {isDirty && selected && !isSuperAdminRole && (
-                  <Button variant="ghost" onClick={() => consumeHistorySentinel(() => setDraft(roleDraft(selected)))}>
+                  <Button variant="ghost" onClick={() => consumeHistorySentinel(() => { setDraft(roleDraft(selected)); setEditorRevision(selected.revision); })}>
                     {es ? "Descartar cambios" : "Discard changes"}
                   </Button>
                 )}
+                {selected && <Button variant="outline" onClick={async () => {
+                  if (isDirty && !window.confirm(es ? "¿Descartar cambios y recargar el rol?" : "Discard changes and reload the role?")) return;
+                  const fresh = (await refetch()).data?.roles.find(role => role.id === selected.id);
+                  if (fresh) { setDraft(roleDraft(fresh)); setEditorRevision(fresh.revision); }
+                }}>{es ? "Recargar rol" : "Reload role"}</Button>}
                 <Button
                   onClick={() => mutation.mutate()}
-                  disabled={isSuperAdminRole || !isDirty || !displayed.name.trim() || (!selected && !displayed.slug.trim()) || mutation.isPending}
+                  disabled={!isDirty || !displayed.name.trim() || (!selected && !displayed.slug.trim()) || mutation.isPending}
                   className="min-w-36"
                 >
                   {mutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
@@ -1025,32 +1042,8 @@ export default function AdminPlatformRoles() {
         </div>
       </div>
 
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{es ? "¿Eliminar este rol?" : "Delete this role?"}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {es
-                ? `Se eliminará “${selected?.name || ""}”. Esta acción no se puede deshacer y puede afectar a ${selected?.assignedUsers || 0} personas asignadas.`
-                : `“${selected?.name || ""}” will be deleted. This cannot be undone and may affect ${selected?.assignedUsers || 0} assigned people.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{es ? "Cancelar" : "Cancel"}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={remove.isPending || !selected}
-              onClick={(event) => {
-                event.preventDefault();
-                if (selected) remove.mutate(selected.id);
-              }}
-            >
-              {remove.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {es ? "Eliminar definitivamente" : "Delete permanently"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {selected && <RoleRetirementDialog key={selected.id} id={selected.id} open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen} es={es}
+        onRetired={() => { setDeleteDialogOpen(false); setDraft(emptyDraft()); consumeHistorySentinel(() => setLocation(rolesBasePath)); }} />}
 
       <AlertDialog open={discardDialogOpen} onOpenChange={(open) => {
         setDiscardDialogOpen(open);

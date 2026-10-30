@@ -212,7 +212,15 @@ export function requireAdminPermission(permission: string) {
       if (platformAccess.effectivePermissions.includes("*")) {
         return next();
       }
-      if (perms && (perms as any)[permission] === true) {
+      const requiredModule: Record<string, string> = {
+        canManageUsers: "module:users", canManageMovers: "module:companies",
+        canManageQuotes: "module:quotes", canAccessDatabase: "module:database",
+        canManageSettings: req.originalUrl.startsWith("/api/admin/stripe") ? "module:payments"
+          : /^\/api\/admin\/email-(?:senders|config)(?:\/|$)/.test(req.originalUrl) ? "module:communications" : "module:settings",
+        canManageAdmins: "*",
+      };
+      if (perms && (perms as any)[permission] === true &&
+          platformAccess.effectivePermissions.includes(requiredModule[permission])) {
         return next();
       }
       return res.status(403).json({ message: "Insufficient admin permissions" });

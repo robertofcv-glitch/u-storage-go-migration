@@ -804,7 +804,7 @@ export default function AdminUserDetails() {
                         </SelectTrigger>
                         <SelectContent>
                           {platformRoleCatalog.roles.filter((role) => role.isActive).map((role) => (
-                            <SelectItem key={role.id} value={role.slug}>{platformRoleLabel(role, i18n.language)}</SelectItem>
+                            <SelectItem key={role.id} value={role.slug}>{platformRoleLabel(role, i18n.language)} · {role.slug}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>

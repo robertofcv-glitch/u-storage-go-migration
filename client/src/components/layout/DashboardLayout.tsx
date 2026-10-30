@@ -542,7 +542,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {userType === "admin" && (availablePlatformRoles.length > 1 || (!activePlatformRole && availablePlatformRoles.length > 0)) && (
+                {userType === "admin" && availablePlatformRoles.length > 0 && (
                   <>
                     <DropdownMenuLabel className="text-xs text-muted-foreground">
                       {activePlatformRole

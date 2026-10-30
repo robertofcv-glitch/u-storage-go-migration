@@ -41,7 +41,7 @@ export const ADMIN_CAPABILITY_MATRIX = [
   capability("/api/admin/companies", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "create", "update", "manage", "lifecycle"], ["company.delete", "company.suspend"], ["company.created", "company.updated", "company.status_changed"]),
   capability("/api/admin/companies/users", ADMIN_MODULE_PERMISSIONS.USERS, ["read", "create", "update", "manage"], ["company.member.removed"], ["company.member.added", "company.member.updated", "company.member.removed"]),
   capability("/api/admin/companies/users/:userId", ADMIN_MODULE_PERMISSIONS.USERS, ["read", "update", "manage", "lifecycle"], ["user.suspend", "user.delete"], ["user.updated", "user.status_changed"]),
-  capability("/api/admin/platform-roles", ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT, ["read", "create", "update", "manage", "delete"], ["platform_role.delete"], ["platform_role.created", "platform_role.updated", "platform_role.deleted"]),
+  capability("/api/admin/platform-roles", ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT, ["read", "create", "update", "manage", "delete"], ["platform_role.retire", "platform_role.operations_consolidated"], ["platform_role.created", "platform_role.updated", "platform_role.retired", "platform_role.operations_consolidated"]),
   capability("/api/admin/movers", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "update", "lifecycle"], ["mover.delete"], ["mover.updated", "mover.status_changed"], true),
   capability("/api/admin/partners", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "update", "lifecycle"], ["partner.delete"], ["partner.updated", "partner.status_changed"], true),
   capability("/api/admin/users", ADMIN_MODULE_PERMISSIONS.USERS, ["read", "update", "lifecycle"], ["user.delete"], ["user.updated", "user.status_changed"], true),

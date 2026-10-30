@@ -3,6 +3,7 @@ import { getAccountDatabase } from "./db";
 import { activityLogs, adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
 import type { InsertAdminPermissions } from "@shared/schema";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
+import { lockReviewer, type StaffActor } from "./staffAccess";
 
 /** Ordinary profile edits never replace platform assignments or remove client from staff. */
 export async function syncAccountProfiles(userId: string, requested: string[], actorId: string) {
@@ -48,10 +49,16 @@ export async function assignPlatformAdminRole(input: {
   targetUserId: string;
   newRole: string;
   actorId: string;
+  reviewer?: StaffActor;
 }) {
   // Role changes are account management, like Clerk provisioning. In existing-
   // platform mode the general application pool intentionally remains read-only.
   return getAccountDatabase().transaction(async (tx) => {
+    // Serialize recovery checks with role retirement and concurrent assignment
+    // changes. Two separate demotions must not each see the other recovery user.
+    await tx.execute(sql`lock table users, user_roles, admin_permissions, platform_roles,
+      platform_role_modules in share row exclusive mode`);
+    if (input.reviewer) await lockReviewer(tx, input.reviewer);
     const [definition] = await tx.select().from(platformRoles)
       .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true))).for("share");
     if (!definition) throw new Error("An active platform role definition is required");
@@ -68,6 +75,17 @@ export async function assignPlatformAdminRole(input: {
     const previousRoles = assignedDefinitions.map(({ role }) => role);
     if (legacyPermissions?.isSuperAdmin && !previousRoles.includes("super_admin")) {
       previousRoles.push("super_admin");
+    }
+    if (input.newRole !== "super_admin" && previousRoles.includes("super_admin")) {
+      const recovery = await tx.execute(sql`select u.id from users u where u.id <> ${input.targetUserId}
+        and u.is_active = true and (
+          exists (select 1 from user_roles ur join admin_permissions ap on ap.user_id = ur.user_id
+            where ur.user_id=u.id and ur.role='admin' and ur.is_active=true and ap.is_super_admin=true)
+          or exists (select 1 from user_roles ur join platform_roles pr on pr.slug=ur.role
+            join platform_role_modules pm on pm.role_id=pr.id
+            where ur.user_id=u.id and ur.is_active=true and pr.slug='super_admin'
+              and pr.is_active=true and pm.module_key='*')) limit 1`);
+      if (!recovery.rows.length) throw Object.assign(new Error("The last active Super Admin must retain recovery access"), { code: "LAST_SUPERADMIN" });
     }
 
     const persistedPreviousRoles = assignedDefinitions.map(({ role }) => role);

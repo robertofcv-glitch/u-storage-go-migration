@@ -13,7 +13,7 @@ export const PLATFORM_ADMIN_ROLE_VALUES = Object.values(PLATFORM_ADMIN_ROLES);
 
 /** Localize only the exact canonical identity, never names or custom slugs. */
 export function platformRoleLabel(role: { slug: string; name?: string }, language: string): string {
-  return role.slug === PLATFORM_ADMIN_ROLES.OPERATIONS
+  return role.slug === PLATFORM_ADMIN_ROLES.OPERATIONS && (!role.name || ["operations", "Operations", "Operaciones"].includes(role.name))
     ? language.startsWith("es") ? "Operaciones" : "Operations"
     : role.name || role.slug;
 }
@@ -143,7 +143,9 @@ export function validatePlatformRoleModules(
   if (modules.includes("*")) {
     return { valid: false, message: "Unrestricted access is reserved for Super Admin" };
   }
-  if (modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT)) {
+  if (modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT) &&
+      !(options.existingRole?.slug === "legacy_admin" &&
+        options.existingRole.modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT))) {
     return { valid: false, message: "Role management access is reserved for Super Admin" };
   }
   if (modules.some((module) =>

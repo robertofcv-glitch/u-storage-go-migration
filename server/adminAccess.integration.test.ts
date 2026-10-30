@@ -13,12 +13,13 @@ test("existing-platform role updates use the account connection without unlockin
     { email: "role-target@example.test" },
   ]).returning();
   await db.insert(userRoles).values([
+    { userId: actor.id, role: "admin" },
     { userId: target.id, role: "client" },
     { userId: target.id, role: "mover" },
     { userId: target.id, role: "admin" },
     { userId: target.id, role: "super_admin" },
   ]);
-  await db.insert(adminPermissions).values({ userId: target.id, isSuperAdmin: true });
+  await db.insert(adminPermissions).values([{ userId: target.id, isSuperAdmin: true }, { userId: actor.id, isSuperAdmin: true }]);
 
   // Reproduce the production pool option on every application connection,
   // including clients opened after this test starts. The account pool is separate.

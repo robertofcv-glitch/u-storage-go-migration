@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import express from "express";
+import { chromium } from "playwright";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
+import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "@shared/adminWorkspaces";
+import { platformRoleManagementRouter } from "./platformRoleManagement";
+import { isRetiredPlatformRole } from "./platformRoleRetirement";
+
+test("rendered editor manages builtin/custom roles, partial grants, stale saves and confirmed retirement through real APIs", { timeout: 180_000 }, async () => {
+  await db.insert(users).values([{ id: "role-browser-root" }, { id: "role-browser-reader" }]);
+  await db.insert(userRoles).values([{ userId: "role-browser-root", role: "admin" }]);
+  await db.insert(adminPermissions).values({ userId: "role-browser-root", isSuperAdmin: true });
+  const directory = await mkdtemp(path.join(tmpdir(), "role-browser-"));
+  const app = express(), server = createServer(app);
+  app.use(express.json());
+  app.use((req: any, _res, next) => { req.clerkLocalUserId = "role-browser-root"; req.session = { activePlatformRole: "super_admin" }; next(); });
+  app.use("/api/admin/platform-roles", platformRoleManagementRouter());
+  app.get("/api/admin/workspace-layout", (_req, res) => res.json({ layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT }));
+  app.get("/api/impersonate/current", (_req, res) => res.json({ user: { id: "role-browser-root", effectivePermissions: ["*"] } }));
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ cacheDir: path.join(directory, "vite"),
+    plugins: [{ name: "role-browser-layout", enforce: "pre", load(id) {
+      if (id.endsWith("/components/layout/DashboardLayout.tsx")) return "export function DashboardLayout({children}) { return children; }";
+    } }],
+    server: { middlewareMode: true, hmr: false }, appType: "custom",
+  });
+  app.get(/^\/admin\/dashboard\/roles(?:\/.*)?$/, async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/platformRoleBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const roleDefinition = async (slug: string) => (await db.select().from(platformRoles).where(eq(platformRoles.slug, slug)))[0];
+  const roleApi = async (id: string) => (await (await context.request.get(`${origin}/api/admin/platform-roles`)).json()).roles.find((r: any) => r.id === id);
+  try {
+    await page.goto(`${origin}/admin/dashboard/roles/new`);
+    await page.getByLabel("Name", { exact: true }).fill("Operaciones");
+    await page.getByLabel("Slug", { exact: true }).fill("browser_operations");
+    const overview = page.getByRole("checkbox", { name: "Overview: No access", exact: true });
+    await overview.click();
+    // Open the section containing the workspace checkbox, not a different workspace.
+    await page.getByRole("button", { name: "Adjust sections" }).first().click();
+    await page.getByRole("checkbox", { name: "Analytics", exact: true }).click();
+    assert.equal(await page.getByRole("checkbox", { name: "Overview: Partial access", exact: true }).getAttribute("data-state"), "indeterminate");
+    await page.getByRole("button", { name: "Save role", exact: true }).click();
+    await page.getByText("Role saved", { exact: true }).waitFor();
+    const custom = await roleDefinition("browser_operations");
+    assert.ok(custom);
+    let stored = await roleApi(custom.id);
+    assert.ok(stored.modules.includes("module:dashboard"));
+    assert.equal(stored.modules.includes("module:analytics"), false);
+    await page.reload();
+    await page.getByRole("checkbox", { name: "Overview: Partial access", exact: true }).waitFor();
+    await page.getByLabel("Active role", { exact: true }).click();
+    await page.getByRole("button", { name: "Save role", exact: true }).click();
+    await page.getByText("Role saved", { exact: true }).waitFor();
+    assert.equal((await roleApi(custom.id)).isActive, false);
+    // A second editor holds an old revision and cannot restore a later revocation.
+    const stale = await context.newPage();
+    await stale.goto(`${origin}/admin/dashboard/roles/${custom.id}`);
+    await stale.getByLabel("Name", { exact: true }).fill("Stale edited name");
+    stored = await roleApi(custom.id);
+    const result = await context.request.patch(`${origin}/api/admin/platform-roles/${custom.id}`, { data: { revision: stored.revision, modules: [] } });
+    assert.equal(result.status(), 200);
+    await stale.getByRole("button", { name: "Save role", exact: true }).click();
+    await stale.getByText("Could not save", { exact: true }).waitFor();
+    assert.deepEqual((await roleApi(custom.id)).modules, []);
+    stale.on("dialog", d => d.accept());
+    await stale.getByRole("button", { name: "Reload role", exact: true }).click();
+    await stale.waitForFunction(() => (document.querySelector("#role-name") as HTMLInputElement)?.value === "Operaciones");
+    await stale.close();
+    // Builtin names are editable, identities remain stable, and System isn't a delete prohibition.
+    const builtin = await roleDefinition("operations");
+    await page.goto(`${origin}/admin/dashboard/roles/${builtin.id}`);
+    await page.getByLabel("Name", { exact: true }).fill("Regional dispatch");
+    await page.getByRole("button", { name: "Save role", exact: true }).click();
+    await page.getByText("Role saved", { exact: true }).waitFor();
+    assert.equal((await roleApi(builtin.id)).name, "Regional dispatch");
+    await page.getByRole("button", { name: "Delete role", exact: true }).waitFor();
+    // Duplicate preview is target-specific and never applied merely by opening.
+    await page.goto(`${origin}/admin/dashboard/roles/${custom.id}`);
+    await page.getByRole("button", { name: "Review Operations duplicate" }).click();
+    await page.getByText("Affected policies, accounts, invitations and sessions", { exact: true }).waitFor();
+    assert.equal(await isRetiredPlatformRole(db, custom.id), false);
+    await db.insert(userRoles).values({ userId: "role-browser-reader", role: custom.slug });
+    await page.getByRole("button", { name: "Delete role", exact: true }).click();
+    await page.getByLabel("Confirm role identity", { exact: true }).fill(custom.slug);
+    assert.equal(await page.getByRole("button", { name: "Retire permanently", exact: true }).isDisabled(), true);
+    await page.getByRole("checkbox", { name: /Revoke assignments and open invitations/ }).click();
+    await page.getByRole("button", { name: "Retire permanently", exact: true }).click();
+    await page.waitForURL(`${origin}/admin/dashboard/roles`);
+    assert.equal(await isRetiredPlatformRole(db, custom.id), true);
+    const superRole = await roleDefinition("super_admin");
+    await page.goto(`${origin}/admin/dashboard/roles/${superRole.id}`);
+    await page.getByText("Protected full access", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Active role", { exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Delete role", exact: true }).count(), 0);
+    await page.getByLabel("Name", { exact: true }).fill("Recovery access");
+    assert.equal(await page.getByRole("button", { name: "Save role", exact: true }).isEnabled(), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

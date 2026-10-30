@@ -29,6 +29,9 @@ BEGIN
   END IF;
 END $$;
 
+-- Bootstrap only newly created identities. Replaying schema setup must not
+-- refill a deliberately edited policy or regrant a retired compatibility role.
+WITH created AS (
 INSERT INTO platform_roles (slug, name, description, is_system)
 VALUES
   ('super_admin', 'Super Admin', 'Unrestricted access to every administration module.', true),
@@ -37,9 +40,27 @@ VALUES
   ('accounting', 'Accounting', 'Payments, pricing and financial reporting.', true),
   ('customer_service', 'Customer Service', 'Quotes, ratings and customer communications.', true),
   ('legacy_admin', 'Admin', 'Compatibility workspace for administrators created before platform roles.', true)
-ON CONFLICT (slug) DO NOTHING;
+ON CONFLICT (slug) DO NOTHING
+RETURNING id, slug
+), compatibility_assignments AS (
+  INSERT INTO user_roles (user_id, role, granted_by, is_active)
+  SELECT DISTINCT ON (admin_role.user_id) admin_role.user_id, 'legacy_admin', admin_role.granted_by, true
+  FROM user_roles admin_role
+  WHERE admin_role.role = 'admin' AND admin_role.is_active = true
+    AND EXISTS (SELECT 1 FROM created WHERE slug = 'legacy_admin')
+    AND NOT EXISTS (
+      SELECT 1 FROM user_roles assigned
+      WHERE assigned.user_id = admin_role.user_id
+        AND (assigned.role = 'legacy_admin' OR (assigned.is_active = true AND (
+          EXISTS (SELECT 1 FROM platform_roles definition WHERE definition.slug = assigned.role)
+          OR assigned.role IN (SELECT slug FROM created)
+        )))
+    )
+  ORDER BY admin_role.user_id, admin_role.id
+  RETURNING id
+),
 
-WITH modules(slug, module_key) AS (
+modules(slug, module_key) AS (
   VALUES
     ('super_admin', '*'),
     ('operations', 'module:dashboard'), ('operations', 'module:analytics'), ('operations', 'module:quotes'),
@@ -62,19 +83,5 @@ WITH modules(slug, module_key) AS (
     ('legacy_admin', 'module:settings'), ('legacy_admin', 'module:companies'), ('legacy_admin', 'module:role_management')
 )
 INSERT INTO platform_role_modules (role_id, module_key)
-SELECT pr.id, modules.module_key FROM modules JOIN platform_roles pr ON pr.slug = modules.slug
+SELECT pr.id, modules.module_key FROM modules JOIN created pr ON pr.slug = modules.slug
 ON CONFLICT (role_id, module_key) DO NOTHING;
-
-INSERT INTO user_roles (user_id, role, granted_by, is_active)
-SELECT admin_role.user_id, 'legacy_admin', admin_role.granted_by, true
-FROM user_roles admin_role
-WHERE admin_role.role = 'admin'
-  AND admin_role.is_active = true
-  AND NOT EXISTS (
-    SELECT 1
-    FROM user_roles assigned
-    JOIN platform_roles role_definition ON role_definition.slug = assigned.role
-    WHERE assigned.user_id = admin_role.user_id
-      AND assigned.is_active = true
-  )
-ON CONFLICT DO NOTHING;

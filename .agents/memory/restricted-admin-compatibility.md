@@ -40,3 +40,14 @@ Operaciones definitions and the Sistema distinction.
 restriction. Preserve the canonical Super Admin recovery and wildcard invariant;
 make destructive role actions explicit and resolve affected access references
 without silently broadening permissions.
+
+Role deletion is implemented as permanent retirement rather than identity reuse.
+Do not turn it into a restore toggle or silently pick a replacement selected role.
+
+**Why:** Historical assignments and invitations must keep referring to the exact
+policy identity that was approved. Reusing that identity or falling back to
+another assigned role could grant access that the retirement never authorized.
+
+**How to apply:** Treat reactivation of a temporarily inactive role separately
+from retirement. Any future restore or replacement workflow needs its own
+explicit access decision; initialization must not supply that decision.

@@ -39,7 +39,7 @@ import {
   activateCallerPlatformRole,
   requirePlatformPermission,
 } from "./authMiddleware";
-import { PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_ADMIN_ALL_PERMISSIONS, validatePlatformRoleModules } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, isNotNull, inArray } from "drizzle-orm";
 import { 
@@ -92,7 +92,6 @@ import {
 } from "./services/quoteEligibilityService";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { quoteOperationsCsv } from "./services/quoteOperationsExport";
-import { platformRoleAuditRecord } from "./platformRoleAudit";
 import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
@@ -153,6 +152,7 @@ import {
 import { updateExistingAdminPermissions, syncAccountProfiles } from "./adminAccess";
 import { users, userRoles, quotes, quoteBids, moverProfiles, platformRoles, platformRoleModules, activityLogs, adminWorkspaceSections, quoteActivityLog, quoteIntakeAttachments, inventoryItems, services, addOns, quoteServices, quoteAddOns, operationalServices, type User } from "@shared/schema";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
+import { platformRoleManagementRouter } from "./platformRoleManagement";
 
 // Use the imported middleware - getUserId alias for backward compatibility
 import { requireCompletedStaffSignup } from "./staffSignup";
@@ -413,6 +413,7 @@ export async function registerRoutes(
   guardAdminModule("module:settings", ["settings", "website-config", "quote-workflow-statuses", "cities", "countries", "services", "addons", "crm", "seed-config"]);
   registerCoverageRoutes(app,requireAdmin,requirePlatformPermission("module:settings"));
   guardAdminModule("module:role_management", ["platform-roles"]);
+  app.use("/api/admin/platform-roles", platformRoleManagementRouter());
   const isManagedPlatformRole = async (slug: string) =>
     !!(await db.query.platformRoles.findFirst({ where: eq(platformRoles.slug, slug) }));
 
@@ -1600,7 +1601,7 @@ export async function registerRoutes(
   // Get single mover/partner details (admin)
   // Supports lookup by either mover profile ID or user ID
   // A mover/socio is defined by having the 'mover' role, not by having a profile
-  app.get("/api/admin/movers/:moverId", isAuthenticated, requireAdmin, requireAdminPermission('canManageMovers'), async (req: Request, res: Response) => {
+  app.get("/api/admin/movers/:moverId", isAuthenticated, requireAdmin, requirePlatformPermission("module:companies"), async (req: Request, res: Response) => {
     try {
       const { moverId } = req.params;
       
@@ -4425,7 +4426,7 @@ export async function registerRoutes(
   });
 
   // Get single user details (admin)
-  app.get("/api/admin/users/:userId", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
+  app.get("/api/admin/users/:userId", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const user = await storage.getUser(userId);
@@ -4446,7 +4447,7 @@ export async function registerRoutes(
   });
 
   // Get user's quotes (admin)
-  app.get("/api/admin/users/:userId/quotes", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
+  app.get("/api/admin/users/:userId/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const owned = await storage.getQuotesByUser(userId);
@@ -4463,7 +4464,7 @@ export async function registerRoutes(
   });
 
   // Get user's saved addresses (admin)
-  app.get("/api/admin/users/:userId/addresses", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
+  app.get("/api/admin/users/:userId/addresses", isAuthenticated, requireAdmin, requirePlatformPermission("module:users"), async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       const addresses = await storage.getSavedAddresses(userId);
@@ -7516,7 +7517,7 @@ ONLY return valid JSON, no explanations.`;
   }
   
   // Get all Stripe profiles
-  app.get("/api/admin/stripe/profiles", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/stripe/profiles", requireAdmin, requirePlatformPermission("module:payments"), async (req: Request, res: Response) => {
     try {
       const profiles = await storage.getStripeProfiles();
       // Map profiles with masked keys and availability info
@@ -7803,7 +7804,7 @@ ONLY return valid JSON, no explanations.`;
   });
   
   // Get Stripe connection status (uses active profile or env vars)
-  app.get("/api/admin/stripe/status", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/stripe/status", requireAdmin, requirePlatformPermission("module:payments"), async (req: Request, res: Response) => {
     try {
       const { secretKey, profileId, profileName } = await getActiveStripeKeys();
       
@@ -7899,7 +7900,7 @@ ONLY return valid JSON, no explanations.`;
   });
   
   // Get status for a specific profile
-  app.get("/api/admin/stripe/profiles/:id/status", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/stripe/profiles/:id/status", requireAdmin, requirePlatformPermission("module:payments"), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { mode: queryMode } = req.query; // Optional: check specific mode
@@ -7963,7 +7964,7 @@ ONLY return valid JSON, no explanations.`;
   });
   
   // Get transactions for a specific profile
-  app.get("/api/admin/stripe/profiles/:id/transactions", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/stripe/profiles/:id/transactions", requireAdmin, requirePlatformPermission("module:payments"), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { limit = '10', starting_after } = req.query;
@@ -9303,7 +9304,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
   // ---------- EMAIL SENDERS ROUTES (Admin) ----------
 
   // Get all email senders
-  app.get("/api/admin/email-senders", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/email-senders", requireAdmin, requirePlatformPermission("module:communications"), async (req: Request, res: Response) => {
     try {
       const senders = await storage.getEmailSenders();
       res.json(senders);
@@ -10140,113 +10141,6 @@ Return the response as JSON with this exact format:
     res.json({ layout: normalized });
   });
 
-  app.get("/api/admin/platform-roles", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (_req: Request, res: Response) => {
-    const allDefinitions = await db.select().from(platformRoles).orderBy(platformRoles.name);
-    const definitions = [];
-    for (const definition of allDefinitions) {
-      if (!await isRetiredPlatformRole(db, definition.id)) definitions.push(definition);
-    }
-    const modules = await db.select().from(platformRoleModules);
-    const assignments = await db.select({ role: userRoles.role, count: sql<number>`count(*)` }).from(userRoles)
-      .where(eq(userRoles.isActive, true)).groupBy(userRoles.role);
-    const assignmentMap = new Map(assignments.map((row) => [row.role, Number(row.count)]));
-    res.json({ roles: definitions.map((role) => ({
-      ...role,
-      modules: modules.filter((module) => module.roleId === role.id).map((module) => module.moduleKey),
-      assignedUsers: assignmentMap.get(role.slug) || 0,
-    })), availableModules: PLATFORM_ADMIN_ALL_PERMISSIONS.filter((module) => module !== "module:role_management") });
-  });
-
-  app.post("/api/admin/platform-roles", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    const slug = String(req.body?.slug || "").trim().toLowerCase();
-    const name = String(req.body?.name || "").trim();
-    const description = String(req.body?.description || "").trim() || null;
-    const validation = validatePlatformRoleModules(req.body?.modules ?? []);
-    if (!/^[a-z][a-z0-9_]{1,63}$/.test(slug) || !name) return res.status(400).json({ message: "A valid role name and slug are required" });
-    if (["admin", "client", "mover"].includes(slug)) return res.status(400).json({ message: "This role slug is reserved" });
-    if (!validation.valid) return res.status(400).json({ message: validation.message });
-    const modules = validation.modules;
-    try {
-      const role = await db.transaction(async (tx) => {
-        const [created] = await tx.insert(platformRoles).values({ slug, name, description, createdBy: getCallerUserId(req), updatedBy: getCallerUserId(req) }).returning();
-        if (modules.length) await tx.insert(platformRoleModules).values(modules.map((moduleKey: string) => ({ roleId: created.id, moduleKey })));
-        return created;
-      });
-      await storage.logActivity(platformRoleAuditRecord({
-        operation: "created",
-        actorId: getCallerUserId(req),
-        roleId: role.id,
-        slug: role.slug,
-        modules,
-      }));
-      res.status(201).json({ ...role, modules });
-    } catch (error: any) {
-      res.status(error?.code === "23505" ? 409 : 500).json({ message: error?.code === "23505" ? "A role with this slug already exists" : error.message });
-    }
-  });
-
-  app.patch("/api/admin/platform-roles/:roleId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    // Like account assignment, authorized role maintenance uses the existing
-    // account writer without releasing general migration/read-only safeguards.
-    const result = await getAccountDatabase().transaction(async (tx) => {
-      // Serialize ordinary edits before reading the capability baseline. A stale
-      // editor must not reintroduce a capability removed by an earlier save.
-      const [existing] = await tx.select().from(platformRoles)
-        .where(eq(platformRoles.id, req.params.roleId)).for("update");
-      if (!existing) return { status: 404, body: { message: "Role not found" } };
-      if (await isRetiredPlatformRole(tx, existing.id))
-        return { status: 409, body: { message: "Retired role: review consolidation audit evidence instead" } };
-      const storedModules = (await tx.select().from(platformRoleModules)
-        .where(eq(platformRoleModules.roleId, existing.id))).map(row => row.moduleKey);
-      const validation = req.body?.modules !== undefined
-        ? validatePlatformRoleModules(req.body.modules, {
-          superAdmin: existing.slug === "super_admin",
-          existingRole: { slug: existing.slug, modules: storedModules },
-        })
-        : null;
-      if (validation && !validation.valid) return { status: 400, body: { message: validation.message } };
-      const modules = validation?.valid ? validation.modules : null;
-      const nextName = req.body.name === undefined ? existing.name : String(req.body.name).trim();
-      if (!nextName) return { status: 400, body: { message: "A valid role name is required" } };
-      const [updated] = await tx.update(platformRoles).set({
-        name: nextName,
-        description: req.body.description === undefined ? existing.description : String(req.body.description).trim() || null,
-        isActive: existing.slug === "super_admin" ? true : req.body.isActive ?? existing.isActive,
-        updatedBy: getCallerUserId(req), updatedAt: new Date(),
-      }).where(eq(platformRoles.id, existing.id)).returning();
-      if (modules) {
-        await tx.delete(platformRoleModules).where(eq(platformRoleModules.roleId, existing.id));
-        if (modules.length) await tx.insert(platformRoleModules).values(modules.map((moduleKey: string) => ({ roleId: existing.id, moduleKey })));
-      }
-      await tx.insert(activityLogs).values(platformRoleAuditRecord({
-        operation: "updated",
-        actorId: getCallerUserId(req),
-        roleId: existing.id,
-        slug: existing.slug,
-        modules: modules ?? undefined,
-      }));
-      return { status: 200, body: { ...updated, modules: modules ?? storedModules } };
-    });
-    res.status(result.status).json(result.body);
-  });
-
-  app.delete("/api/admin/platform-roles/:roleId", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
-    const result = await getAccountDatabase().transaction(async tx => {
-      const [role] = await tx.select().from(platformRoles).where(eq(platformRoles.id, req.params.roleId)).for("update");
-      if (!role) return { status: 404, body: { message: "Role not found" } };
-      if (await isRetiredPlatformRole(tx, role.id))
-        return { status: 409, body: { message: "Retired roles retain historical evidence and cannot be deleted" } };
-      if (role.isSystem) return { status: 400, body: { message: "System roles cannot be deleted" } };
-      const assigned = await tx.select({ id: userRoles.id }).from(userRoles).where(and(eq(userRoles.role, role.slug), eq(userRoles.isActive, true)));
-      if (assigned.length) return { status: 409, body: { message: "Reassign users before deleting this role", assignedUsers: assigned.length } };
-      await tx.delete(platformRoles).where(eq(platformRoles.id, role.id));
-      await tx.insert(activityLogs).values(platformRoleAuditRecord({
-        operation: "deleted", actorId: getCallerUserId(req), roleId: role.id, slug: role.slug,
-      }));
-      return { status: 200, body: { success: true } };
-    });
-    res.status(result.status).json(result.body);
-  });
 
   // Get all admin users with permissions
   app.get("/api/admin/admins", isAuthenticated, requireAdmin, requireEffectiveSuperAdmin, async (req: Request, res: Response) => {
@@ -10394,9 +10288,12 @@ Return the response as JSON with this exact format:
         targetUserId: req.params.userId,
         newRole: role,
         actorId: callerId,
+        reviewer: { id: callerId, activeRole: (req as any).session?.activePlatformRole, impersonating: isAdminImpersonating(req) },
       });
       res.json({ role, ...(await getPlatformAdminAccess(req.params.userId)) });
     } catch (error: any) {
+      if (error.code === "LAST_SUPERADMIN") return res.status(409).json({ code: error.code, message: error.message });
+      if (error.code === "SUPERADMIN_REQUIRED") return res.status(403).json({ code: error.code, message: "Select an authorized Super Admin role before assigning access" });
       console.error("Error updating platform admin role:", error);
       res.status(500).json({
         code: "PLATFORM_ROLE_UPDATE_FAILED",
@@ -11337,7 +11234,7 @@ ${customRules}
   // ---------- ADMIN DATABASE MANAGEMENT ROUTES ----------
 
   // Get list of accessible tables with metadata
-  app.get("/api/admin/db/tables", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.get("/api/admin/db/tables", isAuthenticated, requireAdmin, requirePlatformPermission("module:database"), async (req: Request, res: Response) => {
     try {
       const tables = getAccessibleTables();
       const tablesWithCounts = await Promise.all(
@@ -11361,7 +11258,7 @@ ${customRules}
   });
 
   // Get table metadata
-  app.get("/api/admin/db/tables/:tableName/metadata", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.get("/api/admin/db/tables/:tableName/metadata", isAuthenticated, requireAdmin, requirePlatformPermission("module:database"), async (req: Request, res: Response) => {
     try {
       const { tableName } = req.params;
       const metadata = getTableMetadata(tableName);
@@ -11375,7 +11272,7 @@ ${customRules}
   });
 
   // Get table rows with pagination
-  app.get("/api/admin/db/tables/:tableName/rows", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.get("/api/admin/db/tables/:tableName/rows", isAuthenticated, requireAdmin, requirePlatformPermission("module:database"), async (req: Request, res: Response) => {
     try {
       const { tableName } = req.params;
       const page = parseInt(req.query.page as string) || 1;
@@ -11415,7 +11312,7 @@ ${customRules}
   });
 
   // Get single row
-  app.get("/api/admin/db/tables/:tableName/rows/:id", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.get("/api/admin/db/tables/:tableName/rows/:id", isAuthenticated, requireAdmin, requirePlatformPermission("module:database"), async (req: Request, res: Response) => {
     try {
       const { tableName, id } = req.params;
       let row = await storage.getTableRow(tableName, id);
@@ -11701,7 +11598,7 @@ ${customRules}
   });
 
   // Get lookup values for a table (for FK dropdowns)
-  app.get("/api/admin/db/tables/:tableName/lookup", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), async (req: Request, res: Response) => {
+  app.get("/api/admin/db/tables/:tableName/lookup", isAuthenticated, requireAdmin, requirePlatformPermission("module:database"), async (req: Request, res: Response) => {
     try {
       const { tableName } = req.params;
       const displayColumn = req.query.displayColumn as string || 'id';

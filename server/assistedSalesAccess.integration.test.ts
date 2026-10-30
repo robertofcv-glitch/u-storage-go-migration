@@ -34,6 +34,16 @@ test("assisted sales follows active-role quotes access without a separate capabi
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const cookies: Record<string, string> = {};
   const request = async (path: string, method = "GET", body?: unknown, actor = "root") => {
+    // Role writes now require the revision actually read by this editor.
+    if (method === "PATCH" && /^\/api\/admin\/platform-roles\/[^/]+$/.test(path) &&
+        body && typeof body === "object" && !("revision" in body)) {
+      const catalog = await request("/api/admin/platform-roles", "GET", undefined, actor);
+      if (actor === "root") assert.equal(catalog.status, 200, await catalog.clone().text());
+      if (catalog.ok) {
+        const role = (await catalog.json()).roles.find((role: any) => path.endsWith(`/${role.id}`));
+        if (role) body = { ...body, revision: role.revision };
+      }
+    }
     const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
       method, headers: { "Content-Type": "application/json", Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -208,6 +218,25 @@ test("assisted sales follows active-role quotes access without a separate capabi
     await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, commercial.id));
     await db.insert(platformRoleModules).values({ roleId: commercial.id, moduleKey: cap });
     await reads(403); // Capability alone is insufficient without quotes.
+    // Section reads follow grants; management commands still need independent flags.
+    const sectionGrants = ["module:users", "module:companies", "module:database", "module:payments", "module:communications"];
+    assert.equal((await request(`/api/admin/platform-roles/${viewer.id}`, "PATCH", { modules: sectionGrants })).status, 200);
+    assert.equal((await activate(viewer.slug)).status, 200);
+    for (const endpoint of [`/api/admin/users/${identities.client}`, "/api/admin/db/tables",
+      "/api/admin/email-senders"]) {
+      const response = await request(endpoint, "GET", undefined, "sales");
+      assert.equal(response.status, 200, `${endpoint}: ${await response.clone().text()}`);
+    }
+    for (const [endpoint, method, body] of [
+      [`/api/admin/users/${identities.client}`, "PATCH", { firstName: "Not authorized" }],
+      ["/api/admin/db/tables/activity_logs/rows", "POST", { action: "not_authorized" }],
+    ] as const) assert.equal((await request(endpoint, method, body, "sales")).status, 403, endpoint);
+    assert.equal((await request(`/api/admin/platform-roles/${viewer.id}`, "PATCH", { modules: [] })).status, 200);
+    for (const endpoint of [`/api/admin/users/${identities.client}`, "/api/admin/db/tables",
+      "/api/admin/email-senders"])
+      assert.equal((await request(endpoint, "GET", undefined, "sales")).status, 403, "revocation: " + endpoint);
+    assert.equal((await request("/api/admin/stripe/profiles", "GET", undefined, "sales")).status, 503,
+      "separate migration pause remains authoritative, never bypassed for a permission test");
     await db.insert(platformRoleModules).values({ roleId: viewer.id, moduleKey: cap });
     assert.equal((await activate(viewer.slug)).status, 200);
     assert.ok(!(await identity()).effectivePermissions.includes("module:quotes"), "a legacy capability alone cannot grant the quotes workspace");

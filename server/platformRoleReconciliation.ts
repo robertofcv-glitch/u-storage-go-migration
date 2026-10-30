@@ -49,9 +49,8 @@ async function snapshot(client: Pick<typeof db, "select">) {
 
 export async function previewPlatformRoleReconciliation() {
   return db.transaction(async tx => {
-    await tx.execute(sql`set transaction isolation level repeatable read, read only`);
     return planPlatformRoleReconciliation(await snapshot(tx));
-  });
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
 // Deliberately not called at startup or from a public route. This requires an

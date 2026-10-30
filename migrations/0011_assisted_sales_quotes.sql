@@ -57,14 +57,16 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+WITH created AS (
 INSERT INTO platform_roles (slug, name, description, is_system)
 VALUES ('ventas', 'Ventas', 'Create and manage assisted customer quote drafts.', true)
-ON CONFLICT (slug) DO NOTHING;
+ON CONFLICT (slug) DO NOTHING
+RETURNING id
+)
 
 INSERT INTO platform_role_modules (role_id, module_key)
-SELECT id, module_key FROM platform_roles,
+SELECT id, module_key FROM created,
   (VALUES ('module:quotes'), ('capability:quotes:assisted')) AS modules(module_key)
-WHERE slug = 'ventas'
 ON CONFLICT (role_id, module_key) DO NOTHING;
 
 UPDATE admin_workspace_sections

@@ -78,6 +78,10 @@ args = "mover-resources"
 task = "workflow.run"
 args = "mover-quality"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "platform-roles"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -199,6 +203,17 @@ args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-
 
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow]]
+name = "platform-roles"
+author = "agent"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/platformRoleSeeding.test.ts server/platformRoleManagement.browser.test.ts server/platformRoleManagement.integration.test.ts server/platformAdmin.test.ts server/platformRoleReconciliation.test.ts server/operationsRoleConsolidation.test.ts server/adminAccess.integration.test.ts server/assistedSalesAccess.integration.test.ts server/assistedSalesAccess.browser.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts"
 
 [agent]
 mockupState = "FULLSTACK"

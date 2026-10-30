@@ -107,9 +107,8 @@ export function planOperationsConsolidation(state: Snapshot, sourceId?: string) 
 
 export async function previewOperationsConsolidation(sourceId?: string) {
   return db.transaction(async tx => {
-    await tx.execute(sql`set transaction isolation level repeatable read, read only`);
     return planOperationsConsolidation(await snapshot(tx), sourceId);
-  });
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
 /** Operator-only: deliberately not a startup migration or HTTP endpoint. */
