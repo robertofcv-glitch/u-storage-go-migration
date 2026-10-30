@@ -26,6 +26,7 @@ import { useClientFetch, useClientWorkspace } from "@/components/client/ClientWo
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
 import { savedInventoryLoad } from "@shared/inventoryLoad";
+import { storageTransfer } from "@shared/storageTransfer";
 
 interface QuoteDetails {
   canAct?: boolean;
@@ -50,6 +51,7 @@ interface QuoteDetails {
    storageSizeLabel?: string | null; storageReservationStatus?: string | null;
    storageContractStatus?: string | null; storageRentalIntent?: string | null;
    storageExistingAreaM2?: string | number | null; storageExistingHeightM?: string | number | null;
+   storageOriginAreaM2?: string | number | null; storageOriginHeightM?: string | number | null;
    storageSelectedUnitSnapshot?: { code?: string; usableSizeM2?: number | string; dimensions?: string; floor?: string | number; priceMxn?: number | string; promotion?: string } | null;
    storageAvailabilityStatus?: string | null; storageAvailabilityCheckedAt?: string | null;
   finalReview?: { ancillarySelections?: Array<{ id: string; identity?: string; name?: string; nameEs?: string; description?: string; descriptionEs?: string; pricingMode?: "fixed" | "review" | "percentage" | "catalog"; currency?: string; fixedAmount?: string | null; percentageRate?: string | null; itemQuantities?: Record<string, number>; items?: Array<{ id: string; name: string; nameEs: string; unitPrice: string | null; active: boolean }>; legacyFlag?: string | null }> } | null;
@@ -258,6 +260,7 @@ export default function ClientQuoteDetails() {
   const storageInventoryVolume = savedInventoryLoad(
     (quote.finalReview as any)?.inventoryLoad, quote.inventoryItems || [],
   )?.volumeM3 ?? null;
+  const transfer = storageTransfer(quote.storageBranchSnapshot);
 
   return <DashboardLayout links={sidebarLinks} userType="client">
     <div className="mx-auto flex max-w-6xl flex-col gap-5">
@@ -265,10 +268,12 @@ export default function ClientQuoteDetails() {
         <ExistingStorageAssessment readOnly assistedMode={false} isSpanish={lang === "es"}
           area={String(quote.storageExistingAreaM2 ?? "")} height={String(quote.storageExistingHeightM ?? "")}
           volume={storageInventoryVolume} options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
-      {quote.storageMoveType === "out_of_storage" &&
+      {(quote.storageMoveType === "out_of_storage" || transfer) &&
         <OptionalMoveOutStorageSize readOnly assistedMode={false} isSpanish={lang === "es"}
-          optedIn={quote.storageExistingAreaM2 != null || quote.storageExistingHeightM != null}
-          area={String(quote.storageExistingAreaM2 ?? "")} height={String(quote.storageExistingHeightM ?? "")}
+          optedIn={transfer ? transfer.originAreaM2 != null || transfer.originHeightM != null
+            : quote.storageExistingAreaM2 != null || quote.storageExistingHeightM != null}
+          area={String(transfer ? transfer.originAreaM2 ?? "" : quote.storageExistingAreaM2 ?? "")}
+          height={String(transfer ? transfer.originHeightM ?? "" : quote.storageExistingHeightM ?? "")}
           inventoryVolume={storageInventoryVolume} options={[]} loading={false} failed={false}
           onOptInChange={() => {}} onChange={() => {}} onRetry={() => {}} />}
       {!canAct && <p role="status" className="rounded border bg-muted p-4 text-sm">{copy(lang, "Acceso de consulta. Solo el cliente autorizado puede editar, aceptar, pagar, cancelar o calificar esta cotización.", "Read-only access. Only the authorized customer may edit, accept, pay, cancel or rate this quote.")}</p>}

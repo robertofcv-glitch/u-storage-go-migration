@@ -1168,15 +1168,30 @@ export class DatabaseStorage implements IStorage {
           "Origin, destination, and storage branch cannot be changed after the quote is submitted",
         );
       }
+      const eligibilityExisting = existing.storageMoveType === "out_of_storage"
+        ? await readExistingStorageMetadata(existing, tx) : existing;
       const eligibility = shouldRecalculateEligibility(data, existing)
-        ? await resolveQuoteEligibility(data, existing, tx, true)
+        ? await resolveQuoteEligibility(data, eligibilityExisting, tx, true)
         : {};
-      if (eligibility.serviceMode && (eligibility.storageBranchId !== existing.storageBranchId ||
-          eligibility.storageMoveType !== existing.storageMoveType)) {
+      const storageDestinationChanged = eligibility.serviceMode && (
+        eligibility.storageBranchId !== existing.storageBranchId ||
+        eligibility.storageMoveType !== existing.storageMoveType);
+      if (storageDestinationChanged) {
         // Measurements belong to the original unit context, never a new branch
         // or the opposite direction after an endpoint edit.
-        metadata.storageExistingAreaM2 = null;
-        metadata.storageExistingHeightM = null;
+        if (data.storageExistingAreaM2 === undefined) metadata.storageExistingAreaM2 = null;
+        if (data.storageExistingHeightM === undefined) metadata.storageExistingHeightM = null;
+        // Retire stale rental evidence only for a changed destination context.
+        // Editing the independent transfer origin must not erase this selection.
+        const retiredRentalDefaults = {
+          storageSelectedUnitCode: null, storageSelectedUnitSnapshot: null,
+          storageRentalIntent: "no_reservation", storageReservationStatus: null,
+          storageAvailabilityStatus: null, storageAvailabilityCheckedAt: null,
+        };
+        // A single save may select the new destination AND its rental. Retire
+        // inherited facts, not explicit replacement evidence from that save.
+        Object.assign(persistableData, Object.fromEntries(Object.entries(retiredRentalDefaults)
+          .filter(([field]) => field === "storageReservationStatus" || (data as any)[field] === undefined)));
       }
       if (data.storageContractStatus !== undefined && data.storageContractStatus !== "existing") {
         // A new-rental/undecided choice retires existing-unit evidence even if

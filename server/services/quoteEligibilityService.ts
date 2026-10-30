@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { checkServiceCoverage, CoverageError } from "./serviceCoverage";
+import { storageTransfer, transferOriginMeasurements } from "@shared/storageTransfer";
+import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import type { CoverageCode } from "@shared/serviceCoverage";
 import {
   ustorageBranches,
@@ -85,6 +87,8 @@ function existingBranchSelections(existing?: Quote): {
   fromBranchId: string | null;
   toBranchId: string | null;
 } {
+  const transfer = storageTransfer(existing?.storageBranchSnapshot);
+  if (transfer) return { fromBranchId: transfer.origin.id, toBranchId: transfer.destination.id };
   if (!existing?.storageBranchId) return { fromBranchId: null, toBranchId: null };
   if (existing.storageMoveType === "out_of_storage") {
     return { fromBranchId: existing.storageBranchId, toBranchId: null };
@@ -153,6 +157,11 @@ export async function resolveQuoteEligibility(
   lockAvailability = false,
 ): Promise<Partial<Quote>> {
   try {
+    for (const field of ["storageOriginAreaM2", "storageOriginHeightM"] as const) {
+      if (input[field] != null && positiveStorageMeasurement(input[field]) === null) {
+        throw new QuoteEligibilityError("INVALID_REQUEST", `${field} must be positive and finite or null`);
+      }
+    }
     for (const field of ["fromBranchId", "toBranchId"] as const) {
       if (!hasOwn(input, field)) continue;
       const value = input[field];
@@ -198,13 +207,6 @@ export async function resolveQuoteEligibility(
       ? input.toBranchId ?? null
       : previous.toBranchId;
 
-    if (fromBranchId && toBranchId) {
-      throw new QuoteEligibilityError(
-        "INVALID_ENDPOINT_COMBINATION",
-        "Select an approved storage branch as either the origin or destination, not both",
-      );
-    }
-
     const fromAddress = input.fromAddress ?? existing?.fromAddress;
     const toAddress = input.toAddress ?? existing?.toAddress;
     await checkServiceCoverage({fromAddress,toAddress,fromBranchId,toBranchId},executor,
@@ -246,15 +248,17 @@ export async function resolveQuoteEligibility(
       );
     }
 
-    const direction: StorageDirection = fromBranchId ? "out_of_storage" : "into_storage";
-    if (direction === "out_of_storage" && settings.outOfStorageEnabled === false) {
+    // Legacy fields describe the destination when both endpoints are storage.
+    // The independent origin identity remains in the nullable snapshot extension.
+    const direction: StorageDirection = toBranchId ? "into_storage" : "out_of_storage";
+    if (fromBranchId && settings.outOfStorageEnabled === false) {
       throw new QuoteEligibilityError(
         "DIRECTION_DISABLED",
         "Moves departing from a storage branch are not currently available",
         { direction },
       );
     }
-    if (direction === "into_storage" && settings.intoStorageEnabled === false) {
+    if (toBranchId && settings.intoStorageEnabled === false) {
       throw new QuoteEligibilityError(
         "DIRECTION_DISABLED",
         "Moves arriving at a storage branch are not currently available",
@@ -263,13 +267,27 @@ export async function resolveQuoteEligibility(
     }
 
     const branch = await loadBranch(
-      (fromBranchId ?? toBranchId)!,
+      (toBranchId ?? fromBranchId)!,
       executor,
       lockAvailability,
     );
     const canonicalAddress = branch.address!;
+    const origin = fromBranchId && toBranchId
+      ? await loadBranch(fromBranchId, executor, lockAvailability) : null;
+    const oldOrigin = transferOriginMeasurements(existing?.storageBranchSnapshot);
+    if (existing?.storageMoveType === "out_of_storage") {
+      oldOrigin.storageOriginAreaM2 ??= existing.storageExistingAreaM2 ?? null;
+      oldOrigin.storageOriginHeightM ??= existing.storageExistingHeightM ?? null;
+    }
+    const originChanged = Boolean(existing && previous.fromBranchId !== fromBranchId);
+    const originMeasurement = (key: "storageOriginAreaM2" | "storageOriginHeightM", old: unknown) => {
+      // Explicit measurements describe the origin selected by this request.
+      // Only inherited measurements belong to the retired branch.
+      if (hasOwn(input, key)) return positiveStorageMeasurement(input[key]);
+      return originChanged ? null : positiveStorageMeasurement(old);
+    };
     return {
-      fromAddress: fromBranchId ? canonicalAddress : fromAddress,
+      fromAddress: origin?.address || (fromBranchId ? canonicalAddress : fromAddress),
       toAddress: toBranchId ? canonicalAddress : toAddress,
       serviceMode: "branch_connected",
       storageBranchId: branch.id,
@@ -278,7 +296,19 @@ export async function resolveQuoteEligibility(
       storageBranchGooglePlaceId: branch.googlePlaceId,
       storageBranchName: branch.name,
       storageBranchAddress: canonicalAddress,
-      storageBranchSnapshot: branchSnapshot(branch),
+      storageBranchSnapshot: {
+        ...branchSnapshot(branch),
+        ...(fromBranchId ? { originEvidence: {
+          areaM2: originMeasurement("storageOriginAreaM2", oldOrigin.storageOriginAreaM2),
+          heightM: originMeasurement("storageOriginHeightM", oldOrigin.storageOriginHeightM),
+        } } : {}),
+        ...(origin ? { transfer: {
+          origin: branchSnapshot(origin),
+          destination: branchSnapshot(branch),
+          originAreaM2: originMeasurement("storageOriginAreaM2", oldOrigin.storageOriginAreaM2),
+          originHeightM: originMeasurement("storageOriginHeightM", oldOrigin.storageOriginHeightM),
+        } } : {}),
+      },
       eligibilityCheckedAt: new Date(),
       eligibilityVersion: 1,
     };
@@ -311,6 +341,8 @@ export function shouldRecalculateEligibility(input: QuoteEligibilityInput, exist
     hasOwn(input, "toAddress") ||
     hasOwn(input, "fromBranchId") ||
     hasOwn(input, "toBranchId") ||
+    hasOwn(input, "storageOriginAreaM2") ||
+    hasOwn(input, "storageOriginHeightM") ||
     (hasOwn(input, "isPartial") && input.isPartial === false && existing.isPartial !== false)
   );
 }

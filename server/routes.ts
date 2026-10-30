@@ -162,6 +162,7 @@ import { assertQuoteOfferDeliverable, recalculateReviewedQuoteEstimate, startCol
 import { registerPlatformInvitationRouter } from "./platformInvitations";
 import { isAdminImpersonating } from "./authMiddleware";
 import { validAssistedStorageDecision } from "@shared/existingStorageAssessment";
+import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageReceiptQuoteId, submittedStorageSelection } from "./services/submittedStorage";
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
@@ -1241,6 +1242,10 @@ export async function registerRoutes(
     storageContractStatus: quote.storageContractStatus,
     storageExistingAreaM2: quote.storageExistingAreaM2,
     storageExistingHeightM: quote.storageExistingHeightM,
+    storageOriginAreaM2: quote.storageOriginAreaM2,
+    storageOriginHeightM: quote.storageOriginHeightM,
+    storageBranchSnapshot: quote.storageBranchSnapshot,
+    storageSelectedUnitSnapshot: quote.storageSelectedUnitSnapshot,
     storageExistingMeasurementsAvailable: quote.storageExistingMeasurementsAvailable,
     storageBranchName: quote.storageBranchName,
     storageBranchAddress: quote.storageBranchAddress,
@@ -2420,13 +2425,16 @@ export async function registerRoutes(
       const measurementInput = z.object({
         storageExistingAreaM2: optionalMeasurement,
         storageExistingHeightM: optionalMeasurement,
+        storageOriginAreaM2: optionalMeasurement,
+        storageOriginHeightM: optionalMeasurement,
       }).safeParse(req.body);
       if (!measurementInput.success) return res.status(400).json({
         code: "STORAGE_MEASUREMENTS_INVALID", message: "Optional area and height must be positive finite numbers.",
       });
       const measurementMetadata = Object.fromEntries(Object.entries(measurementInput.data)
         .filter(([, value]) => value !== undefined).map(([key, value]) => [key, value === null ? null : String(value)]));
-      const hasEnteredMeasurements = Object.values(measurementMetadata).some(value => value !== null);
+      const hasEnteredMeasurements = ["storageExistingAreaM2", "storageExistingHeightM"]
+        .some(key => measurementMetadata[key] != null);
       const parsedStorageSizeM2 = Number.parseFloat(storageSizeM2);
       const persistedStorageSizeM2 = Number.isFinite(parsedStorageSizeM2) && parsedStorageSizeM2 > 0 && parsedStorageSizeM2 < 1000
         ? parsedStorageSizeM2.toString() : null;
@@ -4170,22 +4178,27 @@ export async function registerRoutes(
       if (body.storageSizeM2 !== undefined) data.storageSizeM2 = body.storageSizeM2?.toString() ?? null;
       if (body.storageExistingAreaM2 !== undefined) data.storageExistingAreaM2 = body.storageExistingAreaM2?.toString() ?? null;
       if (body.storageExistingHeightM !== undefined) data.storageExistingHeightM = body.storageExistingHeightM?.toString() ?? null;
+      if (body.storageOriginAreaM2 !== undefined) data.storageOriginAreaM2 = body.storageOriginAreaM2?.toString() ?? null;
+      if (body.storageOriginHeightM !== undefined) data.storageOriginHeightM = body.storageOriginHeightM?.toString() ?? null;
       // Branch-specific facts must not become a rental selection or survive an
       // ownership/direction change as active assessment data.
       const nextFrom = body.fromBranchId === undefined
-        ? (existing.storageMoveType === "out_of_storage" ? existing.storageBranchId : null) : body.fromBranchId;
+        ? restoreQuoteEndpoints(existing as any).selection.fromBranchId : body.fromBranchId;
       const nextTo = body.toBranchId === undefined
-        ? (existing.storageMoveType === "into_storage" ? existing.storageBranchId : null) : body.toBranchId;
-      const movingOut = !!nextFrom;
+        ? restoreQuoteEndpoints(existing as any).selection.toBranchId : body.toBranchId;
+      const movingOut = !!nextFrom && !nextTo;
       const contract = movingOut ? "existing"
         : body.storageContractStatus === undefined ? existing.storageContractStatus : body.storageContractStatus;
-      const nextDirection = nextFrom ? "out_of_storage" : nextTo ? "into_storage" : null;
-      const branchChanged = (nextFrom || nextTo || null) !== existing.storageBranchId
+      const nextDirection = nextTo ? "into_storage" : nextFrom ? "out_of_storage" : null;
+      const branchChanged = (nextTo || nextFrom || null) !== existing.storageBranchId
         || nextDirection !== existing.storageMoveType;
       if (movingOut) data.storageContractStatus = "existing";
-      if (contract !== "existing" || branchChanged) {
+      if (contract !== "existing") {
         data.storageExistingAreaM2 = null;
         data.storageExistingHeightM = null;
+      } else if (branchChanged) {
+        if (body.storageExistingAreaM2 === undefined) data.storageExistingAreaM2 = null;
+        if (body.storageExistingHeightM === undefined) data.storageExistingHeightM = null;
       }
       if (contract === "existing" || contract === null) {
         Object.assign(data, {
@@ -5378,8 +5391,7 @@ export async function registerRoutes(
         const patch: Record<string, unknown> = {};
         const intake: Record<string, any> = { ...(body.intake || {}) };
         const metadataQuote = await readExistingStorageMetadata(quote, tx);
-        const oldFromBranch = quote.storageMoveType === "out_of_storage" ? quote.storageBranchId : null;
-        const oldToBranch = quote.storageMoveType === "into_storage" ? quote.storageBranchId : null;
+        const { fromBranchId: oldFromBranch, toBranchId: oldToBranch } = restoreQuoteEndpoints(quote as any).selection;
         // A typed-over branch address ceases to be an official branch selection.
         if (intake.fromAddress !== undefined && intake.fromAddress !== quote.fromAddress && intake.fromBranchId === undefined) intake.fromBranchId = null;
         if (intake.toAddress !== undefined && intake.toAddress !== quote.toAddress && intake.toBranchId === undefined) intake.toBranchId = null;
@@ -5395,12 +5407,14 @@ export async function registerRoutes(
           // Old unit commitments never follow a different route. Explicitly submitted
           // storage details describe the new branch; only omitted details are inherited
           // from the old route and must be cleared.
-          Object.assign(patch, { storageSelectedUnitSnapshot: null, storageSelectedUnitCode: null, storageSizeLabel: null, storageSizeM2: null,
+          const destinationChanged = eligibility.storageBranchId !== quote.storageBranchId ||
+            eligibility.storageMoveType !== quote.storageMoveType;
+          if (destinationChanged) Object.assign(patch, { storageSelectedUnitSnapshot: null, storageSelectedUnitCode: null, storageSizeLabel: null, storageSizeM2: null,
             storageAvailabilityStatus: null, storageAvailabilityCheckedAt: null, storageBranchDistanceKm: null,
             storageAccepted: null, storageAcceptedAt: null, storageReservationStatus: "not_started",
             storageHandoffProvenance: null, storageRentalStart: null, storageVerifiedFields: [],
             storageRedemptionRef: null, storageExchangeId: null });
-          for (const field of ["storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"])
+          if (destinationChanged) for (const field of ["storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"])
             if (intake[field] === undefined) intake[field] = null;
           changes.push("route.identity");
         }
@@ -5421,8 +5435,8 @@ export async function registerRoutes(
         }
         const metadata: Record<string, any> = {};
         const endpointIdentities = { ...quote.finalReview?.endpointIdentities,
-          fromBranchId: routeChanged ? (patch.storageMoveType === "out_of_storage" ? patch.storageBranchId : null) : oldFromBranch,
-          toBranchId: routeChanged ? (patch.storageMoveType === "into_storage" ? patch.storageBranchId : null) : oldToBranch };
+          ...(routeChanged ? restoreQuoteEndpoints(patch as any).selection
+            : { fromBranchId: oldFromBranch, toBranchId: oldToBranch }) };
         for (const key of Object.keys(intake) as Array<keyof typeof intake>) {
           if (key === "fromBranchId" || key === "toBranchId") continue;
           const isMeasurement = key === "storageExistingAreaM2" || key === "storageExistingHeightM";

@@ -193,6 +193,10 @@ test("QuoteWizard uses endpoint selectors and never submits derived classificati
   assert.match(wizard, /restoreQuoteEndpoints<UStorageBranch>\(initialDraftData\)/);
   assert.match(wizard, /\.\.\.eligibilitySelection/);
   assert.deepEqual(derivedObjectWrites(wizard), []);
+  // Local browser recovery may mirror a read-only snapshot, but it must never
+  // be sent as server-owned classification. Both callers write sessionStorage.
+  assert.equal((wizard.match(/localMeasurementContext\(\)/g) || []).length, 2);
+  assert.equal((wizard.match(/sessionStorage\.setItem\(`ruku_quote_draft_[\s\S]*?\.\.\.localMeasurementContext\(\)/g) || []).length, 2);
   // Prove the assertion rejects writes, without rejecting persisted-context reads.
   assert.deepEqual(derivedObjectWrites(`
     const savedId = draft.storageBranchId;
@@ -209,6 +213,8 @@ function derivedObjectWrites(source: string) {
   const writes: string[] = [];
   const ast = ts.createSourceFile("QuoteWizard.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+        node.name.text === "localMeasurementContext") return;
     if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
       const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
       if ((ts.isIdentifier(name) || ts.isStringLiteral(name)) && forbidden.has(name.text)) writes.push(name.text);

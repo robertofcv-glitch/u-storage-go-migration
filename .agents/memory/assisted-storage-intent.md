@@ -89,3 +89,26 @@ placement of the measurement questions.
 the earlier move-out-only rental restriction must not prevent renting a
 destination unit in a two-bodega journey. Preserve optional origin disclosure
 and the post-submission boundary for external rental actions.
+
+For transfers, preserve the historical meaning of single-branch records rather
+than reinterpreting them as two-unit moves. New endpoint evidence may extend the
+existing nullable snapshot; it does not authorize installing destination
+measurement columns or rewriting historical commitments.
+
+**Why:** Transfer support was approved with nullable compatibility and an explicit
+ban on unapproved production schema changes. Existing destination measurements
+still have their separately approved rollout boundary.
+
+**How to apply:** Keep receipt rental authority tied to the independently saved
+destination. Treat the legacy direction/branch as a compatibility projection,
+not proof that an unchanged origin's evidence should be discarded.
+
+When an endpoint changes, retire inherited facts but preserve valid replacement
+measurements and rental choices explicitly supplied in that same save.
+
+**Why:** Assisted and public drafts can save endpoint selection and its details
+atomically; treating all supplied evidence as stale silently loses the new
+branch's data and its optional rental handoff.
+
+**How to apply:** Test changing the endpoint and entering its evidence in one
+request as well as changing the endpoint without supplying replacement facts.

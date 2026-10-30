@@ -57,6 +57,8 @@ export const assistedQuoteDraftSchema = z.object({
   storageContractStatus: z.string().max(50).optional().nullable(),
   storageExistingAreaM2: storageMeasurement,
   storageExistingHeightM: storageMeasurement,
+  storageOriginAreaM2: storageMeasurement,
+  storageOriginHeightM: storageMeasurement,
   storageRentalIntent: z.string().max(50).optional().nullable(),
   storageAvailabilityStatus: z.string().max(50).optional().nullable(),
   storageSelectedUnitCode: z.string().max(100).optional().nullable(),

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Quote, ExistingStorageMetadata } from "@shared/schema";
 import { db } from "../db";
 import { AssistedDraftError } from "./assistedDraftClosure";
+import { transferOriginMeasurements } from "@shared/storageTransfer";
 
 const fields = {
   storageExistingAreaM2: "storage_existing_area_m2",
@@ -18,6 +19,7 @@ export async function existingStorageMeasurementsReady(database: MetadataDatabas
 }
 
 export async function readExistingStorageMetadata(quote: Quote, database: MetadataDatabase = db): Promise<Quote> {
+  quote = { ...quote, ...transferOriginMeasurements(quote.storageBranchSnapshot) };
   if (!await existingStorageMeasurementsReady(database)) {
     return { ...quote, storageExistingMeasurementsAvailable: false };
   }
@@ -30,7 +32,8 @@ export async function readExistingStorageMetadata(quote: Quote, database: Metada
 }
 
 export function splitExistingStorageMetadata<T extends object>(input: T) {
-  const { storageExistingAreaM2, storageExistingHeightM, storageExistingMeasurementsAvailable: _availability, ...base } =
+  const { storageExistingAreaM2, storageExistingHeightM, storageOriginAreaM2: _originArea,
+    storageOriginHeightM: _originHeight, storageExistingMeasurementsAvailable: _availability, ...base } =
     input as T & ExistingStorageMetadata;
   return { base, metadata: { storageExistingAreaM2, storageExistingHeightM } };
 }

@@ -33,6 +33,12 @@ test("submitted storage: narrow receipts, staff guards, fresh official-unit vali
   });
   const [branch] = await db.select().from(ustorageBranches);
   assert.ok(branch?.googlePlaceId);
+  const [previousBranch] = await db.insert(ustorageBranches).values({
+    externalId: "synthetic-previous-transfer", brand: "U-Storage",
+    name: "Previous transfer branch", address: "Synthetic previous transfer address",
+    googlePlaceId: "synthetic-previous-transfer", lat: branch.lat, lng: branch.lng,
+    catalogStatus: "official", isActive: true,
+  }).returning();
   app.get("/fixture/availability", (_req, res) => {
     checks++;
     res.json({ units: available ? [{ code: "chosen", usableSizeM2: size,
@@ -108,10 +114,11 @@ test("submitted storage: narrow receipts, staff guards, fresh official-unit vali
     assert.equal((await send(`/api/admin/assisted-quotes/drafts/${assistedDraft.id}/storage-handoff`, { open: true }, true)).status, 403);
     // Exercise issuance through real draft persistence and finalization, for
     // guests and signed-in customers, not just a synthetic receipt fixture.
-    for (const signedIn of [false, true]) {
+    for (const signedIn of [false, true]) for (const transfer of [false, true]) {
       const input = {
         quoteSessionId: `qs_${crypto.randomUUID()}`, fromAddress: "Synthetic origin", toAddress: branch.address,
         toBranchId: branch.id, homeSize: "medium", contactName: "Synthetic moving contact",
+        ...(transfer ? { fromBranchId: branch.id, storageOriginAreaM2: 12, storageOriginHeightM: 3 } : {}),
         contactEmail: signedIn ? INITIAL_ADMIN_EMAIL : "moving-guest@example.test",
         moveAvailabilityStart: "2035-02-01", moveAvailabilityEnd: "2035-02-03",
         preferredMoveDates: ["2035-02-02"], blockedMoveDates: [],
@@ -119,10 +126,27 @@ test("submitted storage: narrow receipts, staff guards, fresh official-unit vali
         storageSelectedUnitSnapshot: { code: "chosen", usableSizeM2: 5 },
         inventoryItems: [{ name: "Synthetic chair", quantity: 3, category: "chairs", room: "living" }],
       };
-      const created = await send("/api/quotes/partial", input, signedIn);
+      const created = await send("/api/quotes/partial", transfer ? {
+        ...input, fromBranchId: previousBranch.id, toBranchId: previousBranch.id,
+        storageOriginAreaM2: 6, storageOriginHeightM: 2,
+        storageSelectedUnitCode: "previous-unit",
+        storageSelectedUnitSnapshot: { code: "previous-unit", usableSizeM2: 8 },
+      } : input, signedIn);
       assert.equal(created.status, 200, await created.clone().text());
       const draft = (await created.json()).quote;
-      assert.equal((await send("/api/quotes/partial", { ...input, id: draft.id }, signedIn)).status, 200);
+      // A single public/customer save changes endpoints and their evidence.
+      const changed = await send("/api/quotes/partial", { ...input, id: draft.id }, signedIn);
+      assert.equal(changed.status, 200, await changed.clone().text());
+      const resumed = (await storage.getQuote(draft.id))!;
+      if (transfer) {
+        assert.equal((resumed.storageBranchSnapshot as any).transfer.origin.id, branch.id);
+        assert.equal((resumed.storageBranchSnapshot as any).transfer.destination.id, branch.id);
+        assert.equal(resumed.storageOriginAreaM2, "12");
+        assert.equal(resumed.storageOriginHeightM, "3");
+        assert.equal(resumed.storageSelectedUnitCode, "chosen");
+        assert.equal(resumed.storageRentalIntent, "reserve");
+        assert.deepEqual(resumed.storageSelectedUnitSnapshot, input.storageSelectedUnitSnapshot);
+      }
       assert.equal((await send(path, { receipt: draft.quoteNumber, open: true })).status, 403);
       const submitted = await send(`/api/quotes/${draft.id}/${signedIn ? "link-user" : "submit"}`, input, signedIn);
       assert.equal(submitted.status, 200, await submitted.clone().text());
@@ -132,6 +156,11 @@ test("submitted storage: narrow receipts, staff guards, fresh official-unit vali
       assert.equal(savedQuote?.contactName, input.contactName);
       assert.equal(savedQuote?.storageBranchId, branch.id);
       assert.equal(savedQuote?.storageSelectedUnitCode, "chosen");
+      if (transfer) {
+        assert.equal((savedQuote?.storageBranchSnapshot as any).transfer.origin.id, branch.id);
+        assert.equal(savedQuote?.storageOriginAreaM2, "12");
+        assert.equal(savedQuote?.storageOriginHeightM, "3");
+      }
       assert.equal((await send(path, { receipt: issued.storageReceipt, open: true })).status, 200);
     }
   } finally {

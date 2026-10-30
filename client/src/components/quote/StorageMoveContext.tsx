@@ -3,6 +3,9 @@ import { formatQuantity } from "@shared/numberPresentation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Building2, ExternalLink, MapPin, Navigation } from "lucide-react";
 import { getStorageMoveContext, type StorageMoveQuoteLike } from "@shared/storageMoveContext";
+import { storageTransfer } from "@shared/storageTransfer";
+import { normalizeReportedStorageSizes, positiveStorageMeasurement } from "@shared/existingStorageAssessment";
+import { TransferSizeComparison } from "./TransferSizeComparison";
 
 type StorageMoveContextProps = {
   quote: StorageMoveQuoteLike;
@@ -15,6 +18,13 @@ const copy = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es :
 export function StorageMoveContext({ quote, lang, compact = false }: StorageMoveContextProps) {
   const context = getStorageMoveContext(quote);
   const branch = context.branch;
+  const transfer = storageTransfer(quote.storageBranchSnapshot);
+  const evidence = quote as StorageMoveQuoteLike & {
+    storageContractStatus?: string | null; storageExistingAreaM2?: unknown; storageExistingHeightM?: unknown;
+    storageSelectedUnitSnapshot?: { usableSizeM2?: unknown; heightM?: unknown; capacityM3?: unknown } | null;
+  };
+  const rentalSize = evidence.storageContractStatus === "needs_unit" && evidence.storageSelectedUnitSnapshot
+    ? normalizeReportedStorageSizes([evidence.storageSelectedUnitSnapshot])[0] : null;
   const serviceLabel = lang === "es" ? context.labels.serviceEs : context.labels.serviceEn;
   const directionLabel = lang === "es" ? context.labels.directionEs : context.labels.directionEn;
 
@@ -33,7 +43,28 @@ export function StorageMoveContext({ quote, lang, compact = false }: StorageMove
               <Badge className="border-0 bg-[#351d3d] text-[#fff8f2]">{serviceLabel}</Badge>
               {directionLabel && <Badge variant="outline" className="border-[#b85631] text-[#8d3f3a]">{directionLabel}</Badge>}
             </div>
-            {context.isBranchConnected && branch ? (
+            {transfer ? (
+              <div className="mt-3 space-y-3" data-testid="storage-transfer-snapshot">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {([["origin", transfer.origin], ["destination", transfer.destination]] as const).map(([side, endpoint]) => (
+                    <div key={side} className="rounded-md border border-[#ead9d0] bg-white/60 p-3">
+                      <h3 className="text-sm font-semibold">{side === "origin"
+                        ? copy(lang, "Bodega de origen · existente", "Origin unit · existing")
+                        : copy(lang, "Bodega de destino", "Destination unit")}</h3>
+                      <p className="mt-1 font-semibold text-[#351d3d]">{endpoint.brand} · {endpoint.name}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{endpoint.address}</p>
+                    </div>
+                  ))}
+                </div>
+                <TransferSizeComparison isSpanish={lang === "es"}
+                  originArea={positiveStorageMeasurement(transfer.originAreaM2)}
+                  originHeight={positiveStorageMeasurement(transfer.originHeightM)}
+                  destinationArea={evidence.storageContractStatus === "existing"
+                    ? positiveStorageMeasurement(evidence.storageExistingAreaM2) : rentalSize?.usableSizeM2 ?? null}
+                  destinationHeight={evidence.storageContractStatus === "existing"
+                    ? positiveStorageMeasurement(evidence.storageExistingHeightM) : rentalSize?.heightM ?? null} />
+              </div>
+            ) : context.isBranchConnected && branch ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">

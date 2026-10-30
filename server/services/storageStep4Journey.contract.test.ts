@@ -21,8 +21,8 @@ test("move-in records existing-contract and needs-unit decisions separately", ()
   assert.match(source, /storageRentalIntent/);
 });
 
-test("public move-in retains its default while assisted move-in requires a choice", () => {
-  assert.match(source, /assistedMode \? \(preserveAssistedDecision \? activeStorageValues\.current\.storageContractStatus : null\) : 'needs_unit'/);
+test("move-in preserves an explicit decision and requires a choice for a new destination", () => {
+  assert.match(source, /preserveAssistedDecision \? activeStorageValues\.current\.storageContractStatus : null/);
   assert.match(source, /setStorageContractStatus\(defaultContractStatus\)/);
   assert.match(source, /form\.setValue\('storage', defaultContractStatus === 'existing' \? 'none' : 'need'\)/);
   assert.match(source, /storageContractStatus === 'needs_unit'/);
@@ -52,7 +52,7 @@ test("Step 4 option and decision layouts remain single-column on narrow screens"
 });
 
 test("a stale browser quote ID is cleared and recreated instead of blocking the wizard", () => {
-  assert.match(source, /res\.status === 404 && partialQuoteId && data\.message === "Quote not found"/);
+  assert.match(source, /res\.status === 404 && partialQuoteIdRef\.current && data\.message === "Quote not found"/);
   assert.match(source, /setPartialQuoteId\(null\)/);
   assert.match(source, /postPartialQuote\(null\)/);
 });

@@ -171,10 +171,10 @@ export async function coveredQuoteBranchCatalog(executor:any=db, context?:Endpoi
 }
 /** New editable finalization only; do not call from historical reads/payment receipts. */
 export async function revalidateQuoteCoverage(quote:any,executor:any) {
+  const { restoreQuoteEndpoints } = await import("@shared/quoteEndpointSelection");
   return checkServiceCoverage({
     fromAddress:quote.fromAddress,toAddress:quote.toAddress,
-    fromBranchId:quote.storageMoveType==="out_of_storage"?quote.storageBranchId:null,
-    toBranchId:quote.storageMoveType==="into_storage"?quote.storageBranchId:null,
+    ...restoreQuoteEndpoints(quote).selection,
   },executor,{lock:true,requireBoth:true});
 }
 export async function coveredBranches(state:CoverageState, executor:any=db, context?:EndpointInput):Promise<Array<UstorageBranch & {cityId?:string}>> {

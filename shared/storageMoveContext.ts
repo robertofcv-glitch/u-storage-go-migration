@@ -1,3 +1,5 @@
+import { storageTransfer } from "./storageTransfer";
+
 export type StorageServiceMode = "branch_connected" | "general_point_to_point";
 export type StorageMoveDirection = "into_storage" | "out_of_storage";
 
@@ -34,6 +36,8 @@ export interface StorageMoveContext {
   isBranchConnected: boolean;
   direction: StorageMoveDirection | null;
   branch: StorageBranchSnapshot | null;
+  originBranch?: StorageBranchSnapshot | null;
+  destinationBranch?: StorageBranchSnapshot | null;
   labels: {
     serviceEs: string;
     serviceEn: string;
@@ -63,6 +67,7 @@ export function getStorageMoveContext(quote: StorageMoveQuoteLike): StorageMoveC
     return quote.moveContext;
   }
   const snapshot = asRecord(quote.storageBranchSnapshot);
+  const transfer = storageTransfer(quote.storageBranchSnapshot);
   const serviceMode: StorageServiceMode =
     quote.serviceMode === "branch_connected" ? "branch_connected" : "general_point_to_point";
   const direction: StorageMoveDirection | null =
@@ -96,10 +101,12 @@ export function getStorageMoveContext(quote: StorageMoveQuoteLike): StorageMoveC
     : null;
 
   const directionEs =
+    transfer ? "Entre bodegas" :
     direction === "into_storage" ? "Hacia bodega" :
     direction === "out_of_storage" ? "Desde bodega" :
     null;
   const directionEn =
+    transfer ? "Between storage units" :
     direction === "into_storage" ? "Into storage" :
     direction === "out_of_storage" ? "Out of storage" :
     null;
@@ -109,6 +116,8 @@ export function getStorageMoveContext(quote: StorageMoveQuoteLike): StorageMoveC
     isBranchConnected: serviceMode === "branch_connected",
     direction,
     branch,
+    originBranch: transfer?.origin ?? (direction === "out_of_storage" ? branch : null),
+    destinationBranch: transfer?.destination ?? (direction === "into_storage" ? branch : null),
     labels: {
       serviceEs: serviceMode === "branch_connected" ? "Traslado con bodega" : "Traslado general",
       serviceEn: serviceMode === "branch_connected" ? "Storage-connected move" : "General move",

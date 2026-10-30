@@ -2398,6 +2398,9 @@ export type InsertQuote = z.infer<typeof insertQuoteSchema>;
 // Separately migrated metadata must not participate in base SELECT/RETURNING
 // or INSERT defaults before its approved rollout.
 export type ExistingStorageMetadata = {
+  // Optional transfer origin evidence lives in the existing branch JSON snapshot.
+  storageOriginAreaM2?: string | null;
+  storageOriginHeightM?: string | null;
   // Customer's existing unit, never suggested or newly selected rental metadata.
   storageExistingAreaM2?: string | null;
   storageExistingHeightM?: string | null;

@@ -108,12 +108,12 @@ test("inactive, unapproved, missing, and incomplete branches fail closed", async
   );
 });
 
-test("contradictory endpoints and official-looking free text cannot bypass branch policy", async () => {
+test("two official endpoints support transfers; official-looking free text cannot bypass branch policy", async () => {
   const db = executor({ settings: { generalMovesEnabled: false }, branches: [branch()] });
-  await rejectsWithCode(
-    resolveQuoteEligibility({ ...addresses, fromBranchId: "branch-1", toBranchId: "branch-1" }, undefined, db),
-    "INVALID_ENDPOINT_COMBINATION",
-  );
+  const transfer = await resolveQuoteEligibility(
+    { ...addresses, fromBranchId: "branch-1", toBranchId: "branch-1" }, undefined, db);
+  assert.equal(transfer.storageMoveType, "into_storage");
+  assert.equal((transfer.storageBranchSnapshot as any).transfer.origin.id, "branch-1");
   await rejectsWithCode(
     resolveQuoteEligibility({
       fromAddress: "U-Storage Centro, Canonical branch address",
@@ -124,6 +124,11 @@ test("contradictory endpoints and official-looking free text cannot bypass branc
 });
 
 test("direction and general availability transitions are enforced server-side", async () => {
+  for (const disabled of ["intoStorageEnabled", "outOfStorageEnabled"]) {
+    await rejectsWithCode(resolveQuoteEligibility({
+      ...addresses, fromBranchId: "branch-1", toBranchId: "branch-1",
+    }, undefined, executor({ settings: { [disabled]: false }, branches: [branch()] })), "DIRECTION_DISABLED");
+  }
   await rejectsWithCode(
     resolveQuoteEligibility(
       { ...addresses, toBranchId: "branch-1" },

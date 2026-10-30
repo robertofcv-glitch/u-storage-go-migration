@@ -172,8 +172,8 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     assert.equal(stored.isPartial, false);
     assert.equal(Number(stored.storageExistingAreaM2), 1, "small estimate does not block moving quote");
     assert.equal(Number(stored.storageExistingHeightM), 1);
-    // Changing direction clears stale measurements, then explicit optional
-    // origin measurements persist on the verified branch just like public input.
+    // Changing direction retires inherited measurements, not explicit new
+    // measurements entered for the verified origin in the same request.
     const third = await expectOk(await request(prefix, "POST", { customerName: "Third synthetic customer", customerPhone: "5551234569", confirmNewLead: true }));
     const thirdEndpoint = `${prefix}/${third.quote.id}`;
     await expectOk(await request(thirdEndpoint, "PATCH", {
@@ -183,7 +183,8 @@ test("assisted storage measurements: real authenticated routes, persistence, val
       inventoryItems: [{ name: "Synthetic chair", quantity: 1, room: "living" }],
     }));
     const out = await expectOk(await request(`${thirdEndpoint}/resume`, "POST"));
-    assert.equal(out.quote.storageExistingAreaM2, null);
+    assert.equal(Number(out.quote.storageExistingAreaM2), 10);
+    assert.equal(Number(out.quote.storageExistingHeightM), 3);
     await expectOk(await request(thirdEndpoint, "PATCH", {
       fromBranchId: branch.id, toBranchId: null,
       storageContractStatus: "existing", storageExistingAreaM2: 10.125, storageExistingHeightM: 3,
@@ -196,6 +197,54 @@ test("assisted storage measurements: real authenticated routes, persistence, val
     assert.equal(measuredOut.quote.storageRentalIntent, "no_reservation");
     await expectOk(await request(`${thirdEndpoint}/finalize`, "POST"));
     assert.equal(Number((await storage.getQuote(third.quote.id))?.storageExistingAreaM2), 10.125);
+    // Both endpoints remain independently identified through authenticated
+    // save/resume/finalize, including destination rental from an origin bodega.
+    const [replacementBranch] = await db.insert(ustorageBranches).values({
+      externalId: "synthetic-transfer-replacement", brand: "U-Storage",
+      name: "Synthetic replacement branch", address: "Synthetic replacement address",
+      googlePlaceId: "synthetic-transfer-replacement", lat: branch.lat, lng: branch.lng,
+      catalogStatus: "official", isActive: true, url: branch.url,
+    }).returning();
+    for (const contract of ["existing", "needs_unit"]) {
+      const started = await expectOk(await request(prefix, "POST", {
+        customerName: `Synthetic transfer ${contract}`,
+        customerPhone: contract === "existing" ? "5551234501" : "5551234502", confirmNewLead: true,
+      }));
+      const transferEndpoint = `${prefix}/${started.quote.id}`;
+      await expectOk(await request(transferEndpoint, "PATCH", {
+        fromAddress: branch.address, toAddress: branch.address,
+        fromBranchId: branch.id, toBranchId: branch.id,
+        homeSize: "medium", moveAvailabilityStart: "2035-01-01", moveAvailabilityEnd: "2035-01-01",
+        preferredMoveDates: ["2035-01-01"], storageContractStatus: contract,
+        inventoryItems: [{ name: "Synthetic transfer chair", quantity: 1, room: "living" }],
+      }));
+      await expectOk(await request(transferEndpoint, "PATCH", {
+        // Change both endpoints and supply their replacement evidence in ONE
+        // save. Neither supplied measurements nor the new rental may be reset.
+        fromBranchId: replacementBranch.id, toBranchId: replacementBranch.id,
+        storageOriginAreaM2: 10, storageOriginHeightM: null,
+        ...(contract === "existing" ? { storageExistingAreaM2: 5, storageExistingHeightM: 2.4 }
+          : { storageSelectedUnitCode: selectedUnit.code, storageSelectedUnitSnapshot: selectedUnit, storageRentalIntent: "reserve" }),
+      }));
+      const restored = await expectOk(await request(`${transferEndpoint}/resume`, "POST"));
+      assert.equal(restored.quote.storageOriginAreaM2, "10");
+      assert.equal(restored.quote.storageOriginHeightM, null);
+      assert.equal(restored.quote.storageMoveType, "into_storage");
+      assert.equal(restored.quote.storageContractStatus, contract, "origin does not override destination decision");
+      assert.equal(restored.quote.storageBranchSnapshot.transfer.origin.id, replacementBranch.id);
+      assert.equal(restored.quote.storageBranchSnapshot.transfer.destination.id, replacementBranch.id);
+      if (contract === "existing") {
+        assert.equal(Number(restored.quote.storageExistingAreaM2), 5);
+        assert.equal(restored.quote.storageSelectedUnitCode, null);
+      } else {
+        assert.equal(restored.quote.storageSelectedUnitCode, selectedUnit.code);
+        assert.deepEqual(restored.quote.storageSelectedUnitSnapshot, selectedUnit);
+        assert.equal(restored.quote.storageRentalIntent, "reserve");
+      }
+      await expectOk(await request(`${transferEndpoint}/finalize`, "POST"));
+      const handoff = await expectOk(await request(`${transferEndpoint}/storage-handoff`, "POST", {}));
+      assert.equal(handoff.eligible, contract === "needs_unit");
+    }
     // Missing optional metadata must not break authorized lists, detail,
     // draft creation/resume, or basic saves. Positive input fails atomically.
     const moveOutInput = {

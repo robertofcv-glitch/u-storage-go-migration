@@ -30,6 +30,7 @@ import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
+import { TransferSizeComparison } from "./TransferSizeComparison";
 import { estimateFailure, estimateFailureMessage, verifiedEstimate, type EstimateFailure } from "@/lib/estimateRecovery";
 import { OptionalMoveOutStorageSize } from "./OptionalMoveOutStorageSize";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
@@ -76,6 +77,8 @@ export interface QuoteFormData {
   storageContractStatus?: 'existing' | 'needs_unit' | null;
   storageExistingAreaM2?: number | null;
   storageExistingHeightM?: number | null;
+  storageOriginAreaM2?: number | null;
+  storageOriginHeightM?: number | null;
   moveDate?: string;
   moveAvailabilityStart?: string;
   moveAvailabilityEnd?: string;
@@ -302,10 +305,18 @@ export function QuoteWizard({
   const [storageContractStatus, setStorageContractStatus] = useState<'existing' | 'needs_unit' | null>(null);
   const [existingArea, setExistingArea] = useState("");
   const [existingHeight, setExistingHeight] = useState("");
+  const [originArea, setOriginArea] = useState("");
+  const [originHeight, setOriginHeight] = useState("");
   const [moveOutSizeOptedIn, setMoveOutSizeOptedIn] = useState(() =>
     initialDraftData?.storageMoveType === "out_of_storage" &&
     (positiveStorageMeasurement(initialDraftData?.storageExistingAreaM2) !== null ||
-      positiveStorageMeasurement(initialDraftData?.storageExistingHeightM) !== null));
+      positiveStorageMeasurement(initialDraftData?.storageExistingHeightM) !== null) ||
+      positiveStorageMeasurement(initialDraftData?.storageOriginAreaM2 ??
+        initialDraftData?.storageBranchSnapshot?.transfer?.originAreaM2 ??
+        initialDraftData?.storageBranchSnapshot?.originEvidence?.areaM2) !== null ||
+      positiveStorageMeasurement(initialDraftData?.storageOriginHeightM ??
+        initialDraftData?.storageBranchSnapshot?.transfer?.originHeightM ??
+        initialDraftData?.storageBranchSnapshot?.originEvidence?.heightM) !== null);
   const [moveOutMeasurementsAvailable, setMoveOutMeasurementsAvailable] = useState(true);
   const [inventoryVolumeEstimate, setInventoryVolumeEstimate] = useState<{ signature: string; volume: number | null } | null>(null);
   const inventorySignature = JSON.stringify(inventoryItems);
@@ -318,8 +329,10 @@ export function QuoteWizard({
   const moveOutSizeActive = moveOutSizeOptedIn &&
     (storageRec?.moveType || initialDraftData?.storageMoveType) === "out_of_storage";
   const existingMeasurements = {
-    storageExistingAreaM2: existingDestinationActive || moveOutSizeActive ? positiveStorageMeasurement(existingArea) : null,
-    storageExistingHeightM: existingDestinationActive || moveOutSizeActive ? positiveStorageMeasurement(existingHeight) : null,
+    storageExistingAreaM2: existingDestinationActive ? positiveStorageMeasurement(existingArea)
+      : moveOutSizeActive ? positiveStorageMeasurement(originArea) : null,
+    storageExistingHeightM: existingDestinationActive ? positiveStorageMeasurement(existingHeight)
+      : moveOutSizeActive ? positiveStorageMeasurement(originHeight) : null,
   };
   const [selectedStorageOption, setSelectedStorageOption] = useState<any>(() =>
     initialDraftData?.storageContractStatus === "needs_unit" ? initialDraftData.storageSelectedUnitSnapshot || null : null);
@@ -337,18 +350,29 @@ export function QuoteWizard({
     toBranchId: string | null;
   }>({ fromBranchId: null, toBranchId: null });
   const [selectedBranches, setSelectedBranches] = useState<{ from: UStorageBranch | null; to: UStorageBranch | null }>({ from: null, to: null });
+  const isBranchTransfer = Boolean(selectedBranches.from?.id && selectedBranches.to?.id);
   const hydrationIdentity = useRef<(side: "from" | "to") => string>(() => "");
-  const retireExistingMeasurements = () => {
-    setExistingArea("");
-    setExistingHeight("");
+  const retireOriginMeasurements = () => {
+    setOriginArea("");
+    setOriginHeight("");
     setMoveOutSizeOptedIn(false);
   };
+  const retireDestinationMeasurements = () => {
+    setExistingArea("");
+    setExistingHeight("");
+    setSelectedStorageOption(null);
+  };
+  const retireExistingMeasurements = retireOriginMeasurements;
   const reportedSizes = useReportedStorageSizes(
-    selectedBranches.from?.id || selectedBranches.to?.id || null,
-    (skipAccountStep ? step === 3 : step === 4) && (existingDestinationActive || moveOutSizeOptedIn),
+    selectedBranches.to?.id || (!selectedBranches.from?.id ? null : selectedBranches.from.id),
+    (skipAccountStep ? step === 3 : step === 4) && (existingDestinationActive || (moveOutSizeOptedIn && !isBranchTransfer)),
   );
-  const activeStorageValues = useRef({ existingArea, existingHeight, storageContractStatus, moveOutSizeOptedIn });
-  activeStorageValues.current = { existingArea, existingHeight, storageContractStatus, moveOutSizeOptedIn };
+  const originReportedSizes = useReportedStorageSizes(
+    selectedBranches.from?.id || null,
+    (skipAccountStep ? step === 3 : step === 4) && (isBranchTransfer || moveOutSizeOptedIn),
+  );
+  const activeStorageValues = useRef({ existingArea, existingHeight, originArea, originHeight, storageContractStatus, moveOutSizeOptedIn });
+  activeStorageValues.current = { existingArea, existingHeight, originArea, originHeight, storageContractStatus, moveOutSizeOptedIn };
   const [originPlaceId, setOriginPlaceId] = useState<string | undefined>(initialFromPlaceId || undefined);
   const [destinationPlaceId, setDestinationPlaceId] = useState<string | undefined>(initialToPlaceId || undefined);
   const [coverageRecoveryOpen, setCoverageRecoveryOpen] = useState(false);
@@ -489,9 +513,13 @@ export function QuoteWizard({
         if (cancelled) return;
          const recommendation = data?.recommendation || null;
          const availability = recommendation?.availability || data?.availability || null;
-        const selectedBranch = selectedBranches.from || selectedBranches.to;
+        // A two-branch journey is always classified against the destination:
+        // the legacy service type remains into_storage while both identities
+        // stay present in the endpoint selection.
+        const selectedBranch = selectedBranches.to || selectedBranches.from;
+        const expectedMoveType = selectedBranches.to ? "into_storage" : "out_of_storage";
         if (selectedBranch && (recommendation?.branch?.id !== selectedBranch.id ||
-            recommendation?.moveType !== (fromBranchId ? "out_of_storage" : "into_storage"))) {
+            recommendation?.moveType !== expectedMoveType)) {
           throw new Error("Selected branch was not verified");
         }
         const rec = !selectedBranch || recommendation?.branch?.id === selectedBranch.id
@@ -502,9 +530,8 @@ export function QuoteWizard({
          setStorageAvailability(
            rec && rec.moveType === 'into_storage' ? availability : null,
          );
-          const nextContext = rec ? `${rec.branch.id}|${rec.moveType}` : null;
+        const nextContext = rec ? `${rec.branch.id}|${rec.moveType}` : null;
           const preserveAssistedDecision = nextContext !== null && storageContext.current === nextContext;
-          if (storageContext.current !== nextContext) setMoveOutSizeOptedIn(false);
           storageContext.current = nextContext;
           if (!preserveAssistedDecision) {
             setSelectedStorageOption(null);
@@ -539,10 +566,16 @@ export function QuoteWizard({
           storageAccepted: null,
             storageContractStatus: defaultContractStatus,
              ...{
-               storageExistingAreaM2: preserveAssistedDecision && defaultContractStatus === "existing" &&
-                 (existingDestinationActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingArea) : null,
-               storageExistingHeightM: preserveAssistedDecision && defaultContractStatus === "existing" &&
-                 (existingDestinationActive || moveOutSizeActive) ? positiveStorageMeasurement(activeStorageValues.current.existingHeight) : null,
+               storageExistingAreaM2: preserveAssistedDecision && defaultContractStatus === "existing"
+                 ? positiveStorageMeasurement(rec?.moveType === "out_of_storage"
+                   ? activeStorageValues.current.originArea : activeStorageValues.current.existingArea) : null,
+               storageExistingHeightM: preserveAssistedDecision && defaultContractStatus === "existing"
+                 ? positiveStorageMeasurement(rec?.moveType === "out_of_storage"
+                   ? activeStorageValues.current.originHeight : activeStorageValues.current.existingHeight) : null,
+               storageOriginAreaM2: fromBranchId && activeStorageValues.current.moveOutSizeOptedIn
+                 ? positiveStorageMeasurement(activeStorageValues.current.originArea) : null,
+               storageOriginHeightM: fromBranchId && activeStorageValues.current.moveOutSizeOptedIn
+                 ? positiveStorageMeasurement(activeStorageValues.current.originHeight) : null,
                storageSelectedUnitCode: refreshedSelectedOption?.code || null,
                storageSelectedUnitSnapshot: refreshedSelectedOption,
              },
@@ -735,6 +768,15 @@ export function QuoteWizard({
     setStorageContractStatus(initialDraftData.storageContractStatus || null);
     setExistingArea(initialDraftData.storageExistingAreaM2 == null ? "" : String(initialDraftData.storageExistingAreaM2));
     setExistingHeight(initialDraftData.storageExistingHeightM == null ? "" : String(initialDraftData.storageExistingHeightM));
+    const transferSnapshot = initialDraftData.storageBranchSnapshot?.transfer;
+    const restoredOriginArea = initialDraftData.storageOriginAreaM2 ?? transferSnapshot?.originAreaM2 ??
+      initialDraftData.storageBranchSnapshot?.originEvidence?.areaM2 ??
+      (initialDraftData.storageMoveType === "out_of_storage" ? initialDraftData.storageExistingAreaM2 : null);
+    const restoredOriginHeight = initialDraftData.storageOriginHeightM ?? transferSnapshot?.originHeightM ??
+      initialDraftData.storageBranchSnapshot?.originEvidence?.heightM ??
+      (initialDraftData.storageMoveType === "out_of_storage" ? initialDraftData.storageExistingHeightM : null);
+    setOriginArea(restoredOriginArea == null ? "" : String(restoredOriginArea));
+    setOriginHeight(restoredOriginHeight == null ? "" : String(restoredOriginHeight));
     setSelectedStorageOption(initialDraftData.storageSelectedUnitSnapshot || null);
     setStorageDecision(initialDraftData.storageAccepted === true ? "accepted" : initialDraftData.storageAccepted === false ? "declined" : null);
     if (initialDraftData.storageAvailabilityStatus) {
@@ -827,11 +869,26 @@ export function QuoteWizard({
   };
 
   const localMeasurementContext = () => {
-    const branch = selectedBranches.from || selectedBranches.to;
+    const branch = selectedBranches.to || selectedBranches.from;
+    const transfer = selectedBranches.from && selectedBranches.to;
+    const hasOriginEvidence = Boolean(selectedBranches.from && moveOutSizeOptedIn);
+    const originM2 = hasOriginEvidence ? positiveStorageMeasurement(originArea) : null;
+    const originHeightM = hasOriginEvidence ? positiveStorageMeasurement(originHeight) : null;
     return {
       storageBranchId: branch?.id || null,
-      storageBranchSnapshot: branch,
-      storageMoveType: selectedBranches.from ? "out_of_storage" : selectedBranches.to ? "into_storage" : null,
+      storageBranchSnapshot: branch ? {
+        ...branch,
+        ...(transfer ? { transfer: {
+          origin: selectedBranches.from,
+          destination: selectedBranches.to,
+          originAreaM2: originM2,
+          originHeightM,
+        } } : {}),
+        ...(hasOriginEvidence ? { originEvidence: { areaM2: originM2, heightM: originHeightM } } : {}),
+      } : null,
+      storageMoveType: selectedBranches.to ? "into_storage" : selectedBranches.from ? "out_of_storage" : null,
+      storageOriginAreaM2: hasOriginEvidence ? originM2 : null,
+      storageOriginHeightM: hasOriginEvidence ? originHeightM : null,
     };
   };
 
@@ -843,6 +900,7 @@ export function QuoteWizard({
     const { name: _name, email: _email, ...values } = form.getValues();
     return JSON.stringify([
       values, latestInventory.current, activeStorageValues.current,
+      originArea, originHeight,
       selectedBranches, selectedStorageOption, normalizedAddOnQuantities,
     ]);
   };
@@ -926,7 +984,9 @@ export function QuoteWizard({
              storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
              storageReservationStatus: selectedStorageOption ? 'not_started' : null,
           } : {}),
-          ...existingMeasurements,
+            ...existingMeasurements,
+          storageOriginAreaM2: selectedBranches.from && moveOutSizeOptedIn ? positiveStorageMeasurement(originArea) : null,
+          storageOriginHeightM: selectedBranches.from && moveOutSizeOptedIn ? positiveStorageMeasurement(originHeight) : null,
           ...overrides,
       };
     const key = JSON.stringify(requestBody);
@@ -1051,7 +1111,8 @@ export function QuoteWizard({
   const latestSave = useRef(savePartialQuote);
   latestSave.current = savePartialQuote;
   useEffect(() => {
-    if (!(existingDestinationActive || moveOutSizeActive) || !storageRec || !partialQuoteId) return;
+    if (!(existingDestinationActive || moveOutSizeActive || (isBranchTransfer && moveOutSizeOptedIn)) ||
+        !storageRec || !partialQuoteId) return;
     const timer = setTimeout(() => {
       // Next already owns persistence for this snapshot. A redundant debounce
       // must not supersede its acknowledgement; actual newer edits still queue.
@@ -1059,7 +1120,8 @@ export function QuoteWizard({
       void latestSave.current();
     }, 500);
     return () => clearTimeout(timer);
-  }, [existingDestinationActive, moveOutSizeActive, existingArea, existingHeight, partialQuoteId, storageRec]);
+  }, [existingDestinationActive, moveOutSizeActive, isBranchTransfer, moveOutSizeOptedIn,
+    existingArea, existingHeight, originArea, originHeight, partialQuoteId, storageRec]);
 
   const nextStep = async () => {
     if (routeCalculating) return;
@@ -1098,15 +1160,11 @@ export function QuoteWizard({
           });
           return;
         }
-        if (!servicePolicy.generalMovesEnabled && hasFrom === hasTo) {
+        if (!servicePolicy.generalMovesEnabled && !hasFrom && !hasTo) {
           setAddressValidationError({
-            message: hasFrom
-              ? (isSpanish
-                ? "Selecciona una sucursal oficial solo como origen o destino, no en ambos."
-                : "Select an official branch as either origin or destination, not both.")
-              : (isSpanish
-                ? "Selecciona una sucursal U-Storage oficial como origen o destino."
-                : "Select an official U-Storage branch as the origin or destination."),
+            message: isSpanish
+              ? "Selecciona una sucursal U-Storage oficial como origen o destino."
+              : "Select an official U-Storage branch as the origin or destination.",
             retryable: false,
           });
           return;
@@ -1314,8 +1372,9 @@ export function QuoteWizard({
     }
     
     if (currentStepType === 'services') {
-      if (moveOutSizeActive && ((existingArea.trim() && positiveStorageMeasurement(existingArea) === null) ||
-          (existingHeight.trim() && positiveStorageMeasurement(existingHeight) === null))) {
+      if ((moveOutSizeActive || (isBranchTransfer && moveOutSizeOptedIn)) &&
+          ((originArea.trim() && positiveStorageMeasurement(originArea) === null) ||
+           (originHeight.trim() && positiveStorageMeasurement(originHeight) === null))) {
         setShowStepWarning(isSpanish
           ? "Revisa las medidas opcionales: usa números mayores que cero o continúa sin indicar el tamaño."
           : "Check the optional measurements: use positive numbers or continue without a size.");
@@ -1478,6 +1537,15 @@ export function QuoteWizard({
       setStep(stepOrder.indexOf("services") + 1);
       return;
     }
+    if (isBranchTransfer && moveOutSizeOptedIn &&
+        ((originArea.trim() && positiveStorageMeasurement(originArea) === null) ||
+          (originHeight.trim() && positiveStorageMeasurement(originHeight) === null))) {
+      setShowStepWarning(isSpanish
+        ? "Revisa las medidas opcionales del origen: usa números mayores que cero o continúa sin indicar el tamaño."
+        : "Check the optional origin measurements: use positive numbers or continue without a size.");
+      setStep(stepOrder.indexOf("services") + 1);
+      return;
+    }
     if (selectedBranches.to && (!storageContractStatus
       || (storageContractStatus === "existing" && (!positiveStorageMeasurement(existingArea) || !positiveStorageMeasurement(existingHeight))))) {
       setShowStepWarning(isSpanish ? "Confirma la bodega y captura área y altura estimada positivas." : "Confirm the unit and enter positive area and estimated height.");
@@ -1502,6 +1570,8 @@ export function QuoteWizard({
       date: legacyMoveDate,
       ...eligibilitySelection,
       ...existingMeasurements,
+      storageOriginAreaM2: selectedBranches.from && moveOutSizeOptedIn ? positiveStorageMeasurement(originArea) : null,
+      storageOriginHeightM: selectedBranches.from && moveOutSizeOptedIn ? positiveStorageMeasurement(originHeight) : null,
       storageContractStatus,
       storageRentalIntent: storageRentalIntentForQuote(storageContractStatus, selectedStorageOption),
       storageSelectedUnitCode: selectedStorageOption?.code || null,
@@ -1780,7 +1850,8 @@ export function QuoteWizard({
                       </p>
                     )}
                   </div>
-                  {persistenceError.code === "STORAGE_MEASUREMENTS_UNAVAILABLE" && moveOutSizeOptedIn && (
+                  {persistenceError.code === "STORAGE_MEASUREMENTS_UNAVAILABLE" && moveOutSizeOptedIn &&
+                    (!isBranchTransfer || storageContractStatus !== "existing") && (
                     <Button type="button" variant="outline" onClick={() => {
                       retireExistingMeasurements();
                       setPersistenceError(null);
@@ -1851,14 +1922,14 @@ export function QuoteWizard({
                                 }}
                                 onLocationSelect={setFromLocation}
                                 onBranchSelect={(branch) => {
-                                  if (branch.id !== selectedBranches.from?.id) retireExistingMeasurements();
+                                  if (branch.id !== selectedBranches.from?.id) retireOriginMeasurements();
                                   setFromLocation(null);
                                   setOriginPlaceId(branch.googlePlaceId);
                                   setSelectedBranches((current) => ({ ...current, from: branch }));
                                   setEligibilitySelection((current) => ({ ...current, fromBranchId: branch.id }));
                                 }}
                                 onClearSelection={() => {
-                                  retireExistingMeasurements();
+                                  retireOriginMeasurements();
                                   setSelectedBranches((current) => ({ ...current, from: null }));
                                   setEligibilitySelection((current) => ({ ...current, fromBranchId: null }));
                                   setFromLocation(null);
@@ -1904,14 +1975,14 @@ export function QuoteWizard({
                                 }}
                                 onLocationSelect={setToLocation}
                                 onBranchSelect={(branch) => {
-                                  if (branch.id !== selectedBranches.to?.id) retireExistingMeasurements();
+                                  if (branch.id !== selectedBranches.to?.id) retireDestinationMeasurements();
                                   setToLocation(null);
                                   setDestinationPlaceId(branch.googlePlaceId);
                                   setSelectedBranches((current) => ({ ...current, to: branch }));
                                   setEligibilitySelection((current) => ({ ...current, toBranchId: branch.id }));
                                 }}
                                 onClearSelection={() => {
-                                  retireExistingMeasurements();
+                                  retireDestinationMeasurements();
                                   setSelectedBranches((current) => ({ ...current, to: null }));
                                   setEligibilitySelection((current) => ({ ...current, toBranchId: null }));
                                   setToLocation(null);
@@ -2206,15 +2277,15 @@ export function QuoteWizard({
                             isSpanish={isSpanish} assistedMode={assistedMode} optedIn={moveOutSizeOptedIn}
                             onOptInChange={value => {
                               setMoveOutSizeOptedIn(value);
-                              if (!value) { setExistingArea(""); setExistingHeight(""); }
+                               if (!value) { setOriginArea(""); setOriginHeight(""); }
                             }}
-                            area={existingArea} height={existingHeight}
-                            onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}
+                             area={originArea} height={originHeight}
+                             onChange={(area, height) => { setOriginArea(area); setOriginHeight(height); }}
                             inventoryVolume={currentInventoryVolume}
-                            options={reportedSizes.options}
-                            loading={reportedSizes.loading}
-                            failed={reportedSizes.failed}
-                            onRetry={reportedSizes.retry}
+                            options={originReportedSizes.options}
+                            loading={originReportedSizes.loading}
+                            failed={originReportedSizes.failed}
+                            onRetry={originReportedSizes.retry}
                           /> : <p className="text-sm text-slate-600">{isSpanish
                             ? "El registro opcional del tamaño aún no está habilitado. Puedes continuar; elegiremos el camión según tu inventario."
                             : "Optional size recording is not enabled yet. You can continue; your inventory will guide truck selection."}</p>}
@@ -2262,6 +2333,44 @@ export function QuoteWizard({
                       </div>
                     )}
 
+                    {isBranchTransfer && (
+                      <section className="space-y-4 rounded-xl border-2 border-[#4E2069]/20 bg-[#F7F1FA]/50 p-4" data-testid="storage-transfer-endpoints">
+                        <div>
+                          <h2 className="text-lg font-bold text-[#351d3d]">{isSpanish ? "Traslado entre bodegas U-Storage" : "Transfer between U-Storage branches"}</h2>
+                          <p className="mt-1 text-sm text-slate-600">{isSpanish
+                            ? "La bodega de origen y la de destino son independientes. Puedes indicar opcionalmente el tamaño del origen."
+                            : "Origin and destination units are independent. Origin size information is optional."}</p>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg border border-[#d9c4bd] bg-white/70 p-3">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-[#644f59]">{isSpanish ? "Origen" : "Origin"}</p>
+                            <p className="mt-1 font-semibold text-[#351d3d]">{selectedBranches.from?.brand} · {selectedBranches.from?.name}</p>
+                            <p className="mt-1 text-sm text-slate-600">{selectedBranches.from?.address}</p>
+                          </div>
+                          <div className="rounded-lg border border-[#d9c4bd] bg-white/70 p-3">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-[#644f59]">{isSpanish ? "Destino" : "Destination"}</p>
+                            <p className="mt-1 font-semibold text-[#351d3d]">{selectedBranches.to?.brand} · {selectedBranches.to?.name}</p>
+                            <p className="mt-1 text-sm text-slate-600">{selectedBranches.to?.address}</p>
+                          </div>
+                        </div>
+                        <OptionalMoveOutStorageSize
+                          referenceScope={selectedBranches.from?.id}
+                          isSpanish={isSpanish} assistedMode={assistedMode} optedIn={moveOutSizeOptedIn}
+                          onOptInChange={value => {
+                            setMoveOutSizeOptedIn(value);
+                            if (!value) { setOriginArea(""); setOriginHeight(""); }
+                          }}
+                          area={originArea} height={originHeight}
+                          onChange={(area, height) => { setOriginArea(area); setOriginHeight(height); }}
+                          inventoryVolume={currentInventoryVolume}
+                          options={originReportedSizes.options}
+                          loading={originReportedSizes.loading}
+                          failed={originReportedSizes.failed}
+                          onRetry={originReportedSizes.retry}
+                        />
+                      </section>
+                    )}
+
                     {existingDestinationActive && !moveOutMeasurementsAvailable && (
                       <p role="status" className="text-sm text-amber-800">
                         {isSpanish
@@ -2274,6 +2383,20 @@ export function QuoteWizard({
                       options={reportedSizes.options} loading={reportedSizes.loading} failed={reportedSizes.failed}
                       onChange={(area, height) => { setExistingArea(area); setExistingHeight(height); }}
                       onRetry={reportedSizes.retry} />}
+
+                    {isBranchTransfer && <TransferSizeComparison
+                      isSpanish={isSpanish}
+                      originArea={moveOutSizeOptedIn ? positiveStorageMeasurement(originArea) : null}
+                      originHeight={moveOutSizeOptedIn ? positiveStorageMeasurement(originHeight) : null}
+                      destinationArea={storageContractStatus === "existing"
+                        ? positiveStorageMeasurement(existingArea)
+                        : positiveStorageMeasurement(selectedStorageOption?.usableSizeM2)}
+                      destinationHeight={storageContractStatus === "existing"
+                        ? positiveStorageMeasurement(existingHeight)
+                        : positiveStorageMeasurement(selectedStorageOption?.heightM ??
+                          (Number(selectedStorageOption?.capacityM3) > 0 && Number(selectedStorageOption?.usableSizeM2) > 0
+                            ? Number(selectedStorageOption.capacityM3) / Number(selectedStorageOption.usableSizeM2) : null))}
+                    />}
 
                     {storageRec?.moveType === 'into_storage' && storageContractStatus === 'needs_unit' && (
                       <div className="space-y-4 rounded-xl border-2 border-[#FF6C00] bg-[#FFF1E6] p-5" data-testid="storage-availability-options">
@@ -2676,7 +2799,28 @@ export function QuoteWizard({
                               : (assistedMode ? (isSpanish ? 'El cliente necesita una bodega' : 'The customer needs a storage unit') : (isSpanish ? 'Necesito una bodega' : 'I need a storage unit'))}</span>
                             {existingDestinationActive && <ExistingStorageAssessment assistedMode={assistedMode} readOnly isSpanish={isSpanish} area={existingArea} height={existingHeight} volume={currentInventoryVolume}
                               options={[]} loading={false} onChange={() => {}} onRetry={() => {}} />}
+                            {isBranchTransfer && moveOutSizeOptedIn && <div className="mt-3">
+                              <OptionalMoveOutStorageSize readOnly
+                                isSpanish={isSpanish} assistedMode={assistedMode} optedIn area={originArea} height={originHeight}
+                                inventoryVolume={currentInventoryVolume} options={[]} loading={false} failed={false}
+                                onOptInChange={() => {}} onChange={() => {}} onRetry={() => {}} />
+                            </div>}
                             {selectedStorageOption && <span className="mt-1 block text-sm text-slate-700">{storageAreaFormatter.format(selectedStorageOption.usableSizeM2)} m² · {selectedStorageOption.dimensions || '—'} · {selectedStorageOption.floor || '—'} {selectedStorageOption.priceMxn != null ? `· $${storageAreaFormatter.format(selectedStorageOption.priceMxn)} MXN/mes` : ''}</span>}
+                            {isBranchTransfer && <div className="mt-3">
+                              <TransferSizeComparison
+                                isSpanish={isSpanish}
+                                originArea={moveOutSizeOptedIn ? positiveStorageMeasurement(originArea) : null}
+                                originHeight={moveOutSizeOptedIn ? positiveStorageMeasurement(originHeight) : null}
+                                destinationArea={storageContractStatus === "existing"
+                                  ? positiveStorageMeasurement(existingArea)
+                                  : positiveStorageMeasurement(selectedStorageOption?.usableSizeM2)}
+                                destinationHeight={storageContractStatus === "existing"
+                                  ? positiveStorageMeasurement(existingHeight)
+                                  : positiveStorageMeasurement(selectedStorageOption?.heightM ??
+                                    (Number(selectedStorageOption?.capacityM3) > 0 && Number(selectedStorageOption?.usableSizeM2) > 0
+                                      ? Number(selectedStorageOption.capacityM3) / Number(selectedStorageOption.usableSizeM2) : null))}
+                              />
+                            </div>}
                           </div>
                         )}
                         {moveOutSizeActive && <div className="col-span-2"><OptionalMoveOutStorageSize readOnly
@@ -2686,13 +2830,18 @@ export function QuoteWizard({
                         <div className="col-span-2 rounded-lg border border-[#FF6C00]/25 bg-[#FF6C00]/5 p-3">
                           <span className="text-slate-500 block">{isSpanish ? "Servicio y sucursal" : "Service and branch"}</span>
                           <span className="font-semibold text-base">
-                            {selectedBranches.to
+                            {isBranchTransfer
+                              ? (isSpanish ? "Traslado entre sucursales U-Storage" : "Transfer between U-Storage branches")
+                              : selectedBranches.to
                               ? (isSpanish ? "Entrada a U-Storage" : "Into U-Storage")
                               : selectedBranches.from
                                 ? (isSpanish ? "Salida de U-Storage" : "Out of U-Storage")
                                 : (servicePolicy?.generalMovesEnabled ? (isSpanish ? "Mudanza general" : "General move") : "—")}
                           </span>
-                          {(selectedBranches.to || selectedBranches.from) && (
+                          {isBranchTransfer ? <div className="mt-1 grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
+                            <span>{isSpanish ? "Origen: " : "Origin: "}{selectedBranches.from?.brand} · {selectedBranches.from?.name}</span>
+                            <span>{isSpanish ? "Destino: " : "Destination: "}{selectedBranches.to?.brand} · {selectedBranches.to?.name}</span>
+                          </div> : (selectedBranches.to || selectedBranches.from) && (
                             <span className="block text-sm text-slate-600">
                               {(selectedBranches.to || selectedBranches.from)?.brand} · {(selectedBranches.to || selectedBranches.from)?.name}
                             </span>

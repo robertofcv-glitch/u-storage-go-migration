@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Quote } from "@shared/schema";
+import { storageTransfer } from "@shared/storageTransfer";
 
 // A narrow receipt capability, not quote access or draft-edit authority.
 const lifetime = 7 * 24 * 60 * 60_000;
@@ -24,9 +25,12 @@ export function storageReceiptQuoteId(token: unknown): string | null {
   } catch { return null; }
 }
 export function submittedStorageSelection(quote: Quote) {
+  const transfer = storageTransfer(quote.storageBranchSnapshot);
   if (quote.isPartial !== false || quote.storageMoveType !== "into_storage" ||
       quote.storageContractStatus !== "needs_unit" || quote.storageRentalIntent !== "reserve" ||
       quote.storageReservationStatus === "confirmed" || !quote.storageBranchId ||
       !quote.storageSelectedUnitCode?.trim() || quote.storageSelectedUnitCode.length > 100) return null;
-  return { branchId: quote.storageBranchId, code: quote.storageSelectedUnitCode };
+  // A transfer may rent only its saved destination, never its origin.
+  if (transfer && transfer.destination.id !== quote.storageBranchId) return null;
+  return { branchId: transfer?.destination.id || quote.storageBranchId, code: quote.storageSelectedUnitCode };
 }
