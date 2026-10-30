@@ -1,6 +1,54 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Shared capture responsiveness uses the wizard's available width, not the
+   viewport (which includes an expanded dashboard sidebar). */
+.quote-inventory-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  width: 100%;
+  container-type: inline-size;
+}
+.quote-inventory-catalog, .quote-inventory-conversation { min-width: 0; }
+.quote-inventory-layout > * { align-self: start; }
+.clara-composer {
+  display: grid;
+  grid-template-columns: minmax(44px, 3rem) minmax(44px, 3rem) minmax(0, 1fr) minmax(44px, 3rem);
+  align-items: center;
+}
+.clara-composer-input { grid-column: 1 / -1; grid-row: 1; }
+.clara-composer [data-testid="button-send-message"] { grid-column: 4; }
+.clara-composer > button { max-width: 100%; min-width: 44px; }
+.clara-preset-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .5rem;
+}
+/* Presets remain in a bounded, keyboard-scrollable group rather than pushing
+   the entire conversation out of view on narrow/enlarged-text screens. */
+.clara-preset-options { max-height: 7.5rem; overflow-y: auto; padding: 3px; }
+.clara-presets:focus-within { outline-offset: 2px; }
+.inventory-chat > [role="alert"], .inventory-chat > [role="status"] { flex-shrink: 0; overflow-wrap: anywhere; }
+.inventory-chat { overflow-anchor: none; }
+
+/* An outer query container allows a usable minimum for both columns. */
+.quote-wizard { container-type: inline-size; }
+.quote-wizard [data-testid^="step-indicator-"] { min-width: 44px; min-height: 44px; }
+@container (min-width: 54rem) {
+  .quote-inventory-layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, .95fr); }
+}
+
+/* Only quoting changes its existing header to the existing mobile menu when
+   enlarged text makes the desktop navigation too wide. No zoom detection. */
+.public-quote-capture { container: quote-page / inline-size; }
+.public-quote-capture .navbar-brand { min-width: 0; flex-shrink: 1; }
+@container quote-page (max-width: 70rem) {
+  .public-quote-capture .navbar-desktop-links,
+  .public-quote-capture .navbar-desktop-actions { display: none; }
+  .public-quote-capture .navbar-mobile-actions { display: flex; }
+}
+
 @font-face {
   font-family: "Montserrat";
   src: url("/brand/v1/fonts/montserrat-variable.woff2") format("woff2");

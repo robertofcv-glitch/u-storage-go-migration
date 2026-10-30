@@ -1,0 +1,112 @@
+/* Assisted capture is intentionally denser than the public customer journey.
+   Every rule is scoped to the admin page or assisted wizard modifier. */
+.assisted-capture {
+  width: 100%;
+  max-width: none;
+}
+
+.assisted-capture .workspace-hero {
+  border-radius: 0.85rem;
+}
+
+.assisted-capture__identity {
+  border: 1px solid rgba(255, 178, 125, 0.24);
+}
+
+.assisted-capture .workspace-card {
+  border-radius: 0.85rem;
+}
+
+.quote-wizard--assisted .quote-wizard__stepper {
+  margin-bottom: 0.75rem;
+  border-radius: 0.9rem;
+  padding: 0.65rem 0.85rem;
+}
+
+.quote-wizard--assisted .quote-wizard__step {
+  gap: 0.35rem;
+  padding-inline: 0.4rem;
+}
+
+.quote-wizard--assisted .quote-wizard__step > div {
+  width: 2rem;
+  height: 2rem;
+}
+
+.quote-wizard--assisted .quote-wizard__step > div svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.quote-wizard--assisted .quote-wizard__step > span {
+  font-size: 0.75rem;
+  letter-spacing: 0.07em;
+}
+
+.quote-wizard--assisted .quote-wizard__card {
+  border-radius: 0.9rem;
+  box-shadow: 0 8px 24px rgba(78, 32, 105, 0.08);
+}
+
+.quote-wizard--assisted .quote-wizard__header {
+  padding: 0.85rem 1rem 0.7rem;
+}
+
+.quote-wizard--assisted .quote-wizard__title {
+  font-size: 1.25rem;
+  line-height: 1.5rem;
+}
+
+.quote-wizard--assisted [data-assisted-compact-step] {
+  gap: 1rem;
+}
+
+.assisted-capture :where(h1, p, label) { overflow-wrap: anywhere; }
+.assisted-capture .workspace-card:hover { transform: none; }
+.assisted-capture > .workspace-card > :first-child { padding: 1rem; }
+.assisted-capture :where(button) { white-space: normal; height: auto; min-height: 2.75rem; }
+.quote-wizard--assisted .quote-wizard__step { min-width: 0; }
+.quote-wizard--assisted .quote-wizard__step > span { overflow-wrap: anywhere; }
+.quote-wizard--assisted [data-assisted-compact-step] > :not(:last-child) { margin-block-end: 1rem; }
+
+.assisted-capture [data-testid="submitted-storage"] {
+  margin-block: 1rem;
+  border-radius: .85rem;
+  box-shadow: 0 4px 14px rgba(78, 32, 105, .06);
+}
+.assisted-capture [data-testid="submitted-storage"] > div { padding: 1rem; }
+.assisted-capture [data-testid="submitted-storage"] h1 {
+  margin-top: .5rem;
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+.assisted-capture [data-testid="submitted-storage"] p { margin-top: .5rem; line-height: 1.5; }
+
+.quote-wizard--assisted [data-assisted-compact-step="details"] h2,
+.quote-wizard--assisted [data-assisted-compact-step="details"] h3,
+.quote-wizard--assisted [data-assisted-compact-step="services"] h2,
+.quote-wizard--assisted [data-assisted-compact-step="services"] h3,
+.quote-wizard--assisted [data-assisted-compact-step="review"] h2,
+.quote-wizard--assisted [data-assisted-compact-step="review"] h3 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.quote-wizard--assisted [data-assisted-compact-step] .text-xl {
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.quote-wizard--assisted [data-assisted-compact-step] .p-6 {
+  padding: 1rem;
+}
+
+@media (max-width: 639px) {
+  .quote-wizard--assisted .quote-wizard__step > span {
+    display: none;
+  }
+
+  .quote-wizard--assisted .quote-wizard__stepper {
+    padding-inline: 0.5rem;
+  }
+}

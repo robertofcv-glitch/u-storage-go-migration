@@ -108,7 +108,7 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90">
       <div className="container flex h-[72px] min-w-0 items-center justify-between gap-2 px-3 sm:px-4 md:px-6">
-        <div className="flex items-center gap-2">
+        <div className="navbar-brand flex items-center gap-2">
           <Link href="/" className="flex min-w-0 items-center gap-3">
             <img 
               src="/brand/v1/logos/official-color.svg"
@@ -120,12 +120,12 @@ export function Navbar() {
         </div>
 
         {/* Desktop Nav - Links Centered */}
-        <nav className="hidden md:flex items-center gap-8">
+        <nav className="navbar-desktop-links hidden md:flex items-center gap-8">
           <NavLinks />
         </nav>
 
         {/* Desktop Nav - Actions Right */}
-        <div className="hidden md:flex items-center gap-4 border-l border-neutral-200 pl-6">
+        <div className="navbar-desktop-actions hidden md:flex items-center gap-4 border-l border-neutral-200 pl-6">
           {isLoggedIn && currentUser ? (
             <>
               <DropdownMenu>
@@ -215,7 +215,7 @@ export function Navbar() {
         </div>
 
         {/* Mobile Nav */}
-        <div className="flex shrink-0 md:hidden items-center gap-1">
+        <div className="navbar-mobile-actions flex shrink-0 md:hidden items-center gap-1">
           <Button aria-label={i18n.language.startsWith("es") ? "Cambiar idioma" : "Change language"} variant="ghost" size="icon" onClick={toggleLanguage} className="h-11 min-w-11 shrink-0 rounded-full px-1 text-neutral-800 hover:bg-neutral-100 hover:text-neutral-900">
             <Globe className="h-4 w-4" />
             <span className="text-xs font-medium ml-1">{i18n.language.toUpperCase()}</span>

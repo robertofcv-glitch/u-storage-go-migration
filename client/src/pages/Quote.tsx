@@ -166,7 +166,7 @@ export default function Quote() {
 
   if (partnerTheme) {
     return (
-      <div className="min-h-[100dvh] font-sans pb-20 bg-[#FBF9F6]">
+      <div className="public-quote-capture min-h-[100dvh] font-sans pb-20 bg-[#FBF9F6]">
         {coverageRecovery}
         {/* Partner-branded header */}
         <header className="sticky top-0 z-50 w-full bg-white border-b border-slate-200 shadow-sm">
@@ -191,7 +191,7 @@ export default function Quote() {
           </div>
         </header>
         
-        <div className="w-full px-4 md:px-8 lg:px-12 pt-12">
+        <div className="w-full px-4 md:px-6 lg:px-8 pt-6">
           <QuoteWizard
             submitBeforeAccess
             isSubmitting={isSubmitting}
@@ -235,7 +235,7 @@ export default function Quote() {
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-[#FBF9F6] font-sans pb-20">
+    <div className="public-quote-capture min-h-[100dvh] bg-[#FBF9F6] font-sans pb-20">
       {coverageRecovery}
       <SEO
         title={isSpanish ? "Cotización de Mudanza" : "Moving Quote"}
@@ -246,7 +246,7 @@ export default function Quote() {
       />
       <Navbar />
       
-      <div className="w-full px-4 md:px-8 lg:px-12 pt-12">
+      <div className="w-full px-4 md:px-6 lg:px-8 pt-6">
         <QuoteWizard
           submitBeforeAccess
           isSubmitting={isSubmitting}

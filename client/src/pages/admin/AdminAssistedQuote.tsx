@@ -16,6 +16,7 @@ import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDi
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
 import { captureReturnDestination } from "@/lib/assistedCaptureNavigation";
+import "@/components/quote/assisted-capture.css";
 
 type Draft = {
   id: string;
@@ -171,8 +172,8 @@ function AssistedQuoteFlow() {
       ? (isSpanish ? "Origen: captura asistida" : "Origin: assisted capture")
       : (isSpanish ? "Origen original conservado" : "Original origin retained");
 
-  if (completed) return <div className="min-w-0 w-full space-y-5">
-    <h1 className="text-2xl font-semibold">{isSpanish ? "Solicitud de mudanza guardada" : "Moving request saved"}</h1>
+  if (completed) return <div className="assisted-capture min-w-0 w-full space-y-4">
+    <h1 className="text-xl font-semibold">{isSpanish ? "Solicitud de mudanza guardada" : "Moving request saved"}</h1>
     <p>{isSpanish ? "Referencia" : "Reference"}: <strong>{completed.reference}</strong></p>
     <SubmittedStorage reference={completed.reference} assistedQuoteId={completed.id} isSpanish={isSpanish} />
     {error && <p role="status">{error}</p>}
@@ -182,46 +183,46 @@ function AssistedQuoteFlow() {
     }}>{isSpanish ? "Volver" : "Back"}</Button>
   </div>;
 
-  if (unavailable || (isResume && !draft)) return <div className="min-w-0 w-full space-y-4">
+  if (unavailable || (isResume && !draft)) return <div className="assisted-capture min-w-0 w-full space-y-3">
     <Button variant="outline" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
     <p role={unavailable ? "alert" : "status"}>{error || (isSpanish ? "Cargando cotización iniciada…" : "Loading Started quote…")}</p>
   </div>;
 
   if (started && draft) return (
-    <div className="min-w-0 w-full space-y-5">
+    <div className="assisted-capture min-w-0 w-full space-y-3">
       <CoverageRecoveryDialog open={coverageOpen} onOpenChange={setCoverageOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="step-indicator-details"]')?.click();}} />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
         <div className="flex flex-wrap justify-end gap-2">
           <Badge variant="outline">{isSpanish ? "Iniciada" : "Started"}</Badge>
           <Badge className="bg-[#4e2069]">{originLabel}</Badge>
+          <span className="self-center break-all font-mono text-xs text-muted-foreground">{draft.quoteNumber || draft.id}</span>
+          <SuperAdminDelete kind="quotes" id={draft.id} compact onDeleted={() => {
+            setDraft(null); clearQuoteSession(); goBack();
+          }} />
         </div>
       </div>
-      <div className="rounded-2xl bg-[#4e2069] p-5 text-[#fbf9f6] shadow-lg">
-        <p className="text-xs font-bold uppercase tracking-[.18em] text-[#ffb27d]">{isSpanish ? "Sesión de ventas" : "Sales session"}</p>
-        <h1 className="mt-1 text-2xl font-semibold">{name}</h1>
-        <p className="mt-1 text-sm text-[#eadff0]">{phone || email} · {isSpanish ? "Cotización iniciada guardada automáticamente; aún no se ha enviado." : "Started quote saved automatically; not submitted yet."}</p>
+      <div className="assisted-capture__identity rounded-xl bg-[#4e2069] px-4 py-3 text-[#fbf9f6] shadow-sm">
+        <p className="text-xs font-bold uppercase tracking-[.12em] text-[#ffb27d]">{isSpanish ? "Sesión de ventas" : "Sales session"}</p>
+        <h1 className="mt-0.5 text-xl font-semibold">{name}</h1>
+        <p className="mt-0.5 break-words text-sm text-[#eadff0]">{phone || email} · {isSpanish ? "Cotización iniciada guardada automáticamente; aún no se ha enviado." : "Started quote saved automatically; not submitted yet."}</p>
       </div>
        {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}
          {coverageFailure && <button className="ml-3 underline" onClick={()=>setCoverageOpen(true)}>{isSpanish?"Ver área de servicio":"View service area"}</button>}
        </div>}
-       <div className="flex justify-end"><SuperAdminDelete kind="quotes" id={draft.id} compact onDeleted={() => {
-         setDraft(null); clearQuoteSession(); goBack();
-       }} /></div>
-       <p className="font-mono text-xs text-muted-foreground">{draft.quoteNumber || draft.id}</p>
        <QuoteWizard skipAccountStep assistedMode isSubmitting={busy} assistedSessionId={draft.id} initialDraftData={draft} initialContactName={name} initialContactPhone={phone} initialContactEmail={email} onSubmit={finish} onCancel={goBack} />
       {busy && <div className="fixed bottom-5 right-5 rounded-full bg-[#24152e] px-4 py-2 text-sm text-white"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />{isSpanish ? "Guardando…" : "Saving…"}</div>}
     </div>
   );
 
   return (
-    <div className="min-w-0 w-full space-y-6">
+    <div className="assisted-capture min-w-0 w-full space-y-4">
       <Button variant="ghost" onClick={goBack}><ArrowLeft className="mr-2 h-4 w-4" />{isSpanish ? "Volver" : "Back"}</Button>
-      <div className="workspace-hero"><p className="workspace-kicker text-[#ffb27d]">{isSpanish ? "Ventas / Sales" : "Sales workspace"}</p><h1 className="mt-2 text-3xl">{isSpanish ? "Crear cotización asistida" : "Create assisted quote"}</h1><p className="mt-2 max-w-xl text-sm text-[#eadff0]">{isSpanish ? "Primero identifica al cliente. Después completa la misma ruta, inventario y estimado que ya conoce tu equipo." : "Identify the customer first, then complete the same route, inventory and estimate journey your team already knows."}</p></div>
+      <div className="workspace-hero !p-4"><p className="workspace-kicker text-[#ffb27d]">{isSpanish ? "Ventas / Sales" : "Sales workspace"}</p><h1 className="mt-1 text-2xl">{isSpanish ? "Crear cotización asistida" : "Create assisted quote"}</h1><p className="mt-1 max-w-xl text-xs text-[#eadff0]">{isSpanish ? "Primero identifica al cliente. Después completa la misma ruta, inventario y estimado que ya conoce tu equipo." : "Identify the customer first, then complete the same route, inventory and estimate journey your team already knows."}</p></div>
       <Card className="workspace-card">
         <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-[#4e2069]" />{isSpanish ? "Identidad del cliente" : "Customer identity"}</CardTitle></CardHeader>
-        <CardContent className="space-y-5">
+        <CardContent className="space-y-3 !p-4">
           {customer.checking && <p role="status" className="text-sm">{isSpanish ? "Verificando el inicio anterior…" : "Checking the previous start…"}</p>}
           {customer.savedStart && <div role="status" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
             <p>{isSpanish ? "Ya existe un inicio guardado" : "A previous start is already saved"}: <strong>{customer.savedStart.quoteNumber || customer.savedStart.quoteId}</strong> · {customer.savedStart.contactName}</p>
@@ -232,7 +233,7 @@ function AssistedQuoteFlow() {
             </div>
           </div>}
           {customer.notice && <p role="status" className="text-sm text-muted-foreground">{customer.notice}</p>}
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-3">
             <label className="space-y-1 text-sm font-medium">{isSpanish ? "Nombre completo" : "Full name"} *<Input value={name} disabled={customer.identityLocked} onChange={(e) => customer.edit("name", e.target.value)} placeholder={isSpanish ? "Nombre y apellido" : "Name and surname"} /></label>
             <label className="space-y-1 text-sm font-medium">{isSpanish ? "Teléfono" : "Phone"}<Input value={phone} disabled={customer.identityLocked} onChange={(e) => customer.edit("phone", e.target.value)} placeholder="+52 55..." /></label>
             <label className="space-y-1 text-sm font-medium">Email<Input type="email" value={email} disabled={customer.identityLocked} onChange={(e) => customer.edit("email", e.target.value)} placeholder="cliente@correo.com" /></label>
@@ -242,7 +243,7 @@ function AssistedQuoteFlow() {
             <span><Check className="mr-2 inline h-4 w-4" />{isSpanish ? "Cliente seleccionado" : "Selected client"}: <strong>{customer.selected.fullName || customer.selected.email || customer.selected.phone}</strong><span className="block text-muted-foreground">{isSpanish ? "Los cambios de contacto solo aplican a esta cotización." : "Contact changes apply only to this quote."}</span></span>
             <Button size="sm" variant="outline" onClick={customer.clearSelection} disabled={customer.identityLocked}>{isSpanish ? "Cambiar cliente / nuevo prospecto" : "Change client / new lead"}</Button>
           </div>}
-          <div className="border-t pt-5">
+          <div className="border-t pt-3">
             <p className="mb-2 text-sm font-semibold">{isSpanish ? "Buscar cliente existente (opcional)" : "Search existing customer (optional)"}</p>
             <div className="flex gap-2"><Input aria-label={isSpanish ? "Buscar cliente existente" : "Search existing customer"} value={customer.search} disabled={customer.identityLocked} onChange={(e) => customer.changeSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void customer.searchCustomers(); } }} placeholder={isSpanish ? "Teléfono, email o nombre" : "Phone, email or name"} /><Button variant="outline" onClick={customer.searchCustomers} disabled={customer.searchBusy || customer.identityLocked || customer.search.trim().length < 3}>{customer.searchBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}{isSpanish ? "Buscar" : "Search"}</Button></div>
             {customer.searchError && <p role="alert" className="mt-3 text-sm text-red-700">{customer.searchError}</p>}

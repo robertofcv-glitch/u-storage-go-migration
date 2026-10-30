@@ -6,7 +6,7 @@ import { claraAncillaryChangesInput, type ClaraAncillaryChange, type ClaraAncill
 import type { AncillaryService } from "@shared/ancillaryServices";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Send, Sparkles, AlertCircle, Home, Upload, Loader2, Plus, Mic, Image, FileText, Video, Paperclip, Square } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { motion, AnimatePresence } from "framer-motion";
@@ -100,6 +100,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
+  const followingLatest = useRef(true);
+  const [chatHeight, setChatHeight] = useState(440);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
@@ -440,9 +443,10 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     }
   }, [config, isSpanish, messages.length, t, presets.length]);
 
-  // Auto-scroll to bottom
+  // Follow new replies only while the reader is at the latest message.
+  // Reflow/resize must not pull someone away from older history.
   const scrollToBottom = useCallback(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && followingLatest.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, []);
@@ -450,6 +454,40 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   useEffect(() => {
     scrollToBottom();
   }, [messages, isTyping, scrollToBottom]);
+
+  useEffect(() => {
+    const root = chatRef.current;
+    if (!root) return;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const transcript = scrollRef.current;
+        if (!transcript) return;
+        const chrome = Array.from(root.children).filter(child => child !== transcript)
+          .reduce((height, child) => height + child.getBoundingClientRect().height, 2);
+        const footer = root.closest("form")?.querySelector('[data-testid="quote-wizard-footer"]');
+        const footerHeight = footer?.getBoundingClientRect().height || 72;
+        // Document position avoids changing height as the user scrolls the page.
+        // On short screens the document scrolls instead of clipping the composer.
+        const top = root.getBoundingClientRect().top + window.scrollY;
+        const available = window.innerHeight - top - footerHeight - 24;
+        setChatHeight(Math.ceil(Math.max(chrome + 240, Math.min(720, available))));
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    if (root.parentElement) observer.observe(root.parentElement);
+    for (const child of Array.from(root.children)) if (child !== scrollRef.current) observer.observe(child);
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    measure();
+    return () => {
+      cancelAnimationFrame(frame); observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, [error, configLoading, chatAvailable, audioAvailable]);
 
   // Notify parent of items change
   useEffect(() => {
@@ -469,6 +507,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     if (!inputValue.trim() || isTyping || !chatAvailable) return;
     const submittedMessage = inputValue.trim();
     const before = ancillarySelection;
+    followingLatest.current = true;
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -597,8 +636,8 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   };
 
   return (
-    <div className="flex flex-col h-[400px] bg-white rounded-xl border shadow-sm overflow-hidden">
-      <div className="p-4 border-b bg-slate-50 flex items-center">
+    <div ref={chatRef} style={{ height: chatHeight }} data-testid="inventory-chat" className="inventory-chat flex min-w-0 flex-col bg-white rounded-xl border shadow-sm overflow-hidden">
+      <div className="shrink-0 px-3 py-2 border-b bg-slate-50 flex items-center">
         <div className="flex items-center gap-3">
           <div className="relative">
             <Avatar className="h-10 w-10 border-2 border-white shadow-sm">
@@ -634,7 +673,15 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
 
       <div 
         ref={scrollRef}
-        className={`flex-1 p-4 overflow-y-auto scroll-smooth relative ${isDragging ? 'bg-primary/5' : ''}`}
+        data-testid="clara-transcript"
+        role="region"
+        aria-label={isSpanish ? "Conversación con Clara" : "Conversation with Clara"}
+        tabIndex={0}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (el) followingLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+        className={`min-h-[240px] flex-1 p-3 overflow-y-auto overscroll-contain relative ${isDragging ? 'bg-primary/5' : ''}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -662,7 +709,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
               className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[80%] px-4 py-3 rounded-2xl text-sm ${
+                className={`min-w-0 max-w-[95%] whitespace-pre-wrap [overflow-wrap:anywhere] px-3 py-2 rounded-2xl text-sm leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-primary text-white rounded-br-none'
                     : 'bg-slate-100 text-slate-800 rounded-bl-none'
@@ -683,11 +730,11 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
           )}
           
           {showPresetButtons && presets.length > 0 && !loadingPreset && (
-            <motion.div 
-              initial={{ opacity: 0, y: 10 }} 
-              animate={{ opacity: 1, y: 0 }}
-              className="flex flex-wrap gap-2 mt-3"
-            >
+            <details className="clara-presets mt-3">
+              <summary className="cursor-pointer py-2 text-sm font-medium text-primary">
+                {isSpanish ? "Inventarios sugeridos" : "Suggested inventories"} ({presets.length})
+              </summary>
+              <div className="clara-preset-options" aria-label={isSpanish ? "Tamaño del hogar" : "Home size"}>
               {presets.map((preset) => (
                 <Button
                   key={preset.key}
@@ -695,14 +742,15 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                   variant="outline"
                   size="sm"
                   onClick={() => loadPresetInventory(preset.key)}
-                  className="min-h-12 rounded-full border-[#FF6C00] text-[#24152E] hover:bg-[#FF6C00] hover:text-[#24152E] transition-colors"
+                  className="min-h-11 h-auto whitespace-normal rounded-xl border-[#FF6C00] text-[#24152E] hover:bg-[#FF6C00] hover:text-[#24152E] transition-colors"
                   data-testid={`btn-preset-${preset.key}`}
                 >
                   <Home className="w-3.5 h-3.5 mr-1.5" />
                   {isSpanish ? preset.titleEs : preset.titleEn}
                 </Button>
               ))}
-            </motion.div>
+              </div>
+            </details>
           )}
           
           {loadingPreset && (
@@ -723,13 +771,13 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
         </div>
       )}
 
-      <div className="p-3 border-t bg-white">
+      <div className="shrink-0 p-3 border-t bg-white">
         {!audioAvailable && (
           <p className="mb-2 px-2 text-xs text-amber-800" role="status" data-testid="audio-unavailable">
             {audioUnavailableMessage}
           </p>
         )}
-        <div className="flex items-center gap-2 bg-slate-100 rounded-full px-2 py-1">
+        <div className="clara-composer gap-2 bg-slate-100 rounded-xl p-2">
           <Popover open={showAttachMenu} onOpenChange={setShowAttachMenu}>
             <PopoverTrigger asChild>
               <Button
@@ -739,6 +787,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                 disabled={isUploading}
                 className="h-12 w-12 rounded-full text-slate-500 hover:text-slate-700 hover:bg-slate-200"
                 data-testid="button-attach-menu"
+                aria-label={isSpanish ? 'Adjuntar archivo' : 'Attach file'}
                 title={isSpanish ? 'Adjuntar archivo' : 'Attach file'}
               >
                 {isUploading ? (
@@ -847,18 +896,20 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             data-testid="input-file-upload"
           />
           
-          <Input
+          <Textarea
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSendMessage();
               }
             }}
             placeholder={!chatAvailable ? (isSpanish ? "Clara no está disponible" : "Clara is unavailable")
               : isSpanish ? "Describe tus muebles y artículos..." : "Describe your furniture and items..."}
-            className="flex-1 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 px-2"
+            rows={2}
+            aria-label={isSpanish ? "Mensaje para Clara" : "Message to Clara"}
+            className="clara-composer-input min-w-0 w-full min-h-20 max-h-40 resize-y bg-white px-3 py-2 text-base"
             disabled={isTyping || isRecording || !chatAvailable}
             data-testid="input-chat-message"
           />
@@ -871,6 +922,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             className={`h-12 w-12 rounded-full ${isRecording ? 'bg-destructive hover:bg-destructive/90 text-destructive-foreground animate-pulse' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200'}`}
             disabled={isTyping || isUploading || (!audioAvailable && !isRecording)}
             data-testid="button-microphone"
+            aria-label={isRecording ? (isSpanish ? "Detener grabación" : "Stop recording") : (isSpanish ? "Grabar nota de voz" : "Record voice note")}
             title={isRecording 
               ? (isSpanish ? 'Detener grabación' : 'Stop recording')
               : audioAvailable
@@ -887,6 +939,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             className="h-12 w-12 rounded-full bg-primary hover:bg-primary/90"
             disabled={!inputValue.trim() || isTyping || isRecording || !chatAvailable}
             data-testid="button-send-message"
+            aria-label={isSpanish ? "Enviar mensaje" : "Send message"}
           >
             <Send className="h-4 w-4" />
           </Button>

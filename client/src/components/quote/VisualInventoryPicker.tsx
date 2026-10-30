@@ -106,7 +106,7 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const { data: categories = [], isLoading: loadingCategories } = useQuery<InventoryCategory[]>({
+  const { data: categories = [], isLoading: loadingCategories, isError: categoriesError, refetch: retryCategories } = useQuery<InventoryCategory[]>({
     queryKey: ["/api/inventory-categories"],
     queryFn: async () => {
       const res = await fetch("/api/inventory-categories");
@@ -115,7 +115,7 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
     },
   });
 
-  const { data: rooms = [], isLoading: loadingRooms } = useQuery<InventoryRoom[]>({
+  const { data: rooms = [], isLoading: loadingRooms, isError: roomsError, refetch: retryRooms } = useQuery<InventoryRoom[]>({
     queryKey: ["/api/inventory-rooms"],
     queryFn: async () => {
       const res = await fetch("/api/inventory-rooms");
@@ -124,7 +124,7 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
     },
   });
 
-  const { data: catalogItems = [], isLoading: loadingCatalog } = useQuery<CatalogItem[]>({
+  const { data: catalogItems = [], isLoading: loadingCatalog, isError: catalogError, refetch: retryCatalog } = useQuery<CatalogItem[]>({
     queryKey: ["/api/inventory-catalog"],
     queryFn: async () => {
       const res = await fetch("/api/inventory-catalog");
@@ -315,9 +315,9 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" role="status" aria-label={isSpanish ? "Cargando catálogo" : "Loading catalog"} data-testid="inventory-loading">
         <Skeleton className="h-8 w-48" />
-        <div className="flex gap-2">
+        <div className="flex gap-2 overflow-hidden">
           {[1, 2, 3, 4].map(i => (
             <Skeleton key={i} className="h-10 w-24" />
           ))}
@@ -331,11 +331,20 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
     );
   }
 
-  if (consolidatedRooms.length === 0) {
+  if (categoriesError || roomsError || catalogError) {
+    return <div role="alert" data-testid="inventory-catalog-error" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+      <p>{isSpanish ? "No pudimos cargar el catálogo de inventario. Tus artículos seleccionados se conservan." : "We couldn't load the inventory catalog. Your selected items are retained."}</p>
+      <Button type="button" variant="outline" onClick={() => { void retryCategories(); void retryRooms(); void retryCatalog(); }}>
+        {isSpanish ? "Reintentar catálogo" : "Retry catalog"}
+      </Button>
+    </div>;
+  }
+
+  if (consolidatedRooms.length === 0 || activeCategories.length === 0) {
     return (
-      <div className="text-center py-8 text-slate-500">
+      <div role="status" data-testid="inventory-catalog-empty" className="text-center py-8 text-slate-500">
         <AlertCircle className="w-12 h-12 mx-auto mb-2 text-slate-400" />
-        <p>{isSpanish ? "No hay habitaciones configuradas" : "No rooms configured"}</p>
+        <p>{isSpanish ? "No hay artículos configurados en el catálogo. Puedes agregar tu inventario con Clara o importar un archivo." : "No items are configured in the catalog. You can add inventory with Clara or import a file."}</p>
       </div>
     );
   }
@@ -350,8 +359,8 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
           <h3 className="text-xl font-semibold text-[#24152E]">
             {isSpanish ? "Selecciona tus artículos" : "Select your items"}
           </h3>
@@ -420,6 +429,10 @@ export function VisualInventoryPicker({ items, onItemsChange }: VisualInventoryP
           );
         })}
       </div>
+
+      {isAllTab && items.length === 0 && <div role="status" data-testid="inventory-selection-empty" className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
+        {isSpanish ? "Tu lista aún está vacía. Elige una habitación arriba para ver el catálogo y agregar artículos con +, o usa un inventario sugerido de Clara." : "Your list is empty. Choose a room above to browse the catalog and add items with +, or use Clara's suggested inventories."}
+      </div>}
 
       {/* Category Cards - only show when a specific room is selected */}
       {activeTab && !isAllTab ? (<div className="relative">

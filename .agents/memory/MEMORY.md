@@ -78,3 +78,4 @@
 - [Quote navigation intent](quote-navigation-intent.md) — separate sidebar pages were explicitly chosen over tabs or stacked panels; capture URLs and commercial authority stay independent.
 - [Workspace visible width](workspace-layout-intent.md) — use the full visible area beside the sidebar; the narrow, right-offset Sales refresh was explicitly rejected.
 - [Mover quality boundaries](mover-quality-intent.md) — internal follow-up is not scoring or penalties; missing evidence and historical assignment attribution stay explicit.
+- [Capture density scope](capture-density-scope.md) — compact the whole assisted journey; share chat responsiveness with public quoting without imposing staff density or overriding zoom.

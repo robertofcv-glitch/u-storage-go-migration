@@ -238,3 +238,17 @@ mtime_ms = 1793220438555
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/4799bbfd-20b2-4a63-82b6-df7618397e28/114db0eb-af9b-40f3-bc49-044d2b84a08d"
 storage_version_token = "1793220519749788"
 content_type = "image/png"
+
+[[outputs]]
+id = "32KNBSXbK0_56ejiX9Y70"
+uri = "file://generated-artifacts/quote-capture/evidence.html"
+type = "html"
+title = "Quote capture: before and after"
+description = "Self-contained Spanish/English screenshots, composer and transcript measurements, responsive matrix and clearly labeled verification limits. Synthetic data only."
+logical_id = "e239b6c6-4c27-47b5-a014-506e72b73d1c"
+content_hash = "sha256:d8220e1b79407fdbcdd663fc0d84edd5ede4d6b1e4f313324b496895cfc835d8"
+size = 1376820
+mtime_ms = 1793330223640
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e239b6c6-4c27-47b5-a014-506e72b73d1c/436249b6-ad7b-4be4-a52f-d74339da4357"
+storage_version_token = "1793330237289524"
+content_type = "text/html"

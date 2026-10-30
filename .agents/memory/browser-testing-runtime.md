@@ -107,6 +107,15 @@ produced browser errors despite successful application interactions.
 **How to apply:** Give each fixture its own HTTP/websocket binding as well as a
 separate dependency cache. Do not suppress browser errors to hide port contention.
 
+Wait for dashboard width/margin transitions before measuring resized reflow.
+
+**Why:** A resize immediately after sidebar expansion temporarily retained the
+old sidebar margin, falsely reporting clipped content at enlarged text sizes.
+
+**How to apply:** Let the existing transition settle (or explicitly use reduced
+motion) before asserting geometry. Do not hide overflow to repair a transient
+measurement, and check the public header independently of the dashboard shell.
+
 Use API-shaped timestamps in layout fixtures, not already-formatted clock labels.
 
 **Why:** Short mock times masked the overflow risk from real ISO timestamps in

@@ -1657,7 +1657,7 @@ export function QuoteWizard({
   };
 
   return (
-    <div className="w-full">
+    <div className={`quote-wizard w-full ${assistedMode ? "quote-wizard--assisted" : ""}`}>
       {reservationContext && (
         <Card className="mb-6 border-[#4E2069]/20 bg-[#faf7fc]">
           <CardContent className="p-4 md:p-5">
@@ -1709,7 +1709,7 @@ export function QuoteWizard({
         </div>
       )}
 
-      <div className="mb-8 rounded-2xl bg-[#F4EFF7] px-4 py-5 sm:px-8">
+      <div className={`mb-8 rounded-2xl bg-[#F4EFF7] px-4 py-5 sm:px-8 ${assistedMode ? "quote-wizard__stepper" : ""}`}>
         <div className="flex justify-between items-center relative">
            <div className="absolute left-0 right-0 top-1/2 h-0.5 bg-[#D9D0DF] -z-10" />
           <motion.div 
@@ -1736,10 +1736,11 @@ export function QuoteWizard({
             return (
               <motion.div 
                 key={stepType}
-                className={`flex flex-col items-center gap-2 px-2 transition-colors relative cursor-pointer`}
+                className={`flex flex-col items-center gap-2 px-2 transition-colors relative cursor-pointer ${assistedMode ? "quote-wizard__step" : ""}`}
                 style={{ color: isVisited ? primaryColor : '#94a3b8' }}
                 onClick={() => handleStepClick(stepNumber, stepLabel)}
                 role="button"
+                aria-label={stepLabel}
                 tabIndex={navigationLocked ? -1 : 0}
                 aria-disabled={navigationLocked}
                 aria-current={isCurrent ? "step" : undefined}
@@ -1811,8 +1812,8 @@ export function QuoteWizard({
         </AnimatePresence>
       </div>
 
-      <Card className="shadow-[0_18px_55px_rgba(78,32,105,0.12)] border-0 ring-1 ring-[#D9D0DF] rounded-2xl overflow-hidden">
-        <CardHeader className="bg-[#FBF9F6] border-b pb-6 relative">
+      <Card className={`shadow-[0_18px_55px_rgba(78,32,105,0.12)] border-0 ring-1 ring-[#D9D0DF] rounded-2xl overflow-hidden ${assistedMode ? "quote-wizard__card" : ""}`}>
+        <CardHeader className={`bg-[#FBF9F6] border-b pb-6 relative ${assistedMode ? "quote-wizard__header" : ""}`}>
           {onCancel && (
             <Button 
               type="button"
@@ -1825,15 +1826,15 @@ export function QuoteWizard({
               <X className="h-5 w-5" />
             </Button>
           )}
-          <CardTitle className={`text-2xl text-center text-[#24152E] ${onCancel ? "px-10" : ""}`}>{t('quote.title')}</CardTitle>
+          <CardTitle className={`text-2xl text-center text-[#24152E] ${onCancel ? "px-10" : ""} ${assistedMode ? "quote-wizard__title" : ""}`}>{t('quote.title')}</CardTitle>
           <CardDescription className="text-center text-[#6D6075]">
             {t('quote.stepOf', { current: step, total: totalSteps })}
           </CardDescription>
         </CardHeader>
         
-        <CardContent className="min-w-0 p-4 sm:p-8">
+        <CardContent className={`quote-wizard__body min-w-0 ${assistedMode ? "p-3 sm:p-4" : "p-4 sm:p-8"}`}>
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(handleFormSubmit)} className="space-y-8">
+            <form onSubmit={form.handleSubmit(handleFormSubmit)} className={assistedMode ? "space-y-4" : "space-y-8"}>
               {persistenceError && (
                 <div
                   className="mb-6 flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between"
@@ -1868,6 +1869,7 @@ export function QuoteWizard({
                 {currentStepType === 'details' && (
                   <motion.div
                     key="details"
+                    data-assisted-compact-step={assistedMode ? "details" : undefined}
                     initial={{ opacity: 0, x: 20 }}
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -20 }}
@@ -2195,9 +2197,9 @@ export function QuoteWizard({
                     className="w-full"
                   >
                     {/* Full width on desktop, stacked on mobile for better usability */}
-                    <div className="flex flex-col lg:flex-row gap-6 w-full overflow-hidden">
+                    <div className="quote-inventory-layout">
                       {/* Visual Inventory Picker - full width on mobile, 60% on desktop */}
-                      <div className="w-full lg:w-3/5 min-w-0 bg-white rounded-xl border border-slate-200 p-4 lg:p-6 overflow-hidden">
+                      <div className="quote-inventory-catalog min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 overflow-hidden">
                         <Suspense fallback={<p role="status">{isSpanish ? "Cargando inventario…" : "Loading inventory…"}</p>}><VisualInventoryPicker
                           items={inventoryItems}
                           onItemsChange={setInventoryItems}
@@ -2205,8 +2207,8 @@ export function QuoteWizard({
                       </div>
                       
                       {/* Clara Chat - full width on mobile, 40% on desktop */}
-                      <div className="w-full lg:w-2/5 min-w-0 bg-slate-50 rounded-xl border border-slate-200 p-4 lg:p-6 overflow-hidden">
-                        <div className="flex items-center gap-2 mb-4">
+                      <div className="quote-inventory-conversation min-w-0">
+                        <div className="flex items-center gap-2 mb-2">
                           <MessageCircle className="w-5 h-5" style={{ color: primaryColor }} />
                           <h3 className="text-lg font-semibold" style={{ color: primaryColor }}>
                             {isSpanish ? "Habla con Clara" : "Chat with Clara"}
@@ -2250,6 +2252,7 @@ export function QuoteWizard({
                 {currentStepType === 'services' && (
                   <motion.div
                     key="services"
+                    data-assisted-compact-step={assistedMode ? "services" : undefined}
                     initial={{ opacity: 0, x: 20 }}
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -20 }}
@@ -2728,6 +2731,7 @@ export function QuoteWizard({
                 {currentStepType === 'review' && (
                   <motion.div
                     key="review"
+                    data-assisted-compact-step={assistedMode ? "review" : undefined}
                     initial={{ opacity: 0, x: 20 }}
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -20 }}
@@ -3021,7 +3025,7 @@ export function QuoteWizard({
                   {estimateRecovery?.kind !== "allowance" && !estimateRecovery?.retryAt && <p>{isSpanish ? "Usa Siguiente para volver a intentar sin borrar tu inventario." : "Use Next to retry without clearing your inventory."}</p>}
                 </div>
               )}
-              <div className="flex justify-between pt-6 border-t">
+              <div data-testid="quote-wizard-footer" className="flex flex-wrap justify-between gap-3 pt-4 border-t">
                 {step > 1 ? (
                   <Button type="button" variant="outline" onClick={prevStep} disabled={routeCalculating || isAdvancingStep || retryingMeasurements} className="text-base" data-testid="button-back">
                     <ArrowLeft className="mr-2 w-4 h-4" /> {t('quote.form.back')}
