@@ -1,8 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { installPrivateConsole } from "./privateLogging";
 import { quoteFeatureReadStages } from "./quoteReadContract";
+
+test("only the guarded finance read opts into quote finance failure reporting", () => {
+  assert.ok(quoteFeatureReadStages.includes("quote-finance"));
+  const source = readFileSync(new URL("./serviceOperationsRouter.ts", import.meta.url), "utf8");
+  const start = source.indexOf('r.get("/admin/quotes/:quoteId/finance", ...admin,');
+  assert.ok(start >= 0, "finance read retains its authorization middleware");
+  const route = source.slice(start, source.indexOf('r.get("/admin/quotes/:quoteId/sent-followup"', start));
+  assert.match(route, /getQuoteFinance\(req\.params\.quoteId, getActiveUserId\(req\)!\)/);
+  assert.match(route, /errors\(res, e, "quote-finance"\)/);
+  assert.equal(source.match(/errors\(res, e, "quote-finance"\)/g)?.length, 1,
+    "finance mutations and unrelated routes retain their existing error contract");
+  const handler = source.slice(source.indexOf("const errors ="), source.indexOf("export function registerServiceOperationsRouter"));
+  assert.ok(handler.indexOf("error instanceof ServiceOperationError") < handler.indexOf("if (readStage)"),
+    "domain errors retain their original status and response");
+  assert.match(handler, /if \(readStage\) return quoteFeatureReadFailure\(res, error, readStage\)/);
+});
 
 test("quote feature failures retain classifications, correlate references and never expose private SQL", () => {
   const logs: string[] = [];

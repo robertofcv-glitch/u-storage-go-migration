@@ -23,7 +23,7 @@ export const quoteReadDependencies = {
 } as const;
 export type QuoteReadStage = keyof typeof quoteReadDependencies;
 export const quoteFeatureReadStages = [
-  "quote-sales-attribution", "quote-review-workspace", "quote-final-review",
+  "quote-sales-attribution", "quote-review-workspace", "quote-final-review", "quote-finance",
   "quote-sourcing", "quote-sourcing-bidding",
 ] as const;
 export type QuoteFeatureReadStage = typeof quoteFeatureReadStages[number];

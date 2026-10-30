@@ -23,6 +23,8 @@ import { getPaidHandoff, retryServiceConfirmation } from "./services/paidService
 import { serviceCommand } from "./services/serviceExecution";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { requireQuoteViewing } from "./quoteViewingAccess";
+import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
+import type { QuoteFeatureReadStage } from "./quoteReadContract";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -41,8 +43,9 @@ const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   }
 }] as any;
 const id = z.string().min(1);
-const errors = (res: any, error: any) => {
+const errors = (res: any, error: any, readStage?: QuoteFeatureReadStage) => {
   if (error instanceof z.ZodError || error instanceof ServiceOperationError || error instanceof QuoteLifecycleError || error instanceof FinalOfferError || error instanceof AssistedDraftError) return res.status(error instanceof z.ZodError ? 400 : error.status).json({ message: error.message, ...(error instanceof QuoteLifecycleError ? error.details : {}) });
+  if (readStage) return quoteFeatureReadFailure(res, error, readStage);
   console.error("Service operations API error", error);
   return res.status(500).json({ message: "Service operation failed" });
 };
@@ -86,7 +89,7 @@ export function registerServiceOperationsRouter() {
   });
   r.get("/admin/quotes/:quoteId/finance", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    try { res.json(await getQuoteFinance(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+    try { res.json(await getQuoteFinance(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e, "quote-finance"); }
   });
   r.get("/admin/quotes/:quoteId/sent-followup", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
