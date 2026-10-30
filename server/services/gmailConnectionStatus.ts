@@ -1,6 +1,7 @@
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { gmailProvider, InboxError, type GmailProvider } from "./supportGmailProvider";
 import { mailboxStatus } from "./supportMailboxControl";
+import { supportStoreError } from "./supportInboxStore";
 
 export interface GmailConnectionStatus {
   isConnected: boolean;
@@ -36,13 +37,16 @@ export async function inspectGmailConnection(
     const profile = await provider.profile();
     if (profile.emailAddress.toLowerCase() !== SUPPORT_MAILBOX) return disconnected("WRONG_MAILBOX");
     let status: MailboxReadiness | null = null;
-    try { status = await readiness(); } catch { /* Gmail can be healthy before mailbox storage is installed. */ }
+    let storageError: string | undefined;
+    try { status = await readiness(); } catch (error) {
+      storageError = supportStoreError(error).code;
+    }
     const bound = !!status?.identityVerified && status.connectionId === connections[0].id;
     return {
       isConnected: true, primaryEmail: SUPPORT_MAILBOX,
       sendAsAddresses: [{ email: SUPPORT_MAILBOX, displayName: SUPPORT_SENDER_NAME, isDefault: true, isPrimary: true }],
       mailboxReady: bound, sendReady: bound && !!status?.sendReady, readReady: bound && !!status?.readReady,
-      error: !status ? "MAILBOX_SETUP_REQUIRED" :
+      error: !status ? storageError || "MAILBOX_SETUP_REQUIRED" :
         status.connectionId && status.connectionId !== connections[0].id ? "CONNECTION_CHANGED" :
         !bound ? status.reason || "MAILBOX_VERIFICATION_REQUIRED" :
         !status.sendReady ? status.reason || "EMAIL_SENDING_PAUSED" : undefined,

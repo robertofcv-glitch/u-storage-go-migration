@@ -1,5 +1,42 @@
 # Dedicated email inbox: setup and approval gates
 
+## Current scope: production only
+
+The owner removed the requirement to mirror inbox state in preview. The current
+configuration is `SUPPORT_INBOX_STORE_MODE=replit-production-only` in both
+environments. The original cross-environment proposal below is historical,
+not a prerequisite for this setup.
+
+- Production uses the existing managed `DATABASE_URL` via the private support
+  writer. Neither business database nor its ordinary permissions are replaced.
+- Preview returns `production_only_paused`, does not open support connections,
+  and cannot synchronize, send or read tickets even if stale mailbox rows or a
+  remote secret exist.
+- **No `SUPPORT_INBOX_DATABASE_URL`, restricted remote role, or manual marker
+  insert is needed for production-only storage.** The explicit mode binds to
+  the managed local production target. An empty identity table is allowed only
+  in this mode; conflicting markers still fail closed. Original shared/remote
+  modes continue requiring the approved marker. No startup DDL/data seeding is
+  added.
+- Existing support content and the historical cutoff are preserved. Production
+  still needs its own reviewed mailbox binding, verified Gmail identity and
+  fresh-scope decision before bounded read approval. Sending remains separately
+  gated, including the migration safeguard.
+- Settings saved in the workspace are not proof of the serving revision's
+  configuration. No production deployment or live mailbox operation was
+  performed by this task. Until the normal release is authorized, production
+  writer/provider readiness and real ticket updates remain unverified.
+
+Verification: isolated tests exercise native storage with an empty marker,
+conflicting markers, inactive preview, existing permissions/schema failures,
+mailbox scope fencing, fake-provider bounded sync and invitation safeguards.
+Run the regression command below; it is not evidence of live Gmail reads/sends.
+
+Rollback: revert the inbox mode setting through secure configuration and the
+authorized release process; retain content and approvals. Do not fall back to a
+development inbox, reconnect Gmail, replay communications or disable migration
+protections.
+
 ## Approved mailbox identity
 
 - New licensed Workspace user with Gmail enabled: `hola-go@u-storagelogistics.com`.
@@ -73,12 +110,13 @@ included even if they lack the incoming label. Spam/trash/drafts and messages
 before cutoff are excluded before body retrieval. No labels/read state change.
 Expired history cursors resynchronize only this same bounded scope/cutoff.
 
-## One inbox across development and production
+## Historical proposal: one inbox across development and production
 
-### Before the first release
+### Historical prelaunch mode (not the approved live repair)
 
-The owner confirmed the app is unpublished and has no production database.
-Do not request a production connection string as a prelaunch prerequisite.
+This was the original setup before publication. The owner has now confirmed
+publication and approved the existing Replit production store as the support
+target. Do not enable development-local mode as a live workaround.
 
 `SUPPORT_INBOX_STORE_MODE=replit-development` explicitly selects the existing
 Replit development database for inbox tables, without replacing `DATABASE_URL`
@@ -122,9 +160,9 @@ to their original environments.
 - The identity marker is required before any inbox query. Use a support-only
   database role for the remote connection where available; do not give staff SQL
   credentials. Shared storage approval does not grant email activation approval.
-- The code has been implemented against disposable fixtures. The live shared
-  store is **not configured**, so connecting it remains a setup gate, not an
-  implicit production activation.
+- Disposable fixtures are distinct from live shared-store verification.
+  Consult the investigation record below for actual target/configuration
+  evidence; a configured binding is not activation or successful synchronization.
 - Gmail authorization, verification, read/send flags, generation and cursor
   are still **separate per runtime environment**. Neither environment borrows
   the other's approval. Both workers deduplicate against common Gmail message
@@ -160,6 +198,106 @@ The owner must approve the authoritative target and confirm its
 Never run DDL at production startup or against restored source/customer databases. All support tables are excluded
 from restored fresh-launch data; authorizations/activation approvals cannot be
 copied into a new environment.
+
+## Historical shared-store investigation
+
+Owner approval covers storage only: the existing Replit-managed **Production**
+database attached to this app, production-local/development-remote storage,
+the identity marker, secure development binding, and a narrow support writer.
+It does not cover deployment, connector changes, intake, sending, history import
+or changing the historical shared cutoff.
+
+Evidence obtained read-only:
+
+| Area | Workspace / preview | Production |
+| --- | --- | --- |
+| Publication | Not evidence of deployed behavior | Replit reports successful public autoscale build at `https://u-storage-go.com.mx` |
+| Gmail connectivity | One available attached connection; profile primary address matches `hola-go@u-storagelogistics.com`; no message reads | Not checked from the published runtime |
+| Storage configuration | Storage mode saved as `replit-production`; development remote secret still missing at inspection | Storage mode saved as `replit-production`; not proof the running revision has picked it up |
+| Managed support schema | No local live-store fallback allowed | Read replica reports all nine support tables and expected columns in `public`, database `neondb`, owner `neondb_owner` |
+| Store identity | Cannot reach the approved target without the secure binding | Identity table exists but is empty: marker approval must be applied by owner |
+| Mailbox approval | No preview approval was copied | Only `email:shared` exists; neither runtime approval row exists; shared row read/send off, no verified identity |
+| Existing content | Not copied or inspected | Counts only: one ticket, one message, zero private notes, zero switch previews; preserve all records |
+| Intake scope | Not approved | Shared row has historical cutoff `2026-10-27T21:07:35.736824Z`, no label; not a fresh approved scope |
+| Support permissions | Narrow writer implemented; ordinary business pool unchanged | Metadata: support tables owned by inspection role, no RLS or custom triggers; actual deployed writer/remote role not yet verified |
+| Read synchronization | No live synchronization authorized or run | No live synchronization authorized or run |
+| Sending | Shared `MIGRATION_MODE=true` retained; no test sends | Runtime outbound guard not independently observed; no sends authorized or performed |
+
+The database name and owner are not globally unique target identifiers.
+The target is the original app's **Database → Production** selection obtained
+through the managed production read-only mechanism, not a database guessed
+from a hostname or task-fork environment. Confirm the connection belongs to
+that exact selection before supplying it. Do not share its connection string
+in chat or commit it.
+
+### Superseded shared-store owner actions (not required for production-only)
+
+1. In that exact approved Production database, confirm the empty identity table,
+   then add the single identity record through the Database tool:
+   `INSERT INTO public.support_store_identity(id) VALUES ('ustorage-go-support') ON CONFLICT DO NOTHING;`
+   This is owner-applied data setup, not production DDL or an agent migration.
+   Do not run the historical schema SQL files against production.
+2. In Secrets, supply development-only `SUPPORT_INBOX_DATABASE_URL` using the
+   approved managed production connection, preferably a support-only role.
+   The role needs SELECT on all nine support tables; INSERT on all except the
+   identity marker; UPDATE on mailboxes, switch previews, tickets, messages
+   and staff; DELETE only on sync exclusions. The runtime needs no UPDATE or
+   DELETE privilege on private notes or audit history. It must not inherit business-table
+   privileges. Availability/provisioning of that restricted role remains to be
+   confirmed through supported owner database controls; do not silently use a
+   broad credential. Do not put a remote secret in production or replace
+   either business `DATABASE_URL`.
+3. Merge/release changes only through the separately authorized normal process.
+   This task does not publish. Saved production settings are not running-build
+   evidence. The private production support writer does not remove the ordinary
+   business pool's read-only startup setting. Readiness probes use only
+   metadata/zero-row reads; privilege checks cannot prove a commit.
+4. Review each runtime's connector impact and stored binding separately through
+   the existing switch-preview/owner approval process. Do not reconnect a
+   healthy Gmail account. The historical shared scope conflicts with choosing
+   a fresh common cutoff; resolving it requires an explicit global scope review
+   preserving existing evidence, not editing it as part of this storage repair.
+5. Only after scope/binding and identity approvals, obtain explicit bounded read
+   approval per runtime. Keep sending off and transactional policy paused.
+   A controlled-recipient send/automated-send → customer-reply → human-reply
+   test and any release of outbound safeguards require separate authorization.
+
+### Reproducible read-only checks
+
+Run against the original app's managed Production selection (replica evidence,
+not a write test):
+
+```sql
+SELECT current_database(), current_user, pg_is_in_recovery();
+SELECT id FROM public.support_store_identity;
+SELECT id,address,environment,connection_id,cutoff,label_id,read_enabled,
+       send_enabled,verified_at,last_synced_at,sync_error
+FROM public.support_mailboxes ORDER BY id;
+SELECT table_name,column_name FROM information_schema.columns
+WHERE table_schema='public' AND table_name LIKE 'support_%'
+ORDER BY table_name,ordinal_position;
+```
+
+With ordinary signed-in communications access, inspect
+`GET /api/admin/email-inbox/status` independently in each runtime. `storeReady`
+now checks schema columns, marker, table privileges and connection read-only
+state rather than trusting configuration existence. Failures have specific
+storage codes and never establish that Gmail credentials are broken.
+The Gmail status inspection checks connection metadata and primary profile only;
+stored identity verification in mailbox status is not a fresh provider check.
+Never bypass authentication to obtain published evidence.
+
+Isolated regression command (fake Gmail, disposable database, not live proof):
+
+```sh
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/gmailConnectionStatus.test.ts server/services/supportInbox.db.test.ts server/platformInvitationsExisting.integration.test.ts server/platformInvitationOnly.integration.test.ts server/supportInboxSettings.browser.test.ts
+```
+
+Rollback storage access by removing the new support mode/binding settings and
+restarting only through the authorized runtime flow. Retain support data,
+marker, evidence, cutoffs and approvals. Do not restore an old Gmail sender,
+replay pending work, revoke authorizations, copy preview state into production,
+or disable global migration protections.
 
 An existing isolated support fixture can be upgraded manually after its exact
 target/marker is checked. Restart is not migration and must not reset accounts,

@@ -48,7 +48,7 @@ export type InboxDetail = { ticket: InboxTicket; messages: InboxMessage[]; notes
 export type MailboxStatus = {
   approvedAddress: string; senderName: string; from: string; replyTo: string;
   configured: boolean; connectionId: string | null; environment: string;
-  shared: true; storeReady: boolean;
+  shared: boolean; storeReady: boolean;
   readReady: boolean; sendReady: boolean; identityVerified: boolean;
   readEnabled: boolean; sendEnabled: boolean; cutoff: string | null; labelId: string | null;
   lastSyncedAt: string | null; syncError: string | null; retryAt: string | null;

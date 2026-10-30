@@ -265,3 +265,7 @@ APP_URL = "https://u-storage-go-V2.replit.app"
 ADMIN_INVITATION_EMAIL_ENABLED = "true"
 ADMIN_INVITATION_GMAIL_CONNECTION_ID = "conn_google-mail_01M4YHQ3B202BA16FV1E8S95ZE"
 ASSISTED_DISCARD_APPROVAL = "owned-assisted-draft-discard-v1"
+SUPPORT_INBOX_STORE_MODE = "replit-production-only"
+
+[userenv.development]
+SUPPORT_INBOX_STORE_MODE = "replit-production-only"

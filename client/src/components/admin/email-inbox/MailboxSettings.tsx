@@ -23,6 +23,7 @@ type Props = {
 };
 
 export function MailboxSettings({ status, onClose, onSuccess, onError, generalReleaseConfirmed, onGeneralRelease }: Props) {
+  const previewPaused = status?.reason === "production_only_paused";
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const locale = es ? "es-MX" : "en-US";
@@ -58,7 +59,7 @@ export function MailboxSettings({ status, onClose, onSuccess, onError, generalRe
   const connectionsQuery = useQuery<{ connections: InboxConnection[]; sharingScopeVerified: false }>({
     queryKey: [EMAIL_INBOX_API, "connections"],
     queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/connections`),
-    enabled: !!status?.ownerCanConfigure,
+    enabled: !!status?.ownerCanConfigure && !previewPaused,
   });
 
   const action = useMutation({
@@ -121,6 +122,10 @@ export function MailboxSettings({ status, onClose, onSuccess, onError, generalRe
   });
 
   const activationReady = status?.generation != null;
+  if (previewPaused) return <Card><CardContent className="space-y-3 p-4">
+    <p role="status">{es ? "La bandeja y sus ajustes están disponibles solo en producción. Esta vista previa no consulta Gmail." : "The inbox and its settings are available only in production. This preview does not query Gmail."}</p>
+    <Button variant="outline" onClick={onClose}>{es ? "Cerrar configuración" : "Close settings"}</Button>
+  </CardContent></Card>;
   return <Card className="border-primary/20">
     <CardContent className="space-y-5 p-4 sm:p-6">
       <div className="flex items-start justify-between gap-3">

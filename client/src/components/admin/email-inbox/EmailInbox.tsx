@@ -11,6 +11,7 @@ import { ConversationThread } from "./ConversationThread";
 import { InboxTicketList } from "./InboxTicketList";
 import { MailboxSettings } from "./MailboxSettings";
 import { MailboxStatusCards } from "./MailboxStatusCards";
+import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
 import { NewConversationDialog } from "./NewConversationDialog";
 import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxStaff, InboxTicket, InboxTicketPage, jsonRequest, MailboxStatus } from "./types";
 
@@ -46,15 +47,17 @@ export function EmailInbox() {
       const params = new URLSearchParams({ q: query, status: statusFilter, assignment, environment: environmentFilter, offset: String(offset) });
       return jsonRequest(`${EMAIL_INBOX_API}/tickets?${params}`);
     },
+    enabled: !!status?.storeReady,
   });
   const detailQuery = useQuery<InboxDetail>({
     queryKey: [EMAIL_INBOX_API, "tickets", selectedId],
     queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/tickets/${selectedId}`),
-    enabled: !!selectedId,
+    enabled: !!selectedId && !!status?.storeReady,
   });
   const staffQuery = useQuery<{ staff: InboxStaff[] }>({
     queryKey: [EMAIL_INBOX_API, "staff"],
     queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/staff`),
+    enabled: !!status?.storeReady,
   });
   const createMessage = useMutation({
     mutationFn: (payload: { to: string[]; subject: string; body: string; attachments: Array<{ filename: string; mimeType: string; data: string }> }) =>
@@ -121,12 +124,14 @@ export function EmailInbox() {
       <div><p className="font-semibold text-amber-950">{es ? "El buzón permanece en pausa" : "Mailbox remains paused"}</p>
         <p className="mt-1 text-amber-950/80">{status.reason === "prelaunch_paused"
           ? (es ? "Modo previo al lanzamiento: la sincronización y el envío de Gmail están inactivos hasta aprobar el almacenamiento compartido de producción." : "Prelaunch mode: Gmail sync and sending are inactive until shared production storage is approved.")
-          : status.reason || (es ? "Completa la revisión y configuración antes de sincronizar correo." : "Complete review and setup before syncing mail.")} {es ? "La aceptación de Gmail no confirma entrega ni lectura." : "Gmail acceptance does not prove delivery or read."}</p></div>
+          : inboxReadinessExplanation(status.reason, es)} {es ? "La aceptación de Gmail no confirma entrega ni lectura." : "Gmail acceptance does not prove delivery or read."}</p></div>
     </div>}
     {status && !status.configured && <div className="rounded-xl border border-primary/20 bg-card p-4">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
         <div><p className="font-semibold">{es ? "Configuración del buzón pendiente" : "Mailbox setup is incomplete"}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{es ? "No hay conversaciones de muestra. Primero completa la conexión compartida y las comprobaciones de solo lectura." : "There are no sample conversations. First complete the shared connection and read-only checks."}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{status?.reason === "production_only_paused"
+            ? inboxReadinessExplanation(status.reason, es)
+            : (es ? "No hay conversaciones de muestra. Completa las comprobaciones del buzón de producción antes de sincronizar." : "There are no sample conversations. Complete production mailbox checks before synchronizing.")}</p>
           <ul className="mt-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
             {(es ? ["Buzón compartido y remitente U-Storage Go", "Verificar identidad y acceso de lectura", "Aislar vínculos por aplicación y entorno", "Definir etiqueta y fecha de corte"] : ["Shared mailbox and U-Storage Go sender", "Verify identity and read access", "Isolate bindings by app and environment", "Set Gmail label and import cutoff"]).map((step) => <li key={step} className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-primary" />{step}</li>)}
           </ul>

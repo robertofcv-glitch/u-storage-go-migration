@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { inspectGmailConnection } from "./gmailConnectionStatus";
 import { InboxError, type GmailProvider } from "./supportGmailProvider";
 import { SUPPORT_MAILBOX } from "@shared/emailInbox";
+import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
 
 const provider = (overrides: Partial<GmailProvider> = {}): GmailProvider => ({
   connections: async () => [{ id: "fixture-gmail", name: "Gmail" }],
@@ -15,19 +16,41 @@ const provider = (overrides: Partial<GmailProvider> = {}): GmailProvider => ({
 });
 const ready = () => Promise.resolve({ connectionId: "fixture-gmail", identityVerified: true,
   sendReady: true, readReady: true, reason: null });
+test("storage and approval explanations are distinct in both UI languages", () => {
+  for (const es of [true, false]) {
+    const missing = inboxReadinessExplanation("shared_store_mismatch", es);
+    const permission = inboxReadinessExplanation("shared_store_permission_required", es);
+    const intake = inboxReadinessExplanation("intake_approval_required", es);
+    const send = inboxReadinessExplanation("sending_approval_required", es);
+    assert.equal(new Set([missing, permission, intake, send]).size, 4);
+    assert.ok(!inboxReadinessExplanation("private SQL detail", es).includes("private SQL"));
+  }
+});
 
 test("Gmail health does not depend on installed or enabled application mailbox storage", async () => {
   const missing = await inspectGmailConnection(provider(), async () => { throw Error("private database detail"); });
   assert.equal(missing.isConnected, true);
   assert.equal(missing.primaryEmail, SUPPORT_MAILBOX);
   assert.equal(missing.sendReady, false);
-  assert.equal(missing.error, "MAILBOX_SETUP_REQUIRED");
+  assert.equal(missing.error, "SHARED_STORE_UNAVAILABLE");
   const paused = await inspectGmailConnection(provider(), async () => ({
     ...(await ready()), sendReady: false, readReady: false, reason: "prelaunch_paused",
   }));
   assert.equal(paused.isConnected, true);
   assert.equal(paused.sendReady, false);
   assert.equal(paused.error, "prelaunch_paused");
+});
+test("storage failures remain actionable without claiming Gmail disconnected", async () => {
+  for (const [code, expected] of [["42P01", "SHARED_STORE_SCHEMA_REQUIRED"],
+    ["42703", "SHARED_STORE_SCHEMA_REQUIRED"], ["42501", "SHARED_STORE_PERMISSION_REQUIRED"],
+    ["25006", "SHARED_STORE_PERMISSION_REQUIRED"]]) {
+    const status = await inspectGmailConnection(provider(), async () => { throw { code, message: "private SQL detail" }; });
+    assert.equal(status.isConnected, true);
+    assert.equal(status.error, expected);
+    assert.equal(status.readReady, false);
+    assert.equal(status.sendReady, false);
+    assert.ok(!JSON.stringify(status).includes("private SQL"));
+  }
 });
 test("current provider identity and binding override stale saved verification", async () => {
   const changed = await inspectGmailConnection(provider(), async () => ({ ...(await ready()), connectionId: "old-binding" }));

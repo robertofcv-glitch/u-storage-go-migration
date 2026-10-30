@@ -44,16 +44,16 @@ check, not approval to switch the connection or activate email.
 **How to apply:** Recheck development/production bindings before a change.
 Preserve the old authorization and require approval of the actual switch impact.
 
-Development and production must use **one shared inbox and ticket state**, with
-filters for production-related and development-related messages and threads.
-The viewing app environment must not decide a message's origin.
+The inbox is required only in production. The owner dropped the requirement to
+mirror inbox state between development and production.
 
-**Why:** The owner said the inbox should be environment-agnostic and explicitly
-chose one shared inbox and ticket state.
+**Why:** The owner explicitly removed cross-environment mirroring to simplify
+native production setup.
 
-**How to apply:** Share assignments, status, notes and takeover without splitting
-Gmail threads; preserve message-source classification and separate read/send
-approvals. Do not replace either environment's business database to achieve this.
+**How to apply:** Use the existing Replit-managed production database locally.
+Keep preview inactive; do not request a remote production connection or a
+restricted remote role just to make preview mirror the inbox. Preserve existing
+records, source classification and independent mailbox/read/send approvals.
 
 Keep databases within the platform; no external databases until volume justifies
 it.
@@ -65,20 +65,21 @@ storage rather than a new external database.
 flows. Do not propose or connect a separate database provider without revisiting
 this requirement with the owner.
 
-The owner confirmed the app is not published yet and has no production
-database.
+The owner confirmed the app is published with a Replit production database and
+approved a storage-only repair using that existing managed production target.
 
-**Why:** The owner corrected a request for production credentials before
-publication.
+**Why:** The owner confirmed publication and explicitly approved the reviewed
+storage-only repair after the production read-only inspection.
 
-**How to apply:** Check current release status before requesting production
-setup. Prepare prelaunch behavior without inventing production credentials;
-retain a separately approved shared-storage and Gmail activation transition.
+**How to apply:** Keep both business databases and migration protections
+unchanged. Do not use the prelaunch development store as a live workaround.
+Storage approval includes secure support binding and a narrow support writer,
+not publishing, changing Gmail bindings, approving a historical cutoff,
+reading messages or sending. Those require their own approvals.
 
-A development-only connection-switch preview is not sufficient approval.
+Production-only storage does not authorize a Gmail connection switch or intake.
 
-**Why:** The owner chose to keep the current connection unchanged and asked to
-make sure this works for development **and** production.
+**Why:** The scope reduction concerns storage mirroring, not mailbox activation.
 
-**How to apply:** Show impact for both environments before requesting an actual
-switch. Shared ticket state does not authorize OAuth changes or live activation.
+**How to apply:** Review the affected production binding before any change;
+retain separate bounded read and controlled-send approvals.

@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 import { z, ZodError } from "zod";
 import { pool as businessPool } from "./db";
-import { inboxPool as pool, sharedMailboxKey, sharedStoreConfigured } from "./services/supportInboxStore";
+import { inboxPool as pool, sharedMailboxKey, sharedStoreConfigured, sharedStoreBinding, supportStoreError } from "./services/supportInboxStore";
 import { getCallerUserId, requireAdmin, requirePlatformPermission, getPlatformAdminAccess } from "./authMiddleware";
 import { gmailProvider, InboxError } from "./services/supportGmailProvider";
 import { mailboxStatus, createSwitchPreview, applySwitch, verifyMailbox, activateMailbox, pauseMailbox, hasRecordedRoundTrip } from "./services/supportMailboxControl";
@@ -14,6 +14,10 @@ import { migrationMode } from "./migrationSafety";
 function errors(res: Response, error: unknown) {
   if (error instanceof InboxError) return res.status(error.status).json({ code: error.code, message: error.message });
   if (error instanceof ZodError) return res.status(400).json({ code: "INVALID_INPUT", message: "Review the supplied fields, recipient addresses and attachment limits." });
+  if (["42P01", "42703", "42501", "25006"].includes((error as any)?.code)) {
+    const storage = supportStoreError(error);
+    return res.status(storage.status).json({ code: storage.code, message: storage.message });
+  }
   // No SQL, provider responses or message content leak through error messages.
   return res.status(503).json({ code: "INBOX_UNAVAILABLE", message: "Inbox operation could not be completed. Preserve the send intent and review synchronization/provider acceptance before retrying." });
 }
@@ -43,7 +47,7 @@ async function staffList() {
   return (await pool.query(`SELECT id,name,environment FROM support_staff
     WHERE active=true AND verified_at>now()-interval '1 hour' ORDER BY name,id LIMIT 400`)).rows;
 }
-export function registerSupportInboxRouter() {
+export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
   const r = Router();
   r.post("/internal/workers/email-sync", async (req, res) => {
     try {
@@ -59,8 +63,15 @@ export function registerSupportInboxRouter() {
     try { res.json(await mailboxStatus((req as any).platformAdminAccess.effectivePermissions.includes("*"))); }
     catch (error) { errors(res, error); }
   });
+  // Status remains inspectable, but preview must not reach Gmail metadata or
+  // any ticket/control path under the production-only policy.
+  r.use("/admin/email-inbox", (_req, res, next) => {
+    if (sharedStoreBinding() === "production-only-paused")
+      return errors(res, new InboxError("PRODUCTION_ONLY_PAUSED", "Inbox settings and provider operations are available only in production.", 423));
+    next();
+  });
   r.get("/admin/email-inbox/connections", owner, async (_req, res) => {
-    try { res.json({ connections: await gmailProvider().connections(), sharingScopeVerified: false }); }
+    try { res.json({ connections: await connectionProvider().connections(), sharingScopeVerified: false }); }
     catch (error) { errors(res, error); }
   });
   r.get("/admin/email-inbox/staff", async (_req, res) => {

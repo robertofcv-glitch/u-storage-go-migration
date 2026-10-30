@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pool as businessPool } from "../db";
-import { inboxPool as pool, sharedMailboxKey, sharedStoreConfigured, inboxProviderActivationAllowed, assertInboxProviderActivationAllowed } from "./supportInboxStore";
+import { inboxPool as pool, sharedMailboxKey, inspectSupportStore, supportStoreError, inboxProviderActivationAllowed, assertInboxProviderActivationAllowed } from "./supportInboxStore";
 import type { PoolClient } from "pg";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, emailAddress, type MailboxStatus, type SwitchPreview } from "@shared/emailInbox";
 import { migrationMode } from "../migrationSafety";
@@ -37,13 +37,19 @@ export const previewInput = z.object({
   bindingIsolationVerified: z.literal(true),
 }).strict();
 export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxStatus> {
-  const m = await activeMailbox();
-  const content = await sharedContentMailbox();
-  const scopeMatches = !!m && !!content && m.cutoff.getTime() === content.cutoff.getTime() && m.labelId === content.labelId;
+  const store = await inspectSupportStore();
+  let m: Mailbox | null = null, content: Mailbox | null = null;
+  let storeReason = store.reason;
+  if (store.ready) {
+    try { m = await activeMailbox(); content = await sharedContentMailbox(); }
+    catch (error) { storeReason = supportStoreError(error).code.toLowerCase(); m = null; content = null; }
+  }
+  const scopeMatches = !!m && !!content && m.address === content.address &&
+    m.address === SUPPORT_MAILBOX && m.cutoff.getTime() === content.cutoff.getTime() && m.labelId === content.labelId;
   return {
     approvedAddress: SUPPORT_MAILBOX, senderName: SUPPORT_SENDER_NAME, from: SUPPORT_MAILBOX, replyTo: SUPPORT_MAILBOX,
     configured: !!m, connectionId: m?.connectionId ?? null, environment: inboxEnvironment(),
-    shared: true, storeReady: sharedStoreConfigured(),
+    shared: process.env.SUPPORT_INBOX_STORE_MODE !== "replit-production-only", storeReady: store.ready && !storeReason,
     readReady: inboxProviderActivationAllowed() && !!m?.readEnabled && !!m.verifiedAt && scopeMatches,
     // Provider acceptance is unverified until the approved round-trip.
     sendReady: inboxProviderActivationAllowed() && !!m?.sendEnabled && !!m.verifiedAt && !migrationMode && scopeMatches,
@@ -55,8 +61,10 @@ export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxS
     controlledRecipient: m?.activationRecipient ?? null,
     roundTripVerified: !!m?.roundTripEvidence || (!!m && await hasRecordedRoundTrip(m)),
     generalReleaseApproved: !!m?.roundTripEvidence && !m.activationRecipient,
-    reason: !sharedStoreConfigured() ? "shared_store_required" : !inboxProviderActivationAllowed() ? "prelaunch_paused" : !m ? "owner_authorization_required" : migrationMode ? "migration_outbound_paused" :
-      !scopeMatches ? "shared_scope_conflict" : !m.verifiedAt ? "identity_verification_required" : "configured_unverified_delivery",
+    reason: storeReason || (!inboxProviderActivationAllowed() ? "prelaunch_paused" : !m ? "owner_authorization_required" :
+      !scopeMatches ? "shared_scope_conflict" : !m.verifiedAt ? "identity_verification_required" :
+      !m.readEnabled ? "intake_approval_required" : migrationMode ? "migration_outbound_paused" :
+      !m.sendEnabled ? "sending_approval_required" : "configured_unverified_delivery"),
     ownerCanConfigure,
   };
 }

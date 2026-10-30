@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import express from "express";
+import { Pool } from "pg";
 import { simpleParser } from "mailparser";
 import { pool } from "../db";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
@@ -21,9 +22,12 @@ const { InboxError, verifyBoundProvider } = await import("./supportGmailProvider
 const { buildMime, parseProviderRaw, validateAttachments } = await import("./supportInboxMime");
 const { registerSupportInboxRouter } = await import("../supportInboxRouter");
 const { fingerprint } = await import("./durableDelivery");
-const { sharedStoreBinding } = await import("./supportInboxStore");
+const { sharedStoreBinding, inspectSupportStore } = await import("./supportInboxStore");
 
 test("Replit storage requires explicit prelaunch or shared-production mode; production never accepts a development store", () => {
+  assert.equal(sharedStoreBinding({ NODE_ENV: "production", SUPPORT_INBOX_STORE_MODE: "replit-production-only" }), "production-local");
+  assert.equal(sharedStoreBinding({ NODE_ENV: "development", SUPPORT_INBOX_STORE_MODE: "replit-production-only",
+    SUPPORT_INBOX_DATABASE_URL: "must-be-ignored" }), "production-only-paused");
   assert.equal(sharedStoreBinding({ NODE_ENV: "production" }), "missing");
   assert.equal(sharedStoreBinding({ NODE_ENV: "development", SUPPORT_INBOX_DATABASE_URL: "fixture-only" }), "missing");
   assert.equal(sharedStoreBinding({
@@ -47,6 +51,125 @@ test("Replit storage requires explicit prelaunch or shared-production mode; prod
 });
 
 const newConnection = "fixture_new_dedicated_mailbox", customer = "customer@example.test", staffId = randomUUID();
+test("production-only uses native local storage without marker bootstrap; preview is inert even with stale enabled rows", async () => {
+  const priorMode = process.env.SUPPORT_INBOX_STORE_MODE, priorEnv = process.env.NODE_ENV;
+  try {
+    process.env.SUPPORT_INBOX_STORE_MODE = "replit-production-only";
+    process.env.NODE_ENV = "development";
+    assert.deepEqual(await inspectSupportStore(async () => { throw Error("Preview must not connect"); }),
+      { ready: false, reason: "production_only_paused" });
+    const status = await mailboxStatus(true);
+    assert.equal(status.shared, false);
+    assert.equal(status.storeReady, false);
+    assert.equal(status.readReady, false);
+    assert.equal(status.sendReady, false);
+    assert.equal(status.reason, "production_only_paused");
+    const provider = new FakeGmail();
+    await assert.rejects(syncSupportInbox(provider), { code: "PRODUCTION_ONLY_PAUSED" });
+    const { inboxPool } = await import("./supportInboxStore");
+    await assert.rejects(inboxPool.query("SELECT id FROM support_tickets"), { code: "PRODUCTION_ONLY_PAUSED" });
+    assert.equal(provider.queries.length, 0);
+    assert.equal(provider.sends.length, 0);
+    process.env.NODE_ENV = "production";
+    await pool.query("DELETE FROM support_store_identity");
+    assert.equal((await inspectSupportStore()).ready, true);
+    assert.equal((await mailboxStatus()).reason, "owner_authorization_required");
+    await pool.query("INSERT INTO support_store_identity(id) VALUES('wrong-store')");
+    assert.equal((await inspectSupportStore()).reason, "shared_store_mismatch");
+  } finally {
+    await pool.query("DELETE FROM support_store_identity");
+    await pool.query("INSERT INTO support_store_identity(id) VALUES('ustorage-go-support')");
+    process.env.NODE_ENV = priorEnv;
+    if (priorMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
+    else process.env.SUPPORT_INBOX_STORE_MODE = priorMode;
+  }
+});
+test("production-only preview connections endpoint rejects before constructing a provider", async () => {
+  const owner = randomUUID(), priorMode = process.env.SUPPORT_INBOX_STORE_MODE;
+  await pool.query("INSERT INTO users(id,email,password,is_active) VALUES($1,$2,'fixture',true)",
+    [owner, `${owner}@example.test`]);
+  await pool.query("INSERT INTO user_roles(user_id,role,is_active) VALUES($1,'super_admin',true)", [owner]);
+  let providerCalls = 0;
+  const app = express();
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = owner; next(); });
+  app.use("/api", registerSupportInboxRouter(() => { providerCalls++; throw Error("Provider must not be constructed"); }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  try {
+    process.env.SUPPORT_INBOX_STORE_MODE = "replit-production-only";
+    const root = `http://127.0.0.1:${(server.address() as any).port}/api/admin/email-inbox`;
+    const status = await fetch(`${root}/status`);
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).reason, "production_only_paused");
+    const response = await fetch(`${root}/connections`);
+    assert.equal(response.status, 423);
+    assert.equal((await response.json()).code, "PRODUCTION_ONLY_PAUSED");
+    assert.equal(providerCalls, 0);
+  } finally {
+    if (priorMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
+    else process.env.SUPPORT_INBOX_STORE_MODE = priorMode;
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+test("production-local support writer preserves the read-only business pool and reports marker/schema gaps", async () => {
+  const priorEnv = process.env.NODE_ENV, priorMode = process.env.SUPPORT_INBOX_STORE_MODE;
+  const priorOptions = pool.options.options;
+  const admin = new Pool({ connectionString: process.env.DATABASE_URL, idleTimeoutMillis: 100 });
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.SUPPORT_INBOX_STORE_MODE = "replit-production";
+    pool.options.options = "-c default_transaction_read_only=on";
+    await admin.query("DELETE FROM support_store_identity");
+    assert.deepEqual(await inspectSupportStore(), { ready: false, reason: "shared_store_mismatch" });
+    const { inboxPool } = await import("./supportInboxStore");
+    await admin.query("INSERT INTO support_store_identity(id) VALUES('ustorage-go-support')");
+    assert.equal((await inspectSupportStore()).ready, true);
+    // Support-local writes do not enter an ordinary business-pool write scope.
+    await inboxPool.query("INSERT INTO support_staff(id,name,environment) VALUES('fixture-writer','Fixture','production')");
+    const freshBusinessClient = await pool.connect();
+    try {
+      // Existing pooled connections predate the options change; SET here is
+      // fixture-only and makes this assertion deterministic for that connection.
+      await freshBusinessClient.query("SET default_transaction_read_only=on");
+      await assert.rejects(freshBusinessClient.query("INSERT INTO support_staff(id,name,environment) VALUES('denied','Denied','production')"),
+        { code: "25006" });
+    } finally {
+      await freshBusinessClient.query("SET default_transaction_read_only=off");
+      freshBusinessClient.release();
+    }
+    await admin.query("ALTER TABLE support_staff RENAME COLUMN name TO fixture_hidden_name");
+    try { assert.equal((await inspectSupportStore()).reason, "shared_store_schema_required"); }
+    finally { await admin.query("ALTER TABLE support_staff RENAME COLUMN fixture_hidden_name TO name"); }
+  } finally {
+    await admin.query("INSERT INTO support_store_identity(id) VALUES('ustorage-go-support') ON CONFLICT DO NOTHING");
+    await admin.end();
+    pool.options.options = priorOptions;
+    process.env.NODE_ENV = priorEnv;
+    if (priorMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE;
+    else process.env.SUPPORT_INBOX_STORE_MODE = priorMode;
+  }
+});
+test("readiness reports restricted support privileges or read-only connections without writes or provider calls", async () => {
+  for (const readOnly of [false, true]) {
+    let released = false;
+    const statements: string[] = [];
+    const client = {
+      query: async (sql: string) => {
+        statements.push(sql);
+        if (sql.includes("has_table_privilege")) return { rows: [{ readable: true, writable: readOnly }] };
+        if (sql === "SHOW transaction_read_only") return { rows: [{ transaction_read_only: "on" }] };
+        return { rows: [] };
+      },
+      release: () => { released = true; },
+    };
+    const status = await inspectSupportStore(async () => client as any);
+    assert.equal(status.ready, false);
+    assert.equal(status.reason, "shared_store_permission_required");
+    assert.equal(released, true);
+    assert.ok(statements.every(sql => /^(SELECT|SHOW)\b/.test(sql)));
+  }
+});
 class FakeGmail implements GmailProvider {
   primary = SUPPORT_MAILBOX;
   binding = newConnection;
@@ -288,6 +411,14 @@ test("read intake remains paused independently of send readiness", async () => {
   await assert.rejects(syncSupportInbox(p), { code: "INTAKE_PAUSED" });
   assert.equal(p.bodiesFetched.length, 0);
   assert.equal((await mailboxStatus()).sendReady, true);
+});
+test("saved identity cannot report readiness when canonical mailbox identity or scope differs", async () => {
+  await pool.query("UPDATE support_mailboxes SET address='wrong@example.test' WHERE id='email:shared'");
+  const status = await mailboxStatus();
+  assert.equal(status.storeReady, true);
+  assert.equal(status.readReady, false);
+  assert.equal(status.sendReady, false);
+  assert.equal(status.reason, "shared_scope_conflict");
 });
 test("controlled recipient, new-account switch, operation fencing, generation and rollback never replay old mail", async () => {
   const p = new FakeGmail();
