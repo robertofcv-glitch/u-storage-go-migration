@@ -1,4 +1,5 @@
 import { validCompanyName } from "./companyNameValidation";
+import { prepareAccountEmail, isAccountEmailConflict, AccountEmailConflict } from "./accountEmail";
 import { recordMoverApplication } from "./services/moverLifecycle";
 import { withPartnerEligibility, lockPartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
 import {
@@ -752,32 +753,38 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db.insert(users).values(insertUser).returning();
-    return user;
+    try {
+      return await db.transaction(async tx => {
+        const email = await prepareAccountEmail(tx, insertUser.email);
+        const [user] = await tx.insert(users).values({ ...insertUser, email }).returning();
+        return user;
+      });
+    } catch (error) { if (isAccountEmailConflict(error)) throw new AccountEmailConflict(); throw error; }
   }
 
   async updateUser(id: string, data: Partial<User>): Promise<User> {
-    const [user] = await db
-      .update(users)
-      .set(data)
-      .where(eq(users.id, id))
-      .returning();
-    return user;
+    try {
+      return await db.transaction(async tx => {
+        const email = await prepareAccountEmail(tx, data.email, id);
+        const [user] = await tx.update(users).set({ ...data, email }).where(eq(users.id, id)).returning();
+        return user;
+      });
+    } catch (error) { if (isAccountEmailConflict(error)) throw new AccountEmailConflict(); throw error; }
   }
 
   async upsertUser(userData: UpsertUser): Promise<User> {
-    const [user] = await db
-      .insert(users)
-      .values(userData)
-      .onConflictDoUpdate({
-        target: users.id,
-        set: {
-          ...userData,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return user;
+    try {
+      return await db.transaction(async tx => {
+        const email = await prepareAccountEmail(tx, userData.email, userData.id);
+        const data = { ...userData, email };
+        const [user] = await tx.insert(users).values(data)
+          .onConflictDoUpdate({
+            target: users.id,
+            set: { ...data, updatedAt: new Date() },
+          }).returning();
+        return user;
+      });
+    } catch (error) { if (isAccountEmailConflict(error)) throw new AccountEmailConflict(); throw error; }
   }
 
   // Mover profile operations
@@ -3038,6 +3045,9 @@ export class DatabaseStorage implements IStorage {
     });
     delete cleanData[metadata.primaryKey];
 
+    // The database browser must obey the same email conflict rules as account
+    // creation; a generic table write is not a separate identity entry point.
+    if (tableName === "users") return this.createUser(cleanData as InsertUser);
     const result = await db.insert(table).values(cleanData).returning();
     return Array.isArray(result) ? result[0] : result;
   }
@@ -3058,6 +3068,7 @@ export class DatabaseStorage implements IStorage {
     });
     delete cleanData[metadata.primaryKey];
 
+    if (tableName === "users") return this.updateUser(id, cleanData);
     const primaryKey = metadata.primaryKey;
     const [row] = await db.update(table).set(cleanData).where(eq(table[primaryKey], id)).returning();
     return row;

@@ -81,8 +81,14 @@ test("unavailable participation setup is explicit and read-only in ES/EN, with d
       await page.getByText(warning).first().waitFor();
       const save = page.getByRole("button", { name: lang === "es" ? "Guardar configuración" : "Save configuration", exact: true });
       assert.equal(await save.isDisabled(), true);
-      assert.equal(await page.getByRole("switch").count(), 4);
-      for (const control of await page.getByRole("switch").all()) assert.equal(await control.isDisabled(), true);
+      const participationLabels = lang === "es"
+        ? ["Elegible para nuevas oportunidades", "Asignación directa", "Ofertas competitivas", "Flota interna"]
+        : ["Eligible for new opportunities", "Direct allocation", "Competitive bidding", "Internal fleet"];
+      for (const label of participationLabels) {
+        const control = page.getByRole("switch", { name: label, exact: true });
+        assert.equal(await control.count(), 1);
+        assert.equal(await control.isDisabled(), true);
+      }
       await page.getByRole("link", { name: lang === "es" ? "Trabajos" : "Jobs", exact: true }).click();
        await page.getByText("fixture-quote", { exact: true }).waitFor();
        await page.locator('a[href="/admin/dashboard/quotes/fixture-quote"]').waitFor();

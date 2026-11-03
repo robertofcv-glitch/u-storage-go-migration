@@ -1,4 +1,5 @@
 import "./loggingBootstrap";
+import { accountEmailErrorResponse } from "./accountEmail";
 import express, { type Request, Response, NextFunction } from "express";
 import rateLimit from "express-rate-limit";
 import { publicQuoteLimitsEnabled } from "./services/publicQuoteLimits";
@@ -242,6 +243,10 @@ export function log(message: string, source = "express") {
   await registerRoutes(httpServer, app);
 
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
+    const emailError = accountEmailErrorResponse(err);
+    if (emailError) {
+      return res.status(emailError.status).json({ code: emailError.code, message: emailError.message });
+    }
     const status = err.status || err.statusCode || 500;
     const message = err.message || "Internal Server Error";
 

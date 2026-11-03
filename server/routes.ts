@@ -7,6 +7,7 @@ import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrMan
 import { reservationSummaryRouter } from "./reservationSummaryRouter";
 import { loadQuoteAssociations } from "./services/quoteAssociations";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
+import { accountEmailErrorResponse } from "./accountEmail";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { enforcePartnerSurface } from "./partnerTeamRouter";
@@ -552,6 +553,8 @@ export async function registerRoutes(
 
       res.json({ user: userWithoutPassword, success: true });
     } catch (error: any) {
+      const emailError = accountEmailErrorResponse(error);
+      if (emailError) return res.status(emailError.status).json({ code: emailError.code, message: emailError.message });
       console.error("Registration error:", error);
       res.status(500).json({ message: error.message });
     }
@@ -1077,6 +1080,8 @@ export async function registerRoutes(
         success: true 
       });
     } catch (error: any) {
+      const emailError = accountEmailErrorResponse(error);
+      if (emailError) return res.status(emailError.status).json({ code: emailError.code, message: emailError.message });
       console.error("Partner registration error:", error);
       res.status(500).json({ message: error.message });
     }
@@ -11419,6 +11424,8 @@ ${customRules}
       
       res.json({ row, message: "Row created successfully" });
     } catch (error: any) {
+      const emailError = accountEmailErrorResponse(error);
+      if (emailError) return res.status(emailError.status).json({ code: emailError.code, message: emailError.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -11517,6 +11524,8 @@ ${customRules}
       
       res.json({ row, message: "Row updated successfully" });
     } catch (error: any) {
+      const emailError = accountEmailErrorResponse(error);
+      if (emailError) return res.status(emailError.status).json({ code: emailError.code, message: emailError.message });
       res.status(500).json({ message: error.message });
     }
   });

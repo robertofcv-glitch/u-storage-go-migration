@@ -107,3 +107,15 @@ editor, or tested missing-context rejection instead of the intended role denial.
 the editor expectation when testing conflicts. Keep ordinary requests properly
 scoped before asserting role or foreign-resource denial; never weaken runtime
 authorization to restore a session-only fixture assumption.
+
+Availability assertions should target the named controls of their own feature,
+not page-wide control counts or assumed parent depth.
+
+**Why:** Shared admin workspaces expose independent lifecycle and participation
+actions together; adding a legitimate lifecycle switch must not redefine the
+participation-unavailable contract. Presentation wrappers also change without
+changing those control identities.
+
+**How to apply:** Assert each expected control by its accessible name and retain
+its disabled/no-write checks. Do not disable unrelated actions or reduce
+authorization coverage merely to satisfy a stale fixture.

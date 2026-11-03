@@ -7,6 +7,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import type { RequestHandler } from "express";
 import { quoteAccessRateLimits } from "@shared/schema";
+import { lockAccountEmail, accountEmailCandidates } from "../accountEmail";
+import { isSupportedAccountEmail, normalizeAccountEmail } from "@shared/accountEmail";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const intakeContext = new AsyncLocalStorage<{ guest: boolean; ip: string }>();
@@ -33,7 +35,7 @@ export function prospectContact(contact: { contactEmail?: string | null; contact
 }
 export async function lockProspectEmail(tx: Transaction, email: string) {
   // Shared with Clerk provisioning, including a signup racing the first intake.
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk-email:${email}`}))`);
+  await lockAccountEmail(tx, email);
 }
 export async function eligibleUnclaimedProspect(tx: Transaction, userId: string, email: string | null) {
   const [profile] = await tx.select().from(clientProspects).where(eq(clientProspects.userId, userId)).for("update");
@@ -69,6 +71,7 @@ export async function captureQuoteProspect(tx: Transaction, quote: Quote, previo
     await tx.insert(quoteClientIntakes).values({ quoteId: quote.id });
   }
   const { email, phone } = prospectContact(quote);
+  const unsupportedAccountEmail = typeof quote.contactEmail === "string" && !isSupportedAccountEmail(quote.contactEmail);
   const [prior] = await tx.select().from(quoteProspects).where(eq(quoteProspects.quoteId, quote.id));
   if (prior && prior.email === email && prior.phone === phone) return;
   if (!email && !phone) {
@@ -91,26 +94,25 @@ export async function captureQuoteProspect(tx: Transaction, quote: Quote, previo
       review = !selected || (email !== (selected.email?.trim().toLowerCase() || null));
     }
   } else {
-    const emailUsers = email ? await tx.select().from(users)
-      .where(sql`lower(trim(${users.email})) = ${email}`).limit(3) : [];
+    const emailUsers = email ? await accountEmailCandidates(tx, email) : [];
     const phoneUsers = phone ? await tx.select().from(users)
       .where(sql`regexp_replace(coalesce(${users.phone}, ''), '[^0-9]', '', 'g') = ${phone}`).limit(3) : [];
     const verified = emailUsers.length === 1 && emailUsers[0].isActive && emailUsers[0].userType === "client"
       ? await tx.select().from(authIdentities).where(eq(authIdentities.userId, emailUsers[0].id)) : [];
     const roles = verified.length ? await tx.select().from(userRoles).where(eq(userRoles.userId, emailUsers[0].id)) : [];
-    if (verified.length === 1 && roles.length && roles.every(r => r.role === "client") &&
+    if (!unsupportedAccountEmail && verified.length === 1 && roles.length && roles.every(r => r.role === "client") &&
         (!phone || !emailUsers[0].phone || prospectContact({ contactPhone: emailUsers[0].phone }).phone === phone) &&
         phoneUsers.every(u => u.id === emailUsers[0].id)) {
       userId = emailUsers[0].id;
-    } else if (emailUsers.length === 1 && await eligibleUnclaimedProspect(tx, emailUsers[0].id, email) &&
+    } else if (!unsupportedAccountEmail && emailUsers.length === 1 && await eligibleUnclaimedProspect(tx, emailUsers[0].id, email) &&
         (!phone || !emailUsers[0].phone || prospectContact({ contactPhone: emailUsers[0].phone }).phone === phone) &&
         phoneUsers.every(u => u.id === emailUsers[0].id)) {
       userId = emailUsers[0].id;
-    } else if (!email && phoneUsers.length === 1 &&
+    } else if (!unsupportedAccountEmail && !email && phoneUsers.length === 1 &&
         await eligibleUnclaimedProspect(tx, phoneUsers[0].id, null)) {
       userId = phoneUsers[0].id;
     } else {
-      review = emailUsers.length > 0 || phoneUsers.length > 0;
+      review = emailUsers.length > 0 || phoneUsers.length > 0 || unsupportedAccountEmail;
       const [reviewCandidate] = review ? await tx.select().from(clientProspects).where(and(
         eq(clientProspects.state, "review"), eq(clientProspects.source, "quote_intake_v1"),
         email ? eq(clientProspects.email, email) : isNull(clientProspects.email),
@@ -158,14 +160,25 @@ export async function registerProspectReturn(tx: Transaction, quote: Quote) {
 
 export async function prospectAdminMetadata(database: typeof db) {
   const installed = await database.execute(sql`SELECT to_regclass('public.client_prospects') IS NOT NULL AS ready`);
-  if (!installed.rows[0]?.ready) return (_userId: string) => ({ clientAccessState: "review" });
-  const profiles = await database.select().from(clientProspects);
+  const profiles = installed.rows[0]?.ready ? await database.select().from(clientProspects) : [];
   const identities = await database.select({ userId: authIdentities.userId }).from(authIdentities);
+  const accounts = await database.select({ id: users.id, email: users.email }).from(users);
+  const groups = new Map<string, string[]>(), unsupported = new Set<string>();
+  for (const account of accounts) {
+    if (account.email == null) continue;
+    const key = normalizeAccountEmail(account.email);
+    groups.set(key, [...(groups.get(key) || []), account.id]);
+    if (!isSupportedAccountEmail(account.email)) unsupported.add(account.id);
+  }
+  const conflicted = new Set([...groups.values()].filter(ids => ids.length > 1).flat());
   const verified = new Set(identities.map(row => row.userId));
   const profilesById = new Map(profiles.map(row => [row.userId, row]));
   return (userId: string) => {
     const profile = profilesById.get(userId);
-    return { clientAccessState: verified.has(userId) ? "verified" : profile?.state || "review",
+    return { clientAccessState: verified.has(userId) ? "verified" : profile?.state === "unclaimed" ? "unclaimed" : "review",
+      accountEmailConflict: conflicted.has(userId),
+      accountEmailUnsupported: unsupported.has(userId),
+      identityMetadataAvailable: Boolean(installed.rows[0]?.ready),
       intakeEmail: profile?.email, intakePhone: profile?.phone };
   };
 }

@@ -85,7 +85,7 @@ try {
       server.close(() => resolve(address.port));
     });
   });
-  await required("initdb", ["-D", data, "-A", "trust", "-U", "fixture_runner", "--no-locale"], env, true);
+  await required("initdb", ["-D", data, "-A", "trust", "-U", "fixture_runner", "--no-locale", "--encoding=UTF8"], env, true);
   await required("pg_ctl", ["-D", data, "-l", join(root, "postgres.log"),
     "-o", `-h 127.0.0.1 -p ${port} -k ${root}`, "-w", "start"], env, true);
   started = true;

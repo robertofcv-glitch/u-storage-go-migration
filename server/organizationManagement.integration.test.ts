@@ -10,6 +10,9 @@ import { adminPermissions, companies, companyMemberships, moverProfiles, partner
   platformRoles, platformRoleModules, users, userRoles, activityLogs, partnerCrews, authIdentities } from "@shared/schema";
 
 test("organization management: explicit creation, two-way access, invitations, lifecycle and authority", { timeout: 90_000 }, async t => {
+  // Deliberately model an existing pre-rollout database with historical email
+  // collisions. The dedicated account-email suite exercises the installed index.
+  await db.execute(sql`DROP INDEX users_account_email_normalized_unique`);
   await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
   const admin = randomUUID(), owner = randomUUID(), person = randomUUID(), restricted = randomUUID(), inactive = randomUUID();
   for (const id of [admin, owner, person, restricted, inactive])
@@ -117,6 +120,10 @@ test("organization management: explicit creation, two-way access, invitations, l
       const result = await request(`/admin/companies/${client.id}/memberships`, "POST", { email: "CASESENSITIVE@example.test", role: "member" });
       assert.equal(result.status, 409);
       assert.ok(!(await db.select().from(companyMemberships)).some(row => row.invitedEmail?.toLowerCase() === "casesensitive@example.test"));
+      const directory = (await request("/admin/organization/users")).body.users;
+      const copies = directory.filter((row: any) => row.email?.toLowerCase() === "casesensitive@example.test");
+      assert.equal(copies.length, 2, "legacy collisions must remain separate, visible IDs");
+      assert.ok(copies.every((row: any) => row.accountEmailConflict && row.clientAccessState === "verified"));
     });
     await t.test("invitations are pending relationships, not verified accounts; cannot be manually activated", async () => {
       const before = (await db.select().from(users)).length;
@@ -210,6 +217,16 @@ test("organization management: explicit creation, two-way access, invitations, l
       assert.equal((await request(`/admin/users/${person}/memberships`, "GET", undefined, restricted)).status, 200);
       const [partnerMember] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.companyId, mover.id), eq(companyMemberships.userId, person)));
       assert.equal((await request(`/admin/users/${person}/memberships/${partnerMember.id}`, "PATCH", { role: "operative" }, restricted)).status, 403);
+    });
+    await t.test("client and staff roles coexist on one authenticated account and directory row", async () => {
+      await db.insert(userRoles).values([{ userId: person, role: "admin" }, { userId: person, role: "customer_service" }]);
+      const directory = (await request("/admin/organization/users")).body.users;
+      const rows = directory.filter((row: any) => row.id === person);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].clientAccessState, "verified");
+      assert.ok(rows[0].profiles.includes("client") && rows[0].profiles.includes("admin"));
+      assert.ok(rows[0].platformRoles.includes("customer_service"));
+      assert.equal((await db.select().from(authIdentities).where(eq(authIdentities.userId, person))).length, 1);
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve())); await pool.end();

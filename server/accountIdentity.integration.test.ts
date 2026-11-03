@@ -15,6 +15,9 @@ test("company identities and email searches stay within existing module and comp
     ('identity-restricted','restricted@example.test','Restricted administrator','admin'),
     ('identity-noemail',null,'Same Name','client'),
     ('identity-noname','nameless-account@example.test',null,'client')`);
+  await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email) VALUES
+    ('synthetic-owner','identity-owner','owner-account@example.test'),
+    ('synthetic-noname','identity-noname','nameless-account@example.test')`);
   await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES
     ('identity-admin','admin'),('identity-admin','super_admin'),
     ('identity-owner','client'),('identity-member','client'),('identity-other','client'),
@@ -23,6 +26,9 @@ test("company identities and email searches stay within existing module and comp
   await db.execute(sql`INSERT INTO companies(id,name,classification,owner_user_id) VALUES
     ('identity-company','Business Contact Name','both','identity-owner'),
     ('identity-other-company','Other Business','client','identity-other')`);
+  await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name,partner_status) VALUES
+    ('identity-company','identity-owner','Business Contact Name','pending')`);
+  await db.execute(sql`UPDATE companies SET mover_profile_id='identity-company' WHERE id='identity-company'`);
   await db.execute(sql`INSERT INTO company_memberships(id,company_id,user_id,role,status,invited_email) VALUES
     ('identity-owner-membership','identity-company','identity-owner','owner','active',null),
     ('identity-member-membership','identity-company','identity-member','member','active',null),
@@ -45,7 +51,8 @@ test("company identities and email searches stay within existing module and comp
   await new Promise<void>(resolve => server.once("listening", resolve));
   const { port } = server.address() as { port: number };
   const request = (path: string, user = "identity-admin") => fetch(`http://127.0.0.1:${port}/api${path}`,
-    { headers: user ? { "x-test-user": user } : {} });
+    { headers: user ? { "x-test-user": user,
+      ...(path.startsWith("/client/") ? { "X-Client-Workspace": "identity-company" } : {}) } : {} });
   try {
     for (const term of ["owner-account@example.test", "member-account@example.test", "Same Name"]) {
       const response = await request(`/admin/organization/companies?search=${encodeURIComponent(term)}`);
@@ -82,9 +89,11 @@ test("company identities and email searches stay within existing module and comp
       assert.equal(response.status, 200);
       return response.json();
     };
-    const noemail = await review({ operation: "add", companyId: "identity-company", userId: "identity-noemail", role: "viewer" });
-    assert.equal(noemail.user.name, "Same Name");
-    assert.equal(noemail.user.email, null);
+    const noemail = await fetch(`http://127.0.0.1:${port}/api/admin/organization/relationships/preview`, {
+      method: "POST", headers: { "x-test-user": "identity-admin", "Content-Type": "application/json" },
+      body: JSON.stringify({ change: { operation: "add", companyId: "identity-company", userId: "identity-noemail", role: "viewer" } }),
+    });
+    assert.equal(noemail.status, 409, "an unregistered, no-email contact cannot receive active company access");
     const noname = await review({ operation: "add", companyId: "identity-company", userId: "identity-noname", role: "viewer" });
     assert.equal(noname.user.name, null);
     assert.equal(noname.user.email, "nameless-account@example.test");

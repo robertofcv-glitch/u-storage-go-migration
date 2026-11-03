@@ -4,6 +4,8 @@ import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions,
 import { eligibleUnclaimedProspect, lockProspectEmail } from "./services/clientProspects";
 import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 import { suppliedAccountName } from "@shared/accountNames";
+import { isSupportedAccountEmail } from "@shared/accountEmail";
+import { isAccountEmailConflict, accountEmailCandidates } from "./accountEmail";
 
 export const INITIAL_ADMIN_EMAIL = "moof@u-storagelogistics.com";
 export type VerifiedIdentity = { subject: string; email: string; verified: boolean; firstName?: string | null; lastName?: string | null };
@@ -20,6 +22,7 @@ export function eligibleInitialAdmin(identity: VerifiedIdentity, initialEmail: s
 export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
   identity = { ...identity, firstName: suppliedAccountName(identity.firstName), lastName: suppliedAccountName(identity.lastName) };
   if (!identity.verified || !identity.subject || !identity.email) throw new Error("Verified email required");
+  const supportedAccountEmail = isSupportedAccountEmail(identity.email);
   identity = { ...identity, email: identity.email.trim().toLowerCase() };
   return getAccountDatabase().transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`clerk:${identity.subject}`}))`);
@@ -36,6 +39,9 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
     await lockProspectEmail(tx, identity.email);
     let [mapping] = await tx.select().from(authIdentities).where(eq(authIdentities.subject, identity.subject));
     if (!mapping) {
+      // Existing subject bindings still sign in; unsupported new account
+      // addresses require review rather than locale-dependent identity linking.
+      if (!supportedAccountEmail) throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
       const boundId = process.env.CLERK_ACCOUNT_MODE === "existing-platform" &&
         eligibleInitialAdmin(identity, identity.email) ? process.env.CLERK_INITIAL_ADMIN_BIND_USER_ID : undefined;
       let user;
@@ -46,8 +52,7 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
           throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
         }
       } else {
-        const collisions = await tx.select().from(users)
-          .where(sql`lower(trim(${users.email})) = ${identity.email}`);
+        const collisions = await accountEmailCandidates(tx, identity.email);
         // Missing rollout metadata must never disable all existing sign-ins.
         const installed = await tx.execute(sql`SELECT to_regclass('public.client_prospects') IS NOT NULL AS ready`);
         const prospects = installed.rows[0]?.ready ? await tx.select().from(clientProspects)
@@ -139,5 +144,8 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
       }
     }
     return user;
+  }).catch(error => {
+    if (isAccountEmailConflict(error)) throw new IdentityProvisioningError("ACCOUNT_LINK_REVIEW_REQUIRED");
+    throw error;
   });
 }

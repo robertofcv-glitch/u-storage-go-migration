@@ -1,10 +1,11 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { isValidTimezone } from "./timezone";
 import type { QuoteAcquisition } from "./quoteAttribution";
+import { normalizedAccountEmailSql, supportedAccountEmailSql } from "./accountEmail";
 export * from "./releaseOperations";
 export * from "./adminDeletionSchema";
 export * from "./freshLaunch";
@@ -69,7 +70,11 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, table => [
+  uniqueIndex("users_account_email_normalized_unique").on(normalizedAccountEmailSql(table.email))
+    .where(sql`${table.email} IS NOT NULL`),
+  check("users_account_email_supported", sql`${table.email} IS NULL OR ${supportedAccountEmailSql(table.email)}`),
+]);
 
 // User roles junction table - supports multiple roles per user
 export const userRoles = pgTable("user_roles", {

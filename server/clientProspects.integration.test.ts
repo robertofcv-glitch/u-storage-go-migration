@@ -88,13 +88,47 @@ test("new-intake prospect lifecycle: normalized reuse, claim races, collisions a
     const shared = await create(null, "+52 (55) 1111-2222");
     assert.equal((await link(shared.id)).state, "review", "shared phone cannot automatically merge");
   });
+  await t.test("staff account email entered in a quote remains an unverified review contact", async () => {
+    const staff = await signIn("staff-intake@example.test", "staff-intake-subject");
+    await db.insert(userRoles).values([{ userId: staff.id, role: "admin" }, { userId: staff.id, role: "customer_service" }]);
+    const intake = await create(" STAFF-INTAKE@example.test ");
+    const associated = await link(intake.id);
+    assert.equal(associated.state, "review");
+    assert.notEqual(associated.userId, staff.id);
+    assert.equal((await storage.getUser(associated.userId))?.email, null);
+    assert.equal((await profile(associated.userId)).email, "staff-intake@example.test");
+    assert.equal((await storage.getQuote(intake.id))?.userId, null);
+    assert.deepEqual((await db.select().from(userRoles).where(eq(userRoles.userId, staff.id)))
+      .map(row => row.role).sort(), ["admin", "client", "customer_service"]);
+    const metadata = await prospectAdminMetadata(db);
+    assert.equal(metadata(staff.id).clientAccessState, "verified");
+    assert.equal(metadata(associated.userId).clientAccessState, "review");
+    assert.equal(metadata(associated.userId).intakeEmail, "staff-intake@example.test");
+    await assert.rejects(signIn("staff-intake@example.test", "other-staff-subject"), /ACCOUNT_LINK_REVIEW_REQUIRED/);
+  });
+  await t.test("international intake contact cannot become an ASCII account through Unicode lowercase", async () => {
+    const account = await signIn("kontact@example.test", "ascii-contact-subject");
+    const intake = await create("Kontact@example.test", "+52 55 8888 0011");
+    const associated = await link(intake.id);
+    assert.equal(associated.state, "review");
+    assert.notEqual(associated.userId, account.id);
+    assert.equal((await storage.getUser(associated.userId))?.email, null);
+    assert.equal((await storage.getQuote(intake.id))?.contactEmail, "Kontact@example.test");
+    assert.equal((await storage.getQuote(intake.id))?.userId, null);
+  });
   await t.test("legacy, case-ambiguous, privileged, suspended and altered provenance are never claimable", async () => {
     await db.insert(users).values({ email: "legacy@example.test", userType: "client", password: null });
     const legacy = await create("legacy@example.test");
     assert.equal((await link(legacy.id)).state, "review");
     await assert.rejects(signIn("legacy@example.test"), /ACCOUNT_LINK_REVIEW_REQUIRED/);
+    // Exercise historical ambiguity on an explicitly pre-rollout fixture. New
+    // databases correctly cannot create this state in the first place.
+    await db.execute(sql`DROP INDEX users_account_email_normalized_unique`);
+    await db.execute(sql`ALTER TABLE users DROP CONSTRAINT users_account_email_supported`);
     await db.insert(users).values([{ email: "Case@example.test" }, { email: "case@example.test" }]);
     await assert.rejects(signIn("CASE@example.test"), /ACCOUNT_LINK_REVIEW_REQUIRED/);
+    await db.delete(users).where(sql`${users.email} IN ('Case@example.test','case@example.test')`);
+    await db.execute(sql.raw(await readFile("migrations/0074_account_email_uniqueness.sql", "utf8")));
     for (const kind of ["suspended", "role", "permissions", "password", "changed-email"]) {
       const email = `${kind}@example.test`;
       const q = await create(email);

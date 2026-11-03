@@ -70,9 +70,10 @@ test("canonical Usuarios distinguishes unclaimed, verified and review from suspe
         console.error({ errors, body: (await page.locator("body").innerText()).slice(0, 3500) });
         throw error;
       });
-      await page.getByText(lang === "es" ? "Sin reclamar" : "Unclaimed", { exact: true }).waitFor();
-      await page.getByText(lang === "es" ? "Verificado" : "Verified", { exact: true }).waitFor();
-      await page.getByText(lang === "es" ? "Suspendido" : "Suspended", { exact: true }).and(page.locator("div")).waitFor();
+      await page.getByText(lang === "es" ? "Contacto sin reclamar" : "Unclaimed contact", { exact: true }).waitFor();
+      await page.getByText(lang === "es" ? "Cuenta registrada" : "Registered account", { exact: true }).waitFor();
+      const verifiedRow = page.locator("article").filter({ hasText: "Synthetic verified" });
+      await verifiedRow.getByText(lang === "es" ? "Suspendida" : "Suspended", { exact: true }).waitFor();
       await page.getByText("needs-review@example.test", { exact: false }).first().waitFor();
       await page.goto(`${origin}/admin/dashboard/users/review?lang=${lang}`);
       await page.getByText(lang === "es" ? "En revisión" : "Under review", { exact: true }).waitFor();
@@ -80,7 +81,8 @@ test("canonical Usuarios distinguishes unclaimed, verified and review from suspe
       await quotes.getByText("RK-PROSPECT-6", { exact: true }).waitFor();
       assert.equal(await quotes.getByText(lang === "es" ? "Solo contacto asociado" : "Contact association only", { exact: true }).count(), 6);
       assert.equal(await quotes.getByText(lang === "es" ? "Titular autorizado" : "Authorized customer", { exact: true }).count(), 1);
-      assert.equal(await page.getByText("needs-review@example.test", { exact: true }).count() > 0, true);
+      await page.getByText(lang === "es" ? "Contacto de captura (no es correo de cuenta): needs-review@example.test"
+        : "Intake contact (not account email): needs-review@example.test", { exact: true }).waitFor();
       await context.close();
     }
     assert.deepEqual(errors, []);

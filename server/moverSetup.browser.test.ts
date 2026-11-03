@@ -246,9 +246,11 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     }, other);
     await page.getByRole("heading", { name: "Company & team", exact: true }).waitFor();
     assert.equal(await page.getByLabel("Email address", { exact: true }).inputValue(), "");
-    await page.setExtraHTTPHeaders({ "x-test-user": recipient });
-    await page.goto(`${base}/mover/dashboard/company?partnerCompany=${company}&role=admin`);
-    await page.getByText("Only an active owner can invite or manage access. Ask the owner for help.", { exact: true }).waitFor();
+    // Administrators can now manage access; exercise the no-access guidance
+    // with the actual read-only member instead of asserting the retired policy.
+    await page.setExtraHTTPHeaders({ "x-test-user": viewer });
+    await page.goto(`${base}/mover/dashboard/company?partnerCompany=${company}&role=viewer`);
+    await page.getByText("Only an active owner or administrator can invite or manage access. Ask an administrator for help.", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Email address", { exact: true }).count(), 0);
     await page.setExtraHTTPHeaders({ "x-test-user": owner });
     for (const [language, width] of [["en", 1280], ["es", 390]] as const) {

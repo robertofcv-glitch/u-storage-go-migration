@@ -31,7 +31,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
   const context = await browser.newContext();
   const owner = { id: "owner", fullName: "Ana Account Owner", email: "ana@example.test", isActive: true };
   const person = { id: "person", fullName: "Patricia Multiple Profiles", email: "patricia@example.test", isActive: true,
-    createdAt: "2026-10-01T12:00:00Z", userType: "client", preferredLanguage: "es" };
+    createdAt: "2026-10-01T12:00:00Z", userType: "client", preferredLanguage: "es", clientAccessState: "verified" };
   const companies: any[] = Array.from({ length: 15 }, (_, i) => ({
     id: `company-${i}`, name: `Company ${String(i).padStart(2, "0")}`, classification: i === 0 ? "both" : "client",
     ownerUserId: owner.id, owner, status: "active", isActive: true, memberCount: 2,
@@ -85,7 +85,12 @@ test("organization workspace renders navigation, creation, two-way membership ch
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: false, reason: "forbidden" });
     if (p === "/api/admin/organization/mover-owners") return send({ users: [owner, person, colleague] });
     if (p === "/api/admin/organization/companies") return send({ organizations: companies });
-    if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover", ...(directGrants.has(person.id) ? ["admin"] : [])], status: "active", platformRoles: directGrants.has(person.id) ? ["operations"] : [], memberships: personMemberships() }, { ...colleague, profiles: ["client", ...(directGrants.has(colleague.id) ? ["admin"] : [])], platformRoles: directGrants.has(colleague.id) ? ["operations"] : [] }] });
+    if (p === "/api/admin/organization/users") return send({ users: [{ ...person, profiles: ["client", "mover", ...(directGrants.has(person.id) ? ["admin"] : [])], status: "active", platformRoles: directGrants.has(person.id) ? ["operations"] : [], memberships: personMemberships() }, { ...colleague, profiles: ["client", ...(directGrants.has(colleague.id) ? ["admin"] : [])], platformRoles: directGrants.has(colleague.id) ? ["operations"] : [] },
+      { id: "review-contact", fullName: "Synthetic Review Contact", email: null, intakeEmail: person.email, clientAccessState: "review", profiles: ["client"], status: "active", memberships: [] },
+      { id: "unclaimed-contact", fullName: "Synthetic Unclaimed Contact", email: "reserved@example.test", intakeEmail: "reserved@example.test", clientAccessState: "unclaimed", profiles: ["client"], status: "active", memberships: [] },
+      { id: "legacy-email-conflict", fullName: "Synthetic Legacy Conflict", email: ` ${person.email} `, clientAccessState: "review", accountEmailConflict: true, profiles: ["client"], status: "active", memberships: [] },
+      { id: "legacy-international", fullName: "Synthetic International Account", email: "É@example.test", clientAccessState: "verified", accountEmailUnsupported: true, profiles: ["client"], status: "active", memberships: [] },
+    ] });
     if (p === "/api/admin/organization/reconciliation") return send({ parity: "ok", ownerConflicts: [{ companyId: "company-0", userId: "person", reason: "Review owner mapping" }] });
     if (p === "/api/admin/companies" && method === "POST") {
       const body = route.request().postDataJSON(); writes.push(body);
@@ -165,6 +170,23 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.keyboard.press("ArrowRight");
     await page.getByRole("tab", { name: "Users", exact: true, selected: true }).waitFor();
     await page.getByRole("link", { name: new RegExp(person.fullName) }).waitFor();
+    const registeredRow = page.locator("article").filter({ hasText: person.fullName });
+    assert.equal(await registeredRow.count(), 1);
+    await registeredRow.getByText("Registered account", { exact: true }).waitFor();
+    await registeredRow.getByText("Client", { exact: true }).waitFor();
+    const reviewRow = page.locator("article").filter({ hasText: "Synthetic Review Contact" });
+    await reviewRow.getByText("Review-required profile", { exact: true }).waitFor();
+    await reviewRow.getByText("Account email unavailable", { exact: true }).waitFor();
+    assert.ok((await reviewRow.innerText()).includes(`Intake contact (does not verify account): ${person.email}`));
+    const unclaimedRow = page.locator("article").filter({ hasText: "Synthetic Unclaimed Contact" });
+    await unclaimedRow.getByText("Unclaimed contact", { exact: true }).waitFor();
+    await unclaimedRow.getByText("Reserved email (unverified): reserved@example.test", { exact: true }).waitFor();
+    await page.getByText("Account email conflict · review required", { exact: true }).waitFor();
+    await page.getByText("Unsupported account email · review required", { exact: true }).waitFor();
+    // Searching a shared contact address retains all distinct local IDs.
+    await page.getByRole("textbox", { name: "Search", exact: true }).fill(person.email);
+    await reviewRow.waitFor();
+    assert.equal(await page.locator("article").count(), 3);
     await page.getByRole("textbox", { name: "Search", exact: true }).fill("Patricia");
     await page.getByRole("tab", { name: "Companies", exact: true }).click();
     assert.ok(page.url().includes("cpage=2"), "company page survives switching tabs");

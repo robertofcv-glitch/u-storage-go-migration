@@ -42,6 +42,9 @@ export interface OrganizationUser {
   clientAccessState?: "unclaimed" | "claimed" | "review" | "verified" | null;
   intakeEmail?: string | null;
   intakePhone?: string | null;
+  accountEmailConflict?: boolean;
+  accountEmailUnsupported?: boolean;
+  identityMetadataAvailable?: boolean;
   fullName?: string | null;
   firstName?: string | null;
   lastName?: string | null;

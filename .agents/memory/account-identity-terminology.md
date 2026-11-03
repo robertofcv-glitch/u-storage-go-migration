@@ -9,6 +9,30 @@ Display email alongside names when dealing with account relationships and the Or
 
 **How to apply:** Include both identity fields in authorized relationship displays, account selectors and confirmations, including deletion pop-ups and dependency warnings as explicitly requested by the user; do not confuse a company's contact email with its members' account emails.
 
+Client and staff roles should coexist on one authenticated account. Similar
+directory entries are not permission to merge: preserve every distinct ID until
+target-specific identity and history evidence is reviewed.
+
+**Why:** The user requires client and staff roles on one authenticated account,
+but an intake contact is not proof of account ownership or permission to merge.
+
+**How to apply:** Distinguish registered accounts, unclaimed contacts and review
+profiles. Require explicit approval for any historical email, identity, role or
+commercial-history repair; never infer canonical identity from role count.
+
+Keep account-address character support explicit and independent of the database
+locale; internationalized intake contact data is a separate concern.
+
+**Why:** JavaScript Unicode lowercase and PostgreSQL locale-dependent lowercase
+can disagree. A historical Unicode character may even fold to an ASCII alias,
+so restricting new account addresses does not make old unsupported rows safe to
+ignore.
+
+**How to apply:** Retain the printable-ASCII account boundary unless deliberately
+replacing it with equivalent cross-locale Unicode enforcement. Include
+unsupported historical rows in collision review and never rewrite them or break
+an existing provider-subject binding as a normalization shortcut.
+
 Collect user account names as separate first-name and last-name fields, not a
 single combined field. Allow authorized administrators to correct saved names.
 Do not guess surname boundaries in historical display names.
