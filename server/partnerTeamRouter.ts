@@ -37,17 +37,17 @@ async function lock(tx: any, companyId: string) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${companyId}))`);
   await lockCompany(tx, companyId);
 }
-async function owner(tx: any, req: any) {
+async function companyAdministrator(tx: any, req: any) {
   await lock(tx, req.company.id);
   if (await hasRevokedPartnerProfile(getActiveUserId(req)!, tx, true))
     throw new TeamError("Partner profile access was revoked / El acceso de socio fue revocado", 403);
   const [membership] = await tx.select(partnerMembershipAccountColumns).from(partnerCompanyMemberships).where(and(
     eq(partnerCompanyMemberships.id, req.companyMembership.id), eq(partnerCompanyMemberships.userId, getActiveUserId(req)!),
-    eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.role, "owner"), eq(partnerCompanyMemberships.status, "active")));
+    eq(partnerCompanyMemberships.companyId, req.company.id), inArray(partnerCompanyMemberships.role, ["owner", "admin"]), eq(partnerCompanyMemberships.status, "active")));
   const [company] = await tx.select().from(companies).where(eq(companies.id, req.company.id));
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id));
    if (!membership || !company?.isActive || !["partner", "both"].includes(company.classification) || profile?.partnerStatus !== "active")
-    throw new TeamError("Active approved company owner required / Se requiere propietario de empresa habilitada", 403);
+    throw new TeamError("Active approved company owner or administrator required / Se requiere propietario o administrador de empresa habilitada", 403);
    if (!companyProfileSetup(profile).complete)
     throw new TeamError("Complete company setup before managing access / Completa la configuración de la empresa antes de administrar accesos", 403);
   if (req.body?.expectedCompanyId !== req.company.id) throw new TeamError("Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor");
@@ -170,7 +170,7 @@ export function registerPartnerTeamRouter() {
       throw new TeamError("Operational linking requires protected personnel setup / La vinculación operativa requiere la configuración protegida de personal", 503);
     if (!personnelReady) {
       const result = await getAccountDatabase().transaction(async tx => {
-        await owner(tx, req);
+        await companyAdministrator(tx, req);
         try {
           const added = await createAdminMembership(tx, req.company.id, {
             ...input, registeredOnly: true, inviteExisting: true, emailOnlyInvitation: true,
@@ -193,7 +193,7 @@ export function registerPartnerTeamRouter() {
     }
     const token = crypto.randomBytes(32).toString("hex");
     const row = await getAccountDatabase().transaction(async tx => {
-      await owner(tx, req);
+      await companyAdministrator(tx, req);
       const members = await tx.select().from(partnerCompanyMemberships).where(eq(partnerCompanyMemberships.companyId, req.company.id));
       // Only inspect users already associated with THIS company. An unrelated
       // account's existence, name, eligibility or ID must never affect the reply.
@@ -267,7 +267,7 @@ export function registerPartnerTeamRouter() {
   r.post("/partner/company/personnel/:id/link", requireCompanyPermission("members:manage"), handle(async (req, res) => {
     const input = z.object({ membershipId: z.string().min(1), confirmed: z.literal(true) }).parse(req.body);
     await getAccountDatabase().transaction(async tx => {
-      await owner(tx, req);
+      await companyAdministrator(tx, req);
       const [member] = await tx.select().from(partnerCompanyMemberships).where(and(
         eq(partnerCompanyMemberships.id, input.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id), eq(partnerCompanyMemberships.status, "active")));
       if (!member?.userId || member.personnelId && member.personnelId !== req.params.id) throw new TeamError("Select an active unlinked member / Selecciona un miembro activo sin vínculo");
@@ -288,7 +288,7 @@ export function registerPartnerTeamRouter() {
     const membershipColumns = { ...partnerMembershipAccountColumns,
       personnelId: personnelReady ? partnerCompanyMemberships.personnelId : sql<string | null>`null` };
     const membership = await getAccountDatabase().transaction(async tx => {
-      await owner(tx, req);
+      await companyAdministrator(tx, req);
       const [target] = await tx.select(membershipColumns).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.id, req.params.membershipId), eq(partnerCompanyMemberships.companyId, req.company.id))).for("update");
       if (!target) throw new TeamError("Member not found / Miembro no encontrado", 404);
       if (target.role === "owner") throw new TeamError("Use the protected ownership workflow / Usa el proceso protegido de propiedad");

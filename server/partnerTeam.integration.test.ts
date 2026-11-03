@@ -11,12 +11,13 @@ import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { enforcePartnerSurface, personnelJobCapability } from "./partnerTeamRouter";
 import { companies, companyMemberships, partnerCompanyMemberships, moverProfiles, users, authIdentities,
   partnerCrews, dispatchAssignments, assignmentCrews, crewAssignmentReservations, operationalServices, quotes, activityLogs } from "@shared/schema";
-import { partnerCan, PARTNER_ACCESS_PRESETS, partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
+import { partnerCan, partnerPermissionsForRole, PARTNER_ACCESS_PRESETS, partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 
 test("partner access matrix is shared, bounded and non-stackable", () => {
   assert.deepEqual(PARTNER_ACCESS_PRESETS, ["owner", "admin", "operative"]);
   assert.equal(partnerCan("owner", "members:manage"), true);
-  assert.equal(partnerCan("admin", "members:manage"), false);
+  assert.equal(partnerCan("admin", "members:manage"), true);
+  assert.deepEqual(partnerPermissionsForRole("admin"), partnerPermissionsForRole("owner"));
   assert.equal(partnerCan("admin", "fleet:manage"), true);
   for (const role of ["operative", "driver", "helper", "admin,operative", "unknown"]) {
     assert.equal(partnerCan(role, "company:read"), false);
@@ -84,9 +85,9 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
   };
   let membershipId: string, token: string;
   try {
-    await t.test("only owner manages access; managers retain records but not grants", async () => {
+    await t.test("owners and admins manage access; operatives cannot grant access", async () => {
       for (const role of ["admin", "operative", "dispatcher", "owner", "driver", "helper"]) {
-        assert.equal((await request("/partner/company/invitations", admin, "POST", { email: `${operative}@example.test`, role, personnelId: person })).status, 403);
+        assert.equal((await request("/partner/company/invitations", operative, "POST", { email: `${operative}@example.test`, role, personnelId: person })).status, 403);
       }
       assert.equal((await request("/partner/company/team", admin)).status, 200);
       assert.equal((await request("/partner/dispatch/personnel", admin)).status, 200);
@@ -199,9 +200,9 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal(await personnelJobCapability({ clerkLocalUserId: operative, session: { activePartnerCompanyId: company } }, assignment), undefined);
     });
     await t.test("controlled member links require confirmation, same company and immutable individual history", async () => {
-      assert.equal((await request(`/partner/company/personnel/${person2}/link`, admin, "POST", { membershipId: memberAdmin, confirmed: true })).status, 403);
+      assert.equal((await request(`/partner/company/personnel/${person2}/link`, admin, "POST", { membershipId: memberAdmin })).status, 400);
       assert.equal((await request(`/partner/company/personnel/${person2}/link`, owner, "POST", { membershipId: memberAdmin })).status, 400);
-      assert.equal((await request(`/partner/company/personnel/${person2}/link`, owner, "POST", { membershipId: memberAdmin, confirmed: true })).status, 200);
+      assert.equal((await request(`/partner/company/personnel/${person2}/link`, admin, "POST", { membershipId: memberAdmin, confirmed: true })).status, 200);
       assert.equal((await request(`/partner/company/personnel/${person2}/link`, owner, "POST", { membershipId, confirmed: true })).status, 409);
       assert.equal((await request(`/partner/company/personnel/${team}/link`, owner, "POST", { membershipId: memberOwner, confirmed: true })).status, 409);
       assert.equal((await request("/partner/company/team", admin)).status, 200, "administrator who also works retains company-wide authority");
@@ -230,7 +231,7 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.ok(history.some(r => r.action === "company.personnel.linked"));
       assert.ok(history.some(r => r.action === "company.member.access_changed"));
     });
-    await t.test("legacy optional account references need owner confirmation and concurrent links cannot create two identities", async () => {
+    await t.test("legacy account references need administrator confirmation and concurrent links cannot create two identities", async () => {
       const legacyUser = randomUUID(), legacyMember = randomUUID(), legacyPerson = randomUUID(), conflictingPerson = randomUUID();
       await db.insert(users).values({ id: legacyUser, email: `${legacyUser}@example.test`, isActive: true });
       await db.insert(authIdentities).values({ userId: legacyUser, subject: `clerk-${legacyUser}`, initialVerifiedEmail: `${legacyUser}@example.test` });
@@ -244,9 +245,9 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal((await request("/partner/operational/profile", legacyUser)).status, 403);
       const listing = (await request("/partner/company/team", owner)).data.personnel.find((p: any) => p.id === legacyPerson);
       assert.equal(listing.accountLinked, false);
-      assert.equal((await request(`/partner/company/personnel/${legacyPerson}/link`, admin, "POST", { membershipId: legacyMember, confirmed: true })).status, 403);
+      assert.equal((await request(`/partner/company/personnel/${legacyPerson}/link`, admin, "POST", { membershipId: legacyMember })).status, 400);
       const results = await Promise.all([legacyPerson, conflictingPerson].map(id =>
-        request(`/partner/company/personnel/${id}/link`, owner, "POST", { membershipId: legacyMember, confirmed: true })));
+        request(`/partner/company/personnel/${id}/link`, admin, "POST", { membershipId: legacyMember, confirmed: true })));
       assert.deepEqual(results.map(r => r.status), [200, 409]);
       assert.equal((await request("/partner/operational/profile", legacyUser)).status, 200);
       const people = await db.select().from(partnerCrews).where(and(eq(partnerCrews.moverProfileId, company), eq(partnerCrews.memberUserId, legacyUser)));

@@ -13,7 +13,7 @@ test("company roles expose only their intended capabilities", () => {
   assert.deepEqual(permissionsForRole("owner"), [
     "company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage",
   ]);
-  assert.deepEqual(permissionsForRole("admin"), permissionsForRole("owner").filter(p => p !== "members:manage"));
+  assert.deepEqual(permissionsForRole("admin"), permissionsForRole("owner"));
   assert.deepEqual(permissionsForRole("operative"), ["own:read", "assigned-jobs:read"]);
   assert.deepEqual(permissionsForRole("dispatcher"), ["company:read", "availability:manage", "dispatch:manage"]);
   assert.deepEqual(permissionsForRole("fleet_manager"), ["company:read", "fleet:manage", "availability:manage"]);

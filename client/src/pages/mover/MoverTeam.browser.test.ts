@@ -202,7 +202,7 @@ test("partner team role/access screen renders distinctly in English and Spanish 
     await page.getByText("Personal activo").first().waitFor();
     await page.getByText("Vínculo por confirmar").first().waitFor();
     await page.getByText("Cuenta vinculada").first().waitFor();
-    assert.equal(await page.getByLabel("Correo electrónico", { exact: true }).count(), 0, "administrators cannot invite members");
+    assert.equal(await page.getByLabel("Correo electrónico", { exact: true }).count(), 1, "administrators can invite members like owners");
     assert.equal(await page.getByRole("combobox", { name: "Vincular cuenta a Luis Ortega" }).count(), 0, "administrators cannot link accounts to personnel");
     assert.equal(await page.getByRole("heading", { name: "Empresa y equipo" }).isVisible(), true);
     assert.equal(await page.locator("body").evaluate(node => node.scrollWidth <= window.innerWidth), true, "Spanish mobile layout should not overflow horizontally");

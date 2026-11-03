@@ -128,7 +128,9 @@ export default function MoverTeam() {
     scopeRef.current = scope;
     return () => { if (scopeRef.current === scope) scopeRef.current = ""; };
   }, [scope]);
-  const isOwner = role === "owner" && partnerCan(role, "members:manage") && can("members:manage");
+  // Administrative management is shared by owners and admins; this does not
+  // grant ownership-transfer authority or bypass live company readiness.
+  const isOwner = partnerCan(role, "members:manage") && can("members:manage");
   const emailIsValid = isValidEmail(email);
   const restoredScope = useRef("");
   useEffect(() => {
@@ -391,7 +393,7 @@ export default function MoverTeam() {
     {team.data && !setup && <p role="alert" className="rounded-xl border p-4 text-sm">{es ? "No se pudieron verificar los requisitos de la empresa. Actualiza el equipo antes de invitar." : "Company requirements could not be verified. Refresh the team before inviting."}<Button variant="outline" onClick={() => void team.refetch()}>{es ? "Reintentar" : "Retry"}</Button></p>}
     {setup && (!setup.complete || !setup.approved || !setup.isOwner) && <section role="status" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
       <h2 className="font-semibold">{es ? "Requisitos para administrar accesos" : "Requirements for managing access"}</h2>
-      {!setup.isOwner && <p>{es ? "Solo un propietario activo puede invitar o administrar accesos. Solicita ayuda al propietario." : "Only an active owner can invite or manage access. Ask the owner for help."}</p>}
+      {!isOwner && <p>{es ? "Solo un propietario o administrador activo puede invitar o administrar accesos. Solicita ayuda al administrador." : "Only an active owner or administrator can invite or manage access. Ask an administrator for help."}</p>}
       {!setup.approved && <p>{es ? "La empresa necesita aprobación activa de la plataforma. Guardar el perfil no aprueba la empresa." : "The company needs active platform approval. Saving the profile does not approve the company."}</p>}
       {!setup.complete && <>
         <p>{setup.needsReconciliation
@@ -408,7 +410,7 @@ export default function MoverTeam() {
       <div className="flex items-start gap-3 rounded-xl border border-[#e4ddea] bg-[#f8f4f9] p-4"><UserRound className="mt-0.5 h-5 w-5 shrink-0 text-[#754e7b]" /><p className="text-sm leading-relaxed">{es ? "Conductor y auxiliar de carga describen el trabajo operativo; no crean otro tipo de cuenta ni nivel de acceso." : "Driver and moving assistant describe the work function; they do not create another account type or access level."}</p></div>
     </section>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-xl font-semibold text-[#382443]">{es ? "Directorio del equipo" : "Team directory"}</h2><p className="text-sm text-muted-foreground">{es ? "Busca en accesos y personal operativo sin duplicar personas." : "Search access and operational personnel without duplicating people."}</p></div><div className="relative w-full sm:max-w-sm"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label={es ? "Buscar en el equipo" : "Search team"} className="pl-9" value={search} onChange={event => setSearch(event.target.value)} placeholder={es ? "Nombre, correo, función o acceso" : "Name, email, function or access"} /></div></div>
-      {isOwner && <Card ref={inviteFormRef} className="border-[#eddbcc]"><CardHeader><CardTitle className="flex items-center gap-2 text-lg"><MailPlus className="h-5 w-5 text-[#d66d2d]" />{es ? "Invitar con acceso de empresa" : "Invite with company access"}</CardTitle><p className="text-sm text-muted-foreground">{es ? "Solo el propietario puede otorgar acceso. Introduce el correo de la persona; no se consulta si tiene una cuenta registrada." : "Only the owner can grant access. Enter the person’s email; we do not check whether it has a registered account."}</p></CardHeader><CardContent><form className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_180px_1fr_auto]" onSubmit={event => {
+      {isOwner && <Card ref={inviteFormRef} className="border-[#eddbcc]"><CardHeader><CardTitle className="flex items-center gap-2 text-lg"><MailPlus className="h-5 w-5 text-[#d66d2d]" />{es ? "Invitar con acceso de empresa" : "Invite with company access"}</CardTitle><p className="text-sm text-muted-foreground">{es ? "Los propietarios y administradores pueden otorgar acceso. Introduce el correo de la persona; no se consulta si tiene una cuenta registrada." : "Owners and administrators can grant access. Enter the person’s email; we do not check whether it has a registered account."}</p></CardHeader><CardContent><form className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_180px_1fr_auto]" onSubmit={event => {
        event.preventDefault();
          if (!emailIsValid || !teamReady) return;
         invite.mutate({ email: email.trim(), role: inviteRole, ...(invitePersonnel ? { personnelId: invitePersonnel } : {}) });

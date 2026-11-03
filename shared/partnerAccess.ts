@@ -7,7 +7,7 @@ export type PartnerPermission = "company:read" | "company:manage" | "members:man
 export const PARTNER_ACCESS_PRESETS = ["owner", "admin", "operative"] as const;
 const matrix: Record<string, readonly PartnerPermission[]> = {
   owner: ["company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage"],
-  admin: ["company:read", "company:manage", "fleet:manage", "availability:manage", "dispatch:manage"],
+  admin: ["company:read", "company:manage", "members:manage", "fleet:manage", "availability:manage", "dispatch:manage"],
   operative: ["own:read", "assigned-jobs:read"],
   dispatcher: ["company:read", "availability:manage", "dispatch:manage"],
   fleet_manager: ["company:read", "fleet:manage", "availability:manage"],

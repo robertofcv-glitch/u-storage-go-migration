@@ -174,7 +174,7 @@ test("admin and partner add registered members or send durable invitations on th
     assert.ok(afterInvitation.body.members.some((row: any) => row.membership.id === missingLinkInvitation.body.membership.id));
     assert.equal((await request(`${partnerPath}/invitations`, first, {
       email: "nonowner-team@example.test", role: "admin",
-    })).status, 403, "Core-schema fallback must not grant administrators owner-only invitation authority");
+    })).status, 201, "Administrators can invite company members even without optional personnel schema");
     assert.equal((await request(`${partnerPath}/invitations`, owner, {
       email: "protected-operative@example.test", role: "operative", personnelId: randomUUID(),
     })).status, 503, "Missing personnel setup still blocks operational linking");

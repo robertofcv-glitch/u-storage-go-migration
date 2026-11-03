@@ -5,11 +5,14 @@ description: Minimal company access levels, operational functions and non-transf
 
 Partner team access has only Propietario, Administrador and Operativo as new
 presets, under one platform account per person. Conductor and auxiliar de carga
-are functions, not additional profiles. Owners alone grant, link or revoke
-company access; administrators manage daily operations, not access.
+are functions, not additional profiles. Owners and administrators grant, link
+or revoke company access. Administrators have the same
+company-profile and management permissions as owners, including team access.
+Protected ownership-transfer rules remain separate from ordinary management.
 
-**Why:** The user explicitly requested the minimum possible profiles. A person
-who also drives must not acquire or lose administrative authority implicitly.
+**Why:** The user explicitly requested the minimum possible profiles and clarified
+that Mover company administrators must have full Mover profile access like owners.
+A person who also drives must not acquire or lose administrative authority implicitly.
 
 **How to apply:** Preserve reviewed legacy specialist memberships without
 automatic conversion. Owners/administrators keep company-wide authority even
