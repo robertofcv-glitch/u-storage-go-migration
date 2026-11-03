@@ -56,7 +56,8 @@ async function authorize(tx: any, actor: PartnerJobActor, write: boolean, comman
     .for("share");
   if (!row || row.member.status !== "active" || !row.company.isActive ||
       !["partner", "both"].includes(row.company.classification) ||
-      !["active", "approved"].includes(row.profile.partnerStatus || "") || !row.profile.onboardingComplete ||
+      !["active", "approved"].includes(row.profile.partnerStatus || "") ||
+      (!row.profile.onboardingComplete && !(row.profile.partnerStatus === "active" && row.profile.operatingToolsOverride === true)) ||
       !companyPermission(row.member.role, write ? "dispatch:manage" : "company:read"))
     throw new PartnerJobError("Active authorized partner membership required", 403);
 }

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PlatformInvitationImport } from "./PlatformInvitationImport";
+import { PlatformInvitationBulkSend } from "./PlatformInvitationBulkSend";
 
 interface PlatformInvitation {
   id: string;
@@ -73,6 +74,7 @@ export function PlatformAdminInvitations() {
   const [email, setEmail] = useState("");
   const [roleSlug, setRoleSlug] = useState("");
   const [actionError, setActionError] = useState("");
+  const [bulkSending, setBulkSending] = useState(false);
 
   const invitations = useQuery<InvitationPayload>({
     queryKey,
@@ -208,10 +210,10 @@ export function PlatformAdminInvitations() {
           <Link href="/admin/dashboard/usuarios?tab=administration" className="inline-flex h-9 items-center justify-center rounded-md border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <UserRoundCheck className="mr-2 h-4 w-4" />{es ? "Asignar a cuenta existente" : "Assign existing account"}
           </Link>
-          <Button variant="outline" size="sm" onClick={() => void invitations.refetch()} disabled={invitations.isFetching || !!identity.data?.isImpersonated || !identity.isSuccess}>
+          <Button variant="outline" size="sm" onClick={() => void invitations.refetch()} disabled={bulkSending || invitations.isFetching || !!identity.data?.isImpersonated || !identity.isSuccess}>
             <RefreshCw className={`mr-2 h-4 w-4 ${invitations.isFetching ? "animate-spin" : ""}`} />{es ? "Actualizar" : "Refresh"}
           </Button>
-          <Button size="sm" onClick={openCreate} disabled={!roles.length}>
+          <Button size="sm" onClick={openCreate} disabled={bulkSending || !roles.length}>
             <Plus className="mr-2 h-4 w-4" />{es ? "Nueva invitación" : "New invitation"}
           </Button>
         </div>
@@ -242,14 +244,25 @@ export function PlatformAdminInvitations() {
                 <p className="text-sm font-medium">{es ? "Importación por lote" : "Bulk import"}</p>
                 <p className="text-xs text-muted-foreground">{es ? "Revisa filas y guarda solo borradores válidos." : "Review rows and save valid drafts only."}</p>
               </div>
+              <div className="flex flex-wrap gap-2">
+              <PlatformInvitationBulkSend
+                key={`${sessionScope}:${identity.data?.user?.id}:${identity.data?.user?.activePlatformRole}:${identity.data?.isImpersonated}`}
+                invitations={invitations.data?.invitations || []}
+                roles={roles}
+                disabled={!canManage || lifecycleMutation.isPending || saveMutation.isPending}
+                deliveryReady={invitations.data?.delivery?.ready === true}
+                onRefresh={refreshRelated}
+                onBusyChange={setBulkSending}
+              />
               <PlatformInvitationImport
                 roles={roles}
                 existingEmails={pending.map(item => item.email)}
-                disabled={!canManage}
+                disabled={!canManage || bulkSending}
                 deliveryReady={invitations.data?.delivery?.ready === true}
                 onRefresh={refreshRelated}
                 sessionScope={`${identity.sessionId || "signed-out"}:${identity.data?.user?.id || "unknown"}:${identity.data?.user?.activePlatformRole || ""}:${identity.data?.isImpersonated ? "impersonated" : "direct"}`}
               />
+              </div>
             </div>
             {!pending.length ? <div className="rounded-lg border border-dashed px-4 py-7 text-center text-sm text-muted-foreground">{es ? "No hay invitaciones pendientes. Las cuentas activas se muestran por separado." : "No pending invitations. Active accounts are shown separately."}</div> :
               <div className="space-y-3">{pending.map(item => {
@@ -268,12 +281,12 @@ export function PlatformAdminInvitations() {
                       {item.deliveryStatus === "uncertain" && <p className="mt-2 text-xs leading-5 text-amber-800">{es ? "El resultado del envío no se pudo confirmar. No vuelvas a enviar hasta resolverlo para evitar reemplazar un enlace válido." : "The send outcome could not be confirmed. Resolve this before retrying to avoid replacing a valid link."}</p>}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" onClick={() => openEdit(item)}>{es ? "Editar" : "Edit"}</Button>
-                      {canSend && <Button size="sm" onClick={() => lifecycleMutation.mutate({ item, action: "send" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Enviar invitación" : "Send invitation"}</Button>}
-                      {canResend && <Button size="sm" variant="outline" onClick={() => lifecycleMutation.mutate({ item, action: "resend" })} disabled={lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Reemplazar enlace y reenviar" : "Replace link & resend"}</Button>}
+                      <Button size="sm" variant="outline" disabled={bulkSending} onClick={() => openEdit(item)}>{es ? "Editar" : "Edit"}</Button>
+                      {canSend && <Button size="sm" onClick={() => lifecycleMutation.mutate({ item, action: "send" })} disabled={bulkSending || lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Enviar invitación" : "Send invitation"}</Button>}
+                      {canResend && <Button size="sm" variant="outline" onClick={() => lifecycleMutation.mutate({ item, action: "resend" })} disabled={bulkSending || lifecycleMutation.isPending || invitations.data?.delivery?.ready === false}>{es ? "Reemplazar enlace y reenviar" : "Replace link & resend"}</Button>}
                       {(item.status === "pending" || item.status === "draft") && <Button size="sm" variant="destructive" onClick={() => {
                         if (window.confirm(es ? `¿Revocar la invitación de ${item.fullName} · ${item.email}?` : `Revoke the invitation for ${item.fullName} · ${item.email}?`)) lifecycleMutation.mutate({ item, action: "revoke" });
-                      }} disabled={lifecycleMutation.isPending}>{es ? "Revocar" : "Revoke"}</Button>}
+                      }} disabled={bulkSending || lifecycleMutation.isPending}>{es ? "Revocar" : "Revoke"}</Button>}
                     </div>
                   </div>
                 </article>;

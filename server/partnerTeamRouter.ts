@@ -1,6 +1,6 @@
 import { Router, type RequestHandler, type NextFunction } from "express";
 import crypto from "node:crypto";
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, getAccountDatabase } from "./db";
 import { getActiveUserId, requireAuth } from "./authMiddleware";
@@ -248,7 +248,8 @@ export function registerPartnerTeamRouter() {
       const [company] = await tx.select({ company: companies, profile: moverProfiles }).from(companies)
         .innerJoin(moverProfiles, eq(moverProfiles.id, companies.id)).where(eq(companies.id, row.companyId));
       if (!company?.company.isActive || !["partner", "both"].includes(company.company.classification) ||
-        company.profile.partnerStatus !== "active" || !companyProfileSetup(company.profile).complete)
+        company.profile.partnerStatus !== "active" ||
+        (company.profile.operatingToolsOverride !== true && !companyProfileSetup(company.profile).complete))
         throw new TeamError("Partner company is not ready for team access / La empresa aún no está habilitada para acceso de equipo", 403);
       const [duplicate] = await tx.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
       if (duplicate) throw new TeamError("Account already belongs to this company / La cuenta ya pertenece a esta empresa");
@@ -365,7 +366,8 @@ async function assignedJobs(req: any, assignmentId?: string) {
       eq(partnerCompanyMemberships.id, req.companyMembership.id), eq(partnerCompanyMemberships.status, "active"), eq(partnerCompanyMemberships.role, "operative"),
       eq(dispatchAssignments.status, "accepted"), eq(crewAssignmentReservations.status, "confirmed"), isNull(crewAssignmentReservations.releasedAt),
       eq(companies.isActive, true), inArray(companies.classification, ["partner", "both"]),
-      eq(moverProfiles.partnerStatus, "active"), eq(moverProfiles.onboardingComplete, true),
+       eq(moverProfiles.partnerStatus, "active"),
+       or(eq(moverProfiles.onboardingComplete, true), eq(moverProfiles.operatingToolsOverride, true)),
       isNull(operationalServices.cancelledAt), isNull(operationalServices.completedAt),
       inArray(operationalServices.stage, ["confirmed", "scheduled", "team_assigned", "en_route", "in_progress", "pre_service", "ready", "post_service"]),
       gt(dispatchAssignments.endsAt, new Date()), assignmentId ? eq(dispatchAssignments.id, assignmentId) : undefined))

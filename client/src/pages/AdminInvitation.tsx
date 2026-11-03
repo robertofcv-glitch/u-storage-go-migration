@@ -169,9 +169,9 @@ export default function AdminInvitation() {
                   {status?.roleName && <p className="mt-1 text-sm text-muted-foreground">{es ? "Rol de plataforma" : "Platform role"} · <span className="font-medium text-foreground">{platformRoleLabel({ slug: status.roleName }, i18n.language)}</span></p>}
                 </div>
                 {!auth.clerkSignedIn ? <>
-                  <p className="text-sm leading-6 text-muted-foreground">{es ? "Inicia sesión o crea una cuenta y vuelve aquí. El estado de invitación no revela el correo destinatario." : "Sign in or create an account and return here. Invitation status does not reveal the intended email address."}</p>
-                  <Button className="w-full" onClick={() => { saveReturn(); window.location.assign("/sign-in"); }}>{es ? "Iniciar sesión" : "Sign in"}<ArrowRight className="ml-2 h-4 w-4" /></Button>
-                  <Button variant="outline" className="w-full" onClick={() => { saveReturn(); window.location.assign("/sign-up"); }}>{es ? "Crear cuenta" : "Create account"}</Button>
+                  <p className="text-sm leading-6 text-muted-foreground">{es ? "Crea tu cuenta con el correo que recibió la invitación y elige tu propia contraseña. Después volverás aquí para aceptar el acceso. Si ya tienes una cuenta, inicia sesión. El estado de invitación no revela el correo destinatario." : "Create your account with the email that received the invitation and choose your own password. Then return here to accept access. If you already have an account, sign in. Invitation status does not reveal the intended email address."}</p>
+                  <Button className="w-full" onClick={() => { saveReturn(); window.location.assign("/sign-up"); }}>{es ? "Crear cuenta" : "Create account"}<ArrowRight className="ml-2 h-4 w-4" /></Button>
+                  <Button variant="outline" className="w-full" onClick={() => { saveReturn(); window.location.assign("/sign-in"); }}>{es ? "Ya tengo cuenta · Iniciar sesión" : "Already have an account · Sign in"}</Button>
                 </> : auth.identityError ? <div role="alert" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
                   <p>{es ? "No pudimos verificar la identidad de esta sesión. La invitación permanece sin aceptar." : "We could not verify this session's identity. The invitation remains unaccepted."}</p>
                   <Button variant="outline" size="sm" onClick={() => void auth.retryIdentity()}>{es ? "Reintentar verificación" : "Retry identity check"}</Button>

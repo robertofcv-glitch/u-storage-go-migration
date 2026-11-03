@@ -74,10 +74,10 @@ export default function AcceptCompanyInvitation() {
             </>
           ) : !user ? (
             <>
-              <p className="text-sm text-muted-foreground">{es ? "Inicia sesión con el correo que recibió esta invitación y vuelve a abrir este enlace." : "Sign in with the email that received this invitation, then reopen this link."}</p>
+              <p className="text-sm text-muted-foreground">{es ? "Crea tu cuenta con el correo que recibió la invitación y elige tu propia contraseña. Después volverás aquí para aceptar. Si ya tienes una cuenta, inicia sesión." : "Create your account with the email that received the invitation and choose your own password. Then return here to accept. If you already have an account, sign in."}</p>
               <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => beginInvitationAuth("/sign-in")}>{es ? "Iniciar sesión" : "Sign in"}</Button>
-                <Button variant="outline" onClick={() => beginInvitationAuth("/sign-up")}>{es ? "Crear cuenta" : "Create account"}</Button>
+                <Button onClick={() => beginInvitationAuth("/sign-up")}>{es ? "Crear cuenta" : "Create account"}</Button>
+                <Button variant="outline" onClick={() => beginInvitationAuth("/sign-in")}>{es ? "Ya tengo cuenta · Iniciar sesión" : "Already have an account · Sign in"}</Button>
               </div>
             </>
           ) : (

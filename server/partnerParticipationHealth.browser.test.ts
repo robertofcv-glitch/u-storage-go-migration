@@ -83,11 +83,13 @@ test("unavailable participation setup is explicit and read-only in ES/EN, with d
       assert.equal(await save.isDisabled(), true);
       // Optional participation readiness governs these four sourcing settings,
       // not unrelated lifecycle controls elsewhere in the partner workspace.
+      // Assert each participation control by its accessible identity, not a
+      // page-wide count that also includes other company settings.
       const participationLabels = lang === "es"
         ? ["Elegible para nuevas oportunidades", "Asignación directa", "Ofertas competitivas", "Flota interna"]
         : ["Eligible for new opportunities", "Direct allocation", "Competitive bidding", "Internal fleet"];
-      for (const label of participationLabels) {
-        const control = page.getByRole("switch", { name: label, exact: true });
+      for (const name of participationLabels) {
+        const control = page.getByRole("switch", { name, exact: true });
         assert.equal(await control.count(), 1);
         assert.equal(await control.isDisabled(), true);
       }

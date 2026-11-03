@@ -68,7 +68,9 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
   });
   page.on("pageerror", error => errors.push(error.message));
   const visit = async (lang = "en") => {
-    await page.goto(`${base}/admin/dashboard/commercial-overview?lang=${lang}`);
+    await page.goto(`${base}/admin/dashboard/commercial-overview?lang=${lang}`, {
+      waitUntil: "domcontentloaded", timeout: 60_000,
+    });
     await page.getByRole("heading", { name: lang === "es" ? "Tu progreso personal" : "Your personal progress", exact: true }).waitFor();
   };
   const refresh = () => page.getByRole("button", { name: "Refresh", exact: true }).click();

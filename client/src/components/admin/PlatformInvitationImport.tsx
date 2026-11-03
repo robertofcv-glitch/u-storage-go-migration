@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, FileUp, Upload, X } from "lucide-react";
-import { parsePlatformInvitationCsv, type InvitationImportRow } from "@shared/platformInvitationImport";
+import { AlertCircle, Download, FileUp, Upload, X } from "lucide-react";
+import { MAX_INVITATION_IMPORT_BYTES, parsePlatformInvitationCsv, type InvitationImportRow } from "@shared/platformInvitationImport";
+import { PLATFORM_INVITATION_CSV_TEMPLATE, platformInvitationImportGuide } from "@shared/platformInvitationImportDownloads";
 import { platformRoleLabel } from "@shared/platformAdmin";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,20 @@ const parseErrorText = (code: string, es: boolean) => ({
   INVALID_CSV: es ? "No se pudo leer el formato CSV." : "The CSV format could not be read.",
   INVALID_HEADERS: es ? "Se requieren los encabezados fullName, email y roleSlug." : "Headers must be fullName, email, and roleSlug.",
 } as Record<string, string>)[code] || (es ? "No se pudo leer el archivo." : "Could not read the file.");
+
+/** Browser-local download only; never touches import state or invitation APIs. */
+function downloadText(content: string, filename: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: `${mime};charset=utf-8` }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  try { anchor.click(); } finally {
+    anchor.remove();
+    // Allow the browser to begin consuming the object URL before releasing it.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 
 export function PlatformInvitationImport({ roles, existingEmails, disabled, deliveryReady, onRefresh, sessionScope }: Props) {
   const { i18n } = useTranslation();
@@ -102,7 +117,7 @@ export function PlatformInvitationImport({ roles, existingEmails, disabled, deli
       setParseError(es ? "Selecciona un archivo .csv." : "Choose a .csv file.");
       return;
     }
-    if (file.size > 256 * 1024) {
+    if (file.size > MAX_INVITATION_IMPORT_BYTES) {
       setParseError(parseErrorText("TOO_LARGE", es));
       return;
     }
@@ -254,6 +269,15 @@ export function PlatformInvitationImport({ roles, existingEmails, disabled, deli
             <div className="min-w-0">
               <Label htmlFor="platform-invitation-csv">{es ? "Archivo CSV · máximo 256 KiB y 100 filas" : "CSV file · maximum 256 KiB and 100 rows"}</Label>
               <p className="mt-1 text-xs text-muted-foreground">fullName,email,roleSlug</p>
+              <p className="mt-2 text-xs text-muted-foreground">{es ? "Llena la plantilla en blanco antes de subirla. Guarda como CSV UTF-8, separado por comas (.csv), no como libro de Excel. La guía explica las comillas y los roles." : "Fill the blank template before uploading. Save as comma-separated CSV UTF-8 (.csv), not an Excel workbook. The guide explains quoting and roles."}</p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal text-left" onClick={() => downloadText(PLATFORM_INVITATION_CSV_TEMPLATE, es ? "plantilla-invitaciones.csv" : "invitation-template.csv", "text/csv")}>
+                  <Download aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />{es ? "Descargar plantilla CSV" : "Download CSV template"}
+                </Button>
+                <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal text-left" onClick={() => downloadText(platformInvitationImportGuide(roles, es ? "es" : "en"), es ? "guia-invitaciones.md" : "invitation-guide.md", "text/markdown")}>
+                  <Download aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />{es ? "Descargar instrucciones (.md)" : "Download instructions (.md)"}
+                </Button>
+              </div>
               <p className="mt-2 text-xs text-muted-foreground">{es ? "Valores disponibles para roleSlug:" : "Available roleSlug values:"}</p>
               <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 {roles.map(role => <li key={role.slug}>{platformRoleLabel(role, i18n.language)}: <code className="break-all">{role.slug}</code></li>)}

@@ -115,6 +115,12 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal(rows.find(r => r.id === person)?.memberUserId, null);
     });
     await t.test("verified matching acceptance is atomic, does not provision businesses, and cannot replay", async () => {
+      await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: false }).where(eq(moverProfiles.id, company));
+      assert.equal((await request(`/partner/company/invitations/${token}/accept`, operative, "POST")).status, 403);
+      await db.update(moverProfiles).set({ operatingToolsOverride: true, partnerStatus: "pending" }).where(eq(moverProfiles.id, company));
+      assert.equal((await request(`/partner/company/invitations/${token}/accept`, operative, "POST")).status, 403,
+        "the exception never activates a pending company");
+      await db.update(moverProfiles).set({ partnerStatus: "active" }).where(eq(moverProfiles.id, company));
       assert.equal((await request(`/partner/company/invitations/${token}/accept`, other, "POST")).status, 403);
       // Canonical invitation URLs cannot bypass the personnel acceptance contract.
       assert.equal((await request(`/companies/invitations/${token}/accept`, operative, "POST")).status, 403);
@@ -129,6 +135,7 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal(mirror.status, "active");
       assert.equal((await db.select().from(moverProfiles).where(eq(moverProfiles.userId, operative))).length, 0);
       assert.equal((await request(`/partner/company/invitations/${token}/accept`, operative, "POST")).status, 410);
+      await db.update(moverProfiles).set({ onboardingComplete: true, operatingToolsOverride: false }).where(eq(moverProfiles.id, company));
     });
     await t.test("empty work state and own profile never fall back to company reads", async () => {
       const profile = await request("/partner/operational/profile", operative);
@@ -180,6 +187,19 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       const capability = await personnelJobCapability({ clerkLocalUserId: operative, session: { activePartnerCompanyId: company } }, assignment);
       assert.equal(capability?.personnelId, person);
       assert.equal(capability?.canReportProgress, false);
+      await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true }).where(eq(moverProfiles.id, company));
+      assert.equal((await request("/partner/operational/jobs", operative)).data.jobs.length, 1,
+        "active override unlocks only current confirmed personnel assignments");
+      assert.equal((await request(`/partner/operational/jobs/${unassigned}`, operative)).status, 404);
+      assert.equal((await personnelJobCapability({ clerkLocalUserId: operative, session: { activePartnerCompanyId: company } }, assignment))?.personnelId, person);
+      await db.update(crewAssignmentReservations).set({ status: "tentative" }).where(eq(crewAssignmentReservations.assignmentId, assignment));
+      assert.deepEqual((await request("/partner/operational/jobs", operative)).data.jobs, []);
+      await db.update(crewAssignmentReservations).set({ status: "confirmed" }).where(eq(crewAssignmentReservations.assignmentId, assignment));
+      await db.update(moverProfiles).set({ operatingToolsOverride: false }).where(eq(moverProfiles.id, company));
+      assert.equal((await request("/partner/operational/jobs", operative)).status, 403);
+      await db.update(moverProfiles).set({ operatingToolsOverride: true }).where(eq(moverProfiles.id, company));
+      // Retain the incomplete-profile override for the suspension, personnel
+      // deactivation and removed-assignment checks in the following subtest.
     });
     await t.test("membership suspension and personnel deactivation immediately remove operational access without losing reservations", async () => {
       assert.equal((await request(`/partner/company/members/${membershipId}`, owner, "PATCH", { status: "suspended" })).status, 200);
@@ -198,6 +218,7 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       await db.delete(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment));
       assert.equal((await request(`/partner/operational/jobs/${assignment}`, operative)).status, 404);
       assert.equal(await personnelJobCapability({ clerkLocalUserId: operative, session: { activePartnerCompanyId: company } }, assignment), undefined);
+      await db.update(moverProfiles).set({ onboardingComplete: true, operatingToolsOverride: false }).where(eq(moverProfiles.id, company));
     });
     await t.test("controlled member links require confirmation, same company and immutable individual history", async () => {
       assert.equal((await request(`/partner/company/personnel/${person2}/link`, admin, "POST", { membershipId: memberAdmin })).status, 400);

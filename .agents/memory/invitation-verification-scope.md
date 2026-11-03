@@ -35,3 +35,25 @@ specific platform role.
 **How to apply:** Reuse the existing invitation and acceptance flow for list
 onboarding. Loading a list is not acceptance, an active account, or authorization
 to send real emails without reviewed recipients and an explicit send action.
+
+Bulk sending must also be available when revisiting previously saved, unsent
+invitations, not only immediately after importing a new CSV.
+
+**Why:** The user explicitly asked to bulk send invitations that have not yet been
+sent while revisiting this flow.
+
+**How to apply:** Do not require re-importing recipients to initiate reviewed bulk
+sending. Preserve the separate recipient review, explicit send confirmation and
+delivery safeguards; this request is not approval to send real invitations during
+development or to replay uncertain deliveries.
+
+Invitation entry should prioritize account creation for new recipients so they
+can choose their own passwords; sign-in is secondary for existing accounts.
+
+**Why:** The user explicitly asked that invitations to create accounts lead to
+account creation rather than login, so recipients can create their own passwords.
+
+**How to apply:** Preserve the invitation through authentication and return to
+explicit acceptance with the matching verified account. Do not assign passwords,
+auto-accept access or introduce an extra password gate for already authenticated
+users.

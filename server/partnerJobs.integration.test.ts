@@ -79,6 +79,23 @@ test("partner-to-Operations reports are scoped, nonblocking, versioned, private 
   let key = 0;
   const envelope = (job: any) => ({ key: `stable-key-${++key}`, expectedCompanyId: job.companyId, expectedAssignmentId: job.assignmentId, expectedVersion: job.version });
   try {
+    // Administrative activation bypasses profile setup only, not live authority.
+    await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: false }).where(eq(moverProfiles.id, p.id));
+    assert.equal((await api("/partner/services")).status, 403);
+    const directActor = { userId: actors.owner, companyId: p.id, membershipId: memberships.owner };
+    await assert.rejects(partnerJobDetail(s.id, directActor), { status: 403 });
+    await db.update(moverProfiles).set({ operatingToolsOverride: true }).where(eq(moverProfiles.id, p.id));
+    assert.equal((await partnerJobDetail(s.id, directActor)).id, s.id);
+    await db.update(partnerCompanyMemberships).set({ status: "suspended" }).where(eq(partnerCompanyMemberships.id, memberships.owner));
+    await assert.rejects(partnerJobDetail(s.id, directActor), { status: 403 });
+    await db.update(partnerCompanyMemberships).set({ status: "active" }).where(eq(partnerCompanyMemberships.id, memberships.owner));
+    await db.update(moverProfiles).set({ partnerStatus: "suspended" }).where(eq(moverProfiles.id, p.id));
+    await assert.rejects(partnerJobDetail(s.id, directActor), { status: 403 });
+    await db.update(moverProfiles).set({ partnerStatus: "approved" }).where(eq(moverProfiles.id, p.id));
+    await assert.rejects(partnerJobDetail(s.id, directActor), { status: 403 }, "override is effective only while active");
+    await db.update(moverProfiles).set({ partnerStatus: "active" }).where(eq(moverProfiles.id, p.id));
+    // Keep incomplete setup + override throughout the existing command, revocation,
+    // version, payment, reassignment and privacy coverage below.
     const active = await ok(await api("/partner/services"));
     assert.deepEqual(active.jobs.map((j: any) => j.id), [s.id]);
     assert.deepEqual(active.counts, { active: 1, history: 0 });
