@@ -48,7 +48,7 @@ async function companyAdministrator(tx: any, req: any) {
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id));
    if (!membership || !company?.isActive || !["partner", "both"].includes(company.classification) || profile?.partnerStatus !== "active")
     throw new TeamError("Active approved company owner or administrator required / Se requiere propietario o administrador de empresa habilitada", 403);
-   if (!companyProfileSetup(profile).complete)
+   if (!profile.operatingToolsOverride && !companyProfileSetup(profile).complete)
     throw new TeamError("Complete company setup before managing access / Completa la configuración de la empresa antes de administrar accesos", 403);
   if (req.body?.expectedCompanyId !== req.company.id) throw new TeamError("Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor");
 }
@@ -135,7 +135,8 @@ export function registerPartnerTeamRouter() {
     const personnelAvailable = await partnerPersonnelSchemaReady();
     const setup = { ...companyProfileSetup(req.company),
       isOwner: req.companyMembership.role === "owner",
-      approved: req.company.partnerStatus === "active" };
+      approved: req.company.partnerStatus === "active",
+      administrativeOverride: req.company.partnerStatus === "active" && req.company.operatingToolsOverride === true };
     const rows = await db.select({ membership: { ...partnerMembershipAccountColumns,
       personnelId: personnelAvailable ? partnerCompanyMemberships.personnelId : sql<string | null>`null` },
       user: { id: users.id, email: users.email, fullName: users.fullName, firstName: users.firstName, lastName: users.lastName } })

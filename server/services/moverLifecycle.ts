@@ -52,7 +52,7 @@ export async function lockMoverLifecycle(tx: any, id: string) {
 }
 /** Lock the live authority rows through commit. Missing definitions never grant access.
  * No legacy document-review flag, company module or impersonated identity is a waiver grant. */
-export async function requireMoverAuthority(tx: any, actor: MoverActor, waiver = false) {
+export async function requireMoverAuthority(tx: any, actor: MoverActor, waiver = false, administrativeActivation = false) {
   if (actor.impersonating) throw new MoverLifecycleError("Non-impersonating administrator required", 403);
   const [user] = await tx.select().from(users).where(eq(users.id, actor.userId)).for("share");
   const roles = await tx.select().from(userRoles).where(eq(userRoles.userId, actor.userId)).for("share");
@@ -67,7 +67,9 @@ export async function requireMoverAuthority(tx: any, actor: MoverActor, waiver =
   const keys = modules.map((m: any) => m.moduleKey);
   const superadmin = selected === "super_admin" && keys.length === 1 && keys[0] === "*";
   if (!superadmin && (waiver || keys.some((key: string) => !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(key)) ||
-      keys.includes("module:role_management") || !keys.includes(PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE)))
+      keys.includes("module:role_management") || !(administrativeActivation
+        ? keys.includes("module:companies")
+        : keys.includes(PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE))))
     throw new MoverLifecycleError(waiver ? "Only a current superadmin can change document waivers" : "Lifecycle permission required", 403);
 }
 export async function lifecycleHistory(id: string, tx: any = db) {
@@ -123,6 +125,7 @@ export async function transitionMover(id: string, actor: MoverActor, raw: unknow
     const [updated] = await tx.update(moverProfiles).set({
       partnerStatus: lifecycleProjection[next], partnerStatusNote: input.reason,
       partnerStatusUpdatedAt: new Date(), updatedAt: new Date(),
+      operatingToolsOverride: false,
       // Compatibility only, never document evidence or a readiness authority.
       verified: next === "active",
     }).where(eq(moverProfiles.id, id)).returning();

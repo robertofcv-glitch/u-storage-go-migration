@@ -74,7 +74,7 @@
 - [Submit before storage reservation](storage-submit-first.md) — save moving requests before optional rental exits; receipt authority is narrow and handoff must not mutate frozen evidence.
 - [All-user draft discard](all-user-draft-discard.md) — superadmin scope includes eligible customer drafts; preserve history and ordinary assisted creator-only access.
 - [Assisted origin intent](assisted-origin-intent.md) — show assisted capture and its authenticated creator; never fabricate marketing details or acknowledge dropped origin history.
-- [Unified Mover supply workspace](mover-supply-workspace-intent.md) — one onboarding hub; superadmin-only waivers, company approval separate from readiness, finance visibility first.
+- [Unified Mover supply workspace](mover-supply-workspace-intent.md) — admin bypass belongs to Activate partner, not a separate tools switch; retain document evidence and job-specific safeguards.
 - [Quote navigation intent](quote-navigation-intent.md) — separate sidebar pages were explicitly chosen over tabs or stacked panels; capture URLs and commercial authority stay independent.
 - [Workspace visible width](workspace-layout-intent.md) — use the full visible area beside the sidebar; the narrow, right-offset Sales refresh was explicitly rejected.
 - [Mover quality boundaries](mover-quality-intent.md) — internal follow-up is not scoring or penalties; missing evidence and historical assignment attribution stay explicit.

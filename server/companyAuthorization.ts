@@ -83,13 +83,14 @@ export function requireCompanyPermission(permission: CompanyPermission) {
       if (["suspended", "inactive", "deactivated"].includes(active.company.partnerStatus || "")) {
         return res.status(403).json({ message: "This company is not active" });
       }
-      if (["own:read", "assigned-jobs:read"].includes(permission) && active.company.partnerStatus !== "active")
+      const operatingOverride = active.company.partnerStatus === "active" && active.company.operatingToolsOverride === true;
+      if (!operatingOverride && ["own:read", "assigned-jobs:read"].includes(permission) && active.company.partnerStatus !== "active")
         return res.status(403).json({ message: "Operational access requires an active approved company" });
-      if (["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") &&
+      if (!operatingOverride && ["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") &&
           !["company:read", "company:manage"].includes(permission)) {
         return res.status(403).json({ message: "This company must be approved before using operational tools" });
       }
-      if (["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission) &&
+      if (!operatingOverride && ["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission) &&
           active.company.onboardingComplete !== true) {
         return res.status(403).json({ message: "Complete the company onboarding profile before using operational tools" });
       }

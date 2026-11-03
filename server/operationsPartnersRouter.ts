@@ -14,6 +14,7 @@ import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse 
 import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
 import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
+import { readMoverOperatingAccess, setMoverOperatingAccess } from "./services/moverOperatingAccess";
 import { registerMoverFinanceRouter } from "./moverFinanceRouter";
 import { operationsResourcesRouter } from "./operationsResourcesRouter";
 import { assessPartnerCapacity } from "./services/partnerCapacity";
@@ -64,11 +65,16 @@ export function registerOperationsPartnersRouter() {
   router.get("/admin/operations/partners/:id/lifecycle", async (req, res) => {
     const [profile] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
     if (!profile) return res.status(404).json({ message: "Mover not found" });
-    res.json({ history: await lifecycleHistory(profile.id) });
+    res.json({ history: await lifecycleHistory(profile.id), activation: await readMoverOperatingAccess(profile.id) });
   });
   router.post("/admin/operations/partners/:id/lifecycle", async (req, res) => {
-    try { res.json(await transitionMover(req.params.id, actor(req), req.body)); }
-    catch (error) { lifecycleError(res, error); }
+    try { res.json(req.body?.bypassRequirements === true
+      ? await setMoverOperatingAccess(req.params.id, actor(req), req.body)
+      : await transitionMover(req.params.id, actor(req), req.body)); }
+    catch (error) {
+      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({ message: error.message });
+      lifecycleError(res, error);
+    }
   });
   router.post("/admin/operations/partners/:id/document-waivers", async (req, res) => {
     try { res.json(await changeDocumentWaiver(req.params.id, actor(req), req.body)); }

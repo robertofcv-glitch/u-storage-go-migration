@@ -265,6 +265,7 @@ export const moverProfiles = pgTable("mover_profiles", {
   rating: decimal("rating", { precision: 3, scale: 2 }),
   totalJobs: integer("total_jobs").default(0),
   onboardingComplete: boolean("onboarding_complete").default(false),
+  operatingToolsOverride: boolean("operating_tools_override").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

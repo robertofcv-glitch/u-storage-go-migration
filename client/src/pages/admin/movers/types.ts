@@ -37,5 +37,5 @@ export type MoverProfile = {
   operatingTimezone: string | null; serviceCapabilities: string[] | null; travelBufferMinutes: number | null;
   turnaroundBufferMinutes: number | null;
 };
-export type ProfileResponse = { profile: MoverProfile; owner: Owner; companyId: string | null; unavailableFields?: string[] };
+export type ProfileResponse = { profile: MoverProfile & { onboardingComplete?: boolean | null }; owner: Owner; companyId: string | null; unavailableFields?: string[] };
 export type CommitmentsResponse = Commitments;

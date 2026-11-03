@@ -9,7 +9,22 @@ Consolidate the administrative Movers and Mover document sections into one onboa
 
 **How to apply:** Reuse the same Mover/resource/sourcing identities and manage the lifecycle as one coherent workspace, not another isolated company list or a second allocation system. Preserve historical commitments and existing account/authority boundaries.
 
-Only superadmins may bypass document requirements. Company approval is separate from operational readiness. Initial Finance scope is visibility and reconciliation, not payout execution.
+Only superadmins may grant document-evidence waivers. Company approval is separate from operational readiness, with the current administrative activation exception below. Initial Finance scope is visibility and reconciliation, not payout execution.
+
+For current rollout, Operations admins need a simple **Activate partner** toggle
+in the existing activation flow. It must activate the company itself and thereby
+unlock its authorized team's operating tools, bypassing normal profile/document
+requirements. It must not be a separate “enable operating tools” feature.
+The robust third-party onboarding flow is deferred. This does not grant authority
+to fabricate approved documents, grant membership permissions or release payouts.
+
+**Why:** The user requested a simple activation toggle and explicitly corrected
+the separate operating-tools interpretation: “treat as part of the activation
+flow.. not a new thing”.
+
+**How to apply:** Persist the bypass as evidence of the ordinary activation
+decision; turning activation off deactivates the partner. Keep technical failures,
+suspended identities and job-specific/financial safeguards explicit.
 
 **Why:** These are the owner's explicit answers when choosing the governing policies for this redesign.
 

@@ -16,7 +16,8 @@ export function OperationalSetupNotice({ access, destination }: { access: Operat
         ? (es ? "Puedes consultar la información básica disponible. Cada acción requiere sus propios permisos y requisitos técnicos." : "You can view the available basic information. Each action still requires its own permissions and technical prerequisites.")
         : (es ? "La consulta operativa requiere acceso de empresa y aprobación vigente." : "Operational viewing requires company access and current approval.")}</p>
       {!access.approved && <p>{es ? "La empresa necesita aprobación activa de la plataforma. Guardar el perfil no aprueba ni reactiva la empresa." : "The company needs active platform approval. Saving the profile does not approve or reactivate the company."}</p>}
-      {access.setup && !access.setup.complete && <div className="space-y-2">
+      {access.administrativeOverride && <p>{es ? "Herramientas habilitadas por administración. Los requisitos de perfil y aprobación están exceptuados; los permisos y controles técnicos siguen vigentes." : "Tools enabled by administration. Profile and approval prerequisites are bypassed; permissions and technical checks still apply."}</p>}
+      {access.setup && !access.setup.complete && !access.administrativeOverride && <div className="space-y-2">
         <p>{es ? "Los cambios de flota, personal, disponibilidad y despacho requieren completar el perfil, además de aprobación y permisos." : "Fleet, personnel, availability and dispatch changes require profile completion as well as approval and permissions."}</p>
         <p>{access.setup.needsReconciliation
           ? (es ? "El perfil cumple los requisitos, pero falta confirmar su finalización. Revisa y guarda explícitamente el perfil existente." : "The profile meets the requirements, but completion has not been confirmed. Review and explicitly save the existing profile.")

@@ -64,7 +64,7 @@ test("unified Mover profile keeps canonical ownership, validation and optional r
     assert.equal((await request(`/${profile.id}/lifecycle`, undefined, true)).status, 403);
     for (const invalid of [
       { companyName: " " }, { companyName: "x".repeat(201) }, { ownerUserId: outsider.id },
-      { userId: outsider.id }, { partnerStatus: "active" }, { verified: true }, { onboardingComplete: true },
+      { userId: outsider.id }, { partnerStatus: "active" }, { verified: true }, { onboardingComplete: false },
       { operatingTimezone: "not-a-zone" }, { fleetSize: -1 }, { serviceAreas: ["CDMX", 1] }, { travelBufferMinutes: 1441 },
     ]) assert.equal((await request(`/${profile.id}/profile`, invalid)).status, 400);
     const saved = await request(`/${profile.id}/profile`, { companyName: " Workspace saved ", serviceAreas: ["CDMX"],
@@ -75,6 +75,15 @@ test("unified Mover profile keeps canonical ownership, validation and optional r
     const [canonical] = await db.select().from(companies).where(eq(companies.id, company.id));
     assert.equal(canonical.name, "Workspace saved");
     assert.equal(canonical.ownerUserId, canonicalOwner.id);
+    assert.equal((await request(`/${profile.id}/profile`, { onboardingComplete: true }, true)).status, 403,
+      "completion retains the Operations authorization boundary");
+    const completed = await request(`/${profile.id}/profile`, { onboardingComplete: true });
+    assert.equal(completed.status, 200, await completed.clone().text());
+    const completion = (await completed.json()).profile;
+    assert.equal(completion.onboardingComplete, true, "explicit completion works without changing business facts");
+    assert.equal(completion.partnerStatus, "documents_review", "completion never approves the company");
+    assert.equal((await request(`/${profile.id}/profile`, { companyName: " ", onboardingComplete: true })).status, 400,
+      "completion cannot certify an invalid profile");
     const [unchanged] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, other.id));
     assert.equal(unchanged.companyName, "Other company");
     assert.equal((await request(`/legacy/${profile.id}`)).status, 200);

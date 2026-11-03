@@ -16,12 +16,13 @@ export function useOperationalSetup(staffView = false) {
     && !!grants && (Array.isArray(grants) ? grants.includes(permission) || grants.includes("*") : !!grants[permission] || !!grants["*"]);
   const setup = data ? data.setup || companyProfileSetup(data.company) : undefined;
   const status = data?.company.partnerStatus;
+  const administrativeOverride = status === "active" && data?.company.operatingToolsOverride === true;
   const approved = status === "active";
   const canRead = staffView || !!data && hasRole("company:read")
     && !["suspended", "inactive"].includes(status || "");
-  const can = (permission: PartnerPermission) => canRead && approved && hasRole(permission) && !!setup?.complete;
+  const can = (permission: PartnerPermission) => canRead && approved && hasRole(permission) && (administrativeOverride || !!setup?.complete);
   return {
-    staffView, setup, approved, canRead, can, hasRole,
+    staffView, setup, approved, administrativeOverride, canRead, can, hasRole,
     canComplete: hasRole("company:manage") && !["suspended", "inactive"].includes(status || ""),
     companyId: membership.active?.company.id || "",
     loading: !staffView && details.isLoading,

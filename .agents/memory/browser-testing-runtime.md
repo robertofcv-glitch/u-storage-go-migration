@@ -16,6 +16,15 @@ failures from application regressions. Type checking can run independently.
 
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 
+For server-confirmed controlled switches, click and wait for the saved-state
+acknowledgment before asserting the checked state.
+
+**Why:** Playwright's checkbox helper expects an immediate state change, whereas
+an intentionally non-optimistic switch changes only after the server commits.
+
+**How to apply:** Preserve persistence and failure assertions; do not add
+optimistic UI merely to satisfy the checkbox helper.
+
 For zoom-equivalent screenshots, configure the browser context's layout viewport
 and device scale together rather than overriding device metrics only through CDP.
 

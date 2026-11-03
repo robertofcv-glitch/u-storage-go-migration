@@ -117,6 +117,16 @@ export function ProfileSection({ id, scope, companyName }: { id: string; scope: 
     <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="workspace-kicker">{es?"Perfil canónico":"Canonical profile"}</p><h2 className="mt-1 text-2xl">{es?"Información general y cobertura":"General information & coverage"}</h2><p className="mt-1 text-sm text-muted-foreground">{es?"Los cambios se guardan en el perfil operativo de la empresa.":"Changes save to the mover's canonical operational profile."}</p></div><div className="flex gap-2"><Button variant="outline" onClick={() => { setDraft(serialize(profile)); setSaved(false); }} disabled={mutation.isPending||!dirty}>{es?"Descartar":"Discard"}</Button><Button onClick={save} disabled={mutation.isPending||!dirty}>{mutation.isPending?(es?"Guardando…":"Saving…"):(es?"Guardar perfil":"Save profile")}</Button></div></div>
     {mutation.isError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">{es?"No se pudo guardar el perfil.":"Profile could not be saved."} {mutation.error.message}</p>}
     {saved && <p role="status" className="text-sm text-emerald-800">{es?"Perfil guardado.":"Profile saved."}</p>}
+    <section className="space-y-3 rounded-xl border bg-card p-4">
+      <h3 className="font-semibold">{es ? "Confirmar perfil para aprobación" : "Confirm profile for approval"}</h3>
+      <p className="text-sm text-muted-foreground">{profile.onboardingComplete
+        ? (es ? "La finalización del perfil está confirmada. La activación de la empresa se administra desde el Resumen." : "Profile completion is confirmed. Company activation is managed in Overview.")
+        : (es ? "Revisa los datos y confirma explícitamente la finalización. Esto no aprueba documentos ni activa la empresa." : "Review the details and explicitly confirm completion. This does not approve documents or activate the company.")}</p>
+      {!profile.onboardingComplete && <Button disabled={mutation.isPending || unavailableFields.includes("onboardingComplete") || !draft.companyName.trim() || draft.companyName.trim().length > 200}
+        onClick={() => mutation.mutate({ ...changedFields, onboardingComplete: true })}>
+        {mutation.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar y confirmar perfil completo" : "Save and confirm profile complete")}
+      </Button>}
+    </section>
     {unavailableFields.length > 0 && <p role="status" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">{es ? "Algunos campos opcionales no están preparados en este entorno y no se pueden editar. El resto del perfil sigue disponible." : "Some optional fields are not prepared in this environment and cannot be edited. The rest of the profile remains available."}</p>}
     <Card><CardHeader><CardTitle>{es?"Contacto y negocio":"Business and contact"}</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
       {fields.map(([key,label,type])=><div key={key} className="space-y-1.5"><Label htmlFor={`profile-${key}`}>{label}</Label><Input id={`profile-${key}`} disabled={unavailableFields.includes(key)} type={type} min={type==="number"?0:undefined} step="1" value={draft[key as ProfileField]} onChange={(e)=>onChange(key as ProfileField,e.target.value)} /></div>)}

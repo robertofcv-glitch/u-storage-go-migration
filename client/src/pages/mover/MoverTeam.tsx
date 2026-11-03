@@ -40,7 +40,7 @@ type Person = {
 type TeamMember = { membership: Membership; user: { id: string; email: string | null; fullName: string | null; firstName?: string | null; lastName?: string | null } | null };
 type Commitment = { crewId: string; assignmentId: string; startsAt: string; endsAt: string };
 type TeamData = {
-  setup?: ReturnType<typeof companyProfileSetup> & { isOwner: boolean; approved: boolean };
+  setup?: ReturnType<typeof companyProfileSetup> & { isOwner: boolean; approved: boolean; administrativeOverride?: boolean };
   members: TeamMember[];
   pendingInvitations?: TeamMember[];
   personnel: Person[];
@@ -378,7 +378,7 @@ export default function MoverTeam() {
   const personnelAvailable = team.data?.personnelAvailable !== false;
   const personnelSetupMessage = personnelSetupReason(team.data, es);
   const setup = team.data?.setup;
-  const teamReady = !team.isError && !team.isLoading && !!setup?.complete && setup.approved && setup.isOwner;
+  const teamReady = !team.isError && !team.isLoading && !!setup && (setup.complete || setup.administrativeOverride) && setup.approved && isOwner;
 
   return <div className="mx-auto w-full max-w-6xl space-y-6">
     <header className="overflow-hidden rounded-2xl bg-[#382443] text-white">
@@ -391,7 +391,7 @@ export default function MoverTeam() {
       </div>
     </header>
     {team.data && !setup && <p role="alert" className="rounded-xl border p-4 text-sm">{es ? "No se pudieron verificar los requisitos de la empresa. Actualiza el equipo antes de invitar." : "Company requirements could not be verified. Refresh the team before inviting."}<Button variant="outline" onClick={() => void team.refetch()}>{es ? "Reintentar" : "Retry"}</Button></p>}
-    {setup && (!setup.complete || !setup.approved || !setup.isOwner) && <section role="status" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
+    {setup && (!(setup.complete || setup.administrativeOverride) || !setup.approved || !isOwner) && <section role="status" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
       <h2 className="font-semibold">{es ? "Requisitos para administrar accesos" : "Requirements for managing access"}</h2>
       {!isOwner && <p>{es ? "Solo un propietario o administrador activo puede invitar o administrar accesos. Solicita ayuda al administrador." : "Only an active owner or administrator can invite or manage access. Ask an administrator for help."}</p>}
       {!setup.approved && <p>{es ? "La empresa necesita aprobación activa de la plataforma. Guardar el perfil no aprueba la empresa." : "The company needs active platform approval. Saving the profile does not approve the company."}</p>}

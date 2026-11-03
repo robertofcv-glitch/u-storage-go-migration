@@ -3,13 +3,15 @@ import { z } from "zod";
 import { db, getAccountDatabase } from "../db";
 import { activityLogs, companies, moverProfiles, users } from "@shared/schema";
 import { isValidTimezone } from "@shared/timezone";
+import { companyProfileSetup } from "@shared/companyProfileSetup";
 
 const nullableText = z.string().max(10000).nullable();
 const list = z.array(z.string().max(200)).max(200).nullable();
 const count = z.number().int().min(0).max(10000).nullable();
-/** The workspace edits company facts, never account identity or approval evidence. */
+/** Explicit profile completion is separate from lifecycle/document approval. */
 export const moverWorkspaceProfileInput = z.object({
   companyName: z.string().trim().min(1).max(200).optional(),
+  onboardingComplete: z.literal(true).optional(),
   businessEmail: nullableText.optional(), contactPhone: nullableText.optional(),
   contactWhatsApp: nullableText.optional(), website: nullableText.optional(),
   description: nullableText.optional(), taxId: nullableText.optional(),
@@ -63,9 +65,11 @@ export async function updateMoverWorkspaceProfile(id: string, actorId: string, r
     // classification while synchronizing the two existing name projections.
     const [company] = await tx.select({ id: companies.id }).from(companies)
       .where(eq(companies.moverProfileId, id)).for("update");
-    const [profile] = await tx.select({ id: moverProfiles.id }).from(moverProfiles)
+    const [profile] = await tx.select({ id: moverProfiles.id, companyName: moverProfiles.companyName }).from(moverProfiles)
       .where(eq(moverProfiles.id, id)).for("update");
     if (!profile) throw new MoverWorkspaceError("Mover not found", 404);
+    if (input.onboardingComplete && !companyProfileSetup({ ...profile, ...input }).complete)
+      throw new MoverWorkspaceError("Review a valid company name before completing the profile", 400);
     const updatedAt = new Date();
     await tx.update(moverProfiles).set({ ...input, updatedAt }).where(eq(moverProfiles.id, id));
     if (company && input.companyName !== undefined)

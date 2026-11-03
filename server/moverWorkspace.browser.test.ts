@@ -49,10 +49,13 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
+  let releaseHeldRead: (() => void) | undefined;
   try {
     for (const lang of ["en", "es"]) for (const width of [1280, 390]) {
       const es = lang === "es", page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(15000);
+      // Cold Vite compilation is distinct from the interaction timeout.
+      page.setDefaultNavigationTimeout(45000);
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       const partners = [
@@ -108,16 +111,24 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
           return route.fulfill({ json: row });
         }
         if (feature === "lifecycle") {
+          const activation = () => ({ enabled: partner.partnerStatus === "active",
+            bypassed: profiles[id].operatingToolsOverride === true, available: true,
+            updatedAt: profiles[id].updatedAt || "2026-11-03T00:00:00.000Z" });
           if (method === "POST") {
             const body = route.request().postDataJSON();
             assert.equal(body.expectedVersion, lifecycleVersion);
-            assert.equal(body.action, "start_review");
+            assert.equal(body.bypassRequirements, true);
+            assert.ok(["activate", "deactivate"].includes(body.action));
+            assert.equal(body.expectedUpdatedAt, activation().updatedAt);
             assert.ok(body.reason.trim());
             lifecycleVersion++;
-            partner.partnerStatus = "documents_review"; partner.lifecycle = "under_review";
-            return route.fulfill({ json: { lifecycle: partner.lifecycle, version: lifecycleVersion } });
+            const enabled = body.action === "activate";
+            profiles[id].operatingToolsOverride = enabled;
+            profiles[id].updatedAt = new Date().toISOString();
+            partner.partnerStatus = enabled ? "active" : "inactive"; partner.lifecycle = enabled ? "active" : "deactivated";
+            return route.fulfill({ json: { lifecycle: partner.lifecycle, version: lifecycleVersion, activation: activation() } });
           }
-          return route.fulfill({ json: { history: { available: true, commandsAvailable: true, version: lifecycleVersion } } });
+          return route.fulfill({ json: { history: { available: true, commandsAvailable: true, version: lifecycleVersion }, activation: activation() } });
         }
         if (feature === "profile") {
           if (profileDenied) return route.fulfill({ status: 403, json: {} });
@@ -131,7 +142,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
           }
           if (holdNext && id === "a") {
             holdNext = false; readStarted?.();
-            await new Promise<void>(resolve => { pendingRead = resolve; });
+            await new Promise<void>(resolve => { pendingRead = resolve; releaseHeldRead = resolve; });
           }
           return route.fulfill({ json: { profile: profiles[id], companyId: partner.companyId, unavailableFields: ["operatingTimezone"],
             owner: { id: `owner-${id}`, fullName: `Synthetic owner ${id}`, email: `owner-${id}@example.test` } } }).catch(() => {});
@@ -183,10 +194,19 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       await page.getByRole("link", { name: /Synthetic Mover A/ }).first().click();
       const shell = await page.getByTestId("persistent-shell").elementHandle();
       assert.equal(new URL(page.url()).searchParams.get("q"), "CDMX");
-      await page.getByLabel(es ? "Motivo del cambio" : "Reason for change", { exact: true }).fill("Scoped onboarding review");
-      await page.getByRole("button", { name: es ? "Aplicar cambio de etapa" : "Apply lifecycle change", exact: true }).click();
-      await page.getByText(es ? "Etapa actualizada." : "Lifecycle updated.", { exact: true }).waitFor();
-      assert.equal(partners[0].lifecycle, "under_review");
+      const activation = page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true });
+      console.info(`Checking partner activation: ${lang}, ${width}px`);
+      await activation.click();
+      await page.getByText(es ? "Partner activado. Su equipo autorizado puede utilizar las herramientas operativas." : "Partner activated. Its authorized team can use operating tools.", { exact: true }).waitFor();
+      assert.equal(partners[0].partnerStatus, "active", "activation uses the existing partner lifecycle");
+      assert.equal(profiles.a.operatingToolsOverride, true);
+      await activation.click();
+      await page.getByText(es ? "Partner desactivado. Se mantienen los registros y compromisos existentes." : "Partner deactivated. Existing records and commitments are retained.", { exact: true }).waitFor();
+      assert.equal(partners[0].partnerStatus, "inactive");
+      await activation.click();
+      await page.getByText(es ? "Partner activado. Su equipo autorizado puede utilizar las herramientas operativas." : "Partner activated. Its authorized team can use operating tools.", { exact: true }).waitFor();
+      assert.equal(partners[0].lifecycle, "active");
+      console.info(`Partner activation confirmed: ${lang}, ${width}px`);
       await page.getByRole("switch", { name: es ? "Elegible para nuevas oportunidades" : "Eligible for new opportunities" }).check();
       await page.getByRole("button", { name: es ? "Guardar configuración" : "Save configuration", exact: true }).click();
       await page.getByRole("status").filter({ hasText: es ? "Configuración guardada" : "Configuration saved" }).waitFor();
@@ -200,6 +220,10 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       await page.getByRole("button", { name: es ? "Guardar perfil" : "Save profile" }).click();
       await page.getByRole("status").filter({ hasText: es ? "Perfil guardado" : "Profile saved" }).waitFor();
       assert.equal(writes, 1);
+      await page.getByRole("button", { name: es ? "Guardar y confirmar perfil completo" : "Save and confirm profile complete", exact: true }).click();
+      await page.getByText(es ? "La finalización del perfil está confirmada." : "Profile completion is confirmed.", { exact: false }).waitFor();
+      assert.equal(profiles.a.onboardingComplete, true);
+      assert.equal(partners[0].partnerStatus, "active", "profile completion does not rewrite activation");
       await page.getByRole("heading", { name: "Saved canonical Mover", exact: true }).waitFor();
       await page.reload();
       assert.equal(await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).inputValue(), "Saved canonical Mover");
@@ -298,7 +322,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       holdNext = true;
       const started = new Promise<void>(resolve => { readStarted = resolve; });
       await page.goto(`${base}${path}/a?lang=${lang}&section=general`);
-      await started;
+      await Promise.race([started, new Promise((_, reject) => setTimeout(() => reject(new Error("Held profile read did not start")), 15000))]);
       await page.goto(`${base}${path}/b?lang=${lang}&section=general`);
       await page.getByLabel(es ? "Nombre legal" : "Company name", { exact: true }).waitFor();
       pendingRead?.();
@@ -311,6 +335,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       await page.close();
     }
   } finally {
+    releaseHeldRead?.();
     await browser.close(); await vite.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
