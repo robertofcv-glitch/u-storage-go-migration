@@ -5,6 +5,7 @@ import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 import { quoteAuditContext } from "./quoteAuditContext";
 import { hasQuoteWriteScope } from "./quotePersistenceContext";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -21,6 +22,9 @@ if (!process.env.DATABASE_URL) {
 
 // Every pool in this process must use the same startup-selected target.
 const connectionString = process.env.DATABASE_URL;
+// Opaque process-local reference for this startup-selected database. It is not
+// derived from the URL, credentials, host, database name or business data.
+export const databaseTargetReference = randomUUID();
 export const pool = new Pool({
   connectionString,
   // The restored source remains read-only even for incidental public telemetry.

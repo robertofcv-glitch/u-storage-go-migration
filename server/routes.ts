@@ -125,10 +125,11 @@ import { loadClaraContext, timeClaraStage } from "./services/claraContext";
 import { claraAncillaryStateInput, customerAncillaryChoices } from "@shared/claraAncillary";
 import { claraAncillaryPrompt, loadClaraAncillary, validateClaraAncillaryChanges } from "./services/claraAncillary";
 import { logEvent } from "./privateLogging";
+import { createLeadReportDiagnostics } from "./leadReportDiagnostics";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { leadReportFiltersSchema } from "@shared/leadGeneratorReport";
-import { getLeadGeneratorReport, leadReportDependencyReason } from "./services/leadGeneratorReport";
+import { getLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
@@ -4354,11 +4355,12 @@ export async function registerRoutes(
     res.set("Cache-Control", "no-store");
     const filters = leadReportFiltersSchema.safeParse(req.query);
     if (!filters.success) return res.status(400).json({ code: "INVALID_LEAD_REPORT_FILTERS" });
+    const diagnostics = createLeadReportDiagnostics();
     try {
-      res.json(await getLeadGeneratorReport(getCallerUserId(req)!, filters.data));
+      res.json(await getLeadGeneratorReport(getCallerUserId(req)!, filters.data, diagnostics));
     } catch (error) {
-      logEvent("quote.list_failed", { error, stage: "lead-generator-report", status: 503 }, "error");
-      res.status(503).json({ code: "LEAD_REPORT_UNAVAILABLE", reason: leadReportDependencyReason(error),
+      res.status(503).json({ code: "LEAD_REPORT_UNAVAILABLE", reason: diagnostics.failureReason(error),
+        supportReference: diagnostics.supportReference,
         message: "Submission cohort and attribution could not be verified. No data was changed." });
     }
   });

@@ -88,7 +88,6 @@ export default function AdminCommercialOverview() {
     <main className="sales-workspace sales-workspace-page w-full space-y-6 pb-10 text-[#293d34]">
       <header className="flex flex-col gap-5 border-b border-[#d9dfd7] pb-5 md:flex-row md:items-end md:justify-between">
         <div className="max-w-2xl">
-          <p className="workspace-kicker">{spanish ? "Relok · espacio comercial" : "Relok · sales workspace"}</p>
           <h1 ref={heading} tabIndex={-1} className="mt-1 font-semibold tracking-tight text-3xl sm:text-[2.1rem]">{spanish ? "Resumen comercial" : "Commercial overview"}</h1>
           <p className="mt-2 text-sm leading-6 text-[#657269]">{spanish ? "Evidencia compartida para reconocer el avance, no para calcular comisiones." : "Shared evidence to recognize progress—not to calculate commissions."}</p>
         </div>
@@ -126,6 +125,9 @@ export default function AdminCommercialOverview() {
         <p className="mt-1 text-sm text-[#745c53]">{(report.error as { reason?: string })?.reason === "schema_or_access_required"
           ? (spanish ? "Se requiere revisar el esquema o acceso a la base de datos. No se muestran ceros ni posiciones sin evidencia." : "Database schema or access needs review. Missing evidence is not shown as zero or a rank.")
           : (spanish ? "No mostramos cifras guardadas de otra sesión o persona. Intenta actualizar." : "Saved figures from another person or session are never shown. Try refreshing.")}</p>
+        {(report.error as { supportReference?: string })?.supportReference && <p className="mt-3 break-all text-xs">
+          {spanish ? "Referencia de soporte" : "Support reference"}: {(report.error as { supportReference?: string }).supportReference}
+        </p>}
         <Button variant="outline" className="mt-4 border-[#bd7259]/50" onClick={retry}><RefreshCw className="mr-2 h-4 w-4" />{spanish ? "Reintentar" : "Retry"}</Button>
       </section> : !report.allowed ? <section role="alert" className="rounded-2xl border border-[#d7ddd4] bg-[#f8f8f2] p-5 text-sm text-[#536159]">{spanish ? "Tu rol activo no tiene acceso al reporte de leads." : "Your active role cannot access the lead report."}</section> : !customValid ? <p role="status" className="rounded-xl border border-[#d7ddd4] bg-[#f8f8f2] p-4 text-sm text-[#657269]">{spanish ? "Selecciona fechas para cargar este periodo." : "Choose dates to load this period."}</p> : !report.report ? <section role="status" className="workspace-skeleton h-48 rounded-2xl" /> : <>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6a766e]">
@@ -187,6 +189,7 @@ export default function AdminCommercialOverview() {
           <p className="mt-1">{spanish ? "Algunos resultados financieros o posteriores al envío no están disponibles. Los datos faltantes se muestran como no disponibles, no como cero; esta vista no representa un ranking completo de resultados." : "Some financial or post-submission outcomes are unavailable. Missing data is shown as unavailable, not zero; this view is not a complete outcome ranking."}</p>
           <p className="mt-2">{spanish ? `Finanzas: ${report.report.coverage.finance === "available" ? "disponible" : "no disponible"} · Resultados: ${report.report.coverage.outcomes === "available" ? "disponibles" : "no disponibles"}` : `Finance: ${report.report.coverage.finance} · Outcomes: ${report.report.coverage.outcomes}`}</p>
           {report.report.coverage.reason === "schema_or_access_required" && <p className="mt-2">{spanish ? "Se requiere revisar el esquema o acceso a la base de datos antes de verificar estos resultados." : "Database schema or access needs review before these results can be verified."}</p>}
+          {report.report.coverage.supportReference && <p className="mt-2 break-all text-xs">{spanish ? "Referencia de soporte" : "Support reference"}: {report.report.coverage.supportReference}</p>}
         </section>}
 
         <section className="rounded-xl border border-[#d7ddd4] bg-[#f8f8f2] p-4">

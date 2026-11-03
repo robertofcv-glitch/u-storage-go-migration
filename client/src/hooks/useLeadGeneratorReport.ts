@@ -70,7 +70,10 @@ export function useLeadGeneratorReport(filters: LeadReportFilters) {
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
         const reason = payload?.reason === "schema_or_access_required" ? payload.reason : "dependency_unavailable";
-        throw Object.assign(new Error("Lead report unavailable"), { status: response.status, reason });
+        const supportReference = typeof payload?.supportReference === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(payload.supportReference)
+          ? payload.supportReference : undefined;
+        throw Object.assign(new Error("Lead report unavailable"), { status: response.status, reason, supportReference });
       }
       const report: unknown = await response.json();
       if (!isLeadGeneratorReport(report)) throw new Error("Lead report response unavailable");

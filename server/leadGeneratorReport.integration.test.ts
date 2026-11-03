@@ -2,6 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
@@ -10,6 +11,7 @@ import { users, quotes, quoteActivityLog, quoteAuditEvents, quoteFinanceEvents, 
 import { leadCohort } from "@shared/leadGeneratorReport";
 import { getLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { installPrivateConsole, requestLogging } from "./privateLogging";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
@@ -18,6 +20,9 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_lead_report_test_secret";
   const now = new Date(), cohort = leadCohort({}, now), submission = new Date(cohort.start);
+  const prerequisiteQuery = sql.raw(await readFile("scripts/inspect-commercial-report-mandatory.sql", "utf8"));
+  assert.ok((await db.execute(prerequisiteQuery)).rows.every(row => row.readable === true),
+    "owner-run schema-only query matches a ready report target");
   const later = new Date(submission.getTime() + 1000), confirmedAt = new Date(now.getTime() - 1000);
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   await db.insert(users).values([
@@ -103,6 +108,9 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
       verification: { status: "verified" } }],
   }));
   const app = express(), server = createServer(app);
+  const logLines: string[] = [];
+  const restoreLogging = installPrivateConsole(line => logLines.push(line));
+  app.use(requestLogging);
   app.use(express.json());
   app.use((req, _res, next) => {
     const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
@@ -150,6 +158,12 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     assert.equal(partial.coverage.finance, "unavailable");
     assert.equal(partial.coverage.reason, "schema_or_access_required");
     assert.equal(partial.employees[0].rank, null);
+    assert.match(partial.coverage.supportReference, /^[0-9a-f-]{36}$/);
+    const receiptFailure = logLines.map(line => JSON.parse(line)).find(entry => entry.supportReference === partial.coverage.supportReference);
+    assert.equal(receiptFailure.stage, "lead-report-receipts");
+    assert.equal(receiptFailure.code, "42P01");
+    assert.deepEqual(receiptFailure.reportDependencies, ["quote_payment_receipts"]);
+    assert.match(receiptFailure.requestId, /^[0-9a-f-]{36}$/);
     await db.execute(sql`alter table synthetic_missing_receipts rename to quote_payment_receipts`);
     await db.execute(sql`alter table service_physical_completions rename to synthetic_missing_outcomes`);
     const incomplete = await (await request(path)).json();
@@ -158,15 +172,77 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     assert.equal(incomplete.coverage.outcomes, "unavailable");
     await db.execute(sql`alter table synthetic_missing_outcomes rename to service_physical_completions`);
     await db.execute(sql`alter table quote_audit_events rename to synthetic_missing_attribution`);
+    const missingEvidence = (await db.execute(prerequisiteQuery)).rows.filter(row => row.readable !== true);
+    assert.ok(missingEvidence.length > 0);
+    assert.ok(missingEvidence.every(row => String(row.dependency).startsWith("quote_audit_events.") && row.table_exists === false));
     const unavailable = await request(path);
     assert.equal(unavailable.status, 503);
-    assert.equal((await unavailable.json()).reason, "schema_or_access_required");
+    const unavailableBody = await unavailable.json();
+    assert.equal(unavailableBody.reason, "schema_or_access_required");
+    assert.match(unavailableBody.supportReference, /^[0-9a-f-]{36}$/);
+    const mandatoryFailure = logLines.map(line => JSON.parse(line)).find(entry => entry.supportReference === unavailableBody.supportReference);
+    assert.equal(mandatoryFailure.stage, "lead-report-attribution");
+    assert.equal(mandatoryFailure.requestId, unavailable.headers.get("x-request-id"));
+    assert.equal(mandatoryFailure.code, "42P01");
+    assert.equal(mandatoryFailure.databaseTargetReference, receiptFailure.databaseTargetReference);
+    for (const privateValue of ["same-customer", "Synthetic private", "select ", "synthetic_missing_attribution"])
+      assert.equal(JSON.stringify({ logLines, unavailableBody }).includes(privateValue), false, privateValue);
     await db.execute(sql`alter table synthetic_missing_attribution rename to quote_audit_events`);
+    const recovered = await request(path);
+    assert.equal(recovered.status, 200);
+    const recoveredReport = await recovered.json();
+    assert.equal(recoveredReport.personal.leads, 0);
+    assert.equal(recoveredReport.personal.confirmed, 0);
+    assert.equal(recoveredReport.coverage.supportReference, undefined);
+    await db.execute(sql`alter table quotes rename column owner_at_confirmation_id to synthetic_missing_booking`);
+    const missingColumn = await request(path);
+    assert.equal(missingColumn.status, 503);
+    const missingColumnBody = await missingColumn.json();
+    assert.equal(missingColumnBody.reason, "schema_or_access_required");
+    const columnFailure = logLines.map(line => JSON.parse(line)).find(entry => entry.supportReference === missingColumnBody.supportReference);
+    assert.equal(columnFailure.code, "42703");
+    assert.equal(columnFailure.stage, "lead-report-attribution");
+    await db.execute(sql`alter table quotes rename column synthetic_missing_booking to owner_at_confirmation_id`);
+    assert.equal((await request(path)).status, 200, "mandatory column recovery restores the authenticated report");
+    // Rehearse the owner-approved, development-only structural repair. An empty
+    // new audit table cannot backfill history or make optional evidence healthy.
+    const reviewedFoundation = await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8");
+    const auditStart = reviewedFoundation.indexOf("CREATE TABLE IF NOT EXISTS quote_audit_events (");
+    const auditEnd = reviewedFoundation.indexOf("CREATE TABLE IF NOT EXISTS quote_business_actions (", auditStart);
+    assert.ok(auditStart >= 0 && auditEnd > auditStart);
+    const auditOnlyRepair = reviewedFoundation.slice(auditStart, auditEnd);
+    const retainedAuditRows = await db.execute(sql`select count(*)::int as count from quote_audit_events`);
+    await db.execute(sql`alter table quote_audit_events rename to synthetic_saved_audit_history`);
+    await db.execute(sql`alter index quote_audit_quote_time rename to synthetic_saved_audit_index`);
+    await db.execute(sql`alter table quote_payment_receipts rename to synthetic_saved_payment_evidence`);
+    await db.execute(sql`alter table service_physical_completions rename to synthetic_saved_physical_evidence`);
+    assert.equal((await request(path)).status, 503, "missing mandatory history is still unavailable");
+    await db.execute(sql.raw(auditOnlyRepair));
+    const additiveRecovery = await request(path);
+    assert.equal(additiveRecovery.status, 200);
+    const additiveReport = await additiveRecovery.json();
+    assert.equal(additiveReport.personal.leads, 0);
+    assert.equal(additiveReport.team.leads, 5, "retained activity/status evidence is not deleted or backfilled");
+    assert.equal(additiveReport.coverage.finance, "unavailable");
+    assert.equal(additiveReport.coverage.outcomes, "unavailable");
+    assert.equal(additiveReport.team.confirmed, null);
+    assert.equal(additiveReport.team.performed, null);
+    assert.ok(additiveReport.employees.every((row: { rank: number | null }) => row.rank === null));
+    const newAuditRows = await db.execute(sql`select count(*)::int as count from quote_audit_events`);
+    assert.equal(newAuditRows.rows[0].count, 0, "the structural repair creates no historical evidence");
+    await db.execute(sql`drop table quote_audit_events`);
+    await db.execute(sql`alter table synthetic_saved_audit_history rename to quote_audit_events`);
+    await db.execute(sql`alter index synthetic_saved_audit_index rename to quote_audit_quote_time`);
+    assert.equal((await db.execute(sql`select count(*)::int as count from quote_audit_events`)).rows[0].count,
+      retainedAuditRows.rows[0].count, "the retained historical rows survive the rehearsal unchanged");
+    await db.execute(sql`alter table synthetic_saved_payment_evidence rename to quote_payment_receipts`);
+    await db.execute(sql`alter table synthetic_saved_physical_evidence rename to service_physical_completions`);
     await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, role.id));
     assert.equal((await request(path)).status, 403, "selected-role revocation cannot expose team or personal data");
     assert.equal((await request("/api/admin/assisted-quotes/create-access")).status, 403);
   } finally {
     mock.restoreAll();
+    restoreLogging();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await pool.end();
   }

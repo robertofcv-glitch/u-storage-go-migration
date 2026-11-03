@@ -11,6 +11,7 @@ type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "ta
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "pricing.configuration_write_failed" |
+  "lead_report.failed" |
   "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" | "partner.document_operation_failed" |
@@ -48,7 +49,7 @@ export function safeErrorMetadata(error: unknown, depth = 0): Record<string, str
     if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) result.providerStatus = status;
     // Drizzle wraps PostgreSQL errors in cause. Inspect only bounded, allowlisted
     // classification fields; never print nested message, SQL, parameters or stack.
-    if (depth < 3 && value.cause && value.cause !== error) {
+    if (depth < 7 && value.cause && value.cause !== error) {
       const cause = safeErrorMetadata(value.cause, depth + 1);
       if (!result.code && cause.code) result.code = cause.code;
       if (!result.providerStatus && cause.providerStatus) result.providerStatus = cause.providerStatus;
@@ -89,6 +90,7 @@ const authReasons = new Set([
 export function logEvent(event: Event, metadata: {
   error?: unknown; method?: string; route?: string; status?: number;
   supportReference?: string;
+  databaseTargetReference?: string;
   durationMs?: number; requestId?: string; port?: number; stage?: string;
   result?: string; reason?: string; component?: string; missingCount?: number;
   accountMode?: string;
@@ -97,11 +99,14 @@ export function logEvent(event: Event, metadata: {
   resultCount?: number; catalogMode?: string;
   quoteStage?: string;
   missingIdentifiers?: readonly string[];
+  reportDependencies?: readonly string[];
 } = {}, level: "info" | "warn" | "error" = "info"): void {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
   if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
   if (metadata.supportReference && /^[0-9a-f-]{36}$/.test(metadata.supportReference)) record.supportReference = metadata.supportReference;
+  if (["lead_report.failed", "server.started"].includes(event) && metadata.databaseTargetReference &&
+      /^[0-9a-f-]{36}$/.test(metadata.databaseTargetReference)) record.databaseTargetReference = metadata.databaseTargetReference;
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
    if (metadata.stage && (["schema-readiness", "provider-session", "provider-user",
@@ -109,7 +114,8 @@ export function logEvent(event: Event, metadata: {
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
-       || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
+        || (event === "lead_report.failed" && /^lead-report-(transaction|clock|attribution|finance|outcomes|offers|receipts|decisions|events|services|collections|completions|physical)$/.test(metadata.stage))
+        || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
        || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage))
        || (event === "partner.document_operation_failed" && ["document-catalogue", "document-review-library", "document-operation"].includes(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
@@ -119,6 +125,12 @@ export function logEvent(event: Event, metadata: {
         ? quotePersistenceIdentifiers : quoteReadIdentifiers;
     record.missingIdentifiers = [...new Set(metadata.missingIdentifiers)]
       .filter(identifier => allowed.has(identifier)).slice(0, 200);
+  }
+  if (event === "lead_report.failed" && metadata.reportDependencies) {
+    const allowed = new Set(["quotes", "users", "quote_activity_log", "quote_status_history", "quote_audit_events",
+      "quote_offer_revisions", "quote_payment_receipts", "quote_customer_decisions", "quote_finance_events",
+      "operational_services", "service_collections", "quote_service_completions", "service_physical_completions"]);
+    record.reportDependencies = [...new Set(metadata.reportDependencies)].filter(value => allowed.has(value));
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
    if (metadata.reason && (authReasons.has(metadata.reason) || (event.startsWith("quote.budget") && budgetReasons.has(metadata.reason))

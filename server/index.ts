@@ -8,6 +8,7 @@ import { beginWorkerShutdown, drainWorkers } from "./services/workerExecution";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { logEvent, normalizedRoute, requestLogging } from "./privateLogging";
+import { databaseTargetReference } from "./db";
 import { clerkMiddleware } from "@clerk/express";
 import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
@@ -276,7 +277,7 @@ export function log(message: string, source = "express") {
       reusePort: true,
     },
     () => {
-      logEvent("server.started", { port });
+      logEvent("server.started", { port, databaseTargetReference });
     },
   );
   let closing = false;

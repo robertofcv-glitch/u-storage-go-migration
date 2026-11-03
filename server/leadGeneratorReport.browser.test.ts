@@ -43,7 +43,8 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
         { ...metrics(3, 2), employeeId: "bea", name: "Beatriz Generadora", rank: 1, isCurrentPerson: false },
       ],
       excluded: [{ ...metrics(1, 0), segment: "unattributed" }, { ...metrics(1, 0), segment: "non_staff" }, { ...metrics(0, 0), segment: "unresolved_staff" }],
-      coverage: { attribution: "available", finance: partial ? "unavailable" : "available", outcomes: "available", undatedSubmitted: 3 },
+      coverage: { attribution: "available", finance: partial ? "unavailable" : "available", outcomes: "available", undatedSubmitted: 3,
+        ...(partial ? { supportReference: "12345678-1234-4234-8234-123456789abc" } : {}) },
     };
     if (partial) for (const row of [result.personal, result.team, ...result.employees, ...result.excluded]) {
       row.confirmed = row.conversionRate = row.currentConfirmed = row.performed = row.cancelledAfterConfirmation = row.confirmationNeedsReview = null;
@@ -61,7 +62,8 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
       requests.push(url);
       const captured = report(url);
       if (hold) await new Promise<void>(resolve => { release = resolve; });
-      return route.fulfill({ status: failure || 200, json: failure ? { reason: "schema_or_access_required" } : captured }).catch(() => {});
+      return route.fulfill({ status: failure || 200, json: failure ? { reason: "schema_or_access_required",
+        supportReference: "12345678-1234-4234-8234-123456789abc" } : captured }).catch(() => {});
     }
     if (["/api/admin/quotes", "/api/admin/quotes/sales-attribution", "/api/admin/quotes/my-sales-results", "/api/admin/assisted-quotes/drafts", "/api/admin/assisted-quotes/metrics"].includes(p)) forbiddenReads.push(p);
     return route.fulfill({ json: {} });
@@ -116,18 +118,25 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
     assert.match(await personal.innerText(), /No leads yet/);
     partial = true; await refresh();
     await page.getByRole("heading", { name: "Outcome coverage" }).waitFor();
+    await page.getByText("Support reference: 12345678-1234-4234-8234-123456789abc", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Rank 1", { exact: true }).count(), 0);
     assert.match(await personal.innerText(), /Data unavailable/);
     assert.equal(await personal.getByText("0%").count(), 0, "unavailable evidence is not measured zero");
     partial = false; failure = 503; await refresh();
     await page.getByText("Database schema or access needs review.", { exact: false }).waitFor();
+    await page.getByText("Support reference: 12345678-1234-4234-8234-123456789abc", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Your personal progress" }).count(), 0);
     failure = 403; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("Your active role cannot view this report.", { exact: true }).waitFor();
     failure = 0; user = "ana";
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByTestId("my-generator-row").waitFor();
+    assert.equal(await page.getByText("Support reference:", { exact: false }).count(), 0);
     for (const lang of ["es", "en"]) for (const width of [1440, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 }); await visit(lang);
       await page.getByTestId("my-generator-row").waitFor();
+      assert.equal(await page.getByRole("heading", { level: 1, name: lang === "es" ? "Resumen comercial" : "Commercial overview", exact: true }).count(), 1);
+      assert.equal(await page.getByText(/Relok ·/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${lang}/${width} fits`);
       await page.getByTestId("sales-attribution-details").locator("summary").focus(); await page.keyboard.press("Enter");
       assert.equal(await page.getByTestId("sales-attribution-details").getAttribute("open"), "");

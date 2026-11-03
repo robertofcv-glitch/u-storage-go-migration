@@ -53,6 +53,7 @@ export type LeadGeneratorReport = {
     outcomes: "available" | "unavailable";
     undatedSubmitted: number;
     reason?: "schema_or_access_required" | "dependency_unavailable";
+    supportReference?: string;
   };
 };
 

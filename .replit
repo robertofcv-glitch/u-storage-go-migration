@@ -231,12 +231,12 @@ args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-
 name = "lead-generator-metrics"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "flock -x .local/state/lead-generator-validation.lock node scripts/run-isolated-tests.mjs shared/leadGeneratorReport.test.ts server/services/leadGeneratorReport.test.ts server/leadGeneratorReport.integration.test.ts server/leadGeneratorReport.browser.test.ts server/services/quoteSalesAttribution.test.ts server/services/quoteSalesAttribution.db.test.ts server/services/quoteFinance.db.test.ts server/quoteSalesWorkspace.browser.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/lead-generator-validation.lock node scripts/run-isolated-tests.mjs shared/leadGeneratorReport.test.ts server/leadReportDiagnostics.test.ts server/privateLogging.test.ts server/services/leadGeneratorReport.test.ts server/leadGeneratorReport.integration.test.ts server/leadGeneratorReport.browser.test.ts server/services/quoteSalesAttribution.test.ts server/services/quoteSalesAttribution.db.test.ts server/services/quoteFinance.db.test.ts server/quoteSalesWorkspace.browser.test.ts"
 
 [[workflows.workflow]]
 name = "reservation-summary"

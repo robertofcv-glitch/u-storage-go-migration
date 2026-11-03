@@ -42,6 +42,14 @@ establish which query actually failed.
 **How to apply:** Correlate authored stages with request IDs, allowlist emitted
 schema identifiers, retain the original error when metadata inspection fails,
 and state explicitly when a real signed-in reproduction is unavailable.
+A denied production catalog inspection is not evidence of a missing dependency;
+do not substitute a ready local preview or an inherited development schema for
+the deployed app's actual target.
+If inspection access is refused, retry after a new authenticated user
+interaction before treating it as a permanent project limitation.
+
+**Why:** Production catalog access was denied in one interaction and became
+available in the next without changing credentials or database permissions.
 
 Budget incident recovery must distinguish production historical evidence,
 current same-role ledger readiness and synthetic success. A browser budget

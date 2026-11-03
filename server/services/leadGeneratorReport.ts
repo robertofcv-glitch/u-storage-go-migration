@@ -5,6 +5,7 @@ import { quoteOfferRevisions, quotePaymentReceipts, quoteCustomerDecisions, quot
 import { hasFullVerifiedPayment, hasReviewedFullPayment } from "@shared/quoteLifecycle";
 import { hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
 import { leadCohort, type LeadReportFilters, type LeadCreditEvidence, type LeadGeneratorReport, type LeadMetrics } from "@shared/leadGeneratorReport";
+import { createLeadReportDiagnostics, leadReportDependencyReason } from "../leadReportDiagnostics";
 
 type Row = Record<string, any>;
 export type CohortLead = LeadCreditEvidence & {
@@ -145,26 +146,20 @@ export function cohortProjection(now: Date) {
   )`;
 }
 
-function dependencyReason(error: unknown): NonNullable<LeadGeneratorReport["coverage"]["reason"]> {
-  let e = error as { code?: string; cause?: unknown };
-  for (let depth = 0; e && depth < 5; depth++, e = e.cause as typeof e)
-    if (["42P01", "42703", "42501"].includes(e.code || "")) return "schema_or_access_required";
-  return "dependency_unavailable";
-}
-
-export async function getLeadGeneratorReport(viewerId: string, filters: LeadReportFilters = {}) {
-  return db.transaction(async tx => {
+export async function getLeadGeneratorReport(viewerId: string, filters: LeadReportFilters = {},
+  diagnostics = createLeadReportDiagnostics()) {
+  try { return await db.transaction(async tx => {
     // PostgreSQL transaction time and snapshot define one observation for all
     // sections, including late-arriving payment/attribution evidence.
-    const observed = await tx.execute(sql`select transaction_timestamp() as now`);
+    const observed = await diagnostics.read("lead-report-clock", () => tx.execute(sql`select transaction_timestamp() as now`));
     const now = new Date(observed.rows[0].now as string);
     const cohort = leadCohort(filters, now);
-    const result = await tx.execute(sql`${cohortProjection(now)}
+    const result = await diagnostics.read("lead-report-attribution", () => tx.execute(sql`${cohortProjection(now)}
       select coalesce(jsonb_agg(to_jsonb(s) || jsonb_build_object('name',
         coalesce(nullif(trim(u.full_name),''),nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''))))
         filter (where s."submittedAt" >= ${cohort.start}::timestamptz and s."submittedAt" < ${cohort.endExclusive}::timestamptz), '[]') as leads,
         count(*) filter (where s."submittedAt" is null)::int as undated
-      from submitted s left join users u on u.id = s."leadGeneratorId"`);
+      from submitted s left join users u on u.id = s."leadGeneratorId"`));
     const leads = result.rows[0].leads as CohortLead[];
     const ids = leads.map(q => q.quoteId);
     let finance: LeadFinancialInput | null = null, outcomes: LeadOutcomeInput | null = null;
@@ -173,44 +168,54 @@ export async function getLeadGeneratorReport(viewerId: string, filters: LeadRepo
     try {
       finance = await tx.transaction(async scope => {
         const where = (table: any) => and(inArray(table.quoteId, ids), lte(table.createdAt, now));
-        const offers = await scope.select({ id: quoteOfferRevisions.id, quoteId: quoteOfferRevisions.quoteId,
+        const offers = await diagnostics.read("lead-report-offers", () => scope.select({ id: quoteOfferRevisions.id, quoteId: quoteOfferRevisions.quoteId,
           version: quoteOfferRevisions.version, amount: quoteOfferRevisions.amount, currency: quoteOfferRevisions.currency,
           reviewed: sql<boolean>`${quoteOfferRevisions.snapshot} is not null` }).from(quoteOfferRevisions).where(
-            and(inArray(quoteOfferRevisions.quoteId, ids), lte(quoteOfferRevisions.sentAt, now)));
-        const receipts = await scope.select({ quoteId: quotePaymentReceipts.quoteId,
+            and(inArray(quoteOfferRevisions.quoteId, ids), lte(quoteOfferRevisions.sentAt, now))));
+        const receipts = await diagnostics.read("lead-report-receipts", () => scope.select({ quoteId: quotePaymentReceipts.quoteId,
           offerRevisionId: quotePaymentReceipts.offerRevisionId, status: quotePaymentReceipts.status,
           amount: quotePaymentReceipts.amount, currency: quotePaymentReceipts.currency,
           verifiedAt: quotePaymentReceipts.verifiedAt, verifiedBy: quotePaymentReceipts.verifiedBy,
-        }).from(quotePaymentReceipts).where(where(quotePaymentReceipts));
-        const decisions = await scope.select({ quoteId: quoteCustomerDecisions.quoteId,
+        }).from(quotePaymentReceipts).where(where(quotePaymentReceipts)));
+        const decisions = await diagnostics.read("lead-report-decisions", () => scope.select({ quoteId: quoteCustomerDecisions.quoteId,
           offerRevisionId: quoteCustomerDecisions.offerRevisionId, decision: quoteCustomerDecisions.decision,
-          actorId: quoteCustomerDecisions.actorId }).from(quoteCustomerDecisions).where(where(quoteCustomerDecisions));
-        const events = await scope.select({ quoteId: quoteFinanceEvents.quoteId, type: quoteFinanceEvents.type,
+          actorId: quoteCustomerDecisions.actorId }).from(quoteCustomerDecisions).where(where(quoteCustomerDecisions)));
+        const events = await diagnostics.read("lead-report-events", () => scope.select({ quoteId: quoteFinanceEvents.quoteId, type: quoteFinanceEvents.type,
           reason: quoteFinanceEvents.reason, createdAt: quoteFinanceEvents.createdAt,
-        }).from(quoteFinanceEvents).where(where(quoteFinanceEvents));
-        const services = await scope.select({ id: operationalServices.id, quoteId: operationalServices.quoteId,
+        }).from(quoteFinanceEvents).where(where(quoteFinanceEvents)));
+        const services = await diagnostics.read("lead-report-services", () => scope.select({ id: operationalServices.id, quoteId: operationalServices.quoteId,
           stage: operationalServices.stage, finishedAt: operationalServices.finishedAt, completedAt: operationalServices.completedAt,
-        }).from(operationalServices).where(inArray(operationalServices.quoteId, ids));
-        const collections = await scope.select({ serviceId: serviceCollections.serviceId,
+        }).from(operationalServices).where(inArray(operationalServices.quoteId, ids)));
+        const collections = await diagnostics.read("lead-report-collections", () => scope.select({ serviceId: serviceCollections.serviceId,
           offerRevisionId: serviceCollections.offerRevisionId, status: serviceCollections.status, amount: serviceCollections.amount,
           currency: serviceCollections.currency, verifiedAt: serviceCollections.verifiedAt,
-        }).from(serviceCollections).where(inArray(serviceCollections.serviceId, services.map(s => s.id)));
+        }).from(serviceCollections).where(inArray(serviceCollections.serviceId, services.map(s => s.id))));
         return { offers, receipts, decisions, events, services, collections };
       });
-    } catch (error) { reason = dependencyReason(error); }
+    } catch (error) { reason = diagnostics.sectionFailed("lead-report-finance", error); }
     try {
       outcomes = await tx.transaction(async scope => {
-        const completions = await scope.select().from(quoteServiceCompletions).where(
-          and(inArray(quoteServiceCompletions.quoteId, ids), lte(quoteServiceCompletions.completedAt, now)));
-        const physical = await scope.select({ quoteId: servicePhysicalCompletions.quoteId,
+        const completions = await diagnostics.read("lead-report-completions", () => scope.select({
+          quoteId: quoteServiceCompletions.quoteId, serviceId: quoteServiceCompletions.serviceId,
+          actorId: quoteServiceCompletions.actorId, completedAt: quoteServiceCompletions.completedAt,
+          evidenceReference: quoteServiceCompletions.evidenceReference,
+        }).from(quoteServiceCompletions).where(
+          and(inArray(quoteServiceCompletions.quoteId, ids), lte(quoteServiceCompletions.completedAt, now))));
+        const physical = await diagnostics.read("lead-report-physical", () => scope.select({ quoteId: servicePhysicalCompletions.quoteId,
           serviceId: servicePhysicalCompletions.serviceId, actorId: servicePhysicalCompletions.actorId,
           evidenceReference: servicePhysicalCompletions.evidenceReference, completedAt: servicePhysicalCompletions.completedAt,
-        }).from(servicePhysicalCompletions).where(inArray(servicePhysicalCompletions.quoteId, ids));
+        }).from(servicePhysicalCompletions).where(inArray(servicePhysicalCompletions.quoteId, ids)));
         return { completions, physical };
       });
-    } catch (error) { reason = dependencyReason(error); }
-    return aggregateLeadGeneratorReport({ leads, undatedSubmitted: Number(result.rows[0].undated), finance, outcomes, reason }, viewerId, filters, now);
+    } catch (error) {
+      const outcomeReason = diagnostics.sectionFailed("lead-report-outcomes", error);
+      if (reason !== "schema_or_access_required") reason = outcomeReason;
+    }
+    const report = aggregateLeadGeneratorReport({ leads, undatedSubmitted: Number(result.rows[0].undated), finance, outcomes, reason }, viewerId, filters, now);
+    if (reason) report.coverage.supportReference = diagnostics.supportReference;
+    return report;
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
+  } catch (error) { diagnostics.transactionFailed(error); throw error; }
 }
 
-export { dependencyReason as leadReportDependencyReason };
+export { leadReportDependencyReason };
