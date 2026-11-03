@@ -1,3 +1,4 @@
+import { updateCityPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
@@ -7267,17 +7268,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  app.put("/api/admin/cities/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { insertCitySchema } = await import("@shared/schema");
-      const parsed = insertCitySchema.partial().safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues.map(x => x.message).join("; ") });
-      const city = await storage.updateCity(req.params.id, parsed.data);
-      res.json(city);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.put("/api/admin/cities/:id", requireAdmin, updateCityPricing);
 
   app.delete("/api/admin/cities/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -7298,23 +7289,7 @@ ONLY return valid JSON, no explanations.`;
     }
   });
 
-  app.post("/api/admin/cities/:cityId/truck-pricing", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { truckTypeId, baseRate, hourlyRate, perKmRate, baseServiceHours, includedMovers } = req.body;
-      const pricing = await storage.upsertCityTruckPricing({
-        cityId: req.params.cityId,
-        truckTypeId,
-        baseRate,
-        hourlyRate,
-        perKmRate,
-        baseServiceHours: baseServiceHours || '3.0',
-        includedMovers: includedMovers || 2,
-      });
-      res.json(pricing);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.post("/api/admin/cities/:cityId/truck-pricing", requireAdmin, saveCityTruckPricing);
 
   app.delete("/api/admin/cities/:cityId/truck-pricing/:truckTypeId", requireAdmin, async (req: Request, res: Response) => {
     try {

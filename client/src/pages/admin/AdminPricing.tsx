@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { saveCityPricing } from "@/lib/saveCityPricing";
 import { formatQuantity } from "@shared/numberPresentation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -484,38 +485,12 @@ function CitiesTab() {
     if (!editingCityId) return;
     setIsSaving(true);
     try {
-      // Save general pricing
-      await fetch(`/api/admin/cities/${editingCityId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(generalPricing),
-      });
-
-      // Save all truck pricing in parallel
-      const truckSavePromises = Object.entries(truckPricing).map(([truckTypeId, data]) => {
-        if (!data.baseRate || !data.hourlyRate || !data.perKmRate) return Promise.resolve();
-        return fetch(`/api/admin/cities/${editingCityId}/truck-pricing`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ 
-            truckTypeId, 
-            baseRate: data.baseRate,
-            hourlyRate: data.hourlyRate,
-            perKmRate: data.perKmRate,
-            baseServiceHours: data.baseServiceHours,
-            includedMovers: parseInt(data.includedMovers) || 2,
-          }),
-        });
-      });
-      
-      await Promise.all(truckSavePromises);
-      queryClient.invalidateQueries({ queryKey: ['cities'] });
+      await saveCityPricing(editingCityId, generalPricing, truckPricing);
       toast({ title: "Todos los precios guardados" });
     } catch (err) {
-      toast({ title: "Error al guardar", variant: "destructive" });
+      toast({ title: "Error al guardar", description: err instanceof Error ? err.message : "No se pudo completar el guardado.", variant: "destructive" });
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ['cities'] });
       setIsSaving(false);
     }
   };
