@@ -1,10 +1,13 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { COMMERCIAL_LABELS, type CommercialStage, type CommercialState } from "@shared/quoteLifecycle";
+import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
 
 type State = {
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
@@ -24,6 +27,12 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
   const [followupChannel, setFollowupChannel] = useState("phone");
   const [followupEvidence, setFollowupEvidence] = useState("");
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
+  const [pendingTransition, setPendingTransition] = useState<CommercialStage | null>(null);
+  const [transitionOpenedVersion, setTransitionOpenedVersion] = useState<number | null>(null);
+  const [transitionReason, setTransitionReason] = useState("");
+  const transitionTriggerRef = useRef<HTMLButtonElement>(null);
+  const commandLock = useRef(false);
+  const actionSlot = useCommercialActionSlot();
   const path = `/api/admin/quotes/${quoteId}/commercial`;
   const state = useQuery<State>({ queryKey: [path], queryFn: async () => {
     const r = await fetch(path, { credentials: "include" });
@@ -34,17 +43,23 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
     queryKey: ["/api/admin/quotes/eligible-owners"],
   });
   const command = useMutation({
-    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string }) => {
-      const body = { ...action, expectedVersion: state.data!.version, reason: reason.trim() };
+    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string }) => {
+      const body = { ...action, expectedVersion: state.data!.version, reason: action.reason ?? reason.trim() };
       const signature = JSON.stringify(body);
       const key = attempt?.signature === signature ? attempt.key : crypto.randomUUID();
       setAttempt({ signature, key });
       const r = await fetch(path, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, key }) });
-      if (!r.ok) throw new Error((await r.json()).message || "Action failed");
+      if (!r.ok) {
+        const problem = await r.json().catch(() => ({}));
+        const error = new Error(problem.message || "Action failed");
+        Object.assign(error, { code: problem.code, supportReference: problem.supportReference });
+        throw error;
+      }
       return r.json();
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, variables) => {
       setAttempt(null); setReason("");
+      if (variables.command === "transition") setTransitionReason("");
       await Promise.all([
         cache.invalidateQueries({ queryKey: [path] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
@@ -63,6 +78,14 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
       await cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
     },
   });
+  const submitCommand = (
+    action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string },
+    onSuccess?: () => void,
+  ) => {
+    if (commandLock.current || command.isPending) return;
+    commandLock.current = true;
+    command.mutate(action, { onSuccess, onSettled: () => { commandLock.current = false; } });
+  };
   if (state.isLoading) return <p>{lang === "es" ? "Verificando etapa comercial…" : "Checking commercial stage…"}</p>;
   if (state.isError || !state.data) return <div role="alert"><p>{lang === "es" ? "No se pudo verificar la etapa. Los cambios están bloqueados." : "Stage could not be verified. Changes are blocked."}</p><Button variant="outline" onClick={() => state.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div>;
   const data = state.data;
@@ -77,7 +100,25 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
     : reason.includes("structured") ? "Registra un motivo estructurado de cierre."
     : reason.includes("finance") || reason.includes("Paid") ? "Los fondos y obligaciones requieren revisión financiera."
     : reason;
+  const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new"
+    && !(data.stage === "submitted_new" && t.toStage === "under_review")
+    && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
+  const transitionAction = <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
+    <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-3 sm:flex-row sm:items-end">
+      <label className="min-w-0 flex-1 text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
+        <Textarea className="mt-1 min-h-10" value={transitionReason} onChange={event => setTransitionReason(event.target.value)} maxLength={2000} />
+      </label>
+      <div className="flex min-w-0 flex-wrap gap-2">{manualTransitions.map(item => <div key={item.toStage} className="flex min-w-0 flex-col items-start gap-1">
+        <Button variant="outline" disabled={state.isFetching || state.isError || !!item.blockedReason || !transitionReason.trim() || command.isPending}
+          onClick={event => { transitionTriggerRef.current = event.currentTarget; setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); }}>
+          {COMMERCIAL_LABELS[item.toStage][lang]}
+        </Button>
+        {item.blockedReason && <span className="max-w-64 text-xs text-muted-foreground">{blockedCopy(item.blockedReason)} <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(item.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button></span>}
+      </div>)}</div>
+    </div>
+  </section>;
   return <Card data-testid="commercial-guard-controls">
+    {actionSlot && createPortal(transitionAction, actionSlot)}
     <CardHeader><CardTitle>{COMMERCIAL_LABELS[data.stage][lang]}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
       <p className="text-sm text-muted-foreground">{lang === "es"
@@ -92,7 +133,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <div><dt>{lang === "es" ? "Responsable al enviar" : "Owner at send"}</dt><dd>{name(data.ownerAtSendId)}</dd></div>
         <div><dt>{lang === "es" ? "Responsable al confirmar" : "Owner at confirmation"}</dt><dd>{name(data.ownerAtConfirmationId)}</dd></div>
       </dl>
-      <label className="block text-sm">{lang === "es" ? "Motivo de la acción (obligatorio)" : "Action reason (required)"}
+      <label className="block text-sm">{lang === "es" ? "Motivo de otras acciones (obligatorio)" : "Reason for other actions (required)"}
         <Textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} />
       </label>
       <div className="flex flex-wrap gap-2">
@@ -101,7 +142,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           {owners.data?.teamMembers.map(u => <option key={u.id} value={u.id}>{u.fullName || u.id}</option>)}
         </PlatformSelect></label>
         <Button variant="outline" disabled={!owners.data || !reason.trim() || command.isPending}
-          onClick={() => command.mutate({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
+          onClick={() => submitCommand({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
       </div>
       <div className="space-y-2">
         <details className="rounded-md border p-3">
@@ -110,7 +151,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-sm">{lang === "es" ? "Canal" : "Channel"} <PlatformSelect className="rounded border bg-background p-2" value={followupChannel} onChange={e => setFollowupChannel(e.target.value)}><option value="phone">{lang === "es" ? "Teléfono" : "Phone"}</option><option value="email">{lang === "es" ? "Correo" : "Email"}</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></PlatformSelect></label>
             <label className="min-w-0 flex-1 text-sm">{lang === "es" ? "Evidencia de contacto" : "Contact evidence"}<Textarea value={followupEvidence} onChange={e => setFollowupEvidence(e.target.value)} maxLength={2000} /></label>
-            <Button variant="outline" disabled={!reason.trim() || !followupEvidence.trim() || command.isPending} onClick={() => command.mutate({ command: "followup", channel: followupChannel, evidenceReference: followupEvidence.trim() })}>{lang === "es" ? "Guardar contacto" : "Save contact"}</Button>
+            <Button variant="outline" disabled={!reason.trim() || !followupEvidence.trim() || command.isPending} onClick={() => submitCommand({ command: "followup", channel: followupChannel, evidenceReference: followupEvidence.trim() })}>{lang === "es" ? "Guardar contacto" : "Save contact"}</Button>
           </div>
         </details>
         <h3 className="font-semibold">{lang === "es" ? "Salvaguardas y acciones disponibles" : "Safeguards and available actions"}</h3>
@@ -129,19 +170,44 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <p className="text-xs text-muted-foreground">{lang === "es"
           ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
           : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
-        {data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new" && !(data.stage === "submitted_new" && t.toStage === "under_review") && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage)).map(t =>
-          <div key={t.toStage} className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" disabled={!!t.blockedReason || !reason.trim() || command.isPending}
-              onClick={() => command.mutate({ command: "transition", toStage: t.toStage })}>{COMMERCIAL_LABELS[t.toStage][lang]}</Button>
-            {t.blockedReason && <span className="text-xs text-muted-foreground">{blockedCopy(t.blockedReason)} <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(t.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button></span>}
-          </div>)}
+         {!actionSlot && transitionAction}
         {["sent", "lost", "cancelled"].includes(data.stage) && <Button variant="outline"
-          disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => command.mutate({ command: "reopen" })}>
+          disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
           {lang === "es" ? "Reabrir e invalidar oferta anterior" : "Reopen and invalidate old offer"}
         </Button>}
         {data.reopenBlockedReason && ["sent", "lost", "cancelled"].includes(data.stage) && <p className="text-xs text-muted-foreground">{blockedCopy(data.reopenBlockedReason)}</p>}
       </div>
-      {command.error && <p role="alert" className="text-sm text-destructive">{command.error.message}</p>}
+      {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
+        ? (lang === "es" ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")
+        : command.error.message}
+        {(command.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{lang === "es" ? "Referencia de soporte" : "Support reference"}: {(command.error as Error & { supportReference?: string }).supportReference}</span>}
+      </p>}
+      <Dialog open={!!pendingTransition} onOpenChange={open => { if (!open && !command.isPending) { setPendingTransition(null); setTransitionOpenedVersion(null); } }}>
+        <DialogContent data-testid="commercial-transition-dialog" onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (transitionTriggerRef.current?.isConnected) transitionTriggerRef.current.focus();
+          else {
+            const fallback = (document.querySelector('[data-testid="quote-lifecycle-status"]') ||
+              document.querySelector('[data-testid="commercial-guard-controls"]')) as HTMLElement | null;
+            if (fallback) { fallback.tabIndex = -1; fallback.focus(); }
+          }
+        }}>
+          <DialogHeader><DialogTitle>{lang === "es" ? "Confirmar cambio de etapa" : "Confirm stage change"}</DialogTitle>
+            <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[data.stage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm">{lang === "es" ? "Motivo registrado" : "Recorded reason"}: {transitionReason || "—"}</p>
+          {transitionOpenedVersion !== null && data.version !== transitionOpenedVersion && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
+          {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
+            ? (lang === "es" ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")
+            : command.error.message}
+            {(command.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{lang === "es" ? "Referencia de soporte" : "Support reference"}: {(command.error as Error & { supportReference?: string }).supportReference}</span>}
+          </p>}
+          <DialogFooter><Button variant="outline" disabled={command.isPending} onClick={() => { setPendingTransition(null); setTransitionOpenedVersion(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</Button>
+            <Button data-testid="confirm-commercial-transition" disabled={!pendingTransition || !transitionReason.trim() || command.isPending || state.isFetching || state.isError || transitionOpenedVersion !== data.version || !data.transitions.some(item => item.toStage === pendingTransition && !item.blockedReason)} onClick={() => pendingTransition && submitCommand({ command: "transition", toStage: pendingTransition, reason: transitionReason.trim() }, () => { setPendingTransition(null); setTransitionOpenedVersion(null); })}>
+              {command.isPending ? (lang === "es" ? "Guardando…" : "Saving…") : (lang === "es" ? "Confirmar cambio" : "Confirm change")}
+            </Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <details><summary>{lang === "es" ? "Auditoría interna (últimos 100 eventos)" : "Internal audit (latest 100 events)"}</summary>
         <ol className="mt-3 space-y-2 text-xs">{data.audit.map(e => <li key={e.id}>
           {new Date(e.createdAt).toLocaleString()} · {e.eventType} · {e.actorId ? name(e.actorId) : e.actorType} · {lang === "es" ? "Responsable" : "Owner"}: {name(e.ownerId)} · v{e.revision}

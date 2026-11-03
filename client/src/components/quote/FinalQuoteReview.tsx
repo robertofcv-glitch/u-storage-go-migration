@@ -194,6 +194,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: reviewKey }),
     queryClient.invalidateQueries({ queryKey: offersKey }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),

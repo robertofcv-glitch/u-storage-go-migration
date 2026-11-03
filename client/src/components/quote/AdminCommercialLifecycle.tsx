@@ -16,11 +16,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
+import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
-import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
@@ -32,7 +32,7 @@ import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { COMMERCIAL_LABELS, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
-import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, QUOTE_STAGE_LABELS, QUOTE_STAGE_TRANSITIONS, type QuoteStage } from "@shared/workflowStages";
+import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
 
 type Props = {
   quoteId: string;
@@ -161,10 +161,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
-  const labels = QUOTE_STAGE_LABELS[stage];
-  const [transitionNote, setTransitionNote] = useState("");
-  const [transitionTarget, setTransitionTarget] = useState<QuoteStage | null>(null);
-  const [reason, setReason] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [moveOutDisclosureOpen, setMoveOutDisclosureOpen] = useState(false);
   const [coverageRecoveryOpen,setCoverageRecoveryOpen]=useState(false);
@@ -430,23 +426,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     try { const response = await fetch(`/api/admin/quotes/${quoteId}/attachments/${id}`, { method: "DELETE", credentials: "include" }); if (!response.ok) throw new Error("Delete failed"); queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/attachments`] }); }
     catch (error) { setAttachmentError((error as Error).message); }
   };
-  const transition = useMutation({
-    mutationFn: async () => {
-      if (!transitionTarget) throw new Error("Choose a next stage");
-      return call(`/api/admin/services/quotes/${quoteId}/transition`, { toStage: transitionTarget, reason: terminalStages.includes(transitionTarget) ? reason : undefined, note: transitionNote || undefined });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
-      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] });
-      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
-      setTransitionTarget(null); setReason(""); setTransitionNote("");
-    },
-  });
-  const offerAllowed = commercial.isSuccess && commercial.data?.stage === "under_review" &&
+  const offerAllowed = commercial.isSuccess && !commercial.isFetching && !commercial.isError && commercial.data?.stage === "under_review" &&
     quote?.workflowMode === "dispatch" && stage === QUOTE_STAGE.UNDER_REVIEW && service.isSuccess && !service.data?.id;
   // Manual commercial commands live in CommercialGuardControls, where the
   // server supplies evidence/permission-specific blocked reasons.
-  const nextStages: QuoteStage[] = [];
   const locked = stage === QUOTE_STAGE.CLOSED_WON || terminalStages.includes(stage) || !!service.data?.id;
   const outcomeEntry = terminalStages.includes(stage)
     ? [...statusHistory].reverse().find(entry => normalizeQuoteStage(entry.toStatus) === stage)
@@ -698,9 +681,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             </div>
           </CardContent>
         </Card>
-        <CommercialGuardControls quoteId={quoteId} lang={lang} />
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending} linkedService={!!service.data?.id} />}
+        <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <QuoteSourcingPanel key={`stage:${quoteId}`} quoteId={quoteId} lang={lang} />}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
@@ -781,9 +764,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                })}</div>}
              {attachmentError && <p className="mt-2 text-xs text-[#a52b3b]">{attachmentError}</p>}
            </div>
-          {!locked && nextStages.length > 0 && <div className="flex flex-wrap gap-2 border-b border-[#4e2069]/10 pb-4">
-            {nextStages.map(target => <Button key={target} size="sm" variant={target === QUOTE_STAGE.CLOSED_WON ? "default" : "outline"} onClick={() => setTransitionTarget(target)} data-testid={`button-transition-${target}`}><span>{lang === "es" ? QUOTE_STAGE_LABELS[target].es : QUOTE_STAGE_LABELS[target].en}</span><ArrowRight className="ml-2 h-3.5 w-3.5" /></Button>)}
-          </div>}
 
           {(stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW) && <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
             <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
@@ -802,7 +782,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {outcomeEntry?.createdAt && <p className="mt-1 text-xs text-[#8f4b55]">{new Date(outcomeEntry.createdAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")}</p>}
           </div>}
           {service.isLoading && <p className="text-xs text-[#6d6075]"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{t(lang, "Verificando servicio vinculado…", "Checking linked service…")}</p>}
-          {transition.error && <p className="text-sm text-[#a52b3b]">{(transition.error as Error).message}</p>}
         </CardContent>
       </Card>}
       {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">
@@ -986,9 +965,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
            </div>
          </DialogContent>
        </Dialog>
-      <Dialog open={!!transitionTarget} onOpenChange={open => !open && setTransitionTarget(null)}>
-        <DialogContent><DialogHeader><DialogTitle>{t(lang, "Confirmar cambio de etapa", "Confirm lifecycle change")}</DialogTitle><DialogDescription>{transitionTarget && `${lang === "es" ? labels.es : labels.en} → ${lang === "es" ? QUOTE_STAGE_LABELS[transitionTarget].es : QUOTE_STAGE_LABELS[transitionTarget].en}`}</DialogDescription></DialogHeader><div className="space-y-3">{transitionTarget && terminalStages.includes(transitionTarget) && <div><Label>{t(lang, "Motivo requerido", "Required reason")}</Label><Textarea value={reason} onChange={e => setReason(e.target.value)} /></div>}{(!transitionTarget || !terminalStages.includes(transitionTarget)) && <div><Label>{t(lang, "Nota (opcional)", "Note (optional)")}</Label><Textarea value={transitionNote} onChange={e => setTransitionNote(e.target.value)} /></div>}<Button className="w-full" onClick={() => transition.mutate()} disabled={transition.isPending || (!!transitionTarget && terminalStages.includes(transitionTarget) && !reason.trim())}>{transition.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Confirmar", "Confirm")}</Button></div></DialogContent>
-      </Dialog>
     </>
   );
 }

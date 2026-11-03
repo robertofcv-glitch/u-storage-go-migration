@@ -27,6 +27,18 @@ The owner wants New → In review → Sent to customer → Confirmed, with Cance
 
 **How to apply:** Review must include customer contact and validation of inventory, availability and preferred dates, access, hours and other pricing details before sending the final quote with a payment link. Sent monitors payment; Confirmed requires payment evidence, and Sent requires actual sending evidence. Allow manual stage changes only with safeguards. Paid cancellation needs a reimbursement policy; unpaid opportunities that do not close need Lost reasons. Keep admin assignment, historical attribution, change/activity tracking and analytics throughout. Prioritize different sections by stage while retaining an always-available full-details tab.
 
+Manual forward-stage actions belong directly below the lifecycle summary,
+before the stage details, and require explicit action-specific confirmation.
+The Nueva ownership popup is the model, not a navigation shortcut.
+
+**Why:** The owner could not reach progression without scrolling through intake,
+availability and review content and explicitly requested the existing ownership
+confirmation meaning and safeguards be preserved across forward actions.
+
+**How to apply:** Keep preparation details below, connect upper controls to real
+commands, and retain action-specific reasons, acknowledgements and evidence.
+Do not turn lifecycle indicators or navigation links into stage-jump controls.
+
 Nueva must make inventory volume and weight visible for Commercial's intake
 review, not only show item counts.
 

@@ -2,12 +2,10 @@
 
 ## Contract and precedence
 
-- Only successfully loaded authoritative evidence permits the fallback. A failed
-  request, timeout, forbidden response, missing schema or incomplete evidence
-  query is **not** Nueva. The commercial endpoint returns an error (including
-  `503 commercial_evidence_schema_unavailable` for detected evidence-schema
-  drift). The saved-record projection retains its separate unavailable marker;
-  no write capability comes from that compatibility display.
+- A failed core quote/version/owner request is an error, never Nueva. Optional
+  evidence failure is different: a successfully loaded submitted unresolved
+  quote may be classified Nueva without optional evidence. That classification
+  is not evidence of no obligations and grants no downstream authority.
 - Incomplete drafts remain Borrador. Valid explicit stages are retained. The
   existing explicit-Cerrada completion-evidence check remains fail-closed.
   Unresolved/invalid stages use authoritative cancellation, successful linked
@@ -16,8 +14,9 @@
 - If none establishes a stage, display Nueva with a historical-classification
   warning. This is not proof that there are no commitments. Detailed history,
   finance and evidence-conflict tools remain available.
-- Linked services, any sent revision, frozen offer snapshots, outcome evidence
-  and funds/uncertainty independently prevent intake restart. Partial, pending,
+- Linked services, sent revisions, frozen snapshots and funds do **not** block
+  ownership entry into review for a submitted Nueva. They continue to constrain
+  editing, sending, reopening, payment and operational actions. Partial, pending,
   refunded, reversed, wrong-currency and additional receipts retain the existing
   finance policies. No payment deletion, resend, new service handoff, cancellation,
   readiness or customer-authority bypass is introduced.
@@ -27,13 +26,15 @@
 GETs never initialize saved state. `claim_review` is the sole initialization
 boundary. It checks active quote-management authority even on idempotent replay,
 acquires the existing `quote:<id>` transaction lock and a quote-row update lock,
-checks the caller's version, and rereads all evidence under those locks.
+checks the caller's version, and attempts historical evidence classification
+under a savepoint when necessary. Unavailable optional evidence cannot abort
+the core stage/ownership write.
 
 An otherwise eligible unresolved record is initialized to submitted_new, with
 its original workflow unchanged, and then claimed into under_review in the
 same transaction. The database guard allows that initialization only with the
-command's transaction-local quote identity, active reviewer authority and
-independent obligation checks. Audit, explicit initialization activity,
+command's transaction-local quote identity and active reviewer authority.
+Audit, explicit initialization activity,
 ownership, progression and idempotency result commit together or roll back.
 Each quote write advances the existing commercial version, so an unresolved
 claim normally advances it twice. Clients use the returned version, not +1.
@@ -63,7 +64,8 @@ approval handoff in [Commercial evidence compatibility](commercial-evidence-comp
 Successful evidence reads and the unresolved-initialization database guard are
 separate capabilities; a working preview is not proof of production readiness.
 
-1. Review and install `0064_unresolved_quote_intake.sql` only through an approved
+1. Review and install `0064_unresolved_quote_intake.sql` and
+   `0072_review_entry_ownership.sql` only through an approved
    schema rollout after the existing commercial foundation, finance, service
    execution and `0063_commercial_outcomes.sql`. No production schema changes
    were performed for this task. Startup must not be treated as approval.
@@ -97,30 +99,71 @@ never run a fixture/migration or disable a trigger on production.
   private structured schema/read-failure diagnostics. A 403 is access failure;
   503 schema drift requires an approved schema repair; network/5xx errors
   require their own diagnosis. Never relabel them Nueva or infer the screenshot's
-  cause without the actual failed response/logs.
+   cause without the actual failed response/logs. Review-entry schema failures
+   require checking the installed guards as well as table/column existence.
 
 Isolated tests cover real commands, concurrency/replay, late service/payment/
 stage changes, missing evidence schema, permission denial, filters, reporting
 cohorts and rendered ES/EN review/error states. These tests do not prove every
-historical production record is safe. Production data, real signed-in UI and
-the screenshot's original failed response was not available for this work.
+historical production record is safe. Real signed-in UI and production catalog
+access were unavailable; the correlated runtime evidence below is narrower.
+
+## Correlated review-entry failure and persistence repair
+
+On 2026-11-03 at 20:03:42 UTC, published runtime logs correlate a commercial
+POST 500 with an application diagnostic carrying PostgreSQL `42P01` through
+request reference `5f14a2f2-ac35-4b03-ab69-1db227965824`. This establishes a
+missing-relation technical failure, **not** a permission denial. Nearby evidence
+read diagnostics report missing optional completion storage. The private logs
+do not identify the relation in the failed POST; they do not prove which
+specific table or guard was installed on that target.
+
+Production read-only catalog inspection was attempted but refused because
+authenticated database access was unavailable. Do not infer installed
+prerequisites from the workspace or automatically apply a migration.
+
+`server/reviewEntryCompatibility.integration.test.ts` reproduces the same
+`42P01`/500 class through the actual router and command, with foundation/outcome
+guards installed and optional evidence tables actually dropped. PostgreSQL
+resolves optional-table references inside compound guard expressions even
+when the stage condition would otherwise exclude them. The reviewed
+`0072_review_entry_ownership.sql` separates those branches procedurally and
+keeps review-entry writes independent from optional outcome evidence.
+
+The test installs that repair twice on its disposable target, proves no
+history is rewritten, and retries the **same request and idempotency key**.
+Unassigned, same-owner, other-owner and unresolved-history cases persist
+ownership and stage, reload successfully and replay once. The failed attempt
+rolls back stage, owner, version and business-action result. Unsupported send,
+payment and completion shortcuts still cannot advance the quote.
+
+This is a prepared, tested persistence repair—not a live fix. An authorized
+read-only target comparison must confirm the deployed guard definitions and
+core audit/idempotency prerequisites. If installation is needed, separately
+approve the exact target and reviewed migration sequence before rollout.
+Do not install the entire optional evidence schema merely to claim Nueva.
+
+Unexpected operations now return `SERVICE_OPERATION_FAILED` with a generated
+support reference. ES/EN clients localize recovery instructions. Authored
+`service.operation_failed` diagnostics retain request/support correlation,
+allowlisted error code and technical/permission/version-or-eligibility/
+validation classification, never SQL, raw errors, contact data or payloads.
 
 ## Verification notes
 
-Type checking and the production build pass (the build retains its existing
-bundle-size and CommonJS `import.meta` warnings). Isolated lifecycle, intake,
-shared classification, reporting, schema-failure compatibility, reviewed-offer,
-finance/outcome and ES/EN rendered workspace checks pass.
+`npm run check` passes. Isolated intake, lifecycle, compatibility, final-offer,
+finance/outcome, service-operation and private-logging checks pass, including
+the routed core-only missing-relation regression and safe failure responses.
 
-`server/commercialJourney.integration.test.ts` remains failing at its existing
-reservation/assisted-customer boundaries: one case expects a confirmed resource
-reservation but receives tentative, and the assisted case does not acknowledge
-the exact offer as the verified customer. Both failures were reproduced on an
-unchanged HEAD checkout with the same runtime brand assets, separately from
-this task's changes. Do not weaken resource or customer authority to make that
-test green; its paid handoff/direct-allocation setup needs separate correction.
+`server/commercialJourney.integration.test.ts` now passes its customer and
+assisted connected journeys through the real quote-detail review-ownership
+dialog, review preparation, accepted synthetic send, verified synthetic TOKU
+settlement and one staffed paid service. Its fixtures now include inventory,
+explicit verified customer quote claiming for assisted intake, and a named
+available driver. Staff prospect association still grants no customer
+acknowledgement authority; payment still does not confirm an unstaffed resource
+reservation. No application safeguard was weakened to correct the fixtures.
 
-The configured preview workflow cannot start without its prepared private
-setup-only dataset. Its safeguard was not bypassed. The normal preview
-screenshot therefore could not be captured; rendered verification used the
-isolated synthetic browser harness, not a real signed-in account.
+Preview startup still requires its prepared private setup-only dataset.
+Its safeguard must not be bypassed. Signed-in quote interactions are verified
+using isolated synthetic browser fixtures, not a real production account.

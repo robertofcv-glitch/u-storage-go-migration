@@ -248,6 +248,11 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     assert.equal(await page.getByLabel("Email address", { exact: true }).inputValue(), "");
     // Administrators can now manage access; exercise the no-access guidance
     // with the actual read-only member instead of asserting the retired policy.
+    await page.setExtraHTTPHeaders({ "x-test-user": recipient });
+    await page.goto(`${base}/mover/dashboard/company?partnerCompany=${company}&role=admin`);
+    await page.getByLabel("Email address", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Email address", { exact: true }).count(), 1,
+      "an accepted administrator retains team-management access, independently of operational function");
     await page.setExtraHTTPHeaders({ "x-test-user": viewer });
     await page.goto(`${base}/mover/dashboard/company?partnerCompany=${company}&role=viewer`);
     await page.getByText("Only an active owner or administrator can invite or manage access. Ask an administrator for help.", { exact: true }).waitFor();

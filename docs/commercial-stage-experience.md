@@ -586,6 +586,29 @@ that those changes are done. Existing cross-session refresh, verification and
 tab accessibility tasks remain referenced in §3. No duplicate follow-up tasks
 are proposed for those scopes.
 
+### Task #421 frontend repair boundary
+
+The quote detail now places the authoritative manual-action controls directly
+after the lifecycle summary and before the workspace tabs/content. Nueva review
+ownership retains its explicit acknowledgement and atomic, versioned claim
+command; other server-advertised manual transitions require a reason and an
+action-specific confirmation. Offer email delivery has its own confirmation,
+including the frozen recipient and revision. Preparation remains below and
+unsaved preparation still disables delivery. These are confirmations for
+existing commands, not additional stage transitions. Sent remains provider-
+evidence-backed, Confirmada remains payment/acknowledgment-backed, and Cerrada
+remains service-completion-backed.
+
+The unexpected service-operation response is rendered with localized client
+copy when its stable error code is present; the legacy generic “Service
+operation failed” response is also localized rather than exposed verbatim.
+Support references are shown when supplied. The UI does not claim the live
+production failure is repaired: the correlated production diagnostic and
+isolated compatibility repair are documented by the server implementation;
+production catalog access was denied, so deployed-schema compatibility and the
+live fix remain uncertified. No production schema or activation change is
+authorized by this UI work.
+
 ## 9. Implementation-ready acceptance scenarios
 
 Run relevant scenarios in ES and EN with synthetic identities and providers.

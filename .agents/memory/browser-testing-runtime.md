@@ -325,3 +325,6 @@ time budget expires. Unstarted checks are incomplete validation, not failures.
 
 **How to apply:** Preserve registered checks and their isolation controls.
 Distinguish completed, failed and unstarted groups in reported evidence.
+After the combined run exhausts its budget, run only unfinished groups in
+bounded batches and retain their per-command results. Do not repeatedly rerun
+already-passing groups or remove checks merely to escape the shared queue.

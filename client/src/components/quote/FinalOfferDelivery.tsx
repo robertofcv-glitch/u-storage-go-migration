@@ -1,7 +1,10 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
 
 export type PaymentReadiness = { state: string; ready: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -26,30 +29,51 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const [channel, setChannel] = useState("email");
   const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null } | null>(null);
   const [notice, setNotice] = useState("");
+  const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
+  const sendLock = useRef(false);
+  const sendTriggerRef = useRef<HTMLButtonElement>(null);
+  const actionSlot = useCommercialActionSlot();
   const ready = offer.paymentReadiness as PaymentReadiness | undefined;
   const expired = new Date(offer.deadline) <= new Date();
   const locked = !!offer.supersededAt || !!offer.deactivationEvidence || expired;
+  const safeActionError = (value: unknown) => {
+    const error = value as Error & { code?: string; supportReference?: string };
+    const generic = error?.code === "SERVICE_OPERATION_FAILED" || error?.message === "Service operation failed";
+    const message = generic
+      ? (es ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")
+      : (error?.message || (es ? "No se pudo completar la operación." : "The operation could not be completed."));
+    const reference = error?.supportReference;
+    return reference ? `${message} · ${es ? "Referencia de soporte" : "Support reference"}: ${reference}` : message;
+  };
   async function call(path: string, body?: any) {
     const r = await fetch(`/api/admin/quotes/${quoteId}/final-offers/${offer.id}/${path}`,
       { method: body ? "POST" : "GET", credentials: "include",
         ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
     const result = await r.json();
-    if (!r.ok) throw new Error(result.message || "Operation unavailable");
+     if (!r.ok) {
+       const error = new Error(result.message || "Operation unavailable");
+       Object.assign(error, { code: result.code, supportReference: result.supportReference });
+       throw error;
+     }
     return result;
   }
   const action = useMutation({
     mutationFn: (command: string) => command === "send" ? call("send", { language: lang }) :
       call(`payment/${command}`, { expectedVersion: offer.version }),
-    onSuccess: async () => { setNotice(""); await refresh(); },
-    onError: async error => { onError((error as Error).message); await refresh(); },
+    onSuccess: async (_, command) => { setNotice(""); if (command === "send") setSendConfirmationOpen(false); await refresh(); },
+    onError: async error => { onError(safeActionError(error)); await refresh(); },
   });
   const sharing = useMutation({
     mutationFn: () => call(`share?language=${lang}`),
     onSuccess: setHandoff,
-    onError: error => onError((error as Error).message),
+    onError: error => onError(safeActionError(error)),
   });
   const unresolved = ["sending", "review"].includes(offer.deliveryState);
+  const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
+    disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
+    onClick={() => { setSendConfirmationOpen(true); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo con PDF exacto" : "Send email with exact PDF"}</Button>;
   return <div className="space-y-3 border-t pt-3">
+    {actionSlot && createPortal(sendButton, actionSlot)}
     <h4 className="font-semibold">{es ? "Enviar cotización" : "Send quote"}</h4>
     <p className="text-xs">{es ? "1. Preparar versión → 2. Obtener aprobación y enlace → 3. Vincular y revisar PDF → 4. Elegir canal y enviar" :
       "1. Prepare revision → 2. Obtain approval and link → 3. Bind and preview PDF → 4. Choose channel and send"}</p>
@@ -75,8 +99,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     </label>
     {channel === "email" ? <>
       {!delivery?.email.ready && <p className="text-xs text-amber-900">{es ? "Correo no habilitado" : "Email not enabled"} · {delivery?.email.reason || "readiness_unknown"}</p>}
-      <Button size="sm" disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
-        onClick={() => action.mutate("send")}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo con PDF exacto" : "Send email with exact PDF"}</Button>
+      {!actionSlot && sendButton}
     </> : <>
       <p className="text-xs text-amber-900">{es ? "El proveedor WhatsApp no tiene aprobación verificable de remitente/plantilla. Copiar o abrir no envía desde la aplicación ni cambia a Enviada." :
         "WhatsApp sender/template approval is unverified. Copying or opening does not send through the application or mark the offer Sent."}</p>
@@ -92,6 +115,35 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       </div>}
     </>}
     {notice && <p role="status" className="text-xs">{notice}</p>}
+    {action.error && <p role="alert" className="text-sm text-red-800">{(action.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || action.error.message === "Service operation failed"
+      ? (es ? "No se pudo completar el envío. Revisa el estado antes de reintentar." : "The send could not be completed. Review its status before retrying.")
+      : (action.error as Error).message}
+      {(action.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{es ? "Referencia de soporte" : "Support reference"}: {(action.error as Error & { supportReference?: string }).supportReference}</span>}
+    </p>}
     {offer.acceptedAt && <p className="text-xs">{es ? "Proveedor aceptó el correo. Entrega y lectura no confirmadas." : "Provider accepted the email. Delivery and reading are not confirmed."}</p>}
+    <Dialog open={sendConfirmationOpen} onOpenChange={open => { if (!action.isPending) setSendConfirmationOpen(open); }}>
+      <DialogContent data-testid="offer-send-confirmation" onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (sendTriggerRef.current?.isConnected) sendTriggerRef.current.focus();
+        else (document.querySelector('[data-testid="quote-lifecycle-status"]') as HTMLElement | null)?.focus();
+      }}>
+        <DialogHeader><DialogTitle>{es ? "Confirmar envío de oferta" : "Confirm offer delivery"}</DialogTitle>
+          <DialogDescription>{es
+            ? `Se enviará por correo la revisión v${offer.version} en PDF al destinatario congelado de esta oferta. Esta acción contacta al cliente y solo aporta evidencia de envío cuando el proveedor la acepta.`
+            : `Revision v${offer.version} will be emailed as a PDF to this offer's frozen recipient. This contacts the customer and counts as delivery evidence only when accepted by the provider.`}</DialogDescription>
+        </DialogHeader>
+        <p className="break-all rounded-md bg-muted/50 p-3 text-sm"><b>{es ? "Destinatario" : "Recipient"}:</b> {offer.snapshot?.quote?.contactEmail || "—"}</p>
+        {action.error && <p role="alert" className="text-sm text-destructive">{(action.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || action.error.message === "Service operation failed"
+          ? (es ? "Resultado técnico no confirmado. Revisa la evidencia antes de reintentar esta revisión." : "Technical outcome is unconfirmed. Review evidence before retrying this revision.")
+          : (action.error as Error).message}
+          {(action.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{es ? "Referencia de soporte" : "Support reference"}: {(action.error as Error & { supportReference?: string }).supportReference}</span>}
+        </p>}
+        <DialogFooter><Button variant="outline" disabled={action.isPending} onClick={() => setSendConfirmationOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
+          <Button data-testid="confirm-offer-send" disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
+            onClick={() => { if (sendLock.current || action.isPending) return; sendLock.current = true; action.mutate("send", { onSettled: () => { sendLock.current = false; } }); }}>
+            {action.isPending ? (es ? "Enviando…" : "Sending…") : (es ? "Confirmar y enviar" : "Confirm and send")}
+          </Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }

@@ -31,6 +31,7 @@ test("Nueva intake renders complete and missing records in both languages, with 
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: "America/Mexico_City" });
   let commercialVersion = 7;
+  let commercialOwnerId = "owner-current";
   let stage = "submitted_new";
   let failOnce = true;
   let conflictOnce = false;
@@ -46,7 +47,7 @@ test("Nueva intake renders complete and missing records in both languages, with 
         claimBodies.push(body);
         if (failOnce) {
           failOnce = false;
-          return route.fulfill({ status: 503, json: { message: "Temporary claim failure. Retry." } });
+          return route.fulfill({ status: 500, json: { code: "SERVICE_OPERATION_FAILED", message: "Internal database error must not be shown", supportReference: "support-test-421" } });
         }
         if (conflictOnce) {
           conflictOnce = false;
@@ -57,7 +58,7 @@ test("Nueva intake renders complete and missing records in both languages, with 
         stage = "under_review";
         return route.fulfill({ json: { id: "nueva-fixture", commercialStage: stage, commercialVersion: 8, followUpOwnerId: "signed-in", owner: { id: "signed-in", fullName: "Signed-in reviewer", email: "reviewer@example.test" } } });
       }
-       return route.fulfill({ json: { stage, version: commercialVersion, ownerId: "owner-current",
+       return route.fulfill({ json: { stage, version: commercialVersion, ownerId: commercialOwnerId,
          intakeBlockedReason: "Existing obligations retained", safeguards: { evidenceUnavailable: true } } });
     }
     if (url.pathname.endsWith("/final-review")) return route.fulfill({ json: missingMode ? { details: {}, contactOutcome: null } : { details: { originAccess: "Elevator at origin", destinationAccess: "Three flights of stairs", agreedHours: "Morning", specialRequirements: "Call on arrival" }, contactOutcome: "Not yet contacted" } });
@@ -120,11 +121,35 @@ test("Nueva intake renders complete and missing records in both languages, with 
     const dialog = page.getByRole("dialog");
     const confirm = dialog.getByRole("button", { name: "Confirm and claim" });
     await dialog.waitFor();
+    assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true, "opening the confirmation moves keyboard focus into the dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(claimBodies.length, 0, "cancel closes without issuing a command");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("button", { name: "Move to review" }).evaluate(el => el === document.activeElement), true, "cancel restores focus to the action trigger");
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    await page.getByRole("button", { name: "Move to review" }).click();
+    await page.getByRole("dialog").waitFor();
+    await page.getByRole("checkbox").check();
+    commercialVersion = 8;
+    commercialOwnerId = "owner-changed";
+    await page.evaluate(() => (window as any).refreshNuevaCommercial());
+    await page.getByText("The owner, version, or stage changed after this confirmation opened. Cancel and verify again.").waitFor();
+    assert.equal(await page.getByRole("checkbox").isChecked(), false, "owner/version changes clear the old acknowledgement");
+    assert.equal(await page.getByRole("button", { name: "Confirm and claim" }).isDisabled(), true, "stale owner/version cannot be claimed");
+    assert.equal(claimBodies.length, 0, "stale confirmation makes no command request");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("button", { name: "Move to review" }).evaluate(el => el === document.activeElement), true, "Escape restores focus to the action trigger");
+    commercialVersion = 7;
+    commercialOwnerId = "owner-current";
+    await page.evaluate(() => (window as any).refreshNuevaCommercial());
+    await page.getByRole("button", { name: "Move to review" }).click();
     assert.equal(await confirm.isDisabled(), true, "claim requires explicit acknowledgement");
     await dialog.getByRole("checkbox").click();
     assert.equal(await confirm.isDisabled(), false);
     await confirm.click();
-    await dialog.getByText("Temporary claim failure. Retry.").waitFor();
+    await dialog.getByText("The operation could not be completed. Retry; if it continues, share the support reference.").waitFor();
+    await dialog.getByText("support-test-421").waitFor();
     assert.equal(await confirm.isDisabled(), false, "a transient failure can be retried while this version remains submitted");
     const firstKey = claimBodies[0].key;
     await confirm.click();
@@ -136,11 +161,18 @@ test("Nueva intake renders complete and missing records in both languages, with 
     assert.ok(typeof firstKey === "string");
     assert.equal(claimBodies[1].expectedVersion, 7);
     assert.equal(claimBodies[1].key, firstKey, "same-version retries reuse the stable idempotency key");
-    assert.equal(await page.getByRole("button", { name: "Move to review" }).isDisabled(), true, "the claim action becomes unavailable once the stage changes");
+    assert.equal(await page.getByRole("button", { name: "Move to review" }).count(), 0, "the claim action is retired once the stage changes");
+    assert.equal(await page.getByTestId("commercial-stage-actions").evaluate(el => {
+      const summary = document.querySelector('[data-testid="lifecycle-summary"]');
+      const intake = document.querySelector('[data-testid="nueva-intake"]');
+      return !!summary && !!intake && !!(summary.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !!(el.compareDocumentPosition(intake) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), true, "the action sits after the lifecycle summary and before intake");
     assert.deepEqual(runtimeErrors, []);
 
     stage = "submitted_new";
     commercialVersion = 9;
+    commercialOwnerId = "owner-current";
     conflictOnce = true;
     missingMode = true;
     await page.goto(`${base}?lang=en&missing=1`, { waitUntil: "domcontentloaded" });
@@ -156,9 +188,14 @@ test("Nueva intake renders complete and missing records in both languages, with 
     assert.equal(await conflictConfirm.isDisabled(), true, "a refreshed non-submitted stage disables confirmation");
     assert.ok(await conflictDialog.getByText("Ana Reviewer").count() >= 1, "conflict shows the server-returned current owner");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "mobile layout has no horizontal overflow");
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "narrow mobile layout has no horizontal overflow");
     assert.deepEqual(runtimeErrors, []);
 
     await page.setViewportSize({ width: 1280, height: 900 });
+    stage = "submitted_new";
+    commercialVersion = 9;
+    commercialOwnerId = "owner-current";
     await page.goto(`${base}?lang=es`, { waitUntil: "domcontentloaded" });
     const spanishRequested = page.getByTestId("intake-requested-date");
     await spanishRequested.waitFor();

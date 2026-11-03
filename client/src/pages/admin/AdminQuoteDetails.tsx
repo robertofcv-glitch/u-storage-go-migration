@@ -48,7 +48,8 @@ import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
-import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { NuevaReviewAction } from "@/components/quote/NuevaReviewAction";
+import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE_LABELS, QUOTE_STAGE } from "@shared/workflowStages";
 import { quoteDeadlineOverdue, quotePendingAction, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
@@ -942,6 +943,11 @@ function ManagedQuoteDetails() {
               ? (lang === "es" ? "Esperar la verificación de la etapa comercial" : "Wait for commercial stage verification")
               : pendingQuoteAction}
         />
+        <CommercialActionSlotProvider>
+          <div className="w-full min-w-0 space-y-3" data-testid="commercial-stage-actions">
+            <CommercialActionSlotMount />
+            {commercialStateVerified && commercialStage === "submitted_new" && <NuevaReviewAction key={quote.id} quoteId={quote.id} lang={lang} />}
+          </div>
 
         <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid scroll-mt-[260px] grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
           {([
@@ -980,6 +986,7 @@ function ManagedQuoteDetails() {
           activeTab={quoteWorkspaceTab}
           onNavigate={setQuoteWorkspaceTab}
         />
+        </CommercialActionSlotProvider>
 
         {quoteWorkspaceTab === "details" && <Card className="border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="card-key-details">
           <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">

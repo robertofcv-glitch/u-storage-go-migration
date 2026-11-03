@@ -17,7 +17,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "partner.quality_operation_failed" | "auth.reset_delivery_failed" | "auth.identity_failed" | "email.sent" | "email.failed" |
   "auth.schema_checked" | "auth.schema_repair" | "auth.access_blocked" | "auth.setup" | "auth.identity_connected" | "partner.team_schema" |
   "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" | "dispatch.schema_unavailable" |
-  "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" |
+  "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" | "service.operation_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
@@ -127,6 +127,9 @@ export function logEvent(event: Event, metadata: {
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
   if (event.startsWith("auth.") && metadata.failureClass && ["provider-timeout", "provider-transport",
     "provider-throttled", "provider-failure", "provider-rejected", "provider-unknown"].includes(metadata.failureClass)) record.failureClass = metadata.failureClass;
+  if (event === "service.operation_failed" && metadata.failureClass &&
+    ["permission", "version-or-eligibility", "validation", "technical"].includes(metadata.failureClass))
+    record.failureClass = metadata.failureClass;
   if (event.startsWith("auth.") && typeof metadata.stageDurationMs === "number" && Number.isFinite(metadata.stageDurationMs) && metadata.stageDurationMs >= 0)
     record.stageDurationMs = Math.min(Math.round(metadata.stageDurationMs), 3600000);
   if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;

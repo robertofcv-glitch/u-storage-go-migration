@@ -16,7 +16,8 @@ import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { freshLaunchState, quotes, users, userRoles, adminPermissions, inventoryItems,
   quoteOfferRevisions, quotePaymentReceipts, quoteFinalOfferStates, tokuLinks, tokuOperations,
   operationalServices, serviceConfirmations, assignmentReservations, moverProfiles,
-  partnerParticipation, partnerVehicles, vehicleAvailabilityWindows, truckTypes } from "@shared/schema";
+  partnerParticipation, partnerVehicles, vehicleAvailabilityWindows, truckTypes,
+  partnerCrews, crewAvailabilityWindows } from "@shared/schema";
 import { quoteCommand } from "./services/quoteLifecycle";
 import { saveFinalReview, prepareFinalOffer, sendFinalOffer } from "./services/finalOffers";
 import { recalculateReviewedQuoteEstimate, recordCustomerDecision, handoffAcceptedQuote } from "./services/serviceOperations";
@@ -110,7 +111,9 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       if (origin === "assisted") {
         const draft = await ok(await call("/api/admin/assisted-quotes/drafts", "POST", { customerId: customer.id, startKey: randomUUID() }));
         id = draft.quote.id;
-        await ok(await call(`/api/admin/assisted-quotes/drafts/${id}`, "PATCH", fields));
+        await ok(await call(`/api/admin/assisted-quotes/drafts/${id}`, "PATCH", {
+          ...fields, inventoryItems: [{ name: "Synthetic chair", quantity: 2, category: "chairs", room: "living" }],
+        }));
         await ok(await call(`/api/admin/assisted-quotes/drafts/${id}/finalize`, "POST", {}));
       } else {
         const input = { ...fields, quoteSessionId: `qs_${randomUUID()}`,
@@ -124,6 +127,31 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       assert.equal(q.commercialStage, "submitted_new");
       const creator = q.createdByAdminId;
       await page.goto(`${base}/admin/dashboard/quotes/${id}?lang=en`);
+      await page.getByRole("button", { name: "Move to review", exact: true }).waitFor();
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const placement = await page.evaluate(() => {
+          const summary = document.querySelector('[data-testid="quote-lifecycle-tracker"]')!.closest("section")!;
+          const actions = document.querySelector('[data-testid="commercial-stage-actions"]')!;
+          const workspace = document.querySelector('[role="tablist"]')!;
+          return {
+            followsSummary: !!(summary.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING),
+            precedesWorkspace: !!(actions.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING),
+            withinViewport: actions.getBoundingClientRect().left >= 0 && actions.getBoundingClientRect().right <= innerWidth,
+          };
+        });
+        assert.deepEqual(placement, { followsSummary: true, precedesWorkspace: true, withinViewport: true },
+          `real quote shell keeps the action below summary and above workspace at ${width}px`);
+        assert.equal(await page.getByRole("button", { name: "Move to review", exact: true }).count(), 1,
+          "there is no competing lower progression button");
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const reviewTrigger = page.getByRole("button", { name: "Move to review", exact: true });
+      await reviewTrigger.focus();
+      await reviewTrigger.press("Enter");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+      assert.equal(await reviewTrigger.evaluate(element => element === document.activeElement), true);
+      assert.equal((await load(id)).commercialVersion, q.commercialVersion, "cancel leaves persisted commercial state unchanged");
       await page.getByRole("button", { name: "Move to review", exact: true }).click();
       const claimDialog = page.getByRole("dialog");
       await claimDialog.getByRole("checkbox").check();
@@ -185,6 +213,13 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       await Promise.allSettled([sendFinalOffer(id, offer.id, root.id, "es", send as any), sendFinalOffer(id, offer.id, root.id, "es", send as any)]);
       assert.equal(sends, 1);
       assert.equal((await load(id)).commercialStage, "sent");
+      if (origin === "assisted") {
+        const submitted = await load(id);
+        assert.equal(submitted.userId, null, "staff prospect association does not grant customer quote authority");
+        await ok(await call("/api/quote-access/claim", "POST", {
+          reference: submitted.quoteNumber, email: customer.email,
+        }, "customer"));
+      }
       await recordCustomerDecision({ quoteId: id, actorId: customer.id, decision: "accepted", offerRevisionId: offer.id, expectedProposalVersion: offer.version });
       assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, id))).length, 0, "acknowledgment never books an unpaid service");
       const [partner] = await db.insert(moverProfiles).values({ userId: root.id, companyName: `Synthetic fleet ${origin}`, partnerStatus: "active", onboardingComplete: true }).returning();
@@ -193,6 +228,10 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic journey vehicle", truckTypeId: type.id }).returning();
       const endsAt = new Date(start.getTime() + 4 * 3600_000);
       await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: start, endsAt });
+      const [driver] = await db.insert(partnerCrews).values({
+        moverProfileId: partner.id, name: "Synthetic journey driver", identityKind: "individual", role: "driver",
+      }).returning();
+      await db.insert(crewAvailabilityWindows).values({ crewId: driver.id, startsAt: start, endsAt });
       const eventId = `wheve_${randomUUID()}`, transactionId = `trs_${randomUUID()}`;
       const raw = Buffer.from(JSON.stringify({ id: eventId, event_type: "transaction.success", transaction: { id: transactionId, amount: "999999" } }));
       const timestamp = Math.floor(Date.now() / 1000);
@@ -213,7 +252,7 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       assert.equal(lookups, 2, "one authenticated transaction lookup and one fee lookup");
       assert.equal((await load(id)).commercialStage, "confirmed");
       // Modern direct allocation is intentionally after paid confirmation.
-      const assignment = await proposeAssignment({ quoteId: id, moverProfileId: partner.id, vehicleIds: [vehicle.id], startsAt: start, endsAt, actorId: root.id });
+      const assignment = await proposeAssignment({ quoteId: id, moverProfileId: partner.id, vehicleIds: [vehicle.id], crewIds: [driver.id], startsAt: start, endsAt, actorId: root.id });
       await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: root.id });
       await Promise.all([handoffAcceptedQuote(id, root.id), handoffAcceptedQuote(id, root.id)]);
       const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, id));

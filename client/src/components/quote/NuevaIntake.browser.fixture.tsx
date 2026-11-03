@@ -3,6 +3,7 @@ import "@/index.css";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
+import { NuevaReviewAction } from "@/components/quote/NuevaReviewAction";
 import { estimateInventoryLoad } from "@shared/inventoryLoad";
 
 const params = new URLSearchParams(window.location.search);
@@ -99,10 +100,13 @@ const quote = {
 };
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+Object.assign(window, { refreshNuevaCommercial: () => queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes/nueva-fixture/commercial"] }) });
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <main className="min-h-[100dvh] bg-[#f5f0f4] p-3 sm:p-6">
-      <NuevaIntake quoteId="nueva-fixture" quote={quote} lang={lang} />
+    <section data-testid="lifecycle-summary">Lifecycle summary</section>
+    <div data-testid="commercial-stage-actions"><NuevaReviewAction quoteId="nueva-fixture" lang={lang} /></div>
+    <NuevaIntake quoteId="nueva-fixture" quote={quote} lang={lang} />
     </main>
   </QueryClientProvider>,
 );

@@ -1,11 +1,8 @@
-import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { formatQuantity } from "@shared/numberPresentation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CalendarDays, Check, Clock3, Download, Eye, FileText, MapPin, Package, Paperclip, RefreshCw, UserRound } from "lucide-react";
+import { AlertCircle, CalendarDays, Clock3, Download, Eye, FileText, MapPin, Package, Paperclip, RefreshCw, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
@@ -14,7 +11,6 @@ import { AncillarySelectionSummary } from "@/components/quote/AncillarySelection
 import type { InventoryLoad } from "@shared/inventoryLoad";
 
 type Lang = "es" | "en";
-type Owner = { id?: string; fullName?: string | null; email?: string | null } | null;
 type Candidate = {
   partnerName: string;
   vehicleName: string;
@@ -43,21 +39,6 @@ const validPositive = (value: unknown) => {
 };
 
 export function NuevaIntake({ quoteId, quote, lang }: Props) {
-  const queryClient = useQueryClient();
-  const path = `/api/admin/quotes/${quoteId}/commercial`;
-  const keyForVersion = useRef<{ version: number; key: string } | null>(null);
-  const [claimOpen, setClaimOpen] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
-  const [conflictOwner, setConflictOwner] = useState<Owner | undefined>();
-
-  const commercial = useQuery<{ stage: string; version: number; fallback?: boolean; intakeBlockedReason?: string | null; ownerId?: string | null; owner?: Owner; followUpOwnerId?: string | null }>({
-    queryKey: [path],
-    queryFn: async () => {
-      const response = await fetch(path, { credentials: "include" });
-      if (!response.ok) throw new Error(copy(lang, "No se pudo verificar la etapa comercial.", "Could not verify commercial stage."));
-      return response.json();
-    },
-  });
   const review = useQuery<{ details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string }; contactOutcome?: string }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
     queryFn: async () => {
@@ -83,57 +64,6 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
       return response.json();
     },
   });
-  const claim = useMutation({
-    mutationFn: async () => {
-      if (!commercial.data) throw new Error(copy(lang, "La versión comercial aún no está verificada.", "Commercial version is not verified yet."));
-      const version = commercial.data.version;
-      if (!keyForVersion.current || keyForVersion.current.version !== version) {
-        keyForVersion.current = { version, key: crypto.randomUUID() };
-      }
-      const response = await fetch(path, {
-        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: "claim_review", expectedVersion: version, key: keyForVersion.current.key, reason: "claim_to_review" }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (response.status === 409 || body.currentOwner !== undefined) setConflictOwner(body.currentOwner ?? null);
-        throw new Error(body.message || copy(lang, "No se pudo reclamar la solicitud.", "Could not claim this request."));
-      }
-      return body as { id: string; commercialStage: string; commercialVersion: number; followUpOwnerId: string; owner: Owner };
-    },
-    onSuccess: async result => {
-      const current = queryClient.getQueryData<any>([`/api/admin/quotes/${quoteId}`]);
-      const savedQuote = current?.quote || current;
-      if (savedQuote) {
-        const patched = { ...savedQuote, commercialStage: result.commercialStage, commercialState: result.commercialStage,
-          commercialClassificationFallback: false, commercialVersion: result.commercialVersion, followUpOwnerId: result.followUpOwnerId, followUpOwner: result.owner };
-        queryClient.setQueryData([`/api/admin/quotes/${quoteId}`], current?.quote ? { ...current, quote: patched } : patched);
-      }
-      queryClient.setQueryData([path], (old: any) => old ? { ...old, stage: result.commercialStage, version: result.commercialVersion, owner: result.owner, ownerId: result.followUpOwnerId } : old);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
-         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
-        queryClient.invalidateQueries({ queryKey: [path] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
-        queryClient.invalidateQueries({ queryKey: ["admin-quotes"] }),
-      ]);
-      setClaimOpen(false);
-      setConfirmed(false);
-      setConflictOwner(undefined);
-    },
-    onError: async () => {
-      await Promise.all([
-        commercial.refetch(),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
-      ]);
-    },
-  });
-
-  const currentOwner = conflictOwner !== undefined ? conflictOwner : commercial.data?.owner || quote?.followUpOwner || quote?.followUpOwnerUser;
-  const currentOwnerName = currentOwner?.fullName || currentOwner?.email ||
-    (conflictOwner !== undefined ? copy(lang, "Sin asignar", "Unassigned") : commercial.data?.ownerId || quote?.followUpOwnerId || copy(lang, "Sin asignar", "Unassigned"));
   const dateLabel = (date?: string | null) => date ? new Date(date).toLocaleDateString(lang === "es" ? "es-MX" : "en-US", { day: "numeric", month: "short", year: "numeric", ...(date.length === 10 ? { timeZone: "UTC" } : {}) }) : null;
   // moveDate is a calendar choice serialized by PostgreSQL as midnight UTC,
   // not an instant to shift into the viewer's timezone.
@@ -344,26 +274,6 @@ export function NuevaIntake({ quoteId, quote, lang }: Props) {
       </CardContent>
     </Card>
 
-    <Card className="border-[#ff6c00]/30 bg-[#fff8f1]">
-      <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div><p className="font-semibold text-[#24152e]">{copy(lang, "Tomar responsabilidad de revisión", "Take review ownership")}</p><p className="mt-1 text-sm text-[#6d6075]">{copy(lang, "La acción asigna esta solicitud a tu usuario y la mueve a revisión.", "This assigns the request to your user and moves it into review.")}</p></div>
-        <Button disabled={commercial.isLoading || commercial.isError || commercial.data?.stage !== "submitted_new" || claim.isPending} onClick={() => { setConfirmed(false); setConflictOwner(undefined); setClaimOpen(true); }}>
-          <Check className="mr-2 h-4 w-4" />{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Pasar a Revisión", "Move to review")}
-        </Button>
-      </CardContent>
-      {commercial.isError && <p role="alert" className="px-4 pb-4 text-sm text-destructive">{copy(lang, "No se pudo verificar la etapa comercial.", "Could not verify commercial stage.")}</p>}
-      <p className="px-4 pb-4 text-sm">{copy(lang, "Entrar a revisión no modifica ofertas, pagos, servicios ni compromisos existentes. Las acciones posteriores conservan sus validaciones.", "Entering review does not change existing offers, payments, services or commitments. Later actions retain their safeguards.")}</p>
-      {claim.error && <p role="alert" className="px-4 pb-4 text-sm text-destructive">{claim.error.message}<span className="mt-1 block text-[#6d6075]">{copy(lang, "Responsable actual", "Current owner")}: {currentOwnerName}{currentOwner?.email && currentOwner?.fullName ? ` · ${currentOwner.email}` : ""}</span></p>}
-    </Card>
-    <Dialog open={claimOpen} onOpenChange={open => { setClaimOpen(open); if (!open) setConfirmed(false); }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>{copy(lang, "Confirmar responsable de revisión", "Confirm review ownership")}</DialogTitle><DialogDescription>{copy(lang, "Esta acción asigna la solicitud a tu usuario y la etapa pasa a “En revisión”. El responsable anterior puede cambiar.", "This assigns the request to your user and moves it to “Under review.” The current owner may change.")}</DialogDescription></DialogHeader>
-        <div className="rounded-lg border bg-muted/40 p-3 text-sm"><p className="font-medium">{copy(lang, "Responsable registrado", "Current owner")}</p><p>{currentOwnerName}</p>{currentOwner?.email && currentOwner.fullName && <p className="text-muted-foreground">{currentOwner.email}</p>}</div>
-        <label className="flex cursor-pointer items-start gap-3 text-sm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><span>{copy(lang, "Entiendo que esta acción me asignará la revisión y cambiará la etapa comercial.", "I understand this will assign the review to me and change the commercial stage.")}</span></label>
-        {claim.error && <p role="alert" className="text-sm text-destructive">{claim.error.message}<span className="mt-1 block text-[#6d6075]">{copy(lang, "Responsable actual", "Current owner")}: {currentOwnerName}</span></p>}
-        <DialogFooter><Button variant="outline" onClick={() => setClaimOpen(false)}>{copy(lang, "Cancelar", "Cancel")}</Button><Button disabled={!confirmed || claim.isPending || commercial.isFetching || commercial.isError || commercial.data?.stage !== "submitted_new"} onClick={() => claim.mutate()}>{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Confirmar y reclamar", "Confirm and claim")}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
   </div>;
 }
 
