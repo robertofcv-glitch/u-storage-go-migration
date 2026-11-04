@@ -368,7 +368,7 @@ export interface IStorage {
   deleteSavedAddress(id: string): Promise<void>;
 
   // Quote management for admin
-  getAdminQuotesList(status?: string): Promise<QuoteWithDetails[]>;
+  getAdminQuotesList(status?: string, scope?: "assisted-drafts"): Promise<QuoteWithDetails[]>;
   getQuoteWithDetails(id: string): Promise<QuoteWithDetails | undefined>;
   updateQuoteWorkflow(id: string, data: Partial<Quote>, actorId?: string, note?: string): Promise<Quote>;
   
@@ -1815,7 +1815,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Quote management for admin
-  async getAdminQuotesList(status?: string): Promise<QuoteWithDetails[]> {
+  async getAdminQuotesList(status?: string, scope?: "assisted-drafts"): Promise<QuoteWithDetails[]> {
     const baseQuery = db
       .select({
         quote: quotes,
@@ -1823,6 +1823,11 @@ export class DatabaseStorage implements IStorage {
       })
       .from(quotes)
       .leftJoin(users, eq(quotes.userId, users.id))
+      // Select the requested workspace before per-quote evidence and related
+      // rows are loaded. Visibility/ownership checks still belong to its route.
+      .where(scope === "assisted-drafts"
+        ? and(eq(quotes.quoteOrigin, "assisted"), eq(quotes.isPartial, true))
+        : undefined)
       .orderBy(desc(quotes.createdAt));
     
     // Commercial filters must not silently select a legacy operational label.

@@ -4076,7 +4076,7 @@ export async function registerRoutes(
   app.get(["/api/admin/assisted-quotes/drafts", "/api/admin/quotes/assisted/drafts"], ...assistedGuard, async (req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
     try {
-    const quotes = (await storage.getAdminQuotesList()).filter((q: any) => q.quoteOrigin === "assisted" && q.isPartial);
+    const quotes = await storage.getAdminQuotesList(undefined, "assisted-drafts");
     const actorId = getCallerUserId(req)!;
     const [actor, readiness] = await Promise.all([
       assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardCapability(),
