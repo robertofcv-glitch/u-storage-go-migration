@@ -427,6 +427,8 @@ function CitiesTab() {
     baseServiceHours: string; includedMovers: string; 
   }>>({});
   const [generalPricing, setGeneralPricing] = useState({ extraMoverRate: '', moverHourlyRate: '', complicatedMoveMultiplier: '', defaultDistanceKm: '' });
+  const [isLoadingPricing, setIsLoadingPricing] = useState(false);
+  const [pricingLoadError, setPricingLoadError] = useState(false);
   const [formData, setFormData] = useState({
     countryId: '', name: '', nameEs: '', baseCostPerKm: '', baseCostPerItem: '', laborCostPerHour: '', isActive: true
   });
@@ -450,16 +452,26 @@ function CitiesTab() {
   });
 
   const loadCityTruckPricing = async (cityId: string, city: City) => {
+    setIsLoadingPricing(true);
+    setPricingLoadError(false);
     try {
-      // Load general pricing from city
+      // Reopening reads persisted values, not the possibly stale city-list cache.
+      const [citiesResponse, res] = await Promise.all([
+        fetch('/api/admin/cities', { credentials: 'include', cache: 'no-store' }),
+        fetch(`/api/admin/cities/${cityId}/truck-pricing`, { credentials: 'include', cache: 'no-store' }),
+      ]);
+      if (!citiesResponse.ok || !res.ok) throw new Error("No se pudieron cargar los precios guardados.");
+      const savedCities: City[] = await citiesResponse.json();
+      const savedCity = savedCities.find(value => value.id === cityId);
+      if (!savedCity) throw new Error("Ciudad no encontrada.");
+      city = savedCity;
       setGeneralPricing({
-        extraMoverRate: city.extraMoverRate || '200.00',
-        moverHourlyRate: city.moverHourlyRate || '150.00',
-        complicatedMoveMultiplier: city.complicatedMoveMultiplier || '1.30',
-        defaultDistanceKm: city.defaultDistanceKm || '20.00',
+        extraMoverRate: city.extraMoverRate ?? '200.00',
+        moverHourlyRate: city.moverHourlyRate ?? '150.00',
+        complicatedMoveMultiplier: city.complicatedMoveMultiplier ?? '1.30',
+        defaultDistanceKm: city.defaultDistanceKm ?? '20.00',
       });
       // Load truck-specific pricing
-      const res = await fetch(`/api/admin/cities/${cityId}/truck-pricing`, { credentials: 'include' });
       if (res.ok) {
         const pricing: CityTruckPricing[] = await res.json();
         const pricingMap: Record<string, { baseRate: string; hourlyRate: string; perKmRate: string; baseServiceHours: string; includedMovers: string }> = {};
@@ -475,7 +487,10 @@ function CitiesTab() {
         setTruckPricing(pricingMap);
       }
     } catch (err) {
-      console.error('Failed to load truck pricing', err);
+      setPricingLoadError(true);
+      toast({ title: "No se pudieron cargar los precios", description: "Cierra y vuelve a abrir el editor para reintentar. Guardar está deshabilitado.", variant: "destructive" });
+    } finally {
+      setIsLoadingPricing(false);
     }
   };
 
@@ -683,7 +698,7 @@ function CitiesTab() {
           </div>
         )}
 
-        <Dialog open={!!editingCityId} onOpenChange={(open) => !open && setEditingCityId(null)}>
+        <Dialog open={!!editingCityId} onOpenChange={(open) => !open && !isSaving && !isLoadingPricing && setEditingCityId(null)}>
           <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
@@ -692,7 +707,7 @@ function CitiesTab() {
               </DialogTitle>
               <DialogDescription>Configure los precios generales y por tipo de camión</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-4">
+            <fieldset className="space-y-4 py-4" disabled={isSaving || isLoadingPricing || pricingLoadError}>
               <div className="border rounded-lg p-4 bg-muted/30">
                 <div className="flex items-center gap-2 mb-3">
                   <DollarSign className="h-5 w-5 text-primary" />
@@ -774,10 +789,10 @@ function CitiesTab() {
               {truckTypes.filter(t => t.isActive).length === 0 && (
                 <p className="text-muted-foreground text-center py-8">No hay tipos de camión activos. Configure camiones primero en la pestaña "Camiones".</p>
               )}
-            </div>
+            </fieldset>
             <DialogFooter className="gap-2 sm:gap-0">
-              <Button variant="outline" onClick={() => setEditingCityId(null)}>Cerrar</Button>
-              <Button onClick={saveAllPricing} disabled={isSaving}>
+              <Button variant="outline" disabled={isSaving || isLoadingPricing} onClick={() => setEditingCityId(null)}>Cerrar</Button>
+              <Button onClick={saveAllPricing} disabled={isSaving || isLoadingPricing || pricingLoadError}>
                 <Save className="h-4 w-4 mr-2" />
                 {isSaving ? 'Guardando...' : 'Guardar Todo'}
               </Button>
@@ -960,7 +975,7 @@ function TruckTypesTab() {
                   </p>
                 </div>
 
-                <DialogFooter>
+            <DialogFooter>
                   <Button variant="outline" onClick={() => setEditTruck(null)}>
                     {isSpanish ? "Cancelar" : "Cancel"}
                   </Button>

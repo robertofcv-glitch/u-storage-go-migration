@@ -6,6 +6,9 @@ import { quoteAuditContext } from "./quoteAuditContext";
 import { hasQuoteWriteScope } from "./quotePersistenceContext";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import type { Request } from "express";
+import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
+import { and, eq, sql } from "drizzle-orm";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -165,4 +168,58 @@ export async function closeAccountDatabase() {
   await accountPool?.end();
   accountPool = undefined;
   accountDb = undefined;
+}
+
+// This pool is never selected by `db`, exposed to callbacks, or installed in
+// AsyncLocalStorage. Only these two allowlisted commands can use it.
+let pricingPool: Pool | undefined;
+export async function persistCityPricing(req: Request, cityId: string,
+  command: "general" | "truck", payload: unknown) {
+  const { getCallerUserId, getPlatformAdminAccess } = await import("./authMiddleware");
+  const actorId = getCallerUserId(req);
+  if (!actorId) throw Object.assign(new Error("Authentication required"), { status: 401 });
+  const access = await getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole);
+  // Preserve the existing city-route Settings authorization, including selected role.
+  if (!access.effectivePermissions.some(permission => permission === "*" || permission === "module:settings"))
+    throw Object.assign(new Error("This workspace role cannot edit city pricing"), { status: 403 });
+  const general = command === "general" ? cityGeneralPricingSchema.parse(payload) : undefined;
+  const truck = command === "truck" ? cityTruckPricingSchema.parse(payload) : undefined;
+  if (!general && !truck) throw new Error("Invalid pricing command");
+  pricingPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 10_000,
+    statement_timeout: 15_000, ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}) });
+  // No general writer handle escapes, even if code retains the returned result.
+  const writer = drizzle({ client: pricingPool, schema });
+  return writer.transaction(async tx => {
+    await tx.execute(sql`select set_config('app.quote_actor', ${actorId}, true)`);
+    const [city] = await tx.select({ id: schema.cities.id }).from(schema.cities)
+      .where(eq(schema.cities.id, cityId)).for("update");
+    if (!city) throw Object.assign(new Error("Ciudad no encontrada."), { status: 404 });
+    let saved;
+    if (general) {
+      [saved] = await tx.update(schema.cities).set({ ...general, updatedAt: new Date() })
+        .where(eq(schema.cities.id, cityId)).returning();
+    } else if (truck) {
+      const [type] = await tx.select({ id: schema.truckTypes.id }).from(schema.truckTypes)
+        .where(eq(schema.truckTypes.id, truck.truckTypeId));
+      if (!type) throw Object.assign(new Error("Tipo de camión no encontrado."), { status: 404 });
+      // The city row lock serializes concurrent upserts without requiring a
+      // schema change on the restored target.
+      const [existing] = await tx.select({ id: schema.cityTruckPricing.id }).from(schema.cityTruckPricing)
+        .where(and(eq(schema.cityTruckPricing.cityId, cityId), eq(schema.cityTruckPricing.truckTypeId, truck.truckTypeId)));
+      if (existing) {
+        [saved] = await tx.update(schema.cityTruckPricing).set({ ...truck, updatedAt: new Date() })
+          .where(eq(schema.cityTruckPricing.id, existing.id)).returning();
+      } else {
+        [saved] = await tx.insert(schema.cityTruckPricing).values({ cityId, ...truck }).returning();
+      }
+    }
+    await tx.insert(schema.activityLogs).values({ userId: actorId, actorRole: access.activePlatformRole,
+      action: "pricing.city_updated", entityType: "city", entityId: cityId,
+      details: { command, fields: Object.keys(general || truck!), ...(truck ? { truckTypeId: truck.truckTypeId } : {}) } });
+    return saved;
+  });
+}
+export async function closePricingDatabase() {
+  await pricingPool?.end();
+  pricingPool = undefined;
 }

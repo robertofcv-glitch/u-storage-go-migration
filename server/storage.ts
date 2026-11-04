@@ -3324,7 +3324,8 @@ export class DatabaseStorage implements IStorage {
     const city = allCities.find(c => 
       c.name.toLowerCase().includes(normalizedName) || 
       normalizedName.includes(c.name.toLowerCase()) ||
-      (c.nameEs && c.nameEs.toLowerCase().includes(normalizedName))
+      (c.nameEs && (c.nameEs.toLowerCase().includes(normalizedName) ||
+        normalizedName.includes(c.nameEs.toLowerCase())))
     );
     return city || undefined;
   }

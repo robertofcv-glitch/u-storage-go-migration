@@ -18,11 +18,21 @@ test("rejected general pricing stops truck fan-out and reports the read-only exp
 test("successful save checks every response and preserves the original payloads", async () => {
   const requests: { url: string; init: RequestInit }[] = [];
   const request = (async (url: string, init: RequestInit) => { requests.push({ url, init }); return ok(); }) as typeof fetch;
-  await saveCityPricing("city", { extraMoverRate: "200" }, { one: draft, two: draft, empty: { ...draft, baseRate: "" } }, request);
+  await saveCityPricing("city", { extraMoverRate: "200" }, { one: draft, two: draft }, request);
   assert.equal(requests.length, 3);
+  assert.equal(requests[0].url, "/api/admin/cities/city/pricing");
   assert.equal(requests[0].init.method, "PUT");
   assert.equal(requests[1].init.method, "POST");
   assert.deepEqual(JSON.parse(requests[1].init.body as string), { ...draft, truckTypeId: "one", includedMovers: 2 });
+});
+
+test("incomplete truck edits are never silently omitted or partially coerced", async () => {
+  let calls = 0;
+  const request = (async () => { calls++; return ok(); }) as typeof fetch;
+  for (const change of [{ baseRate: "" }, { includedMovers: "2abc" }, { includedMovers: "0" }]) {
+    await assert.rejects(saveCityPricing("city", {}, { one: { ...draft, ...change } }, request), /No se guardaron cambios/);
+  }
+  assert.equal(calls, 0);
 });
 
 test("partial truck failure waits for in-flight saves and reports partial completion", async () => {

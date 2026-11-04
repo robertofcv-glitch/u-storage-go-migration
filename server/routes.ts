@@ -1,4 +1,4 @@
-import { updateCityPricing, saveCityTruckPricing } from "./cityPricingHandlers";
+import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
@@ -3002,7 +3002,8 @@ export async function registerRoutes(
         routeFromAddress = fromAddress || routeQuote?.fromAddress;
         routeToAddress = toAddress || routeQuote?.toAddress;
       }
-      if (await reuseQuoteCalculation(req, res)) return;
+      const pricing = await storage.getResolvedPricing(originCity || routeFromAddress, originCountry);
+      if (await reuseQuoteCalculation(req, res, pricing)) return;
       {
         const distanceResult = await calculateDistance(routeFromAddress, routeToAddress);
         if (!distanceResult.success) {
@@ -3027,8 +3028,6 @@ export async function registerRoutes(
           });
         }
       }
-      const pricing = await storage.getResolvedPricing(originCity, originCountry);
-      
       // Debug logging for truck pricing data
       console.log('[calculate-estimate] Pricing source:', pricing.source, 'City:', originCity);
       console.log('[calculate-estimate] Truck pricing data:', pricing.truckPricing.map((t: any) => ({
@@ -6110,7 +6109,7 @@ export async function registerRoutes(
       const items = await storage.getInventoryByQuote(id);
       
       // Get location-based pricing (extract city from address if possible)
-      const originCity = quote.fromAddress?.split(',')[1]?.trim() || undefined;
+      const originCity = quote.fromAddress || undefined;
       const originCountry = quote.fromAddress?.includes('México') ? 'México' : undefined;
       const pricing = await storage.getResolvedPricing(originCity, originCountry);
       
@@ -7278,6 +7277,7 @@ ONLY return valid JSON, no explanations.`;
   });
 
   app.put("/api/admin/cities/:id", requireAdmin, updateCityPricing);
+  app.put("/api/admin/cities/:id/pricing", requireAdmin, saveCityGeneralPricing);
 
   app.delete("/api/admin/cities/:id", requireAdmin, async (req: Request, res: Response) => {
     try {

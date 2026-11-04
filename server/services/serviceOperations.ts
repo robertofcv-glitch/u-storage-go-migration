@@ -299,7 +299,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
     }
     const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
-    const originCity = quote.fromAddress?.split(",")[1]?.trim() || undefined;
+    const originCity = quote.fromAddress || undefined;
     const originCountry = quote.fromAddress?.includes("México") ? "México" : undefined;
     const pricing = await storage.getResolvedPricing(originCity, originCountry);
     const categories = await storage.getInventoryCategories();

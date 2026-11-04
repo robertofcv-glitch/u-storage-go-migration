@@ -335,12 +335,14 @@ export function boundedQuoteAi(client: ReturnType<typeof createAiClient>, upload
  * inventory, contacts, or private quote records. Same visitor, account, draft,
  * and exact input required. In-flight duplicates do not start another route API.
  */
-export async function reuseQuoteCalculation(req: Request, res: Response): Promise<boolean> {
+export async function reuseQuoteCalculation(req: Request, res: Response, pricingSnapshot?: unknown): Promise<boolean> {
   if (!req.body.quoteId || typeof req.body.quoteSessionId !== "string") return false;
   const internal = await internalQuoteScope(req);
   const visitor = internal ? "internal" : anonymousVisitor(req, res);
   // Retire pre-contract entries that could contain default/stored distances.
-  const key = digest(`reuse:verified-route:v2:${visitor}:${(req as any).clerkLocalUserId || "guest"}:${JSON.stringify(req.body)}`);
+  // Fingerprint the actual resolved inputs, not a process-local revision: saves
+  // on another instance must also retire the old one-minute estimate.
+  const key = digest(`reuse:verified-route:v3:${visitor}:${(req as any).clerkLocalUserId || "guest"}:${JSON.stringify(req.body)}:${JSON.stringify(pricingSnapshot)}`);
   const now = Date.now();
    const cached = await budgetStage("budget-reuse", () => ledgerTransaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 27))`);

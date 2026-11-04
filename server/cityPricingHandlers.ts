@@ -2,8 +2,13 @@ import type { RequestHandler, Response } from "express";
 import { insertCitySchema } from "@shared/schema";
 import { storage } from "./storage";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
+import { persistCityPricing } from "./db";
+import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
 
 export function cityPricingFailure(res: Response, error: unknown, route: string) {
+  const statusCode = (error as { status?: number })?.status;
+  if (statusCode && [401, 403, 404].includes(statusCode))
+    return res.status(statusCode).json({ message: (error as Error).message });
   const readOnly = safeErrorMetadata(error).code === "25006";
   const status = readOnly ? 423 : 500;
   logEvent("pricing.configuration_write_failed", { error, route, status }, readOnly ? "warn" : "error");
@@ -25,13 +30,18 @@ export const updateCityPricing: RequestHandler = async (req, res) => {
   } catch (error) { cityPricingFailure(res, error, "/api/admin/cities/:id"); }
 };
 
+export const saveCityGeneralPricing: RequestHandler = async (req, res) => {
+  const parsed = cityGeneralPricingSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ message: "Precios no válidos. Solo se permiten campos de precios.", issues: parsed.error.issues }); return; }
+  try { res.json(await persistCityPricing(req, req.params.id, "general", parsed.data)); }
+  catch (error) { cityPricingFailure(res, error, "/api/admin/cities/:id/pricing"); }
+};
+
 export const saveCityTruckPricing: RequestHandler = async (req, res) => {
+  const parsed = cityTruckPricingSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ message: "Tarifas de camión no válidas.", issues: parsed.error.issues }); return; }
   try {
-    const { truckTypeId, baseRate, hourlyRate, perKmRate, baseServiceHours, includedMovers } = req.body;
-    const pricing = await storage.upsertCityTruckPricing({
-      cityId: req.params.cityId, truckTypeId, baseRate, hourlyRate, perKmRate,
-      baseServiceHours: baseServiceHours || "3.0", includedMovers: includedMovers || 2,
-    });
+    const pricing = await persistCityPricing(req, req.params.cityId, "truck", parsed.data);
     res.json(pricing);
   } catch (error) { cityPricingFailure(res, error, "/api/admin/cities/:cityId/truck-pricing"); }
 };
