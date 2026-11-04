@@ -223,3 +223,45 @@ export async function closePricingDatabase() {
   await pricingPool?.end();
   pricingPool = undefined;
 }
+
+// Blog removal authority never selects `db`, exposes a writer, accepts content
+// payloads, or borrows another feature's persistence scope.
+let blogActionPool: Pool | undefined;
+export async function persistBlogRemoval(req: Request, id: string, command: "unpublish" | "delete") {
+  const { getCallerUserId } = await import("./authMiddleware");
+  const { resolvePlatformContext } = await import("./platformAccessPolicy");
+  const { PLATFORM_ADMIN_ROLE_VALUES } = await import("@shared/platformAdmin");
+  const actorId = getCallerUserId(req);
+  if (!actorId) throw Object.assign(new Error("Authentication required"), { status: 401 });
+  if (command !== "unpublish" && command !== "delete")
+    throw Object.assign(new Error("Invalid blog command"), { status: 400 });
+  blogActionPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 10_000,
+    statement_timeout: 15_000, ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}) });
+  const writer = drizzle({ client: blogActionPool, schema });
+  return writer.transaction(async tx => {
+    const [actor] = await tx.select({ isActive: schema.users.isActive }).from(schema.users)
+      .where(eq(schema.users.id, actorId)).for("share");
+    const { roles, access } = await resolvePlatformContext(actorId, (req as any).session?.activePlatformRole, tx);
+    if (!actor?.isActive || !roles.some(role => role.isActive &&
+      (role.role === "admin" || (PLATFORM_ADMIN_ROLE_VALUES as readonly string[]).includes(role.role))) ||
+      !access.effectivePermissions.some(permission => permission === "*" || permission === "module:marketing"))
+      throw Object.assign(new Error("Marketing access required"), { status: 403 });
+    const [existing] = await tx.select().from(schema.blogPosts).where(eq(schema.blogPosts.id, id)).for("update");
+    if (!existing) throw Object.assign(new Error("Blog post not found"), { status: 404 });
+    // Repeated unpublish requests are a no-op, not another audit event.
+    if (command === "unpublish" && existing.status === "draft") return existing;
+    const [saved] = command === "delete"
+      ? await tx.delete(schema.blogPosts).where(eq(schema.blogPosts.id, id)).returning()
+      : await tx.update(schema.blogPosts).set({ status: "draft", updatedBy: actorId, updatedAt: new Date() })
+        .where(eq(schema.blogPosts.id, id)).returning();
+    await tx.insert(schema.activityLogs).values({ userId: actorId, actorRole: access.activePlatformRole,
+      action: command === "delete" ? "blog.deleted" : "blog.unpublished",
+      entityType: "blog_post", entityId: id,
+      details: { title: existing.titleEs, slug: existing.slug, previousStatus: existing.status } });
+    return saved;
+  });
+}
+export async function closeBlogActionDatabase() {
+  await blogActionPool?.end();
+  blogActionPool = undefined;
+}

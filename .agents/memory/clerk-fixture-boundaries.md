@@ -66,6 +66,16 @@ real page before its controls render, misleadingly appearing as missing actions.
 synthetic network responses contract-shaped, and capture page errors before
 interpreting a locator timeout as a product regression.
 
+Cache assertions must observe the query client used inside the authenticated
+session provider, not a separately imported outer singleton.
+
+**Why:** A browser fixture seeded and inspected an unused outer cache, making
+working action invalidation appear broken. Session isolation deliberately gives
+the rendered application a different cache.
+
+**How to apply:** Instrument the real provider only within the fixture when
+cache assertions are necessary; retain normal session isolation in the app.
+
 Synthetic company contexts and API fixtures must agree on membership identity,
 role and selected company, including after a full-page reload.
 

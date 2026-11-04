@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { blogActionError } from "@/lib/blogActionError";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -93,8 +94,19 @@ export default function AdminBlog() {
   const [deletingPost, setDeletingPost] = useState<BlogPost | null>(null);
   const [formData, setFormData] = useState<BlogFormData>(initialFormData);
   const [activeTab, setActiveTab] = useState("content");
+  const actionLock = useRef(false);
+  const refreshBlog = () => {
+    queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+    queryClient.invalidateQueries({ queryKey: ['/api/blog/posts'], refetchType: 'all' });
+    queryClient.invalidateQueries({ queryKey: ['/api/blog/categories'] });
+  };
+  const runAction = (mutation: { mutate: (id: string, options: { onSettled: () => void }) => void }, id: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    mutation.mutate(id, { onSettled: () => { actionLock.current = false; } });
+  };
 
-  const { data: postsData, isLoading } = useQuery<{ posts: BlogPost[] }>({
+  const { data: postsData, isLoading, error: postsError, refetch: refetchPosts } = useQuery<{ posts: BlogPost[] }>({
     queryKey: ['/api/admin/blog/posts'],
   });
 
@@ -117,7 +129,7 @@ export default function AdminBlog() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+      refreshBlog();
       setShowDialog(false);
       setFormData(initialFormData);
       toast({
@@ -153,7 +165,7 @@ export default function AdminBlog() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+      refreshBlog();
       setShowDialog(false);
       setEditingPost(null);
       setFormData(initialFormData);
@@ -176,20 +188,23 @@ export default function AdminBlog() {
         method: 'DELETE',
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to delete post');
+      if (!res.ok) throw await blogActionError(res, lang === 'es');
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+      refreshBlog();
       setShowDeleteDialog(false);
       setDeletingPost(null);
       toast({
         title: lang === 'es' ? 'Artículo eliminado' : 'Post deleted',
       });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: lang === 'es' ? 'Error al eliminar' : 'Delete failed',
+        description: error instanceof TypeError
+          ? (lang === 'es' ? 'No se pudo conectar. Revisa tu conexión e inténtalo de nuevo.' : 'Could not connect. Check your connection and try again.')
+          : error.message,
         variant: 'destructive',
       });
     },
@@ -201,15 +216,21 @@ export default function AdminBlog() {
         method: 'POST',
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to publish post');
+      if (!res.ok) throw await blogActionError(res, lang === 'es');
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+      refreshBlog();
       toast({
         title: lang === 'es' ? 'Artículo publicado' : 'Post published',
       });
     },
+    onError: (error: Error) => toast({
+      title: lang === 'es' ? 'No se pudo publicar' : 'Publish failed',
+      description: error instanceof TypeError
+        ? (lang === 'es' ? 'Revisa tu conexión e inténtalo de nuevo.' : 'Check your connection and try again.') : error.message,
+      variant: 'destructive',
+    }),
   });
 
   const unpublishPost = useMutation({
@@ -218,16 +239,23 @@ export default function AdminBlog() {
         method: 'POST',
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to unpublish post');
+      if (!res.ok) throw await blogActionError(res, lang === 'es');
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/blog/posts'] });
+      refreshBlog();
       toast({
         title: lang === 'es' ? 'Artículo despublicado' : 'Post unpublished',
       });
     },
+    onError: (error: Error) => toast({
+      title: lang === 'es' ? 'No se pudo despublicar' : 'Unpublish failed',
+      description: error instanceof TypeError
+        ? (lang === 'es' ? 'Revisa tu conexión e inténtalo de nuevo.' : 'Check your connection and try again.') : error.message,
+      variant: 'destructive',
+    }),
   });
+  const actionPending = deletePost.isPending || unpublishPost.isPending || publishPost.isPending;
 
   const openCreateDialog = () => {
     setEditingPost(null);
@@ -349,6 +377,9 @@ export default function AdminBlog() {
                 : 'Create and manage blog posts to drive traffic'}
             </p>
           </div>
+          <Button variant="outline" onClick={() => refetchPosts()} disabled={actionPending}>
+            {lang === 'es' ? 'Actualizar lista' : 'Refresh list'}
+          </Button>
           <Button onClick={openCreateDialog} className="bg-primary hover:bg-primary/90" data-testid="button-create-post">
             <Plus className="h-4 w-4 mr-2" />
             {lang === 'es' ? 'Nuevo Artículo' : 'New Post'}
@@ -437,7 +468,12 @@ export default function AdminBlog() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {filteredPosts.length === 0 ? (
+            {postsError ? (
+              <div role="alert">
+                <p>{lang === 'es' ? 'No se pudo cargar la lista de artículos.' : 'Could not load the post list.'}</p>
+                <Button variant="outline" onClick={() => refetchPosts()}>{lang === 'es' ? 'Reintentar' : 'Retry'}</Button>
+              </div>
+            ) : filteredPosts.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 <FileText className="h-12 w-12 mx-auto mb-4 opacity-50" />
                 <p>{lang === 'es' ? 'No hay artículos que mostrar' : 'No posts to display'}</p>
@@ -514,8 +550,8 @@ export default function AdminBlog() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => publishPost.mutate(post.id)}
-                          disabled={publishPost.isPending}
+                          onClick={() => runAction(publishPost, post.id)}
+                          disabled={actionPending}
                           data-testid={`button-publish-${post.id}`}
                         >
                           <Eye className="h-4 w-4 mr-1" />
@@ -525,8 +561,8 @@ export default function AdminBlog() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => unpublishPost.mutate(post.id)}
-                          disabled={unpublishPost.isPending}
+                          onClick={() => runAction(unpublishPost, post.id)}
+                          disabled={actionPending}
                           data-testid={`button-unpublish-${post.id}`}
                         >
                           <EyeOff className="h-4 w-4 mr-1" />
@@ -537,6 +573,7 @@ export default function AdminBlog() {
                         variant="ghost"
                         size="sm"
                         onClick={() => openEditDialog(post)}
+                        disabled={actionPending}
                         data-testid={`button-edit-${post.id}`}
                       >
                         <Pencil className="h-4 w-4" />
@@ -545,6 +582,7 @@ export default function AdminBlog() {
                         variant="ghost"
                         size="sm"
                         onClick={() => { setDeletingPost(post); setShowDeleteDialog(true); }}
+                        disabled={actionPending}
                         className="text-red-600 hover:text-red-700"
                         data-testid={`button-delete-${post.id}`}
                       >
@@ -924,7 +962,7 @@ export default function AdminBlog() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+      <Dialog open={showDeleteDialog} onOpenChange={open => { if (!deletePost.isPending) setShowDeleteDialog(open); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{lang === 'es' ? 'Eliminar Artículo' : 'Delete Post'}</DialogTitle>
@@ -935,13 +973,13 @@ export default function AdminBlog() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+            <Button variant="outline" disabled={deletePost.isPending} onClick={() => setShowDeleteDialog(false)}>
               {lang === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button
               variant="destructive"
-              onClick={() => deletingPost && deletePost.mutate(deletingPost.id)}
-              disabled={deletePost.isPending}
+              onClick={() => deletingPost && runAction(deletePost, deletingPost.id)}
+              disabled={actionPending}
               data-testid="button-confirm-delete"
             >
               {deletePost.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}

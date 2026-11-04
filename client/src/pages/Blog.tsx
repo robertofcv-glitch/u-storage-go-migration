@@ -10,21 +10,22 @@ import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { SEO } from "@/components/SEO";
 import type { BlogPost } from "@shared/schema";
-import { blogArticles as staticBlogArticles } from "@/data/blogData";
 
 export default function Blog() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === 'es' ? 'es' : 'en';
   const isSpanish = lang === 'es';
 
-  const { data, isLoading, error } = useQuery<{ posts: BlogPost[] }>({
+  const { data, isFetching, error, refetch } = useQuery<{ posts: BlogPost[] }>({
     queryKey: ['/api/blog/posts'],
-    queryFn: async () => {
-      const res = await fetch('/api/blog/posts');
+    queryFn: async ({ signal }) => {
+      const res = await fetch('/api/blog/posts', { signal, cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to fetch posts');
       return res.json();
     },
-    staleTime: 1000 * 60 * 5,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const formatDate = (dateStr: string) => {
@@ -37,10 +38,7 @@ export default function Blog() {
   };
 
   const posts = data?.posts || [];
-  const hasDbPosts = posts.length > 0;
-
-  const displayArticles = hasDbPosts 
-    ? posts.map(post => ({
+  const displayArticles = posts.map(post => ({
         id: post.id,
         slug: post.slug,
         title: lang === 'es' ? post.titleEs : post.titleEn,
@@ -50,17 +48,6 @@ export default function Blog() {
         date: post.publishedAt ? new Date(post.publishedAt).toISOString().split('T')[0] : '',
         readTime: post.estimatedReadMinutes || 5,
         image: post.heroImage || '',
-      }))
-    : staticBlogArticles.map(article => ({
-        id: article.id,
-        slug: article.slug,
-        title: lang === 'es' ? article.titleEs : article.titleEn,
-        excerpt: lang === 'es' ? article.excerptEs : article.excerptEn,
-        category: lang === 'es' ? article.categoryEs : article.categoryEn,
-        author: article.author,
-        date: article.date,
-        readTime: article.readTime,
-        image: article.image,
       }));
 
   return (
@@ -118,9 +105,14 @@ export default function Blog() {
 
       <section className="py-16 lg:py-20 bg-white">
         <div className="container px-4 md:px-6">
-          {isLoading ? (
-            <div className="flex justify-center py-12">
+          {isFetching ? (
+            <div role="status" aria-label={isSpanish ? "Cargando artículos" : "Loading articles"} className="flex justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-[#EF7521]" />
+            </div>
+          ) : error ? (
+            <div role="alert" className="text-center py-12">
+              <p>{isSpanish ? 'El blog no está disponible temporalmente.' : 'The blog is temporarily unavailable.'}</p>
+              <Button variant="outline" onClick={() => refetch()}>{isSpanish ? 'Reintentar' : 'Retry'}</Button>
             </div>
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
@@ -180,7 +172,7 @@ export default function Blog() {
             </div>
           )}
 
-          {!isLoading && displayArticles.length === 0 && (
+          {!isFetching && !error && displayArticles.length === 0 && (
             <div className="text-center py-12 text-muted-foreground">
               <p>{lang === 'es' ? 'No hay artículos publicados.' : 'No published articles.'}</p>
             </div>

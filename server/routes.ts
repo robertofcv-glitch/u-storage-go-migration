@@ -1,4 +1,5 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteTrackingLimit } from "./websiteAnalytics";
+import { blogActionHandler } from "./blogActionHandlers";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -12182,16 +12183,18 @@ ${customRules}
 
   // Public: Get published blog posts
   app.get("/api/blog/posts", async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
     try {
       const posts = await storage.getPublishedBlogPosts();
       res.json({ posts });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(503).json({ code: "BLOG_UNAVAILABLE", message: "Blog temporarily unavailable" });
     }
   });
 
   // Public: Get blog post by slug
   app.get("/api/blog/posts/:slug", async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
     try {
       const { slug } = req.params;
       const post = await storage.getBlogPostBySlug(slug);
@@ -12200,12 +12203,15 @@ ${customRules}
         return res.status(404).json({ message: "Blog post not found" });
       }
       
-      // Increment view count
-      await storage.incrementBlogViewCount(post.id);
-      
+      // Preserve legacy counters only where general writes are already enabled.
+      // Telemetry is not publication authority and cannot make a read fail.
+      if (process.env.FRESH_LAUNCH_MODE === "true" || process.env.NODE_ENV === "test") {
+        try { await storage.incrementBlogViewCount(post.id); }
+        catch (error) { logEvent("blog.view_count_failed", { error }, "warn"); }
+      }
       res.json({ post });
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(503).json({ code: "BLOG_UNAVAILABLE", message: "Blog temporarily unavailable" });
     }
   });
 
@@ -12313,32 +12319,7 @@ ${customRules}
   });
 
   // Admin: Delete blog post
-  app.delete("/api/admin/blog/posts/:id", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const user = req.user as any;
-      
-      const existingPost = await storage.getBlogPost(id);
-      if (!existingPost) {
-        return res.status(404).json({ message: "Blog post not found" });
-      }
-      
-      await storage.deleteBlogPost(id);
-      
-      await storage.logActivity({
-        userId: user?.id,
-        actorRole: 'admin',
-        action: 'blog.deleted',
-        entityType: 'blog_post',
-        entityId: id,
-        details: { title: existingPost.titleEs, slug: existingPost.slug },
-      });
-      
-      res.json({ message: "Blog post deleted" });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.delete("/api/admin/blog/posts/:id", isAuthenticated, requireAdmin, blogActionHandler("delete"));
 
   // Admin: Publish blog post
   app.post("/api/admin/blog/posts/:id/publish", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
@@ -12364,27 +12345,7 @@ ${customRules}
   });
 
   // Admin: Unpublish blog post
-  app.post("/api/admin/blog/posts/:id/unpublish", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const user = req.user as any;
-      
-      const post = await storage.unpublishBlogPost(id);
-      
-      await storage.logActivity({
-        userId: user?.id,
-        actorRole: 'admin',
-        action: 'blog.unpublished',
-        entityType: 'blog_post',
-        entityId: post.id,
-        details: { title: post.titleEs, slug: post.slug },
-      });
-      
-      res.json({ post });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.post("/api/admin/blog/posts/:id/unpublish", isAuthenticated, requireAdmin, blogActionHandler("unpublish"));
 
   // AI comment analysis helper function
   async function analyzeRatingComment(ratingId: string, comment: string): Promise<void> {

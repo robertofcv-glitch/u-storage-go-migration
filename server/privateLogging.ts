@@ -10,6 +10,7 @@ import { fleetReadIdentifiers } from "./fleetReadContract";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+  "blog.action_failed" | "blog.view_count_failed" |
   "pricing.configuration_write_failed" |
   "lead_report.failed" |
   "clara.stage" |

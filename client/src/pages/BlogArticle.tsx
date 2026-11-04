@@ -8,7 +8,6 @@ import { Link, useParams } from "wouter";
 import { Calendar, Clock, User, ArrowLeft, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
-import { blogArticles, articleContent } from "@/data/blogData";
 import { SEO, structuredData } from "@/components/SEO";
 import type { BlogPost } from "@shared/schema";
 
@@ -17,10 +16,10 @@ export default function BlogArticle() {
   const { i18n } = useTranslation();
   const lang = i18n.language === 'es' ? 'es' : 'en';
 
-  const { data, isLoading, error } = useQuery<{ post: BlogPost }>({
+  const { data, isFetching, error, refetch } = useQuery<{ post: BlogPost | null }>({
     queryKey: ['/api/blog/posts', slug],
-    queryFn: async () => {
-      const res = await fetch(`/api/blog/posts/${slug}`);
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/blog/posts/${slug}`, { signal, cache: 'no-store' });
       if (!res.ok) {
         if (res.status === 404) return { post: null };
         throw new Error('Failed to fetch post');
@@ -28,12 +27,12 @@ export default function BlogArticle() {
       return res.json();
     },
     enabled: !!slug,
-    staleTime: 1000 * 60 * 5,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const dbPost = data?.post;
-  const staticArticle = blogArticles.find(a => a.slug === slug);
-  const staticContent = slug ? articleContent[slug] : null;
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -44,11 +43,11 @@ export default function BlogArticle() {
     });
   };
 
-  if (isLoading) {
+  if (isFetching) {
     return (
       <div className="min-h-screen bg-white font-sans">
         <Navbar />
-        <div className="container px-4 py-20 flex justify-center">
+        <div role="status" aria-label={lang === 'es' ? "Cargando artículo" : "Loading article"} className="container px-4 py-20 flex justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-[#EF7521]" />
         </div>
         <Footer />
@@ -56,17 +55,17 @@ export default function BlogArticle() {
     );
   }
 
-  const hasDbPost = dbPost && dbPost.id;
-  const hasStaticPost = staticArticle && staticContent;
-
-  if (!hasDbPost && !hasStaticPost) {
+  if (error || !dbPost) {
     return (
       <div className="min-h-screen bg-white font-sans">
         <Navbar />
         <div className="container px-4 py-20 text-center">
           <h1 className="text-2xl font-bold text-[#1A1A1A] mb-4">
-            {lang === 'es' ? 'Artículo no encontrado' : 'Article not found'}
+            {error
+              ? (lang === 'es' ? 'El artículo no está disponible temporalmente.' : 'The article is temporarily unavailable.')
+              : (lang === 'es' ? 'Artículo no encontrado' : 'Article not found')}
           </h1>
+          {error && <Button variant="outline" onClick={() => refetch()}>{lang === 'es' ? 'Reintentar' : 'Retry'}</Button>}
           <Link href="/blog">
             <Button variant="outline">
               <ArrowLeft className="h-4 w-4 mr-2" />
@@ -79,7 +78,7 @@ export default function BlogArticle() {
     );
   }
 
-  const article = hasDbPost ? {
+  const article = {
     title: lang === 'es' ? dbPost.titleEs : dbPost.titleEn,
     excerpt: lang === 'es' ? dbPost.excerptEs : dbPost.excerptEn,
     content: lang === 'es' ? dbPost.contentEs : dbPost.contentEn,
@@ -94,21 +93,6 @@ export default function BlogArticle() {
     ogTitle: lang === 'es' ? dbPost.ogTitleEs : dbPost.ogTitleEn,
     ogDescription: lang === 'es' ? dbPost.ogDescriptionEs : dbPost.ogDescriptionEn,
     ogImage: dbPost.ogImage,
-  } : {
-    title: lang === 'es' ? staticArticle!.titleEs : staticArticle!.titleEn,
-    excerpt: lang === 'es' ? staticArticle!.excerptEs : staticArticle!.excerptEn,
-    content: lang === 'es' ? staticContent!.es : staticContent!.en,
-    category: lang === 'es' ? staticArticle!.categoryEs : staticArticle!.categoryEn,
-    author: staticArticle!.author,
-    date: staticArticle!.date,
-    readTime: staticArticle!.readTime,
-    image: staticArticle!.image,
-    slug: staticArticle!.slug,
-    metaTitle: null,
-    metaDescription: null,
-    ogTitle: null,
-    ogDescription: null,
-    ogImage: null,
   };
 
   const articleData = {

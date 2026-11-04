@@ -102,6 +102,10 @@ args = "city-pricing"
 task = "workflow.run"
 args = "website-analytics"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "blog-removal"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -300,6 +304,17 @@ isValidation = true
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/moverOperatingAccess.integration.test.ts shared/moverLifecycle.test.ts server/services/moverLifecycle.db.test.ts server/moverSetup.browser.test.ts server/moverWorkspace.browser.test.ts server/moverQuality.browser.test.ts server/partnerParticipationHealth.browser.test.ts"
+
+[[workflows.workflow]]
+name = "blog-removal"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/blogActions.integration.test.ts server/blogAuthoring.db.test.ts server/blogActions.browser.test.ts server/privateLogging.test.ts server/websiteAnalytics.integration.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 mockupState = "FULLSTACK"
