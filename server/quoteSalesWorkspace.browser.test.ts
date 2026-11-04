@@ -387,7 +387,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
           const geometry = await phone.evaluate(element => {
             const bounds = element.getBoundingClientRect();
             const previous = element.previousElementSibling!.getBoundingClientRect();
-            const cardBounds = element.closest("article")!.getBoundingClientRect();
+             const cardBounds = element.closest("article, th")!.getBoundingClientRect();
             return { below: bounds.top >= previous.bottom, fits: bounds.left >= cardBounds.left &&
               bounds.right <= cardBounds.right && element.scrollWidth <= element.clientWidth + 1 };
           });

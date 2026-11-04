@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
 import { SALES_STAGES, SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
+import { QuoteTable, type QuoteTableState } from "./QuoteTable";
 
 export type SalesQuoteRow = {
   id: string;
@@ -30,6 +31,10 @@ export type SalesQuoteRow = {
   estimatedCurrency?: string | null;
   followUpOwner?: { id?: string; fullName?: string | null; email?: string | null } | null;
   followUpOwnerId?: string | null;
+  creator?: { id?: string; fullName?: string | null; email?: string | null } | null;
+  createdByAdminId?: string | null;
+  requiredVehicleVolumeM3?: string | number | null;
+  acquisitionAvailable?: boolean;
   user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;
 };
 
@@ -39,6 +44,7 @@ type Props<T extends SalesQuoteRow> = {
   view: "list" | "board";
   onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => ReactNode;
+  tableState?: QuoteTableState;
 };
 
 function stageLabel(stage: SalesStage, spanish: boolean) {
@@ -166,7 +172,7 @@ function QuoteCard<T extends SalesQuoteRow>({
   );
 }
 
-export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onOpen, onDelete }: Props<T>) {
+export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onOpen, onDelete, tableState }: Props<T>) {
   const board = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
   const updateEdges = useCallback(() => {
@@ -202,11 +208,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
   );
   const emptyLabel = spanish ? "Sin cotizaciones en esta etapa" : "No quotes in this stage";
   if (view === "list") {
-    return (
-      <div className="sales-quote-list min-w-0" aria-label={spanish ? "Lista de cotizaciones" : "Quote list"}>
-        {quotes.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} />)}
-      </div>
-    );
+    return <QuoteTable quotes={quotes} spanish={spanish} onOpen={onOpen} onDelete={onDelete} tableState={tableState} />;
   }
 
   return (

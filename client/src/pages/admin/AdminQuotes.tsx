@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearch } from "wouter";
@@ -28,6 +28,7 @@ import {
 import { useSalesAttribution } from "@/hooks/useSalesAttribution";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
+import { captureOrigin, identityLabel, listPeople, matchesCreator, readQuoteListState, sortQuoteList, LIST_PAGE_SIZE, CAPTURE_ORIGINS, type ListSort } from "@shared/quoteList";
 
 type Quote = SalesQuoteRow & {
   id: string;
@@ -73,16 +74,12 @@ export default function AdminQuotes() {
   const spanish = i18n.language.startsWith("es");
   const lang = spanish ? "es" : "en";
   const params = new URLSearchParams(query);
-  const search = params.get("search") || "";
-  const requestedStage = params.get("stage") || "all";
-  const stageFilter = ["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].includes(requestedStage) ? requestedStage : "all";
-  const ownerFilter = params.get("owner") || "all";
-  const cohort = params.get("cohort") === "mine" ? "mine" : "all";
-  const view = params.get("view") === "board" ? "board" : "list";
+  const { search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort, view, sort, direction, page } = readQuoteListState(params);
   const updateFilters = (values: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(query);
+    if (Object.keys(values).some(key => ["search", "stage", "owner", "creator", "origin", "cohort", "sort", "direction"].includes(key))) next.delete("page");
     for (const [key, value] of Object.entries(values)) {
-      if (!value || value === "all" || (key === "view" && value === "list")) next.delete(key);
+      if (!value || (key !== "search" && value === "all") || (key === "view" && value === "board") || (key === "page" && value === "1")) next.delete(key);
       else next.set(key, value);
     }
     setLocation(`${location}${next.size ? `?${next}` : ""}`, { replace });
@@ -138,9 +135,6 @@ export default function AdminQuotes() {
   }, [quotesQuery.data, quotesQuery.isError]);
   // Filtering uses only owners already disclosed by the permitted collection.
   // The eligible-owners endpoint is for assigning an owner, not for viewing.
-  const owners = useMemo(() => [...new Map(quotes.flatMap(quote =>
-    quote.followUpOwner?.id ? [[quote.followUpOwner.id, { ...quote.followUpOwner, id: quote.followUpOwner.id }] as const] : []
-  )).values()], [quotes]);
   const partition = useMemo(() => partitionSalesQuotes(quotes), [quotes]);
   const submitted = partition.submitted;
   const submittedIds = useMemo(() => new Set(submitted.map(quote => quote.id)), [submitted]);
@@ -165,20 +159,37 @@ export default function AdminQuotes() {
     }
     return [...unique.values()];
   }, [submitted, partition.drafts, assistedDrafts]);
+  const owners = useMemo(() => listPeople(worklist, "owner"), [worklist]);
+  const creators = useMemo(() => listPeople(worklist, "creator"), [worklist]);
   const mineIds = useMemo(() => new Set(attributionQuery.data?.mine || []), [attributionQuery.data?.mine]);
 
   const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
     const customer = [quote.contactName, quote.contactEmail, quote.contactPhone, quote.user?.fullName, quote.user?.email, quote.user?.phone].filter(Boolean).join(" ").toLocaleLowerCase();
     const haystack = [quote.quoteNumber, quote.id, quote.fromAddress, quote.toAddress, customer].filter(Boolean).join(" ").toLocaleLowerCase();
     return (!search.trim() || haystack.includes(search.trim().toLocaleLowerCase())) &&
-      matchesQuoteOwner({ followUpOwnerId: quote.followUpOwnerId, followUpOwner: quote.followUpOwner }, ownerFilter, user?.id) &&
+      (ownerFilter === "unknown" ? !!(quote.followUpOwnerId || quote.followUpOwner?.id) && !identityLabel(quote.followUpOwner, "")
+        : matchesQuoteOwner({ followUpOwnerId: quote.followUpOwnerId, followUpOwner: quote.followUpOwner }, ownerFilter, user?.id)) &&
+      matchesCreator(quote, creatorFilter, user?.id) &&
+      (originFilter === "all" || captureOrigin(quote) === originFilter) &&
       (cohort === "all" || mineIds.has(quote.id));
-  }), [submitted, worklist, search, ownerFilter, user?.id, cohort, mineIds]);
+  }), [submitted, worklist, search, ownerFilter, creatorFilter, originFilter, user?.id, cohort, mineIds]);
   const displayed = useMemo(() => filteredBase.filter(quote => matchesSalesStage(quote, stageFilter)), [filteredBase, stageFilter]);
+  const ordered = useMemo(() => sortQuoteList(displayed, sort, direction), [displayed, sort, direction]);
+  const pageCount = Math.max(1, Math.ceil(ordered.length / LIST_PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pageRows = ordered.slice((safePage - 1) * LIST_PAGE_SIZE, safePage * LIST_PAGE_SIZE);
   const counts = useMemo(() => salesStageCounts(filteredBase), [filteredBase]);
   const filterCountsUnavailable = quotesQuery.isError || quotesQuery.isLoading ||
     (cohort === "all" && assistedAccess && (assistedQuery.isError || assistedQuery.isLoading)) ||
     (cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading));
+  useEffect(() => {
+    if (!filterCountsUnavailable && page !== safePage) updateFilters({ page: String(safePage) }, true);
+  }, [filterCountsUnavailable, page, safePage, query]);
+  const onSort = (key: ListSort) => updateFilters({ sort: key, direction: sort === key && direction === "asc" ? "desc" : "asc" });
+  const originLabel = (origin: string) => ({
+    public: spanish ? "Pública" : "Public", assisted: spanish ? "Asistida" : "Assisted",
+    self_service: spanish ? "Autoservicio" : "Self-service", unknown: spanish ? "No registrado" : "Not recorded",
+  }[origin] || origin);
 
   const stageCount = (stage: string) => {
     if (["active", "booked", "won", "closed", "needs_review"].includes(stage))
@@ -193,7 +204,7 @@ export default function AdminQuotes() {
       COMMERCIAL_STAGES.includes(stage as CommercialStage) ? COMMERCIAL_LABELS[stage as CommercialStage][lang] : stage;
   };
   const allQuotes = () => {
-    updateFilters({ cohort: "all", stage: "all", owner: "all", search: "" });
+    updateFilters({ cohort: "all", stage: "all", owner: "all", creator: "all", origin: "all", search: "" });
   };
 
   return (
@@ -209,7 +220,7 @@ export default function AdminQuotes() {
             <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
               <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
             </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: incluye Iniciadas; no aplica búsqueda, atribución, responsable ni etapa seleccionados." : "CSV includes Started quotes; search, attribution, owner and selected stage filters do not apply."}</p></div>
+          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: todas las operaciones, incluidas Iniciadas; no aplica filtros ni orden de esta página." : "CSV: all operations, including Started; this page’s filters and ordering do not apply."}</p></div>
         </header>
 
           <section id="received-quotes-panel" className="sales-worklist space-y-4">
@@ -220,12 +231,12 @@ export default function AdminQuotes() {
                 <p className="text-xs text-muted-foreground">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
               </div>
               <div className="inline-flex rounded-lg border bg-card p-1" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
-                <Button type="button" size="sm" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
                 <Button type="button" size="sm" variant={view === "board" ? "default" : "ghost"} onClick={() => setView("board")} aria-pressed={view === "board"}><LayoutGrid className="mr-1.5 h-4 w-4" />Kanban</Button>
+                <Button type="button" size="sm" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
               </div>
             </div>
 
-            <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_170px_190px_auto]">
+            <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 xl:grid-cols-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input ref={searchInput} data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
@@ -240,7 +251,10 @@ export default function AdminQuotes() {
                   <SelectItem value="all">{spanish ? "Todos los responsables" : "All follow-up owners"}</SelectItem>
                   <SelectItem value="mine">{spanish ? "A mi seguimiento" : "Assigned to me"}</SelectItem>
                   <SelectItem value="unassigned">{spanish ? "Sin responsable" : "Unassigned"}</SelectItem>
-                  {owners.map(owner => <SelectItem key={owner.id} value={owner.id}>{owner.fullName || owner.id}</SelectItem>)}
+                  <SelectItem value="unknown">{spanish ? "Responsable no disponible" : "Owner unavailable"}</SelectItem>
+                  {owners.map(owner => <SelectItem key={owner.id} value={owner.id!}>{identityLabel(owner, owner.id!)}</SelectItem>)}
+                  {!["all", "mine", "unassigned", "unknown"].includes(ownerFilter) && !owners.some(owner => owner.id === ownerFilter) &&
+                    <SelectItem value={ownerFilter}>{spanish ? "Identidad no disponible" : "Identity unavailable"}</SelectItem>}
                 </SelectContent>
               </Select>
               <Select value={stageFilter} onValueChange={setStageFilter}>
@@ -249,11 +263,38 @@ export default function AdminQuotes() {
                   {["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
                 </SelectContent>
               </Select>
+              <Select value={originFilter} onValueChange={value => updateFilters({ origin: value })}>
+                <SelectTrigger aria-label={spanish ? "Filtrar por origen de captura" : "Filter by capture origin"}><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="all">{spanish ? "Todos los orígenes" : "All capture origins"}</SelectItem>
+                  {CAPTURE_ORIGINS.map(origin => <SelectItem key={origin} value={origin}>{originLabel(origin)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={creatorFilter} onValueChange={value => updateFilters({ creator: value })}>
+                <SelectTrigger aria-label={spanish ? "Filtrar por creador original" : "Filter by original creator"}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{spanish ? "Todos los creadores" : "All original creators"}</SelectItem>
+                  <SelectItem value="mine">{spanish ? "Creada por mí" : "Entered by me"}</SelectItem>
+                  <SelectItem value="unknown">{spanish ? "Creador no registrado / no disponible" : "Creator not recorded / unavailable"}</SelectItem>
+                  {creators.map(creator => <SelectItem key={creator.id} value={creator.id!}>{identityLabel(creator, creator.id!)}</SelectItem>)}
+                  {!["all", "mine", "unknown"].includes(creatorFilter) && !creators.some(creator => creator.id === creatorFilter) &&
+                    <SelectItem value={creatorFilter}>{spanish ? "Identidad no disponible" : "Identity unavailable"}</SelectItem>}
+                </SelectContent>
+              </Select>
             </div>
-            {(cohort !== "all" || ownerFilter !== "all" || stageFilter !== "all" || search) && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {filterCountsUnavailable ? "—" : (cohort === "mine" ? submitted.length : worklist.length)} {cohort === "mine" ? (spanish ? "envíos verificados" : "verified submissions") : (spanish ? "registros de trabajo del equipo" : "team work records")}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
-              <Button variant="ghost" size="sm" onClick={allQuotes}>{spanish ? "Volver a todas las cotizaciones" : "Back to all quotes"}</Button>
-            </div>}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {filterCountsUnavailable ? "—" : (cohort === "mine" ? submitted.filter(quote => mineIds.has(quote.id)).length : worklist.length)} {cohort === "mine" ? (spanish ? "envíos verificados" : "verified submissions") : (spanish ? "registros de trabajo del equipo" : "team work records")}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
+              <div className="flex min-w-0 flex-wrap gap-2">
+                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort }).filter(([, value]) => value && value !== "all").map(([key, value]) => {
+                  const label = key === "stage" ? stageLabel(value) : key === "origin" ? originLabel(value)
+                    : key === "owner" || key === "creator" ? identityLabel((key === "owner" ? owners : creators).find(p => p.id === value),
+                      value === "mine" ? (spanish ? "Yo" : "Me") : value === "unassigned" ? (spanish ? "Sin responsable" : "Unassigned") : (spanish ? "No disponible" : "Unavailable"))
+                    : key === "cohort" ? (spanish ? "Mis envíos verificados" : "My verified submissions") : value;
+                  const field = ({search: spanish ? "Búsqueda" : "Search", stage: spanish ? "Etapa" : "Stage", owner: spanish ? "Responsable" : "Owner", creator: spanish ? "Creador" : "Creator", origin: spanish ? "Origen" : "Origin", cohort: spanish ? "Atribución" : "Attribution"} as Record<string,string>)[key];
+                  return <Button key={key} variant="outline" size="sm" className="h-auto max-w-full whitespace-normal break-all text-left" onClick={() => updateFilters({ [key]: key === "search" ? "" : "all" })} aria-label={`${spanish ? "Quitar" : "Remove"} ${field}: ${label}`}>{field}: {label} ×</Button>;
+                })}
+                <Button variant="ghost" size="sm" onClick={allQuotes}>{spanish ? "Volver a todas las cotizaciones" : "Back to all quotes"}</Button>
+              </div>
+            </div>
 
             <Card className="overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-[#f9f7fa] px-4 py-3">
@@ -283,7 +324,7 @@ export default function AdminQuotes() {
                   <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
                 </div>}
                 <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />
-                {!(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading || quotesQuery.isError || quotesQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={displayed} spanish={spanish} view={view} onOpen={(id, quote) => {
+                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={view === "list" ? pageRows : displayed} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }} onOpen={(id, quote) => {
                   const origin = (quote?.quoteOrigin || "").toLowerCase();
                   const isDraft = quote ? salesStage(quote) === "draft" : false;
                   const route = isDraft && (origin === "public" || origin === "assisted")
