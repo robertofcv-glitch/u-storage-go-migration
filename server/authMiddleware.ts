@@ -232,6 +232,12 @@ export function requireAdminPermission(permission: string) {
 }
 
 export async function getPlatformAdminAccess(userId: string, requestedRole?: string | null) {
+  return (await getPlatformAdminContext(userId, requestedRole)).access;
+}
+
+/** Fresh per-call database context. Never cache this across requests, identities
+ * or selected roles, and never accept caller-supplied role assignments. */
+export async function getPlatformAdminContext(userId: string, requestedRole?: string | null) {
   const [roles, legacy] = await Promise.all([
     storage.getUserRoles(userId),
     storage.getAdminPermissions(userId),
@@ -276,7 +282,7 @@ export async function getPlatformAdminAccess(userId: string, requestedRole?: str
     : validModules && (activePlatformRole === "legacy_admin" || !modules.includes("module:role_management"))
       ? modules
       : [];
-  return { platformRoles, availablePlatformRoles, activePlatformRole, effectivePermissions };
+  return { roles, access: { platformRoles, availablePlatformRoles, activePlatformRole, effectivePermissions } };
 }
 
 export async function activateCallerPlatformRole(req: Request, role: string) {

@@ -29,3 +29,14 @@ from writes.
 **How to apply:** Correlate method-specific structured request logs when
 available. Describe source-confirmed optimizations separately from measured
 incident causes and aggregate improvement.
+
+Confirm the active handler with an HTTP-level test before optimizing a route
+found by source search; an earlier authentication router can shadow a legacy
+compatibility handler with the same URL.
+
+**Why:** Optimizing an unreachable duplicate removes no work from the measured
+request, even when the source-level duplication is genuine.
+
+**How to apply:** Assert storage/query call counts through the full middleware
+stack. Preserve independently derived company membership when testing staff-role
+revocation; those are separate authorization inputs.

@@ -200,16 +200,17 @@ export async function setupAuth(app: Express) {
       const user = await storage.getUser(id);
       if (!user) return res.status(401).json({ code: "ACCOUNT_UNAVAILABLE", message: "Account unavailable" });
       const { password: _, ...safe } = user;
-      const roles = (await storage.getUserRoles(id)).filter(r => r.isActive && r.role !== "mover");
+      const { getPlatformAdminContext } = await import("./authMiddleware");
+      const { roles: assignedRoles, access } = await getPlatformAdminContext(id, (req as any).session?.activePlatformRole);
+      const roles = assignedRoles.filter(r => r.isActive && r.role !== "mover");
       // Socio is a live projection, never an independent durable grant.
       const { getCompanyMemberships } = await import("./companyAuthorization");
        if ((await getCompanyMemberships(id)).length) {
         roles.push({ role: "mover", isActive: true, source: "membership" } as any);
       }
-      const { getPlatformAdminAccess } = await import("./authMiddleware");
       res.set("Cache-Control", "no-store");
       const profileSuspended = await import("./companyAuthorization").then(m => m.hasRevokedPartnerProfile(id));
-      res.json({ user: { ...safe, roles, partnerProfileSuspended: profileSuspended, ...await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) },
+      res.json({ user: { ...safe, roles, partnerProfileSuspended: profileSuspended, ...access },
         isImpersonated: false, authType: "clerk" });
     } catch (error) {
       await inspectFailedDatabaseDependency(error);
