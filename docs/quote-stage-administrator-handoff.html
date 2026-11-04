@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quote stage repair — administrator handoff</title>
+<style>
+  :root{color-scheme:light;font-family:Arial,sans-serif;color:#24152e;background:#f8f7fa}
+  body{max-width:900px;margin:32px auto;padding:0 24px 48px;line-height:1.55}
+  h1,h2{color:#4e2069;line-height:1.25}h1{font-size:30px}h2{font-size:21px;margin-top:30px}
+  .card{background:#fff;border:1px solid #ddd4e3;border-radius:12px;padding:24px}
+  .warning{border-left:5px solid #ff7900;background:#fff4e8;padding:14px 18px;margin:20px 0}
+  .muted{color:#65596d}table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{border:1px solid #ddd4e3;padding:10px;text-align:left;vertical-align:top}
+  th{background:#f2edf5}code{font-size:13px;overflow-wrap:anywhere}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f1f6;padding:16px;border-radius:8px;font-size:12px;line-height:1.5}
+  li{margin:7px 0}a{color:#4e2069}
+  @media print{body{background:#fff;margin:0;max-width:none;padding:12px}.card{border:0;padding:0}pre,table{break-inside:avoid}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<main class="card">
+<p class="muted">Administrator handoff · 4 November 2026 · Production quote workflow</p>
+<h1>Restore guarded Nueva → En revisión changes</h1>
+<div class="warning"><strong>Status: cause confirmed; production repair not performed.</strong><br>
+This document is a technical handoff, not a migration runner or authorization to change production data.</div>
+
+<h2>1. Incident and confirmed cause</h2>
+<p>The confirmation dialog accepts an advancement reason but returns:
+<em>“Falta completar la configuración para guardar cambios de etapa. No se modificó la cotización.”</em></p>
+<p>This text maps to <code>COMMERCIAL_REVIEW_SETUP_REQUIRED</code>, HTTP 503, on
+<code>POST /api/admin/quotes/:quoteId/commercial</code>. The application checks database safeguards before saving a stage or owner change.</p>
+<table>
+<thead><tr><th>Read-only production observation</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>public.quote_business_actions</code></td><td>Present</td></tr>
+<tr><td><code>public.quote_audit_events</code></td><td>Present</td></tr>
+<tr><td><code>guard_quote_commercial</code> trigger on <code>public.quotes</code></td><td>Absent</td></tr>
+<tr><td><code>quote_durable_audit</code> trigger on <code>public.quotes</code></td><td>Absent</td></tr>
+<tr><td>Queried commercial helper, guard and audit functions listed below</td><td>Absent</td></tr>
+<tr><td>Noninternal triggers found on <code>public.quotes</code></td><td>Only <code>quotes_preserve_creator</code></td></tr>
+</tbody></table>
+<p>The development inspection found both required stage/audit triggers enabled and their base functions present. That does not establish production readiness.</p>
+<p>Incident logs at 17:49:16, 17:49:23 and 17:49:58 UTC on 4 November recorded matching commercial-command HTTP 503 failures. The supplied reason is not the cause of this setup failure.</p>
+
+<h2>2. Target and access boundary</h2>
+<ul>
+<li>Affected application: <a href="https://u-storage-go.com.mx">https://u-storage-go.com.mx</a>. Confirm the application's actual managed production database before proceeding; do not infer its identity from a preview connection.</li>
+<li>The diagnostic database session was read-only. This does <strong>not</strong> establish that the primary writer is globally read-only.</li>
+<li>The application deliberately keeps its general pool read-only and uses a bounded commercial-command writer. Do not disable that separation, migration protections, authorization checks, or audit requirements.</li>
+<li>Replit's managed publishing flow does not transfer custom PostgreSQL functions/procedures/triggers. Publishing the application or its table schema alone does not install these missing objects.</li>
+</ul>
+<p>Relevant official references:
+<a href="https://docs.replit.com/help/troubleshooting/databases#unsupported-database-objects">unsupported database objects</a> and
+<a href="https://docs.replit.com/features/data-and-storage/publish-database-changes#apply-missing-objects-to-production">applying missing objects through the production SQL console</a>.</p>
+
+<h2>3. Administrator preflight — read only</h2>
+<p>Use an authorized production SQL-console session. Capture the target identity and results privately. Do not include credentials, customer records or connection URLs in the handoff evidence.</p>
+<pre>SELECT current_database() AS database_name,
+       current_setting('transaction_read_only') AS inspection_session_read_only,
+       to_regclass('public.quote_business_actions') IS NOT NULL AS actions_present,
+       to_regclass('public.quote_audit_events') IS NOT NULL AS audit_present;
+
+SELECT required.name, t.tgenabled AS enabled
+FROM (VALUES ('guard_quote_commercial'), ('quote_durable_audit')) required(name)
+LEFT JOIN pg_trigger t
+  ON t.tgrelid = to_regclass('public.quotes')
+ AND t.tgname = required.name
+ AND NOT t.tgisinternal;
+
+SELECT required.signature,
+       to_regprocedure(required.signature) IS NOT NULL AS present
+FROM (VALUES
+ ('public.guard_quote_commercial_write()'),
+ ('public.audit_quote_mutation()'),
+ ('public.quote_has_current_send(public.quotes)'),
+ ('public.quote_has_funds(character varying)'),
+ ('public.quote_has_full_payment(public.quotes)'),
+ ('public.quote_unresolved_initialization_allowed(public.quotes)'),
+ ('public.guard_quote_successful_outcome()')
+) required(signature);</pre>
+<p>Also inspect the <strong>complete current</strong> table/column, function and trigger inventory authored in
+<code>server/commercialEvidenceContract.ts</code>. The two required trigger names are the immediate gate, not a certificate that all downstream financial safeguards are correct. Do not assume the historical 88-column gap still describes today's table schema.</p>
+<p>The repository's existing read-only inspector can emit the complete catalog query:
+<code>node --import tsx scripts/inspect-commercial-schema.ts --sql</code>.
+The default inspector targets development; do not mistake that output for production inspection.</p>
+
+<h2>4. Reviewed source inputs — not a production run command</h2>
+<p>Use <code>scripts/commercial-compatibility-plan.ts</code> and
+<code>docs/commercial-evidence-compatibility.md</code> as the review references.
+The ordered migration sources are:</p>
+<ol>
+<li><code>migrations/0017_quote_commercial_foundation.sql</code></li>
+<li><code>migrations/0018_reviewed_final_offers.sql</code></li>
+<li><code>migrations/0020_quote_finance.sql</code></li>
+<li><code>migrations/0021_toku_payments.sql</code></li>
+<li><code>migrations/0023_quote_additional_charges.sql</code></li>
+<li><code>migrations/0028_final_offer_payment_binding.sql</code></li>
+<li><code>migrations/0029_sent_quote_followup.sql</code></li>
+<li><code>migrations/0062_service_execution.sql</code></li>
+<li><code>migrations/0063_commercial_outcomes.sql</code></li>
+<li><code>migrations/0064_unresolved_quote_intake.sql</code></li>
+<li><code>migrations/0072_review_entry_ownership.sql</code></li>
+</ol>
+<div class="warning"><strong>Do not blindly execute this list against production.</strong>
+These are ordered source inputs for review and rehearsal, not a universal repair batch.
+Some files contain table changes or data-initialization statements. Reapplying the foundation alone can replace newer financial guard definitions with older ones.</div>
+<p>For managed production, retain the supported schema flow for supported table/column changes.
+The administrator must review the missing custom-object installation separately, using final definitions consistent with the entire ordered sequence. Include transitive helper functions, correct trigger registration, audit/immutability guards and required schema prerequisites. Merely attaching two triggers or copying an old function body is insufficient.</p>
+
+<h2>5. Safety and rehearsal requirements</h2>
+<ol>
+<li>Obtain target-specific administrator approval and a verified backup/recovery plan. Handoff approval is not permission to change customer records.</li>
+<li>Check current function bodies, schema definitions, keys, references and existing customizations. Stop on unexpected definitions, missing dependencies or incompatible retained data.</li>
+<li>Rehearse the exact proposed custom-object installation on an authorized disposable database. Do not use production as the first test.</li>
+<li>Compare retained quote rows, ownership, timestamps, attribution, obligations, payments and audit history before and after installation. Installing safeguards must not initialize stages or fabricate events.</li>
+<li>Use one reviewed transaction for the custom-object installation through the authorized SQL console, with bounded lock/statement timeouts and a failure rollback. Do not leave half-installed or temporarily weakened guards active.</li>
+<li>Do not add startup/request-time DDL, deploy-build migration hooks, a general write unlock, or a custom production migration runner.</li>
+</ol>
+<p>Repository behavioral checks for the disposable rehearsal:</p>
+<pre>node scripts/run-isolated-tests.mjs \
+  server/reviewEntryCompatibility.integration.test.ts \
+  server/commercialCompatibility.integration.test.ts \
+  server/services/quoteLifecycle.db.test.ts</pre>
+<p>These checks are not production verification. In particular, the review-entry test exercises actual guard behavior with optional evidence tables absent, preserves ordinary read-only writes, and verifies persisted ownership and replay safety.</p>
+
+<h2>6. Acceptance criteria before reporting “fixed”</h2>
+<ul>
+<li>Repeat production catalog checks: both required triggers exist and are enabled with <code>tgenabled='O'</code>; their expected functions exist. Verify trigger/function definitions and the wider applicable guard inventory, not names alone.</li>
+<li>Confirm the application can use its scoped commercial writer without changing the general pool policy.</li>
+<li>With an authorized operator, use an owner-approved eligible quote and a genuine advancement reason. Complete Nueva → En revisión through the normal application confirmation dialog.</li>
+<li>The commercial POST must return HTTP 200. Reload the page and verify persisted <code>under_review</code> stage, the correct review owner and updated commercial version.</li>
+<li>Verify the supplied reason and previous-owner evidence were recorded once. In the disposable rehearsal, retry the same operation identity and confirm no duplicate action/audit event.</li>
+<li>Verify no unrelated price, offer, payment, reservation, service, customer-submission or attribution data changed. Test rejected unauthorized/stale commands and protected financial transitions in the rehearsal.</li>
+<li>If a different error appears, retain its safe response code/support reference and correlated server diagnostic. Do not bypass the next failed safeguard.</li>
+</ul>
+
+<h2>7. Administrator completion record</h2>
+<table><tbody>
+<tr><th>Confirmed target and approved scope</th><td>To be completed by administrator</td></tr>
+<tr><th>Backup/recovery reference</th><td>To be completed privately; no credentials</td></tr>
+<tr><th>Reviewed custom-object definitions and rehearsal evidence</th><td>Pending</td></tr>
+<tr><th>Production installation and postflight inventory</th><td>Pending</td></tr>
+<tr><th>Authorized UI change, HTTP result and persisted reload</th><td>Pending</td></tr>
+<tr><th>Audit and unchanged-data verification</th><td>Pending</td></tr>
+</tbody></table>
+<p class="muted">Prepared from read-only catalog inspection, source inspection and correlated incident logs. No production changes or stage transitions were executed while preparing this handoff. Production recovery remains unverified until the administrator completes the installation and acceptance checks.</p>
+</main>
+</body>
+</html>

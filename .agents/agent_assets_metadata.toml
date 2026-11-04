@@ -252,3 +252,17 @@ mtime_ms = 1793330223640
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e239b6c6-4c27-47b5-a014-506e72b73d1c/436249b6-ad7b-4be4-a52f-d74339da4357"
 storage_version_token = "1793330237289524"
 content_type = "text/html"
+
+[[outputs]]
+id = "vor-TIUDKStuU5aKMbq3w"
+uri = "file://docs/quote-stage-administrator-handoff.html"
+type = "html"
+title = "Quote stage repair — administrator handoff"
+description = "Confirmed production findings, read-only preflight checks, reviewed migration references, installation safeguards, and acceptance criteria for verifying a persisted Nueva → En revisión change. No database changes are executed by this document."
+logical_id = "20f5a01b-5e89-4911-b667-2bcdd93ec984"
+content_hash = "sha256:f8ff8ddcadae217cdc2c013c113d3b9b1df92206e3daa007fed6e18e942b727e"
+size = 11939
+mtime_ms = 1793815007686
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/20f5a01b-5e89-4911-b667-2bcdd93ec984/c4ad346a-5de7-42f4-aab6-1beaf7a09609"
+storage_version_token = "1793815047941107"
+content_type = "text/html"
