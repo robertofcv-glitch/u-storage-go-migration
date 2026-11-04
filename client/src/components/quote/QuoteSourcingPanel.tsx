@@ -23,6 +23,7 @@ type Commitment = {
   validUntil?: string; validityEvidence?: string; responseNote?: string; respondedAt?: string; respondedBy?: string;
 };
 type Summary = {
+  availability?: "setup_required";
   activeRoundId?: string | null;
   enabled: boolean; required: boolean; version: number; reviewVersion: number; commercialVersion: number;
   editable: boolean; current: Commitment | null; issue: string | null; holdsEnabled: false;
@@ -69,7 +70,7 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   });
   const partners = useQuery({
     queryKey: ["/api/admin/quotes", quoteId, "sourcing", "partners"],
-    enabled: !!quoteId && editable,
+    enabled: !!quoteId && editable && summary.isSuccess && summary.data.availability !== "setup_required",
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing/partners`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partners");
@@ -167,6 +168,14 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   const packetServices = (packet?.services || []).map((item: any) => item.name || item.serviceName || item.serviceId || item.id).filter(Boolean);
   const packetAddOns = (packet?.addOns || []).map((item: any) => item.name || item.addOnName || item.addOnId || item.id).filter(Boolean);
 
+  if (summary.data?.availability === "setup_required") return <section aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
+    <div role="status" className="space-y-3 rounded-xl border border-[#d9d0df] bg-[#fbf9fb] p-5 text-sm text-[#4e2069]">
+      <h2 className="font-semibold">{tr("Configuración de socios pendiente", "Partner sourcing setup required")}</h2>
+      <p>{tr("No se puede verificar la selección de socio ni su historial hasta completar la configuración. Las acciones de asignación y licitación están deshabilitadas. No se modificó la cotización.",
+        "Partner selection and history cannot be verified until setup is complete. Allocation and bidding actions are disabled. No quote changes were made.")}</p>
+      <Button variant="outline" size="sm" onClick={() => summary.refetch()}>{tr("Reintentar", "Retry")}</Button>
+    </div>
+  </section>;
   return <section className="space-y-4" aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
     <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
     <header className="flex flex-wrap items-start justify-between gap-3 border-l-4 border-[#ff6c00] pl-4">

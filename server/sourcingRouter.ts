@@ -14,6 +14,7 @@ import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { commercialCapacityView, suitabilityInput } from "@shared/partnerCapacity";
 import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { dispatchErrors } from "./dispatchRouter";
+import { sourcingWorkspaceSetup } from "./services/sourcingReadSchema";
 
 export function registerSourcingRouter() {
   const r = Router();
@@ -37,7 +38,10 @@ export function registerSourcingRouter() {
   });
   r.get("/admin/quotes/:quoteId/sourcing", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    try { res.json(await sourcingSummary(req.params.quoteId)); } catch (e) {
+    try {
+      const setup = await sourcingWorkspaceSetup(req.params.quoteId);
+      res.json(setup || await sourcingSummary(req.params.quoteId));
+    } catch (e) {
       if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
       return quoteFeatureReadFailure(res, e, "quote-sourcing");
     }
@@ -59,7 +63,11 @@ export function registerSourcingRouter() {
     try { res.json(await biddingPreview(req.params.quoteId)); } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/sourcing/bidding", ...admin, async (req, res) => {
-    try { res.json(await biddingSummary(req.params.quoteId)); } catch (e) {
+    res.set("Cache-Control", "no-store");
+    try {
+      const setup = await sourcingWorkspaceSetup(req.params.quoteId);
+      res.json(setup || await biddingSummary(req.params.quoteId));
+    } catch (e) {
       if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
       return quoteFeatureReadFailure(res, e, "quote-sourcing-bidding");
     }

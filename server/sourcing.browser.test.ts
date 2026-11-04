@@ -42,7 +42,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
-      let current: any = null, failed = false, operation: any = null, staleSelection = true, holdSummary = true;
+      let current: any = null, failed = false, setupRequired = false, operation: any = null, staleSelection = true, holdSummary = true;
       let releaseSummary!: () => void;
       const writes: any[] = [];
       const packet = { quote: { quoteNumber: "SYNTHETIC-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination" },
@@ -78,6 +78,8 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         }
         if (p.endsWith("/sourcing")) {
           if (holdSummary) await new Promise<void>(resolve => { releaseSummary = resolve; });
+          if (setupRequired) return route.fulfill({ json: { availability: "setup_required",
+            code: "SOURCING_SETUP_REQUIRED", enabled: false, editable: false } });
           return route.fulfill(failed ? { status: 503, json: { message: "Could not verify sourcing" } }
           : { json: { enabled: true, required: true, version: current ? 1 : 0, reviewVersion: 0, commercialVersion: 0,
             editable: true, current, issue: current?.issue || null, holdsEnabled: false, resourceReadiness: "not_reserved",
@@ -198,6 +200,14 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await page.goto(root + "&mode=partner&company=partner-b");
       await page.getByText(lang === "es" ? "No hay propuestas directas pendientes." : "No direct proposals are awaiting a response.", { exact: true }).waitFor();
       assert.equal(await page.getByText("Synthetic sofa").count(), 0);
+      setupRequired = true;
+      await page.goto(root);
+      await panel.getByRole("heading", { name: lang === "es" ? "Configuración de socios pendiente" : "Partner sourcing setup required" }).waitFor();
+      assert.equal(await panel.locator("[data-platform-select]").count(), 0, "missing setup cannot expose allocation controls");
+      assert.equal(await panel.getByTestId("commercial-bidding").count(), 0, "bidding is unavailable when shared sourcing setup is missing");
+      setupRequired = false;
+      await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
+      await panel.locator("#partner-synthetic").waitFor();
       failed = true;
       await page.goto(root);
       await page.getByRole("alert").filter({ hasText: "Could not verify sourcing" }).waitFor();

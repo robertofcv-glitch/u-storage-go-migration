@@ -32,11 +32,12 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
   }, [expanded]);
   const summary = useQuery({ queryKey: [base], queryFn: async () => {
     const result = await biddingRequest(base);
-    if (!Array.isArray(result.rounds)) throw new Error(t("No se pudo verificar la licitación.", "Bidding could not be verified."));
+    if (result.availability !== "setup_required" && !Array.isArray(result.rounds)) throw new Error(t("No se pudo verificar la licitación.", "Bidding could not be verified."));
     return result;
   }, refetchInterval: expanded ? 15000 : false });
-  const preview = useQuery({ queryKey: [base, "preview"], queryFn: () => biddingRequest(`${base}/preview`), enabled: expanded && editable });
-  const partners = useQuery({ queryKey: [base, "partners"], queryFn: () => biddingRequest(`/api/admin/quotes/${quoteId}/sourcing/partners`), enabled: expanded && editable });
+  const ready = summary.isSuccess && summary.data.availability !== "setup_required";
+  const preview = useQuery({ queryKey: [base, "preview"], queryFn: () => biddingRequest(`${base}/preview`), enabled: expanded && editable && ready });
+  const partners = useQuery({ queryKey: [base, "partners"], queryFn: () => biddingRequest(`/api/admin/quotes/${quoteId}/sourcing/partners`), enabled: expanded && editable && ready });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: [base] });
     qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] });
@@ -48,7 +49,7 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
     onSuccess: () => { setPending(null); setReviewed(false); refresh(); },
     onError: (e: Error & { status?: number }) => { if (e.status && e.status < 500) { setPending(null); refresh(); } },
   });
-  const data = summary.data, current = data?.rounds.find((r: any) => r.current);
+  const data = summary.data, current = data?.rounds?.find((r: any) => r.current);
   const fields = () => ({ key: crypto.randomUUID(), expectedVersion: data.version, expectedReviewVersion: data.reviewVersion,
     expectedCommercialVersion: data.commercialVersion });
   const submit = (path: string, body: any) => {
@@ -61,6 +62,11 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
       deadline: wallClockToUTC(deadline, timezone).toISOString(), timezone }); }
     catch { setLocalError(t("Verifica fecha y zona horaria.", "Check date and timezone.")); }
   };
+  if (data?.availability === "setup_required") return <section className="space-y-3 rounded-xl border border-purple-200 bg-white p-4" data-testid="commercial-bidding">
+    <p role="status">{t("La licitación requiere completar la configuración. No se puede verificar su historial y las acciones están deshabilitadas.",
+      "Bidding setup is required. History cannot be verified and actions are disabled.")}</p>
+    <Button variant="outline" size="sm" onClick={() => summary.refetch()}>{t("Reintentar", "Retry")}</Button>
+  </section>;
   return <section className="space-y-3 rounded-xl border border-purple-200 bg-white p-4" data-testid="commercial-bidding">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{t("Licitación de Movers", "Mover bidding")}</h3>
       <p className="text-sm text-muted-foreground">{current ? t("Revisa respuestas y cierre antes de seleccionar.", "Review responses and closure before selection.") :
