@@ -53,8 +53,12 @@ The feature consequently remained blocked for superadmins after publication.
 
 **How to apply:** Verify production catalogs independently after Publish. Do not
 recommend an unchanged republish as a proven solution to missing custom SQL
-objects. Preserve the readiness gate; resolve the supported migration path
-with platform support rather than adding production DDL scripts or startup hooks.
+objects. Preserve the readiness gate. Official documentation supports a separately
+approved manual production SQL-console installation of missing custom objects.
+Keep that distinct from table/column migrations, which remain Publish-owned.
+Use the reviewed final definitions and dependency order; never add production
+connection runners, deployment DDL or startup hooks. Schema-generated fixtures
+do not substitute for a persisted, authorized stage change on the actual target.
 
 Compare the workspace development database, isolated launch-preview database,
 and production separately before approving publishing schema changes.

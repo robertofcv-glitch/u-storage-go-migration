@@ -266,3 +266,17 @@ mtime_ms = 1793815007686
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/20f5a01b-5e89-4911-b667-2bcdd93ec984/c4ad346a-5de7-42f4-aab6-1beaf7a09609"
 storage_version_token = "1793815047941107"
 content_type = "text/html"
+
+[[outputs]]
+id = "xRBIlqiDNn2P6iKbEP5U3"
+uri = "file://generated-artifacts/quote-guard-console.html"
+type = "html"
+title = "Production SQL repair — copy the complete batch"
+description = "Executable SQL-console instructions for restoring the missing quote safeguards. Includes a copy button, atomic installation checks, and the real production review-entry verification steps. Not yet executed."
+logical_id = "bd3410d3-b399-4ca4-8647-db7ca6db8e02"
+content_hash = "sha256:30ab5ce90f61fb1130122fd866261fbe502e8fa5ba66b7ee3bf24fdbd2e473cc"
+size = 115116
+mtime_ms = 1793818752738
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/bd3410d3-b399-4ca4-8647-db7ca6db8e02/205f5f67-8261-45e0-b04e-aae2b6dd91c8"
+storage_version_token = "1793818863443473"
+content_type = "text/html"
