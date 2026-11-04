@@ -84,3 +84,4 @@
 - [Account recovery scope](account-recovery-scope.md) — cover customer, Mover and admin login sections; preserve destinations and permissions across recovery and code access.
 - [Read schema cache safety](read-schema-cache-policy.md) — read-only cooldowns must not hide authoritative schema repairs or allow retired probes to restore stale unavailability.
 - [Quote list currencies](quote-list-currency-policy.md) — compare amounts within currency groups; exchange-rate conversion needs separate approval.
+- [Review conversation and pricing](review-conversation-pricing-intent.md) — Clara inventory editing, administrator-requested ranges and durable recalculation evidence; branded final email.
