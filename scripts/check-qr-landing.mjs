@@ -15,8 +15,8 @@ assert.equal(jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data,
   "https://u-storage-go.com.mx/QR", "optimized artwork preserves the printed QR destination");
 
 const headings = {
-  es: "Pronto también llevaremos tus cosas a nuestras bodegas",
-  en: "Soon, we’ll bring your belongings to our storage facilities, too",
+  es: "Tu mudanza empieza aquí.",
+  en: "Your move starts here.",
 };
 const browser = await chromium.launch({
   executablePath: existsSync("/repl/tools/bin/chromium") ? "/repl/tools/bin/chromium" : undefined,
@@ -77,14 +77,14 @@ try {
     await page.getByRole("button", { name: "Cambiar idioma a inglés" }).click();
     await page.getByRole("heading", { name: headings.en, exact: true }).waitFor();
     assert.equal(await page.getByTestId("qr-landing").getAttribute("lang"), "en");
-    assert.match(await page.title(), /Coming soon/);
+     assert.equal(await page.title(), "U-Storage Go");
     // The language choice remains shared through i18n on client-side route changes.
     await page.evaluate(() => {
       history.pushState(null, "", "/QR");
       dispatchEvent(new PopStateEvent("popstate"));
     });
     assert.equal(await page.locator("h1").innerText(), headings.en);
-    for (const action of [page.getByTestId("qr-phone"), page.getByTestId("qr-landing").getByRole("button")]) {
+     for (const action of [page.getByTestId("qr-quote"), page.getByTestId("qr-phone"), page.getByTestId("qr-whatsapp"), page.getByTestId("qr-email"), page.getByTestId("qr-landing").getByRole("button")]) {
       assert.ok((await action.innerText()).trim());
       const box = await action.boundingBox();
       assert.ok(box.height >= 48 && box.width >= 48, `touch target at ${width}`);
@@ -96,19 +96,61 @@ try {
     await page.getByRole("button", { name: /Switch language to Spanish|Cambiar idioma a español/ }).click();
     await page.getByRole("heading", { name: headings.es, exact: true }).waitFor();
     assert.match(await page.getByTestId("qr-phone").innerText(), /800 966 0000/);
-    assert.equal(await page.getByTestId("qr-quote").count(), 0);
-    assert.equal(await page.getByTestId("qr-whatsapp").count(), 0);
-    assert.equal(await page.locator("nav").count(), 0);
-    assert.deepEqual(await page.getByTestId("qr-landing").locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href"))), ["tel:8009660000"]);
-    assert.equal(await page.locator('a[href*="/quote"], a[href*="wa.me"], a[href*="whatsapp"]').count(), 0);
+     assert.equal(await page.getByTestId("qr-quote").getAttribute("href"), "/quote");
+     assert.equal(await page.getByTestId("qr-quote").getAttribute("target"), null);
+     assert.equal(await page.getByTestId("qr-whatsapp").getAttribute("href"), "https://wa.me/525544855947");
+     assert.equal(await page.getByTestId("qr-whatsapp").getAttribute("target"), "_blank");
+     assert.match(await page.getByTestId("qr-whatsapp").getAttribute("rel"), /noopener/);
+     assert.match(await page.getByTestId("qr-whatsapp").getAttribute("rel"), /noreferrer/);
+     assert.match(await page.getByTestId("qr-whatsapp").innerText(), /\+52 55 4485 5947/);
+     assert.equal(await page.getByTestId("qr-email").getAttribute("href"), "mailto:hola@u-storage.com.mx");
+     assert.match(await page.getByTestId("qr-email").innerText(), /hola@u-storage\.com\.mx/);
+     assert.equal(await page.getByTestId("qr-landing").locator("nav").count(), 1);
+     assert.deepEqual(await page.getByTestId("qr-landing").locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href"))), ["/quote", "tel:8009660000", "https://wa.me/525544855947", "mailto:hola@u-storage.com.mx"]);
+     assert.doesNotMatch(await page.getByTestId("qr-landing").innerText(), /Próximamente|Coming soon/i);
+     for (const name of ["description", "og:title", "og:description", "twitter:title", "twitter:description"]) {
+       const content = await page.locator(`meta[name="${name}"], meta[property="${name}"]`).getAttribute("content");
+       assert.ok(content);
+       assert.doesNotMatch(content, /Próximamente|Coming soon/i);
+     }
     assert.equal(artworkRequests.some((url) => new URL(url).hostname === "u-storage-go.com.mx"), false, "no runtime production artwork dependency");
-    await page.keyboard.press("Tab");
-    await page.getByTestId("qr-phone").focus();
-    assert.equal(await page.getByTestId("qr-phone").evaluate((el) => el === document.activeElement), true);
-    assert.notEqual(await page.getByTestId("qr-phone").evaluate((el) => getComputedStyle(el).outlineStyle), "none");
+     // Real keyboard traversal follows visual action order; don't activate native apps.
+     await page.getByTestId("qr-landing").getByRole("button").focus();
+     for (const id of ["qr-quote", "qr-phone", "qr-whatsapp", "qr-email"]) {
+       await page.keyboard.press("Tab");
+       assert.equal(await page.getByTestId(id).evaluate((el) => el === document.activeElement), true);
+       assert.notEqual(await page.getByTestId(id).evaluate((el) => getComputedStyle(el).outlineStyle), "none");
+     }
+     assert.equal(await page.locator(".qr-copy").evaluate(el => getComputedStyle(el).animationName), "none");
+     // Text-only zoom: enlarge all text without widening the layout viewport.
+     for (const lang of ["en", "es"]) {
+       if (lang === "en") await page.getByTestId("qr-landing").getByRole("button").click();
+       const originalStyles = await page.getByTestId("qr-landing").evaluate(el => {
+         const nodes = [...el.querySelectorAll("h1, p, a, a span, strong, button, button span")];
+         const sizes = nodes.map(node => parseFloat(getComputedStyle(node).fontSize));
+         return nodes.map((node, i) => {
+           const original = node.getAttribute("style");
+           node.style.fontSize = `${sizes[i] * 2}px`;
+           return original;
+         });
+       });
+       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `enlarged ${lang} text overflow at ${width}`);
+       for (const id of ["qr-quote", "qr-phone", "qr-whatsapp", "qr-email"]) {
+         const box = await page.getByTestId(id).boundingBox();
+         assert.ok(box.x >= 0 && box.x + box.width <= width, `enlarged ${id} within viewport`);
+       }
+       await page.screenshot({ path: `${screenshotDir}/qr-${width}-${lang}-enlarged.png`, fullPage: true });
+       await page.getByTestId("qr-landing").evaluate((el, styles) => {
+         [...el.querySelectorAll("h1, p, a, a span, strong, button, button span")].forEach((node, i) => {
+           if (styles[i] === null) node.removeAttribute("style");
+           else node.setAttribute("style", styles[i]);
+         });
+       }, originalStyles);
+       if (lang === "en") await page.getByTestId("qr-landing").getByRole("button").click();
+     }
     assert.deepEqual(errors, [], `browser errors at ${width}`);
     if (providerErrors.length) console.warn(`NOTE ${providerErrors.length} external Clerk development network errors at ${width}; hosted auth is outside this frontend-only check.`);
-    console.log(`PASS QR aliases/refresh, languages, local artwork/QR, purple layout, touch targets, keyboard, no overflow, support phone and pre-launch restrictions: ${width}px`);
+     console.log(`PASS QR aliases/refresh, languages, local artwork/QR, launched metadata, four destinations, touch targets, keyboard focus, reduced motion and enlarged text: ${width}px`);
     await page.close();
   }
 } finally {

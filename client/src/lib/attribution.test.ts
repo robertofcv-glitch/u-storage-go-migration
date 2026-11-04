@@ -100,3 +100,28 @@ test("legacy partner survives without inventing first-touch evidence from mixed 
   assert.equal(getAttribution()?.acquisition?.first.utmSource, undefined);
   assert.equal(getAttribution()?.acquisition?.first.utmMedium, undefined);
 });
+
+test("QR campaign and placement survive quotation without copying private URL data", () => {
+  clearAttribution();
+  visit("/qR/", "?utm_source=qr&utm_medium=print&utm_campaign=van-launch&qr_id=van-01&qr_placement=side-panel&token=discard");
+  const acquisition = getAttribution()!.acquisition!;
+  visit("/quote");
+  assert.deepEqual(getAttribution()!.acquisition, acquisition);
+  assert.equal(acquisition.first.qrId, "van-01");
+  assert.equal(acquisition.first.qrPlacement, "side-panel");
+  assert.equal(acquisition.first.utmCampaign, "van-launch");
+  assert.ok(!JSON.stringify(acquisition).includes("discard"));
+});
+
+test("QR-to-quote respects both existing browser privacy controls", () => {
+  for (const control of [{ doNotTrack: "1", globalPrivacyControl: false }, { doNotTrack: "0", globalPrivacyControl: true }]) {
+    clearAttribution();
+    Object.assign(navigator, control);
+    visit("/QR", "?utm_campaign=van-launch&qr_placement=side-panel");
+    visit("/quote");
+    assert.equal(getAttribution(), null);
+    assert.equal(entries.has("ruku_attribution_v2"), false);
+  }
+  Object.assign(navigator, { doNotTrack: "0", globalPrivacyControl: false });
+  clearAttribution();
+});

@@ -1,29 +1,36 @@
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Globe2, Phone } from "lucide-react";
+import { Link } from "wouter";
+import { ArrowUpRight, Globe2, Mail, MessageCircle, Phone } from "lucide-react";
 import { SEO } from "@/components/SEO";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 import "./QRLanding.css";
 
 const copy = {
   es: {
-    title: "Próximamente",
-    description: "Pronto también llevaremos tus cosas a nuestras bodegas.",
+    description: "Cotiza tu mudanza o habla con el equipo de U-Storage Go.",
     languageLabel: "Cambiar idioma a inglés",
-    badge: "PRÓXIMAMENTE",
-    heading: "Pronto también llevaremos tus cosas a nuestras bodegas",
-    phoneQuestion: "¿Tienes dudas? Llámanos",
-    caption: "En camino a tu bodega",
-    vehicleAlt: "Camioneta U-Storage Go blanca, morada y naranja en camino a tu bodega",
+    eyebrow: "MUDANZAS CON UN EQUIPO REAL",
+    heading: "Tu mudanza empieza aquí.",
+    support: "Cotiza tu mudanza o habla con nuestro equipo.",
+    quote: "Cotiza ahora",
+    phone: "Llámanos",
+    whatsapp: "Escríbenos por WhatsApp",
+    email: "Envíanos un correo",
+    caption: "Tu equipo está listo para ayudarte.",
+    vehicleAlt: "Camioneta de U-Storage Go, blanca, morada y naranja",
   },
   en: {
-    title: "Coming soon",
-    description: "Soon, we’ll bring your belongings to our storage facilities, too.",
+    description: "Get a moving quote or talk with the U-Storage Go team.",
     languageLabel: "Switch language to Spanish",
-    badge: "COMING SOON",
-    heading: "Soon, we’ll bring your belongings to our storage facilities, too",
-    phoneQuestion: "Questions? Give us a call",
-    caption: "On the way to your storage",
-    vehicleAlt: "White, purple and orange U-Storage Go van on the way to your storage",
+    eyebrow: "MOVING WITH A REAL TEAM",
+    heading: "Your move starts here.",
+    support: "Get a moving quote or talk with our team.",
+    quote: "Get a quote",
+    phone: "Call us",
+    whatsapp: "Message us on WhatsApp",
+    email: "Send us an email",
+    caption: "Your team is ready to help.",
+    vehicleAlt: "White, purple, and orange U-Storage Go van",
   },
 };
 
@@ -31,6 +38,8 @@ export default function QRLanding() {
   const { i18n } = useTranslation();
   const isSpanish = i18n.language.toLowerCase().startsWith("es");
   const text = isSpanish ? copy.es : copy.en;
+  const whatsappHref = "https://wa.me/525544855947";
+  const emailHref = "mailto:hola@u-storage.com.mx";
 
   const toggleLanguage = () => {
     void i18n.changeLanguage(isSpanish ? "en" : "es");
@@ -42,7 +51,7 @@ export default function QRLanding() {
       data-testid="qr-landing"
       className="qr-page"
     >
-      <SEO title={text.title} description={text.description} />
+      <SEO title={text.heading} description={text.description} />
       <header className="qr-header">
         <img
           src="/brand/v1/logos/official-reverse.svg"
@@ -62,47 +71,74 @@ export default function QRLanding() {
 
       <section className="qr-hero" aria-labelledby="qr-heading">
         <div className="qr-copy">
-          <p className="qr-badge">
-            <span aria-hidden="true" />
-            {text.badge}
-          </p>
+          <p className="qr-eyebrow"><span aria-hidden="true" />{text.eyebrow}</p>
           <h1 id="qr-heading">{text.heading}</h1>
-          <a
-            href={PLATFORM_PHONE_HREF}
-            data-testid="qr-phone"
-            className="qr-phone qr-focus"
+          <p className="qr-support">{text.support}</p>
+          <Link
+            href="/quote"
+            data-testid="qr-quote"
+            className="qr-quote qr-focus"
           >
-            <span className="qr-phone-icon">
+            <span>{text.quote}</span>
+            <ArrowUpRight aria-hidden="true" />
+          </Link>
+
+          <nav className="qr-contacts" aria-label={isSpanish ? "Otras formas de contacto" : "Other ways to contact us"}>
+            <a
+              href={PLATFORM_PHONE_HREF}
+              data-testid="qr-phone"
+              className="qr-contact qr-focus"
+            >
               <Phone aria-hidden="true" />
-            </span>
-            <span className="qr-phone-copy">
-              <span>{text.phoneQuestion}</span>
-              <strong>{PLATFORM_PHONE}</strong>
-            </span>
-            <ArrowUpRight className="qr-phone-arrow" aria-hidden="true" />
-          </a>
+              <span className="qr-contact-copy">
+                <span>{text.phone}</span>
+                <strong>{PLATFORM_PHONE}</strong>
+              </span>
+              <ArrowUpRight className="qr-contact-arrow" aria-hidden="true" />
+            </a>
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="qr-whatsapp"
+              className="qr-contact qr-focus"
+            >
+              <MessageCircle aria-hidden="true" />
+              <span className="qr-contact-copy">
+                <span>{text.whatsapp}</span>
+                <strong>+52 55 4485 5947</strong>
+              </span>
+              <ArrowUpRight className="qr-contact-arrow" aria-hidden="true" />
+            </a>
+            <a
+              href={emailHref}
+              data-testid="qr-email"
+              className="qr-contact qr-focus"
+            >
+              <Mail aria-hidden="true" />
+              <span className="qr-contact-copy">
+                <span>{text.email}</span>
+                <strong>hola@u-storage.com.mx</strong>
+              </span>
+              <ArrowUpRight className="qr-contact-arrow" aria-hidden="true" />
+            </a>
+          </nav>
         </div>
 
         <div className="qr-visual">
-          <div className="qr-orbit qr-orbit-one" aria-hidden="true" />
-          <div className="qr-orbit qr-orbit-two" aria-hidden="true" />
-          <div className="qr-road" aria-hidden="true">
-            <span />
-            <span />
-            <span />
+          <div className="qr-visual-wash" aria-hidden="true" />
+          <div className="qr-visual-mark" aria-hidden="true">GO</div>
+          <div className="qr-truck-wrap">
+            <img
+              src="/brand/qr-truck-cartoon.webp"
+              alt={text.vehicleAlt}
+              width={1600}
+              height={1121}
+              fetchPriority="high"
+              className="qr-truck"
+            />
           </div>
-          <img
-            src="/brand/qr-truck-cartoon.webp"
-            alt={text.vehicleAlt}
-            width={1600}
-            height={1121}
-            fetchPriority="high"
-            className="qr-truck"
-          />
-          <p className="qr-caption">
-            <span aria-hidden="true" />
-            {text.caption}
-          </p>
+          <p className="qr-caption"><span aria-hidden="true" />{text.caption}</p>
         </div>
       </section>
     </main>

@@ -21,7 +21,7 @@ export function MobileBottomNav() {
   const [location] = useLocation();
   const { t } = useTranslation();
 
-  // Printed QR visitors stay on the pre-launch page, not the live quote flow.
+  // The QR landing owns its focused quote and contact actions.
   if (/^\/qr\/?$/i.test(location) || HIDDEN_PREFIXES.some((p) => location.startsWith(p))) return null;
 
   const items = [

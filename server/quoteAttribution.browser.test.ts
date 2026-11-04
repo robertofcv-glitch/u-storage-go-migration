@@ -25,13 +25,13 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
   const origin = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   try {
-    for (const scenario of ["tagged", "referral", "qr", "denied-storage"]) {
+    for (const scenario of ["tagged", "referral", "qr", "denied-storage", "qr-denied-storage"]) {
       const context = await browser.newContext();
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       const writes: any[] = [], errors: string[] = [], unexpected: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
-      if (scenario === "denied-storage") await page.addInitScript(`
+      if (scenario.includes("denied-storage")) await page.addInitScript(`
         for (const method of ["getItem", "setItem", "removeItem"]) Object.defineProperty(Storage.prototype, method, {
           value: () => { throw new DOMException("Denied", "SecurityError"); },
         });
@@ -53,15 +53,19 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
         }
         unexpected.push(p); return route.abort();
       });
-      if (scenario === "qr") {
+      const isQr = scenario.startsWith("qr");
+      if (isQr) {
         for (const variant of ["/QR", "/qr/", "/qR"]) {
           await page.goto(origin + variant);
           await page.getByTestId("qr-landing").waitFor();
           assert.equal(await page.getByTestId("qr-phone").getAttribute("href"), "tel:8009660000");
-          assert.equal(await page.locator('a[href*="/quote"]').count(), 0);
+          assert.equal(await page.getByTestId("qr-quote").getAttribute("href"), "/quote");
         }
-        // The holding page intentionally has no quote navigation; later direct visit.
-        await page.goto(origin + "/quote");
+        await page.goto(origin + "/QR?utm_campaign=van-launch&qr_id=van-01&qr_placement=side-panel&token=discard&gclid=discard");
+        await page.getByTestId("qr-landing").waitFor();
+        // This must use the real same-tab link, retaining memory-only capture too.
+        await page.getByTestId("qr-quote").click();
+        await page.waitForURL(url => url.pathname === "/quote");
       } else {
         await page.goto(origin + (scenario === "referral" ? "/" : "/?utm_source=google&utm_medium=cpc&utm_campaign=launch&gclid=discard&token=discard"),
           scenario === "referral" ? { referer: "https://l.instagram.com/path?private=discard" } : {});
@@ -71,9 +75,14 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
         page.getByTestId("button-next").click()]);
       assert.ok(writes.length, `No draft saved for ${scenario}`);
       const acquisition = writes[0].acquisition;
-      assert.equal(acquisition.first.source, scenario === "referral" ? "instagram" : scenario === "qr" ? "qr" : "google");
-      assert.equal(acquisition.first.channel, scenario === "referral" ? "organic_social" : scenario === "qr" ? "qr" : "paid_search");
-      assert.equal(acquisition.first.landingPage, scenario === "qr" ? "/QR" : "/");
+      assert.equal(acquisition.first.source, scenario === "referral" ? "instagram" : isQr ? "qr" : "google");
+      assert.equal(acquisition.first.channel, scenario === "referral" ? "organic_social" : isQr ? "qr" : "paid_search");
+      assert.equal(acquisition.first.landingPage, isQr ? "/QR" : "/");
+      if (isQr) {
+        assert.equal(acquisition.latest.utmCampaign, "van-launch");
+        assert.equal(acquisition.latest.qrId, "van-01");
+        assert.equal(acquisition.latest.qrPlacement, "side-panel");
+      }
       assert.ok(!JSON.stringify(acquisition).includes("discard"));
       if (scenario === "tagged") {
         await page.goto(origin + "/?utm_campaign=second");
@@ -96,7 +105,7 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
       await page.getByText("First arrival", { exact: true }).waitFor();
       assert.equal(await page.getByTestId("acquisition-touch").count(), 2);
       assert.ok(await page.getByTestId("lead-capture").innerText() === "Public form (self-service)");
-      if (scenario !== "denied-storage") {
+      if (!scenario.includes("denied-storage")) {
         await page.goto(origin + "/origin?lang=es");
         await page.getByText("Primera llegada", { exact: true }).waitFor();
         assert.equal(await page.getByTestId("acquisition-touch").count(), 2);

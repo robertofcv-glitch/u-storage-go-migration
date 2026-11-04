@@ -43,11 +43,11 @@ export async function checkBrowserTitles(page: Page, origin: string, role: strin
     await checkTitle();
     await navigate("/QR");
     await page.getByTestId("qr-landing").waitFor();
-    await page.waitForFunction(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") === "Coming soon | U-Storage Go");
+    await page.waitForFunction(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") === "Your move starts here. | U-Storage Go");
     await checkTitle();
     await page.getByRole("button", { name: "Switch language to Spanish" }).click();
-    await page.getByRole("heading", { name: "Pronto también llevaremos tus cosas a nuestras bodegas" }).waitFor();
-    await page.waitForFunction(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") === "Próximamente | U-Storage Go");
+    await page.getByRole("heading", { name: "Tu mudanza empieza aquí." }).waitFor();
+    await page.waitForFunction(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") === "Tu mudanza empieza aquí. | U-Storage Go");
     await checkTitle();
     await page.reload();
     await page.getByTestId("qr-landing").waitFor();
