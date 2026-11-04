@@ -53,7 +53,61 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 
+async function checkSingleScreen(page, label) {
+  const geometry = await page.evaluate(() => {
+    const elements = [...document.querySelectorAll(
+      ".qr-header, .qr-eyebrow, #qr-heading, .qr-support, .qr-quote, .qr-contact, .qr-truck, .qr-caption",
+    )];
+    return {
+      width: innerWidth, height: innerHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      scrollHeight: document.documentElement.scrollHeight,
+      boxes: elements.map(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { name: el.className || el.id, x, y, width, height };
+      }),
+      actions: [...document.querySelectorAll(".qr-page a, .qr-language")].map(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        return { name: el.dataset.testid || "language", width, height, exposed: el.contains(hit) };
+      }),
+    };
+  });
+  assert.ok(geometry.scrollHeight <= geometry.height + 1, `${label}: vertical scroll ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.scrollWidth <= geometry.width, `${label}: horizontal scroll`);
+  for (const box of geometry.boxes) {
+    assert.ok(box.width > 0 && box.height > 0 && box.x >= -1 && box.y >= -1 &&
+      box.x + box.width <= geometry.width + 1 && box.y + box.height <= geometry.height + 1,
+    `${label}: content clipped ${JSON.stringify(box)}`);
+  }
+  for (const action of geometry.actions) {
+    assert.ok(action.width >= 48 && action.height >= 48 && action.exposed,
+      `${label}: unusable contact or navigation ${JSON.stringify(action)}`);
+  }
+}
+
 try {
+  // These are usable browser viewports, not the phone's total physical screen:
+  // reduced heights include room for expanded browser bars.
+  const fitPage = await browser.newPage({ viewport: { width: 390, height: 650 }, reducedMotion: "reduce" });
+  await fitPage.goto(`${baseURL}/QR`);
+  await fitPage.getByTestId("qr-landing").waitFor();
+  await fitPage.evaluate(() => document.fonts.ready);
+  await fitPage.locator(".qr-truck").evaluate(image => image.decode());
+  for (const [width, height] of [[320, 568], [375, 550], [390, 650], [430, 740], [568, 320], [844, 390]]) {
+    await fitPage.setViewportSize({ width, height });
+    for (const language of ["es", "en"]) {
+      if (await fitPage.getByTestId("qr-landing").getAttribute("lang") !== language) {
+        await fitPage.locator(".qr-language").click();
+      }
+      await fitPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await checkSingleScreen(fitPage, `${width}x${height} ${language}`);
+      await checkContactDrafts(fitPage, language);
+      await fitPage.screenshot({ path: `${screenshotDir}/qr-fit-${width}x${height}-${language}.png` });
+    }
+  }
+  await fitPage.close();
+  console.log("PASS one-screen QR: complete content, truck, caption and 48px actions in ES/EN across six usable mobile viewports");
   for (const width of [1280, 390, 320]) {
     const page = await browser.newPage({
       viewport: { width, height: width === 1280 ? 900 : 844 },

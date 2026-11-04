@@ -3,6 +3,12 @@ name: Browser testing runtime
 description: Testing callback and local Chromium availability can differ in this workspace.
 ---
 
+Development proxy tooling can inject its own toolbar and body padding. Separate that extra chrome from the application's own overflow when testing viewport fit.
+
+**Why:** A proxied viewport check reported scrolling even when all application content fit; inspecting the ancestor boxes identified injected development spacing.
+
+**How to apply:** Confirm the unmodified app through the direct app-preview origin for geometry checks. Still use reduced usable viewport heights to represent real mobile browser bars; do not remove or compensate for proxy UI in application CSS.
+
 Keep configured browser validation suites serialized when running in the shared
 preview workspace.
 
