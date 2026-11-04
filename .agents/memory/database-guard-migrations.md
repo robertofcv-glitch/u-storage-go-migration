@@ -67,10 +67,11 @@ return an unconditional success label.
 inspection still reported missing safeguards. A final status SELECT can run
 independently of the preceding repair, so its text alone proves nothing.
 
-**How to apply:** Make the final read-only query inspect required objects. Give
-explicit select-all instructions for multi-statement console batches. If the
-primary-console result and a replica inspection disagree, distinguish target
-identity and replication visibility before declaring either success or failure.
+**How to apply:** Keep installation and its commit-blocking checks inside one
+atomic statement, without a separate trailing status SELECT that the console
+can execute on its own. Verify catalogs independently afterward. If the primary
+console and a replica inspection disagree, distinguish target identity and
+replication visibility before declaring either success or failure.
 
 Compare the workspace development database, isolated launch-preview database,
 and production separately before approving publishing schema changes.

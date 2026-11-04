@@ -280,3 +280,17 @@ mtime_ms = 1793819450583
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/bd3410d3-b399-4ca4-8647-db7ca6db8e02/54f71c21-305f-4e24-bd8d-d9b954319dd2"
 storage_version_token = "1793819454813570"
 content_type = "text/html"
+
+[[outputs]]
+id = "aefXwLgVYYRrzxY-39zkD"
+uri = "file://generated-artifacts/quote-guard-one-statement.html"
+type = "html"
+title = "ONE-STATEMENT repair — use this new version"
+description = "Only the atomic installation statement. No separate status SELECT can run in its place. Copy it into the Production SQL console, run it, and send the success or error result."
+logical_id = "e77ace28-e8c1-4e38-abf5-5de4a5ef61a4"
+content_hash = "sha256:7fecc184910fff241df229feff2e56f71a9e540dbf2a354cf63a33f151cca0f7"
+size = 115715
+mtime_ms = 1793819600867
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e77ace28-e8c1-4e38-abf5-5de4a5ef61a4/4c1f69ff-7ff8-453a-a29b-a6cb4b43e479"
+storage_version_token = "1793819601660096"
+content_type = "text/html"

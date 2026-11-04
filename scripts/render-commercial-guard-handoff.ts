@@ -103,17 +103,12 @@ ${objects.map(({ source, sql }) => ` -- Existing reviewed source: migrations/${s
  RAISE NOTICE 'Commercial safeguards installed. No quote records were changed. Verify through the application.';
 END
 $guard_repair$;
-
-SELECT CASE WHEN EXISTS (${verify})
- THEN 'NOT_INSTALLED_SELECT_AND_RUN_THE_COMPLETE_BATCH'
- ELSE 'SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM'
-END AS repair_status;
 `;
 const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Production quote safeguards — manual console instructions</title>
+<title>Production quote safeguards — one installation statement</title>
 <style>body{font:16px/1.55 Arial,sans-serif;max-width:1000px;margin:32px auto;padding:0 22px;color:#24152e}h1,h2{color:#4e2069}aside{background:#fff0dc;padding:16px;border-left:5px solid #ff7900}button{font:inherit;background:#4e2069;color:white;border:0;border-radius:6px;padding:12px 20px;cursor:pointer}textarea{display:block;box-sizing:border-box;width:100%;height:450px;margin:16px 0;font:12px/1.5 monospace;padding:12px}code{overflow-wrap:anywhere}.small{color:#65596d;font-size:14px}</style>
-<h1>Restore production quote safeguards</h1>
+<h1>Restore production quote safeguards — one statement</h1>
 <aside><strong>Not executed.</strong> This is for the owner-selected Production SQL console only.
 The owner chose to proceed without a confirmed backup or another disposable test.
 Recovery availability remains unverified. This batch restores database functions and triggers; it does not edit existing quote records.</aside>
@@ -121,14 +116,15 @@ Recovery availability remains unverified. This batch restores database functions
 <ol><li>Open <strong>Database → Production → My Data → SQL console</strong>.</li>
 <li>Copy the entire batch below and replace the earlier check in the editor. Click inside the editor and press Command+A on Mac or Ctrl+A on Windows/Linux to select every line, then run the complete selection once. Do not run just the statement containing the cursor.</li>
 <li>If an error appears, stop and share only the error. Do not disable guards, retry individual statements, or change the batch.</li>
-<li>The expected result is <code>SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM</code>. This result now checks the required functions and enabled triggers. If only the final check runs while safeguards are missing, it returns <code>NOT_INSTALLED_SELECT_AND_RUN_THE_COMPLETE_BATCH</code>, not a success message.</li></ol>
+<li>This version contains <strong>one DO statement only</strong>, with no separate SELECT at the end. A successful run may show <strong>DO</strong>, <strong>Success</strong>, or no rows rather than a result table. Send the console result so the agent can independently check the installed safeguards before any quote change.</li></ol>
 <p>All object changes are inside one atomic statement. An installation error rolls them all back.
-The batch rejects incompatible column prerequisites and existing guard functions rather than overwriting an unknown installation.
+Its internal checks verify the required functions and enabled triggers before the statement can commit. The batch rejects incompatible column prerequisites and existing guard functions rather than overwriting an unknown installation.
 A repeated run after success intentionally stops without overwriting anything.</p>
 <button id="copy" type="button">Copy complete SQL batch</button> <span id="copied" role="status"></span>
 <textarea id="sql" readonly spellcheck="false" aria-label="Complete reviewed SQL batch">${escape(sql)}</textarea>
-<h2>2. Verify one real production stage change</h2>
-<ol><li>Return to the production app and reload it.</li>
+<h2>2. After installation is independently confirmed, verify one real stage change</h2>
+<ol><li>First send the SQL-console result and wait for the agent's read-only catalog check. If the installation reports an error, stop.</li>
+<li>Return to the production app and reload it.</li>
 <li>Open one genuine submitted quote in <strong>Nueva</strong>.</li>
 <li>Choose <strong>En revisión</strong>, enter the real reason, and confirm once. This action really changes that quote and may assign its follow-up owner.</li>
 <li>Reload the quote. Confirm <strong>En revisión</strong> and the expected owner persist.</li>
@@ -146,9 +142,9 @@ document.getElementById("copy").addEventListener("click",async()=>{
 });
 </script></html>`;
 await mkdir("generated-artifacts", { recursive: true });
-await writeFile("generated-artifacts/quote-guard-console.html", html);
-await writeFile("generated-artifacts/quote-guard-console.sql", sql);
+await writeFile("generated-artifacts/quote-guard-one-statement.html", html);
+await writeFile("generated-artifacts/quote-guard-one-statement.sql", sql);
 console.log(JSON.stringify({ preflightQuery, params: [columnJson, functionJson],
   objectStatements: objects.length, distinctFunctions: functionNames.length,
   referencedTables: expectedColumns.reduce((s, c) => s.add(c.table_name), new Set()).size,
-  htmlPath: "generated-artifacts/quote-guard-console.html", sqlBytes: Buffer.byteLength(sql) }));
+  htmlPath: "generated-artifacts/quote-guard-one-statement.html", sqlBytes: Buffer.byteLength(sql) }));
