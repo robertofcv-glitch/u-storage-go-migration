@@ -113,7 +113,7 @@ export async function inspectQuoteWriterReadiness() {
 export async function inspectQuoteWriter<T>(inspect: (database: typeof readOnlyDb) => Promise<T>): Promise<T> {
   return inspect(getQuoteDatabase());
 }
-/** Only authenticated quote lifecycle commands use this transaction. It never
+/** Only authenticated lifecycle and version-bound review/preparation commands use this transaction. It never
  * grants ambient access to the capture writer or changes the general pool. */
 export function inQuoteCommercialTransaction<T>(
   work: (tx: Parameters<Parameters<typeof readOnlyDb.transaction>[0]>[0]) => Promise<T>,

@@ -34,8 +34,12 @@ type ReviewPayload = {
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
   preparationDraft?: Record<string, string | boolean | null> | null;
+  calculationState?: "fresh" | "stale" | "unknown";
+  lastCalculation?: { at?: string; result?: { low: number; high: number; currency: string } } | null;
+  calculationHistory?: Array<{ id: string; createdAt: string; actorId: string | null; metadata: any }>;
+  agreedPrice?: { amount: string | null; currency: string | null };
   estimateHistory?: {
-    original: { low: string; high: string; currency: string };
+    original: { low: string; high: string; currency: string } | null;
     previous: { low: string; high: string; currency: string } | null;
     current: { low: string; high: string; currency: string };
     staleChanges: string[];
@@ -380,12 +384,28 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         </div>
       </section>
       {!!data?.estimateHistory && <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
+        <p className="sm:col-span-3 text-sm" role="status">{tx(lang, "Rango preliminar", "Preliminary range")}: {data.calculationState === "fresh"
+          ? tx(lang, "Calculado con el inventario vigente", "Calculated using current inventory")
+          : data.calculationState === "stale" ? tx(lang, "Desactualizado; revisa los cambios y recalcula", "Stale; review changes and recalculate")
+          : tx(lang, "Sin evidencia verificable de cálculo", "Calculation evidence unknown")}.
+          {" "}{tx(lang, "No reemplaza el precio final acordado.", "Does not replace the final agreed price.")}</p>
         {[
           [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory.original],
           [tx(lang, "Estimación anterior", "Previous estimate"), data.estimateHistory.previous],
           [tx(lang, "Estimación actual", "Current estimate"), data.estimateHistory.current],
-        ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : "—"}</p></div>)}
-        {!!data.estimateHistory.staleChanges.length && <p className="sm:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{tx(lang, "Cambios que requieren recalcular", "Changes requiring recalculation")}: {data.estimateHistory.staleChanges.join(", ")}</p>}
+        ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate?.low != null && estimate?.high != null ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : tx(lang, "Sin evidencia", "Unknown")}</p></div>)}
+        {data.lastCalculation?.result && <p className="sm:col-span-3 text-sm">{tx(lang, "Último rango calculado", "Last calculated range")}: {money(String(data.lastCalculation.result.low), data.lastCalculation.result.currency)} – {money(String(data.lastCalculation.result.high), data.lastCalculation.result.currency)} · {data.lastCalculation.at ? new Date(data.lastCalculation.at).toLocaleString(lang) : "—"}</p>}
+        <p className="sm:col-span-3 text-sm font-semibold">{tx(lang, "Precio final acordado guardado", "Saved exact agreed price")}: {data.agreedPrice?.amount != null && data.agreedPrice.currency
+          ? money(data.agreedPrice.amount, data.agreedPrice.currency) : tx(lang, "No registrado", "Not recorded")}.{" "}
+          <span className="font-normal">{tx(lang, "Recalcular no cambia este precio ni una oferta enviada.", "Recalculation changes neither this price nor a sent offer.")}</span></p>
+        {!!data.calculationHistory?.length && <details className="sm:col-span-3"><summary>{tx(lang, "Evidencia de recálculo", "Recalculation evidence")}</summary><ul className="space-y-2 text-xs">{data.calculationHistory.map(entry => <li key={entry.id}>
+          <p>{new Date(entry.createdAt).toLocaleString(lang)} · {tx(lang, "Actor", "Actor")}: {entry.actorId || tx(lang, "Desconocido", "Unknown")} · {entry.metadata?.outcome || tx(lang, "Histórico sin evidencia completa", "Historical evidence incomplete")}</p>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(entry.metadata, null, 2)}</pre>
+        </li>)}</ul></details>}
+        {!!data.estimateHistory.staleChanges.length && <p className="sm:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{tx(lang, "Cambios que requieren recalcular", "Changes requiring recalculation")}: {[...new Set(data.estimateHistory.staleChanges.map(field =>
+          field.startsWith("inventory.") ? tx(lang, "Inventario", "Inventory") :
+          field.startsWith("services") || field.startsWith("addOns") ? tx(lang, "Servicios y complementos", "Services and add-ons") :
+          field.startsWith("intake.") ? tx(lang, "Datos de la solicitud y ruta", "Request details and route") : field))].join(", ")}</p>}
       </section>}
       {actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}<button className="ml-2 underline" onClick={() => setActionError("")}>{tx(lang, "Cerrar", "Dismiss")}</button></div>}
       {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">

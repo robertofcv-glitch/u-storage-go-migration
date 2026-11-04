@@ -81,7 +81,14 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       await handoff.waitFor(); assert.ok((await handoff.getAttribute("href"))?.startsWith("https://wa.me/525512345678"));
       assert.equal(shares, 1); assert.equal(sends, 0); assert.equal(offer.deliveryState, "prepared");
       await selectPlatformOption(page.getByRole("combobox"), "email"); await send.click();
-      await page.getByRole("alert").filter({ hasText: "Ambiguous outcome" }).waitFor();
+       const confirmation = page.getByTestId("offer-send-confirmation");
+       await confirmation.waitFor();
+       assert.equal(sends, 0, "opening the confirmation does not contact the provider");
+       await confirmation.getByText("fixture@example.test", { exact: false }).waitFor();
+       await confirmation.getByTestId("confirm-offer-send").click();
+       await confirmation.getByRole("alert").filter({ hasText: "Ambiguous outcome" }).waitFor();
+       assert.equal(await confirmation.getByTestId("confirm-offer-send").isDisabled(), true);
+       await confirmation.getByRole("button", { name: lang === "es" ? "Cancelar" : "Cancel", exact: true }).click();
       assert.equal(await send.isDisabled(), true); assert.equal(sends, 1);
       await go(); assert.equal(await send.isDisabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

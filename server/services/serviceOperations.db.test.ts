@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db } from "../db";
+import { db, pool } from "../db";
+import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/cityTimeFixture";
+import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { partnerParticipation } from "@shared/schema";
 import {
   assignmentReservations,
@@ -505,10 +507,13 @@ test("reopening and a customer response serialize so a superseded offer cannot d
 });
 
 test("inventory saves cannot leave a stale in-flight recalculation on the quote", async () => {
+  await seedCityTimeFixture(pool);
+  await seedReviewPricingFixture(pool);
   const fixture = await createQuote({
     workflowStatus: "under_review",
     quoteReviewVersion: 0,
     priceClientResponse: null,
+    finalReview: { preparationDraft: cityAppointmentFixture },
   });
   const [item] = await db.insert(inventoryItems).values({
     quoteId: fixture.quote, itemName: "Sofa", category: "sofas_large", quantity: 1,
@@ -526,12 +531,12 @@ test("inventory saves cannot leave a stale in-flight recalculation on the quote"
         estimatedCost: null,
         estimatedCostHigh: null,
         quoteReviewVersion: sql`${quotes.quoteReviewVersion} + 1`,
-      }).where(and(eq(quotes.id, fixture.quote), eq(quotes.quoteReviewVersion, 0)));
+      }).where(eq(quotes.id, fixture.quote));
     }),
   ]);
   assert.equal(outcomes[1].status, "fulfilled");
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
-  assert.equal(quote.quoteReviewVersion, 1);
+  assert.equal(quote.quoteReviewVersion, outcomes[0].status === "fulfilled" ? 2 : 1);
   assert.equal(quote.estimatedCost, null);
   assert.equal(quote.estimatedCostHigh, null);
 });

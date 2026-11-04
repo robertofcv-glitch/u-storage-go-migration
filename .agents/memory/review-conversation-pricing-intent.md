@@ -23,6 +23,35 @@ new displayed estimate.
 and final agreed prices. Preserve traceable history and avoid invented materiality
 thresholds or unrequested automatic repricing.
 
+Completing review does not authorize substitute truck prices when applicable
+city pricing is missing.
+
+**Why:** The owner expressly excluded new pricing methodology and invented rates;
+repairing a review journey is not approval for a pricing fallback.
+
+**How to apply:** Fail with a clear pricing-configuration requirement. Adjacent
+tests must provide explicit synthetic city pricing rather than weakening this
+boundary to preserve old fallback-dependent fixtures.
+
+Reviewed city authority must be reconfirmed when its route endpoint changes.
+
+**Why:** Otherwise a valid saved city rate can incorrectly price a different
+pickup address even after the old range was marked stale.
+
+**How to apply:** Retire the affected origin/destination city selection on
+address, branch or place-identity edits; do not infer approval from retained city
+IDs or from a fresh calculation timestamp.
+
+Old fingerprint-only range records are not sufficient evidence for preparing a
+new final offer. Missing historical original ranges must remain unknown.
+
+**Why:** A historical fingerprint does not establish which saved inventory,
+pricing provenance or successful calculation produced the displayed amounts.
+
+**How to apply:** Preserve immutable sent commitments, but require a new explicit
+version-bound calculation for new preparations when historical evidence is
+incomplete; never manufacture actors, timestamps or an original range.
+
 The reviewed final quotation needs a polished branded email with a place for an
 eventual payment link.
 

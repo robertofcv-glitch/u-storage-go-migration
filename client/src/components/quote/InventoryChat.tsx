@@ -12,6 +12,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { motion, AnimatePresence } from "framer-motion";
 import { getInventoryUploadKind, INVENTORY_UPLOAD_EXTENSIONS, INVENTORY_UPLOAD_LIMIT_MB } from "@shared/inventoryUpload";
 import { claraUnavailableResponse, claraFailureResponse, type PublicClaraConfig } from "@shared/claraAvailability";
+import { reviewInventoryItem } from "@shared/reviewInventory";
+import { z } from "zod";
 
 class ClaraRequestError extends Error {
   constructor(message: string, readonly code: string) { super(message); }
@@ -50,6 +52,7 @@ interface InventoryItem {
   room: string;
   category: string;
   quantity: number;
+  notes?: string | null;
 }
 
 interface EstimatedCost {
@@ -67,6 +70,8 @@ interface TruckRecommendation {
 }
 
 interface InventoryChatProps {
+  review?: { quoteId: string; version: number };
+  onBusyChange?: (busy: boolean) => void;
   ancillarySelection?: ClaraAncillaryState;
   estimatedCurrency?: string;
   onAncillaryChanges?: (changes: ClaraAncillaryChange[], before: ClaraAncillaryState, catalog: AncillaryService[]) => void;
@@ -79,7 +84,7 @@ interface InventoryChatProps {
 }
 
 export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, externalItems, originCity, originCountry,
-  ancillarySelection = { ids: [], quantities: {} }, estimatedCurrency = "MXN", onAncillaryChanges }: InventoryChatProps) {
+  ancillarySelection = { ids: [], quantities: {} }, estimatedCurrency = "MXN", onAncillaryChanges, review, onBusyChange }: InventoryChatProps) {
   const queryClient = useQueryClient();
   const ancillaryCallback = useRef(onAncillaryChanges);
   ancillaryCallback.current = onAncillaryChanges;
@@ -112,6 +117,11 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const audioChunksRef = useRef<Blob[]>([]);
   
   const items = externalItems ?? internalItems;
+  const currentSnapshot = useRef("");
+  currentSnapshot.current = JSON.stringify({ items, review });
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => { onBusyChange?.(isTyping); }, [isTyping, onBusyChange]);
   const setItems = externalItems ? () => {} : setInternalItems;
 
   // Fetch preset inventories
@@ -208,6 +218,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
 
   // Handle file upload
   const handleFileUpload = async (file: File) => {
+    if (review) return;
     if (!file) return;
     
     const kind = getInventoryUploadKind(file.name, file.type);
@@ -437,7 +448,9 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       setMessages([{
         id: '1',
         role: 'agent',
-        content: (greeting || t('quote.chat.intro')) + (presets.length > 0 ? presetPrompt : ''),
+        content: review
+          ? (isSpanish ? "Continuemos con el inventario de esta cotización. Los cambios se guardan al elegir Guardar inventario; el rango solo cambia al recalcular." : "Let's continue this quote's inventory. Choose Save inventory to persist edits; the range changes only when explicitly recalculated.")
+          : (greeting || t('quote.chat.intro')) + (presets.length > 0 ? presetPrompt : ''),
         timestamp: new Date()
       }]);
     }
@@ -491,7 +504,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
 
   // Notify parent of items change
   useEffect(() => {
-    if (onItemsChange) {
+    if (onItemsChange && !externalItems) {
       onItemsChange(items);
     }
   }, [items, onItemsChange]);
@@ -506,6 +519,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
   const handleSendMessage = async () => {
     if (!inputValue.trim() || isTyping || !chatAvailable) return;
     const submittedMessage = inputValue.trim();
+    const submittedSnapshot = currentSnapshot.current;
     const before = ancillarySelection;
     followingLatest.current = true;
 
@@ -522,11 +536,15 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     setError(null);
 
     try {
-      const response = await fetch('/api/clara/chat', {
+      const response = await fetch(review ? `/api/admin/quotes/${review.quoteId}/review-inventory/chat` : '/api/clara/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({
+        body: JSON.stringify(review ? {
+          expectedReviewVersion: review.version, message: submittedMessage,
+          conversationHistory: messages.map(({ role, content }) => ({ role, content })),
+          inventory: items, language: i18n.language,
+        } : {
           message: submittedMessage,
           conversationHistory: messages,
           inventory: items,
@@ -558,6 +576,16 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       }
 
       const data = await response.json();
+      if (!mounted.current) return;
+      if (review) {
+        if (submittedSnapshot !== currentSnapshot.current)
+          throw new Error("Inventory changed while Clara was responding. Retry with the current inventory.");
+        const next = z.array(reviewInventoryItem).parse(data.reviewItems);
+        if (typeof data.response !== "string" || !data.response.trim()) throw new Error("Incomplete Clara response");
+        if (JSON.stringify(next) !== JSON.stringify(items)) onItemsChange?.(next);
+        setMessages(prev => [...prev, { id: crypto.randomUUID(), role: "agent", content: data.response, timestamp: new Date() }]);
+        return;
+      }
       const changes = claraAncillaryChangesInput.parse(data.ancillaryChanges ?? []);
       ancillaryCallback.current?.(changes, before, data.ancillaryCatalog?.services || []);
       void queryClient.invalidateQueries({ queryKey: ["/api/addons"] });
@@ -624,6 +652,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       }
 
     } catch (err: any) {
+      if (!mounted.current) return;
       setError(err instanceof ClaraRequestError ? err.message
         : claraFailureResponse(err, i18n.language).body.message);
       // Failed submissions are not assistant responses or successful conversation
@@ -729,7 +758,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             </motion.div>
           )}
           
-          {showPresetButtons && presets.length > 0 && !loadingPreset && (
+          {!review && showPresetButtons && presets.length > 0 && !loadingPreset && (
             <details className="clara-presets mt-3">
               <summary className="cursor-pointer py-2 text-sm font-medium text-primary">
                 {isSpanish ? "Inventarios sugeridos" : "Suggested inventories"} ({presets.length})
@@ -772,7 +801,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       )}
 
       <div className="shrink-0 p-3 border-t bg-white">
-        {!audioAvailable && (
+        {!review && !audioAvailable && (
           <p className="mb-2 px-2 text-xs text-amber-800" role="status" data-testid="audio-unavailable">
             {audioUnavailableMessage}
           </p>
@@ -784,7 +813,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
                 type="button"
                 variant="ghost"
                 size="icon"
-                disabled={isUploading}
+                disabled={!!review || isUploading}
                 className="h-12 w-12 rounded-full text-slate-500 hover:text-slate-700 hover:bg-slate-200"
                 data-testid="button-attach-menu"
                 aria-label={isSpanish ? 'Adjuntar archivo' : 'Attach file'}
@@ -920,7 +949,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
             size="icon"
             variant="ghost"
             className={`h-12 w-12 rounded-full ${isRecording ? 'bg-destructive hover:bg-destructive/90 text-destructive-foreground animate-pulse' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200'}`}
-            disabled={isTyping || isUploading || (!audioAvailable && !isRecording)}
+            disabled={!!review || isTyping || isUploading || (!audioAvailable && !isRecording)}
             data-testid="button-microphone"
             aria-label={isRecording ? (isSpanish ? "Detener grabación" : "Stop recording") : (isSpanish ? "Grabar nota de voz" : "Record voice note")}
             title={isRecording 

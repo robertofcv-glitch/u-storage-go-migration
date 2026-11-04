@@ -175,7 +175,7 @@ import { storageReceiptQuoteId, submittedStorageSelection } from "./services/sub
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
-import { db, getAccountDatabase, inDatabaseTransaction } from "./db";
+import { db, getAccountDatabase, inDatabaseTransaction, inQuoteCommercialTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { validQuoteSubmission, quoteContactEmailSchema } from "@shared/quoteSubmission";
@@ -5409,7 +5409,7 @@ export async function registerRoutes(
       const body = reviewPatchSchema.parse(req.body);
       const actorId = getActiveUserId(req);
       const actor = actorId ? await storage.getUser(actorId) : null;
-      const result = await db.transaction(async tx => {
+      const result = await inQuoteCommercialTransaction(async tx => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + req.params.quoteId}, 0))`);
         const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
         if (!quote) throw Object.assign(new Error("Quote not found"), { status: 404 });
@@ -5531,6 +5531,11 @@ export async function registerRoutes(
             inventoryChanged = true;
           }
           pricingImpact ||= inventoryChanged;
+          if (inventoryChanged) {
+            const savedItems = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+            patch.finalReview = { ...((patch.finalReview as any) || quote.finalReview),
+              inventoryLoad: await quoteInventoryLoad(quote, savedItems, tx, true) };
+          }
         }
         if (body.serviceIds !== undefined) {
           const current = await tx.select().from(quoteServices).where(eq(quoteServices.quoteId, quote.id));
@@ -5561,9 +5566,24 @@ export async function registerRoutes(
           pricingImpact = true;
         }
         if (!changes.length) return { quote, changes, pricingImpact };
-        const reviewState = { ...(patch.finalReview as any || quote.finalReview), fingerprintVersion: 2, endpointIdentities };
+        const reviewState = { ...(patch.finalReview as any || quote.finalReview),
+          fingerprintVersion: Math.max(2, quote.finalReview?.fingerprintVersion || 1), endpointIdentities };
+        // A reviewed city belongs to the endpoint that was reviewed. Never
+        // carry its authority across an address, branch or place-ID change.
+        if (reviewState.preparationDraft) {
+          reviewState.preparationDraft = { ...reviewState.preparationDraft };
+          for (const [side, cityKey, oldBranch] of [
+            ["from", "originCityId", oldFromBranch], ["to", "destinationCityId", oldToBranch],
+          ] as const) {
+            const endpointChanged = changes.some(key => key === `intake.${side}Address` || key === `intake.${side}PlaceId`) ||
+              (intake[`${side}BranchId`] !== undefined && !quoteReviewValuesMatch(oldBranch, intake[`${side}BranchId`]));
+            if (endpointChanged) reviewState.preparationDraft[cityKey] = "";
+          }
+        }
         if (pricingImpact) {
           const history = reviewEstimateHistory(quote);
+          if (reviewState.calculation) reviewState.calculation = { ...reviewState.calculation,
+            invalidatedAt: new Date().toISOString(), invalidatedReviewVersion: quote.quoteReviewVersion + 1 };
           reviewState.estimateHistory = { original: history.original,
             previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,
             staleChanges: [...new Set([...history.staleChanges, ...changes])] };
@@ -5930,6 +5950,10 @@ export async function registerRoutes(
   // Helper to check if user can edit quote inventory
   const canEditQuoteInventory = async (userId: string | undefined, quote: { userId: string | null }): Promise<boolean> => {
     if (!userId) return false;
+    // Reviewed requests must use optimistic concurrency and the same invalidation path.
+    const record = quote as any;
+    if (!record.isPartial && (record.commercialStage === "under_review" ||
+      normalizeQuoteStage(record.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW)) return false;
     
     // Check if user owns the quote
     if (quote.userId === userId) return true;
@@ -6104,6 +6128,8 @@ export async function registerRoutes(
 
       const operational = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, id) });
       const stage = normalizeQuoteStage(quote.workflowStatus);
+      if (stage === QUOTE_STAGE.UNDER_REVIEW)
+        return res.status(409).json({ message: "Use the authorized, version-bound review-workspace recalculation action" });
       if (operational || !([QUOTE_STAGE.DRAFT, QUOTE_STAGE.UNDER_REVIEW] as string[]).includes(stage)) {
         return res.status(409).json({ message: operational ? "Quote has an operational service" : `Quote is ${stage} and cannot be recalculated` });
       }

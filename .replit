@@ -106,6 +106,10 @@ args = "website-analytics"
 task = "workflow.run"
 args = "blog-removal"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "review-stage"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -312,6 +316,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/blogActions.integration.test.ts server/blogAuthoring.db.test.ts server/blogActions.browser.test.ts server/privateLogging.test.ts server/websiteAnalytics.integration.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "review-stage"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/reviewInventory.test.ts shared/reviewPreparation.test.ts server/reviewJourney.integration.test.ts server/reviewJourney.browser.test.ts server/services/finalOffers.db.test.ts server/services/communicationsBranding.test.ts client/src/components/quote/FinalQuoteReview.browser.test.ts server/finalOfferDelivery.browser.test.ts server/communicationsBranding.browser.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

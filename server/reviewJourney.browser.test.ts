@@ -1,0 +1,157 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+test("actual review workspace keeps Clara and list drafts synchronized across save, retry, reload and quote changes", { timeout: 180000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "review-journey-browser-"));
+  const app = express(), server = createServer(app);
+  const vite = await (await import("vite")).createServer({
+    configFile: false, root: process.cwd(), cacheDir: path.join(directory, "vite-cache"),
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
+    resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom",
+  });
+  app.get("/", async (_req, res) => res.type("html").send(await vite.transformIndexHtml("/", `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("client/src/components/quote/ReviewJourney.browser.fixture.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    headless: true, args: ["--no-sandbox"] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  let failure = false, conflict = false, delay = false, release: (() => void) | undefined;
+  const requests: any[] = [], saves: any[] = [];
+  const quotes: Record<string, any> = Object.fromEntries(["review-one", "review-two"].map(id => [id, {
+    id, commercialStage: "under_review", workflowStatus: "under_review", workflowMode: "dispatch",
+    quoteReviewVersion: 0, updatedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01",
+    fromAddress: "Origin", toAddress: "Destination", moveDate: "2030-01-01", homeSize: "studio",
+    contactName: "Customer", contactEmail: "synthetic@example.test", contactPhone: "5550000000",
+    estimatedCost: "1000", estimatedCostHigh: "2000", estimatedCurrency: "MXN", quoteServices: [], quoteAddOns: [],
+    inventoryItems: [{ id: `${id}-chair`, itemName: id === "review-one" ? "Chair" : "Other quote chair", quantity: 2, room: "living", category: "chairs", notes: "Keep customer notes" }],
+  }]));
+  await context.route("**/api/**", async route => {
+    const p = new URL(route.request().url()).pathname;
+    const id = p.split("/")[4], q = quotes[id];
+    if (p === "/api/clara/config") return route.fulfill({ json: { availability: "ready", name: "Clara", greeting: "Hello", greetingEs: "Hola" } });
+    if (p.endsWith("/review-inventory/chat")) {
+      const b = route.request().postDataJSON(); requests.push(b);
+      if (delay) await new Promise<void>(resolve => { release = resolve; });
+      if (failure) return route.fulfill({ status: 502, json: { message: "Provider unavailable" } });
+      let next = b.inventory;
+      if (b.message === "add") next = [...next, { id: "draft-box", name: "Box", room: "living", category: "boxes", quantity: 3, notes: null }];
+      if (b.message === "remove") next = next.filter((item: any) => item.id !== "draft-box");
+      return route.fulfill({ json: { response: `Reply to ${b.message}`, reviewItems: next } });
+    }
+    if (p.endsWith("/review-workspace")) {
+      if (route.request().method() === "PATCH") {
+        const b = route.request().postDataJSON(); saves.push(b);
+        if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed while the workspace was open" } });
+        q.inventoryItems = b.inventoryItems.map((item: any, index: number) => ({ ...item, id: item.id || `saved-${index}` }));
+        q.quoteReviewVersion++; q.updatedAt = new Date().toISOString();
+        q.estimatedCost = q.estimatedCostHigh = null;
+        return route.fulfill({ json: { quote: q } });
+      }
+      return route.fulfill({ json: { editable: true } });
+    }
+    if (q && p === `/api/admin/quotes/${id}`) return route.fulfill({ json: q });
+    if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review", version: 0, safeguards: {}, transitions: [], audit: [] } });
+    if (p.endsWith("/final-review")) return route.fulfill({ json: { quoteReviewVersion: q?.quoteReviewVersion || 0, details: {}, checklist: {},
+      missing: ["pricing"], calculated: false, offers: [], calculationState: "unknown", preparationDraft: {} } });
+    if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
+    if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [] } });
+    if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
+    if (p === "/api/features") return route.fulfill({ json: { features: {}, migrationBlocked: true } });
+    return route.fulfill({ json: [] });
+  });
+  try {
+    const base = `http://127.0.0.1:${address.port}`;
+    // Cold Vite dependency compilation has its own readiness budget; keep
+    // normal review interactions on the stricter default timeout.
+    await page.goto(base, { waitUntil: "domcontentloaded", timeout: 60000 });
+    // Keep the entire shared chat and review form consistently in English.
+    await page.evaluate(() => localStorage.setItem("i18nextLng", "en"));
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click({ timeout: 60000 });
+    const dialog = page.getByRole("dialog");
+    const send = async (message: string) => {
+      await page.getByTestId("input-chat-message").fill(message);
+      await page.getByTestId("button-send-message").click();
+      await page.getByTestId("button-send-message").waitFor();
+      await page.waitForFunction(() => !(document.querySelector('[data-testid="input-chat-message"]') as HTMLTextAreaElement)?.disabled);
+    };
+    await send("question");
+    assert.equal(saves.length, 0);
+    await send("add");
+    await page.getByTestId("inventory-item-draft-box").waitFor();
+    await page.getByTestId("button-increase-quantity-review-one-chair").click();
+    await send("question after list");
+    assert.equal(requests.at(-1).inventory.find((item: any) => item.id === "review-one-chair").quantity, 3);
+    assert.ok(requests.at(-1).conversationHistory.some((m: any) => m.content === "Reply to add"));
+    await send("remove");
+    assert.equal(await page.getByTestId("inventory-item-draft-box").count(), 0);
+    failure = true;
+    await send("failed turn");
+    await dialog.getByTestId("clara-chat-error").waitFor();
+    assert.equal(await page.getByTestId("input-chat-message").inputValue(), "failed turn");
+    failure = false;
+    await send("retry");
+    assert.ok(!requests.at(-1).conversationHistory.some((m: any) => m.content === "failed turn"));
+    delay = true;
+    await page.getByTestId("input-chat-message").fill("slow question");
+    await page.getByTestId("button-send-message").click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="input-chat-message"]') as HTMLTextAreaElement)?.disabled);
+    assert.equal(await dialog.getByRole("button", { name: "Save inventory", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByTestId("button-increase-quantity-review-one-chair").count(), 0);
+    release!(); delay = false;
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="input-chat-message"]') as HTMLTextAreaElement)?.disabled);
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/review-inventory-desktop.png", animations: "disabled" });
+    await dialog.getByRole("button", { name: "Save inventory", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].inventoryItems.length, 1);
+    assert.equal(saves[0].inventoryItems[0].quantity, 3);
+    assert.equal(saves[0].inventoryItems[0].notes, "Keep customer notes");
+    await page.reload();
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    assert.equal(await page.getByTestId("inventory-item-draft-box").count(), 0);
+    assert.match(await page.getByTestId("inventory-item-review-one-chair").innerText(), /x3/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: "generated-artifacts/review-inventory-mobile.png", animations: "disabled" });
+    assert.ok(await dialog.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight;
+    }));
+    conflict = true;
+    await page.getByTestId("button-increase-quantity-review-one-chair").click();
+    await dialog.getByRole("button", { name: "Save inventory", exact: true }).click();
+    await dialog.getByText("Quote changed while the workspace was open", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Switch quote" }).click();
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    assert.equal(await page.getByTestId("inventory-item-review-one-chair").count(), 0);
+    await send("other quote");
+    assert.equal(requests.at(-1).expectedReviewVersion, 0);
+    assert.equal(requests.at(-1).inventory[0].name, "Other quote chair");
+    assert.ok(!requests.at(-1).conversationHistory.some((m: any) => m.content === "Reply to add"));
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Review browser state:", (await page.locator("body").innerText().catch(() => "")).slice(-5000), errors);
+    throw error;
+  } finally {
+    await context.close(); await browser.close(); await vite.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

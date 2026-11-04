@@ -435,7 +435,8 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       const measurements = await pool.query("SELECT storage_existing_area_m2, storage_existing_height_m FROM quotes WHERE id=$1", [reviewQuote.id]);
       assert.deepEqual(measurements.rows[0], { storage_existing_area_m2: null, storage_existing_height_m: null });
       const review = await ok(await request(`/api/admin/quotes/${reviewQuote.id}/final-review`));
-      assert.equal(review.estimateHistory.original.low, "5000.00");
+      assert.equal(review.estimateHistory.original, null, "an existing range is not proof of the original estimate");
+      assert.equal(review.estimateHistory.previous.low, "5000.00");
       assert.equal(review.estimateHistory.previous.high, "6500.00");
       assert.ok(review.estimateHistory.staleChanges.includes("route.identity"));
       assert.equal((await request(`/api/admin/quotes/${reviewQuote.id}/review-workspace`, "PATCH", {

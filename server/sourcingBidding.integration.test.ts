@@ -111,7 +111,8 @@ async function fixture(count = 2) {
     preparationDraft: cityAppointmentFixture, validate: ["inventory", "route", "timing", "contact", "scope"] }, admin.id);
   inserted = (await db.query.quotes.findFirst({ where: eq(quotes.id, inserted.id) }))!;
   const c = await finalReviewContext(db, inserted);
-  const finalReview = { ...inserted.finalReview, calculation: { fingerprint: c.pricingScopeFingerprint, at: new Date().toISOString() },
+  const finalReview = { ...inserted.finalReview, calculation: { fingerprint: c.pricingScopeFingerprint, at: new Date().toISOString(),
+    outcome: "succeeded", inventoryFingerprint: c.fingerprints.inventory, result: { low: 1000, high: 1600, currency: "MXN" } },
     checks: Object.fromEntries(REVIEW_KEYS.map(k => [k, { fingerprint: c.fingerprints[k], actorId: admin.id, at: new Date().toISOString() }])) };
   const [q] = await db.update(quotes).set({ finalReview, commercialStage: "under_review", workflowStatus: "under_review" })
     .where(eq(quotes.id, inserted.id)).returning();

@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
-import { db } from "../db";
+import { db, inQuoteCommercialTransaction } from "../db";
 import { storage } from "../storage";
 import {
   assignmentReservations, crewAssignmentReservations, quotes, dispatchAssignments,
@@ -7,7 +7,7 @@ import {
   operationalServices, quoteOfferRevisions, quoteCustomerDecisions, serviceCollections,
   serviceCollectionEvents, serviceChecklistItems, serviceTimelineEvents,
   serviceFeedbackRequests, quoteActivityLog, quoteStatusHistory, COLLECTION_STATUS, RESERVATION_STATUS, SERVICE_CHECKLIST_KEYS,
-  SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations,
+  SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations, cityTruckPricing,
   quoteServiceCompletions, quoteCancellations, servicePreparations, servicePhysicalCompletions,
 } from "@shared/schema";
 import {
@@ -25,6 +25,9 @@ import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quote
 import { serviceLifecycleForRecord, serviceTransitionBlock } from "@shared/serviceLifecycle";
 import { dayInZone, explicitInstant } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
+import { createHash, randomUUID } from "node:crypto";
+import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
+import { configuredAppointmentCity } from "./cityAppointments";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -281,7 +284,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
   actorId: string | null;
   actorName?: string | null;
 }) {
-  return db.transaction(async tx => {
+  return inQuoteCommercialTransaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
@@ -295,13 +298,30 @@ export async function recalculateReviewedQuoteEstimate(input: {
     if (evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || evidence.hasOutcomeEvidence ||
       await retainedReviewOfferLocked(tx, quote))
       throw new ServiceOperationError("Existing commitments remain protected; review ownership does not authorize recalculation", 409);
+    const lastCalculation = quote.finalReview?.calculation;
+    if (lastCalculation?.requestVersion === input.expectedReviewVersion && !lastCalculation.invalidatedAt &&
+      quote.quoteReviewVersion === input.expectedReviewVersion + 1 && lastCalculation.outcome === "succeeded") {
+      return { quote, estimate: lastCalculation.result, replayed: true };
+    }
     if (quote.quoteReviewVersion !== input.expectedReviewVersion) {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
     }
     const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
-    const originCity = quote.fromAddress || undefined;
-    const originCountry = quote.fromAddress?.includes("México") ? "México" : undefined;
-    const pricing = await storage.getResolvedPricing(originCity, originCountry);
+    let originCity: Awaited<ReturnType<typeof configuredAppointmentCity>>;
+    try {
+      originCity = await configuredAppointmentCity(tx, quote.finalReview?.preparationDraft?.originCityId);
+    } catch {
+      throw new ServiceOperationError("Select a valid reviewed origin city before recalculating its configured pricing.", 409);
+    }
+    const pricing = await storage.getResolvedPricing(originCity.city);
+    if (pricing.source !== "city" || pricing.cityId !== originCity.cityId)
+      throw new ServiceOperationError("Applicable city pricing is unavailable. Default or country rates cannot price a reviewed quote.", 409);
+    const cityRates = await tx.select().from(cityTruckPricing).where(eq(cityTruckPricing.cityId, originCity.cityId));
+    if (pricing.truckPricing.some(truck => {
+      const rate = cityRates.find(row => row.truckTypeId === truck.truckTypeId);
+      return !rate || (["baseRate", "hourlyRate", "perKmRate", "baseServiceHours"] as const)
+        .some(key => Number(rate[key]) !== truck[key]);
+    })) throw new ServiceOperationError("City truck pricing changed or is unverified. Reload city pricing before recalculating.", 409);
     const categories = await storage.getInventoryCategories();
     const { estimateInventoryLoad } = await import("@shared/inventoryLoad");
     const inventoryLoad = estimateInventoryLoad(items, categories, new Date().toISOString(), "saved");
@@ -312,6 +332,12 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const totalWeight = items.reduce((sum, item) =>
       sum + (categoryWeights.get(item.category || "other") || 20) * (item.quantity || 1), 0);
     const sortedTrucks = [...pricing.truckPricing].sort((a, b) => a.capacityKg - b.capacityKg);
+    if (!sortedTrucks.length || sortedTrucks.some(t =>
+      !Number.isFinite(t.capacityKg) || t.capacityKg <= 0 ||
+      !Number.isFinite(t.baseRate) || t.baseRate <= 0 ||
+      !Number.isFinite(t.hourlyRate) || t.hourlyRate < 0 ||
+      !Number.isFinite(t.baseServiceHours) || t.baseServiceHours <= 0))
+      throw new ServiceOperationError("Resolved truck pricing is incomplete. Review city pricing before recalculating.", 409);
     const largestTruck = sortedTrucks.at(-1);
     let selectedTruck: typeof sortedTrucks[number] | undefined = sortedTrucks[0];
     let truckCount = 1;
@@ -321,25 +347,43 @@ export async function recalculateReviewedQuoteEstimate(input: {
       selectedTruck = largestTruck;
       truckCount = Math.ceil(totalWeight / (largestTruck?.capacityKg || 10000));
     }
-    const baseCost = (selectedTruck?.baseRate || 3000) * truckCount;
-    const totalCost = baseCost + (selectedTruck?.baseServiceHours || 4) * (selectedTruck?.hourlyRate || 200);
+    const baseCost = selectedTruck!.baseRate * truckCount;
+    const totalCost = baseCost + selectedTruck!.baseServiceHours * selectedTruck!.hourlyRate;
     const lowEstimate = Math.round(totalCost * 0.9);
     const highEstimate = Math.round(totalCost * 1.3);
     const now = new Date();
     const { finalReviewContext } = await import("./finalOffers");
     const reviewContext = await finalReviewContext(tx, quote);
+    const history = reviewEstimateHistory(quote);
+    const result = { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" };
+    const calculation = {
+      id: randomUUID(), outcome: "succeeded", trigger: "administrator_requested",
+      reason: "Explicit Recalcular rango action", requestVersion: input.expectedReviewVersion,
+      reviewVersion: input.expectedReviewVersion + 1,
+      fingerprint: reviewContext.pricingScopeFingerprint,
+      inventoryFingerprint: reviewContext.fingerprints.inventory,
+      actorId: input.actorId, at: now.toISOString(),
+      previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,
+      result, inputs: { inventory: items, totalWeightKg: totalWeight, selectedTruck, truckCount,
+        categoryWeights: Object.fromEntries(categoryWeights) },
+      pricingProvenance: { resolved: pricing, originCity, cityTruckRates: cityRates,
+        fingerprint: createHash("sha256").update(JSON.stringify(pricing)).digest("hex"),
+        methodology: "existing-reviewed-weight-formula", resolvedAt: now.toISOString() },
+    };
+    await setAuditActor(tx, input.actorId, "administrator_requested_estimate_recalculation");
     const [updated] = await tx.update(quotes).set({
-      estimatedCost: totalCost.toFixed(2),
+      estimatedCost: lowEstimate.toFixed(2),
       estimatedCostHigh: highEstimate.toFixed(2),
       estimatedCurrency: pricing.currency || "MXN",
       finalReview: { ...quote.finalReview,
         inventoryLoad,
         estimateHistory: {
-          original: quote.finalReview?.estimateHistory?.original || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },
-          previous: quote.finalReview?.estimateHistory?.previous || { low: quote.estimatedCost, high: quote.estimatedCostHigh, currency: quote.estimatedCurrency || "MXN" },
+          original: history.original,
+          previous: calculation.previous,
           staleChanges: [],
         },
-        calculation: { fingerprint: reviewContext.pricingScopeFingerprint, actorId: input.actorId, at: now.toISOString() } },
+        calculation },
+      quoteReviewVersion: input.expectedReviewVersion + 1,
       updatedAt: now,
     }).where(and(
       eq(quotes.id, quote.id),
@@ -356,7 +400,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
       description: "Quote estimate recalculated from reviewed inventory",
       descriptionEs: "Estimación recalculada con el inventario revisado",
       metadata: {
-        reviewVersion: input.expectedReviewVersion,
+        ...calculation,
+        reviewVersion: updated.quoteReviewVersion,
         estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
         totalWeightKg: totalWeight,
         recalculatedAt: now.toISOString(),
@@ -366,6 +411,38 @@ export async function recalculateReviewedQuoteEstimate(input: {
       quote: updated,
       estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
     };
+  }).catch(async error => {
+    // Failure evidence is separate from the rolled-back calculation. Never
+    // change the range, its currentness or review checks when recording it.
+    try {
+      const recovered = await inQuoteCommercialTransaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
+        const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
+        if (!quote) return null;
+        const saved = quote.finalReview?.calculation;
+        // A lost COMMIT acknowledgment is not a failed calculation. Reuse only
+        // a persisted successful result for this exact request/current version.
+        if (saved?.requestVersion === input.expectedReviewVersion &&
+          quote.quoteReviewVersion === input.expectedReviewVersion + 1 &&
+          saved.outcome === "succeeded" && !saved.invalidatedAt)
+          return { quote, estimate: saved.result as { low: number; high: number; currency: string }, replayed: true };
+        await tx.insert(quoteActivityLog).values({
+          quoteId: quote.id, actionType: "quote.estimate_recalculation_failed", actorType: "admin",
+          actorId: input.actorId, actorName: input.actorName || null,
+          description: "Requested range calculation did not return success; inspect retained evidence",
+          descriptionEs: "El cálculo solicitado no terminó con éxito; revisa la evidencia conservada",
+          metadata: { outcome: "failed", trigger: "administrator_requested",
+            requestVersion: input.expectedReviewVersion, actorId: input.actorId, at: new Date().toISOString(),
+            reason: error instanceof ServiceOperationError ? error.message : "Calculation unavailable; no successful result",
+            result: null },
+        });
+        return null;
+      });
+      if (recovered) return recovered;
+    } catch {
+      throw new ServiceOperationError("Calculation was not confirmed and its failure history could not be saved. Review saved evidence before retrying.", 503);
+    }
+    throw error;
   });
 }
 

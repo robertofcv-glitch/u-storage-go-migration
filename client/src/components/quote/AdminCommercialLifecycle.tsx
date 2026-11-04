@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
+import { ReviewInventoryConversation } from "@/components/quote/ReviewInventoryConversation";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
@@ -166,6 +167,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [coverageRecoveryOpen,setCoverageRecoveryOpen]=useState(false);
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [inventoryChatBusy, setInventoryChatBusy] = useState(false);
   const [reopenInventoryOpen, setReopenInventoryOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [workspaceReason, setWorkspaceReason] = useState("");
@@ -946,8 +948,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
        <Dialog open={inventoryOpen} onOpenChange={setInventoryOpen}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
             <DialogHeader><DialogTitle>{t(lang, "Inventario completo", "Full inventory")}</DialogTitle><DialogDescription>{editable ? t(lang, "Agrega, renombra, recategoriza, ajusta cantidades o elimina artículos. Guarda para invalidar el estimado anterior; después debes recalcular antes de preparar otra oferta.", "Add, rename, recategorize, adjust quantities, or remove items. Saving invalidates the old estimate; recalculate before preparing another offer.") : workspace.data?.lockReason || t(lang, "La etapa actual o un servicio operativo bloquean los cambios.", "The current stage or an operational service locks changes.")}</DialogDescription></DialogHeader>
-           <InventoryEditor quoteId={quoteId} items={inventoryDraft.map((item: any) => ({ ...item, id: item.id || `${item.itemName}-${item.room || "room"}`, quoteId }))} isLocked={!editable} draftMode={editable} onDraftItemsChange={setInventoryDraft} defaultCollapsed={false} onRecalculate={() => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] })} />
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setInventoryDraft(quote?.inventoryItems || []); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
+           {editable && !workspaceConflict && <ReviewInventoryConversation key={quoteId} quoteId={quoteId} version={draftReviewVersion.current}
+             items={inventoryDraft} onChange={setInventoryDraft} onBusyChange={setInventoryChatBusy} />}
+           <InventoryEditor key={quoteId} quoteId={quoteId} items={inventoryDraft.map((item: any) => ({ ...item, id: item.id || `${item.itemName}-${item.room || "room"}`, quoteId }))} isLocked={!editable || inventoryChatBusy || reviewMutation.isPending || workspaceConflict} draftMode onDraftItemsChange={setInventoryDraft} defaultCollapsed={false} />
+           {workspaceConflict && <p role="alert">{t(lang, "La cotización cambió; descarta los cambios y vuelve a abrir.", "The quote changed; discard edits and reopen.")}</p>}
+           {reviewMutation.isError && <p role="alert">{(reviewMutation.error as Error).message}</p>}
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setInventoryDraft((quote?.inventoryItems || []).map(item => ({ ...item }))); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending || inventoryChatBusy || workspaceConflict}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
          </DialogContent>
        </Dialog>
        <Dialog open={reopenInventoryOpen} onOpenChange={setReopenInventoryOpen}>

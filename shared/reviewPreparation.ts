@@ -27,7 +27,8 @@ export const estimateRange = (q: any) => ({
 
 export function reviewEstimateHistory(q: any) {
   return {
-    original: q.finalReview?.estimateHistory?.original || estimateRange(q),
+    // Existing amounts are not proof of an original estimate's identity or time.
+    original: q.finalReview?.estimateHistory?.original ?? null,
     previous: q.finalReview?.estimateHistory?.previous || null,
     current: estimateRange(q),
     staleChanges: q.finalReview?.estimateHistory?.staleChanges || [],

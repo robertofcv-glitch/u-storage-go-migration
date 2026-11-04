@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } from "@shared/schema";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
@@ -17,6 +17,8 @@ import { finalOfferShare } from "@shared/finalOfferDelivery";
 import { configuredAppointmentCity } from "./services/cityAppointments";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
+import { reviewInventoryConversation } from "./services/reviewInventoryConversation";
+import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -24,6 +26,10 @@ const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : 
 });
 export function registerFinalOfferRouter() {
   const r = Router();
+  r.post("/admin/quotes/:quoteId/review-inventory/chat", privateHeaders, tokuCsrf, ...admin, meteredQuoteBudget("chat"), async (req, res) => {
+    try { res.set("Cache-Control", "no-store").json(await reviewInventoryConversation(req.params.quoteId, req.body)); }
+    catch (e) { if (!sendQuoteBudgetError(res, e)) errors(res, e); }
+  });
   r.use(["/admin/quotes/:quoteId/final-review", "/admin/quotes/:quoteId/final-offers"], privateHeaders, tokuCsrf);
   r.get("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try {
@@ -44,6 +50,14 @@ export function registerFinalOfferRouter() {
         })(),
         ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated,
         preparationDraft: q.finalReview?.preparationDraft || {},
+        calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
+        lastCalculation: q.finalReview?.calculation || null,
+        agreedPrice: { amount: q.finalPrice ?? null, currency: q.priceProposalCurrency || q.estimatedCurrency || null },
+        calculationHistory: await db.select({ id: quoteActivityLog.id, metadata: quoteActivityLog.metadata,
+          createdAt: quoteActivityLog.createdAt, actorId: quoteActivityLog.actorId })
+          .from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id),
+            inArray(quoteActivityLog.actionType, ["quote.estimate_recalculated", "quote.estimate_recalculation_failed"])))
+          .orderBy(desc(quoteActivityLog.createdAt)).limit(50),
         estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id),
         delivery: await (async () => {
           const m = await mailboxStatus();

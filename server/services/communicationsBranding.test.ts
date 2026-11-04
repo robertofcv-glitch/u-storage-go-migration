@@ -6,7 +6,7 @@ import { pool } from "../db";
 import { composeCatalogEmail, syntheticTemplateValues } from "./catalogEmail";
 import { communicationPreviews } from "./communicationPreviews";
 import { confirmationMessage } from "./paidServiceConfirmation";
-import { finalOfferMessage } from "./finalOffers";
+import { finalOfferMessage, renderFinalOfferPreview } from "./finalOffers";
 import { buildMime } from "./supportInboxMime";
 import { assertFrozenSpanish } from "./communicationLanguage";
 import { EMAIL_LOGO } from "./emailPresentation";
@@ -92,19 +92,40 @@ test("paid confirmation has no mixed-language labels or assignment promises and 
   assert.throws(() => assertFrozenSpanish(undefined), /nueva revisión autorizada/);
   assert.doesNotThrow(() => assertFrozenSpanish("es"));
 });
-test("final quote keeps exact commercial fields and rejects unsafe payment links and absent Spanish terms", () => {
+test("final quote presentation ties exact amount, route, local timing, terms and PDF to one branded revision", () => {
   const offer = { quoteId: "SYNTH", version: 7, amount: "1160.01", currency: "MXN", deadline: "2035-01-30T18:00:00Z",
-    snapshot: { quote: { quoteNumber: "SYNTH" }, agreedServiceStart: "2035-02-01T15:00:00Z", serviceTimezone: "America/Mexico_City",
+    snapshot: { quote: { quoteNumber: "SYNTH", fromAddress: "Origen <script>alert(1)</script>", toAddress: "Destino acordado" },
+      agreedServiceStart: "2035-02-01T15:00:00Z", serviceTimezone: "America/Mexico_City",
       terms: "Términos exactos <script>x</script>", exclusions: "Exclusiones exactas" },
     paymentRequest: { instructions: "Instrucciones exactas", hostedUrl: "https://example.test/pago" } };
   const html = finalOfferMessage(offer, "en");
-  assert.match(html, /Cotización final/);
-  assert.match(html, /v7 · 1160.01 MXN/);
+  assert.match(html, /Tu cotización final/);
+  assert.match(html, /1160\.01 MXN/);
+  assert.match(html, /Referencia<\/span>|Referencia/);
+  assert.match(html, /SYNTH/);
+  assert.match(html, /revisión v7/);
+  assert.match(html, /Origen &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /Destino acordado/);
+  assert.match(html, /Servicio · hora local del origen/);
+  assert.match(html, /Vigencia · hora local del origen/);
   assert.match(html, /Términos exactos &lt;script&gt;/);
+  assert.match(html, /Exclusiones exactas/);
   assert.match(html, /background:#FF6C00;color:#24152E/);
   assert.match(html, /aceptación no sustituye el pago verificado/);
+  assert.match(html, /PDF adjunto corresponde a la referencia SYNTH, revisión v7/);
+  assert.match(html, /800 966 0000/);
+  assert.match(html, /data:image\/png;base64,/);
+  assert.doesNotMatch(html, /<script>/);
   assert.throws(() => finalOfferMessage({ ...offer, paymentRequest: { ...offer.paymentRequest, hostedUrl: "javascript:alert(1)" } }, "es"), /HTTPS/);
   assert.throws(() => finalOfferMessage({ ...offer, snapshot: { ...offer.snapshot, terms: "" } }, "en"), /Falta contenido en español/);
+  assert.throws(() => finalOfferMessage({ ...offer, paymentRequest: { ...offer.paymentRequest, hostedUrl: "https://example.test/a b" } }, "es"), /HTTPS/);
+  assert.throws(() => finalOfferMessage({ ...offer, paymentRequest: { ...offer.paymentRequest, hostedUrl: "https://example.test/\" onclick=\"x" } }, "es"), /HTTPS/);
+  const futureEnglish = renderFinalOfferPreview({ ...offer, snapshot: { ...offer.snapshot, terms: "Approved terms", exclusions: "Not included" },
+    paymentRequest: { instructions: "Authorized payment instructions" } }, "en");
+  assert.match(futureEnglish, /Your final quote/);
+  assert.match(futureEnglish, /Agreed route and service/);
+  assert.match(futureEnglish, /The attached PDF is for reference SYNTH, revision v7/);
+  assert.doesNotMatch(futureEnglish, /Tu cotización final|Términos aprobados/);
 });
 test("MIME contains official PNG inline via CID, usable plain text and the same PDF bytes", async () => {
   const preview = communicationPreviews().previews[1];

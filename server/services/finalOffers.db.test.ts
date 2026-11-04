@@ -25,10 +25,12 @@ import express from "express";
 import { registerFinalOfferRouter } from "../finalOfferRouter";
 import { financeCommand } from "./quoteFinance";
 import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/cityTimeFixture";
+import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTime";
 
 before(async () => {
   await seedCityTimeFixture(pool);
+  await seedReviewPricingFixture(pool);
   // Only injected transports below can send: module-level migration isolation
   // remains active. Dynamic runtime gates are exercised explicitly per test.
   process.env.MIGRATION_MODE = "false";
@@ -61,6 +63,7 @@ async function ready(f: Awaited<ReturnType<typeof fixture>>) {
     preparationDraft: cityAppointmentFixture, contactOutcome: "Customer confirmed all details by phone at review", validate: ["inventory", "route", "timing", "contact", "scope"] }, f.actor);
   let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed all details by phone at review", validate: ["pricing"] }, f.actor);
   return (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
 }
@@ -258,6 +261,7 @@ test("changed inventory cannot be sent; replacement supersedes stale PDFs and ch
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed eight units", validate: ["inventory", "contact"] }, f.actor);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed eight units", validate: ["pricing"] }, f.actor);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const next = await prepareFinalOffer(q.id, input(q), f.actor);

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
-import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions } from "@shared/schema";
+import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions, truckTypes, cityTruckPricing } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext, validateAncillarySubmission } from "./ancillaryServices";
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
@@ -249,6 +249,12 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.ok(!(await project({ ...draft, estimatedCurrency: "USD" })).addOns.some(s => s.id === service.id));
   });
   await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
+    // A reviewed calculation uses configured pricing, never an invented truck.
+    const [truck] = await db.insert(truckTypes).values({ name: "Synthetic ancillary truck", nameEs: "Camión sintético",
+      capacityTons: "3.5", capacityKg: 3500, capacityM3: "25", baseRate: "1500",
+      hourlyRate: "300", perKmRate: "10", baseServiceHours: "3" }).returning();
+    await db.insert(cityTruckPricing).values({ cityId: cityAppointmentFixture.originCityId,
+      truckTypeId: truck.id, baseRate: "1500", hourlyRate: "300", perKmRate: "10", baseServiceHours: "3" });
     [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", isPartial: false,
       moveDate: new Date(Date.now() + 10 * 86400000), contactName: "Synthetic customer", contactEmail: "synthetic@example.test", contactPhone: "5550000000" })
       .where(eq(quotes.id, q.id)).returning();
@@ -264,6 +270,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     await validate(["inventory", "route", "timing", "contact", "scope"]);
     await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: actor });
     const firstBase = (await storage.getQuote(q.id))!.estimatedCost;
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: actor });
     assert.equal((await storage.getQuote(q.id))!.estimatedCost, firstBase);
     await validate(["pricing"]);

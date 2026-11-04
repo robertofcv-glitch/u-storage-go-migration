@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { db } from "../db";
+import { db, inQuoteCommercialTransaction } from "../db";
 import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
   quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
@@ -80,7 +80,14 @@ async function context(tx: any, q: any, frozen?: any) {
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
   if (!q.finalReview?.contactOutcome?.trim()) missing.push("documented customer contact outcome");
   if (!frozen && ancillary.selected.some((s: any) => s.unavailable)) missing.push("scope: unavailable add-on cannot be included in a new offer");
-  const calculated = q.finalReview?.calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
+  const calculation = q.finalReview?.calculation;
+  const verifiedCalculation = !!frozen || (calculation?.outcome === "succeeded" &&
+    calculation.inventoryFingerprint === fingerprints.inventory &&
+    Number(calculation.result?.low) === Number(q.estimatedCost) &&
+    Number(calculation.result?.high) === Number(q.estimatedCostHigh) &&
+    calculation.result?.currency === q.estimatedCurrency);
+  const calculated = verifiedCalculation && !calculation?.invalidatedAt &&
+    calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
   return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
@@ -112,7 +119,7 @@ export const reviewEvidenceInput = z.object({
 }).strict();
 export async function saveFinalReview(quoteId: string, input: unknown, actorId: string) {
   const body = reviewEvidenceInput.parse(input);
-  return db.transaction(async tx => {
+  return inQuoteCommercialTransaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, body.expectedReviewVersion);
     const e = await commercialEvidence(tx, q);
@@ -128,6 +135,11 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         staleChanges: [...new Set([...history.staleChanges, ...materialDetails.map(key => `review.${key}`)])] };
     }
     const c = await context(tx, { ...q, finalReview });
+    if (finalReview.calculation && finalReview.calculation.fingerprint !== c.pricingScopeFingerprint) {
+      finalReview.calculation = { ...finalReview.calculation, invalidatedAt: new Date().toISOString(),
+        invalidatedReviewVersion: q.quoteReviewVersion + 1 };
+      c.calculated = false;
+    }
     const checks = { ...finalReview.checks };
     for (const key of body.validate) {
       if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
@@ -163,7 +175,7 @@ export async function supersedeFinalOffers(tx: any, q: any) {
 }
 export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string) {
   const b = finalOfferInput.parse(input);
-  return db.transaction(async tx => {
+  return inQuoteCommercialTransaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
     if (await retainedReviewOfferLocked(tx, q))
@@ -321,18 +333,48 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     requireSpanish(o.snapshot.exclusions, "exclusiones");
     requireSpanish(o.paymentRequest.instructions, "instrucciones de pago");
   }
-  return emailFrame(`<h1 style="color:#4E2069;font-size:24px">${es ? "Cotización final" : "Final quote"}</h1>
-    <p>${escape(o.snapshot.quote.quoteNumber || o.quoteId)} · v${o.version} · ${escape(o.amount)} ${escape(o.currency)}</p>
-    <p>${es ? "Recolección (hora local del origen)" : "Pickup (origin-local time)"}: ${escape(formatAppointment(o.snapshot.agreedServiceStart, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
-    <p>${es ? "Vence (hora local del origen)" : "Expires (origin-local time)"}: ${escape(formatAppointment(o.deadline, o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone }, language))}</p>
-    <p>${escape(paymentPolicyText(language))}</p>
-    <p><strong>${es ? "Términos aprobados" : "Approved terms"}:</strong> ${escape(o.snapshot.terms).replace(/\n/g, "<br>")}</p>
-    <p><strong>${es ? "Exclusiones" : "Exclusions"}:</strong> ${escape(o.snapshot.exclusions).replace(/\n/g, "<br>")}</p>
-    <p>${es ? "Pago verificado del 100% en la moneda cotizada para confirmar. Aceptar o subir comprobante no confirma." : "Verified payment of 100% in the quoted currency is required to confirm. Acceptance or receipt upload does not confirm."}</p>
-    <p>${escape(o.paymentRequest.instructions).replace(/\n/g, "<br>")}</p>
-    ${o.paymentRequest.hostedUrl ? `<p>${emailButton(o.paymentRequest.hostedUrl, es ? "Pagar mediante proveedor externo" : "Pay through external provider")}</p>` : ""}
-    <p>${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión. La aceptación no sustituye el pago verificado." : "Reply to acknowledge this revision. Acknowledgment does not replace verified payment."}</p>
-    <p>${es ? "Consulta el PDF adjunto de esta misma versión para inventario, alcance, horario, exclusiones, cargos y términos aprobados. Verifica vigencia antes de pagar." : "See this exact revision in the attached PDF for inventory, scope, timing, exclusions, fees and approved terms. Check expiry before paying."}</p>`, language);
+  const quote = o.snapshot.quote || {};
+  const scopeUnits = Array.isArray(o.snapshot.inventory)
+    ? o.snapshot.inventory.reduce((sum: number, item: any) => sum + (Number(item.quantity) || 0), 0) : null;
+  const scopeServices = [...(o.snapshot.services || []), ...(o.snapshot.addOns || [])]
+    .map((item: any) => es ? item.nameEs || item.name : item.name || item.nameEs).filter(Boolean).join(", ");
+  const pickup = o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone };
+  const reference = quote.quoteNumber || o.quoteId;
+  const nl = (value: unknown) => escape(value).replace(/\n/g, "<br>");
+  return emailFrame(`<h1 style="margin:0 0 8px;color:#4E2069;font-size:26px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
+    <p style="margin:0 0 22px;color:#62576A">${es ? "Revisa los datos acordados antes de responder." : "Review the agreed details before replying."}</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px;background:#F4EFF7;border-left:4px solid #FF6C00">
+      <tr><td style="padding:18px 20px">
+        <div style="color:#62576A;font-size:13px;letter-spacing:.04em;text-transform:uppercase">${es ? "Importe exacto · referencia · revisión" : "Exact amount · reference · revision"}</div>
+        <div style="margin-top:5px;color:#4E2069;font-size:25px;font-weight:700">${escape(o.amount)} ${escape(o.currency)}</div>
+        <div style="margin-top:4px;color:#24152E">${es ? "Referencia" : "Reference"}: <strong>${escape(reference)}</strong> &nbsp;·&nbsp; ${es ? "Revisión" : "Revision"}: <strong>v${escape(o.version)}</strong></div>
+      </td></tr>
+    </table>
+    <h2 style="margin:0 0 8px;color:#4E2069;font-size:17px">${es ? "Ruta y servicio acordados" : "Agreed route and service"}</h2>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:20px">
+      <tr><td style="padding:7px 0;color:#62576A;width:34%;vertical-align:top">${es ? "Origen" : "Origin"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.fromAddress)}</td></tr>
+      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Destino" : "Destination"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.toAddress)}</td></tr>
+      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Servicio · hora local del origen" : "Service · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.snapshot.agreedServiceStart, pickup, language))}</td></tr>
+      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Vigencia · hora local del origen" : "Valid until · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.deadline, pickup, language))}</td></tr>
+    </table>
+    <p style="margin:0 0 20px;padding:12px 14px;border:1px solid #D9D0DF;border-radius:8px;color:#4E2069">${escape(paymentPolicyText(language))}</p>
+    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Alcance de esta revisión" : "This revision's scope"}</h2>
+    <p style="margin:0 0 18px">${scopeUnits === null
+      ? (es ? "Consulta el inventario y el alcance acordados en el PDF de esta revisión." : "See this revision's PDF for the agreed inventory and scope.")
+      : `${escape(scopeUnits)} ${es ? "unidades de inventario; detalle completo en el PDF adjunto." : "inventory units; complete detail in the attached PDF."}`}
+      ${scopeServices ? `<br>${es ? "Servicios y complementos" : "Services and add-ons"}: ${escape(scopeServices)}` : ""}
+      ${o.snapshot.details?.specialRequirements ? `<br>${es ? "Requisitos acordados" : "Agreed requirements"}: ${nl(o.snapshot.details.specialRequirements)}` : ""}</p>
+    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Términos aprobados" : "Approved terms"}</h2>
+    <p style="margin:0 0 18px">${nl(o.snapshot.terms)}</p>
+    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Exclusiones" : "Exclusions"}</h2>
+    <p style="margin:0 0 18px">${nl(o.snapshot.exclusions)}</p>
+    <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada es necesario para confirmar. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency is required to confirm. Replying with acceptance or sending a receipt does not confirm the service."}</p>
+    <p style="margin:0 0 12px">${nl(o.paymentRequest.instructions)}</p>
+    ${o.paymentRequest.hostedUrl ? `<p style="margin:0 0 18px">${emailButton(o.paymentRequest.hostedUrl, es ? "Abrir enlace de pago" : "Open payment link")}</p>` : ""}
+    <p style="margin:0 0 12px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
+    <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px">${es
+      ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, términos y exclusiones. Consulta ese PDF y verifica la vigencia antes de proceder.`
+      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>`, language);
 }
 export function finalOfferSubject(o: any, language: "es" | "en" = "es") {
   return `${language === "es" ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version} — ${o.amount} ${o.currency}`.replace(/[\r\n]/g, " ");

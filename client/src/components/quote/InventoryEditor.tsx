@@ -19,6 +19,7 @@ interface InventoryItem {
   category: string | null;
   room: string | null;
   quantity: number;
+  notes?: string | null;
 }
 
 interface InventoryCategory {
@@ -52,7 +53,7 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
 
   const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState<{ itemName: string; quantity: number; category: string; room: string }>({ itemName: '', quantity: 1, category: '', room: '' });
+  const [editForm, setEditForm] = useState({ itemName: '', quantity: 1, category: '', room: '', notes: '' });
   const [showAddForm, setShowAddForm] = useState(false);
   const [newItem, setNewItem] = useState({ itemName: '', quantity: 1, category: 'other' });
   const [recalculating, setRecalculating] = useState(false);
@@ -223,15 +224,16 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
 
   const startEditing = (item: InventoryItem) => {
     setEditingItemId(item.id);
-    setEditForm({ itemName: item.itemName, quantity: item.quantity, category: item.category || 'other', room: item.room || '' });
+    setEditForm({ itemName: item.itemName, quantity: item.quantity, category: item.category || 'other', room: item.room || '', notes: item.notes || '' });
   };
 
   const cancelEditing = () => {
     setEditingItemId(null);
-    setEditForm({ itemName: '', quantity: 1, category: '', room: '' });
+    setEditForm({ itemName: '', quantity: 1, category: '', room: '', notes: '' });
   };
 
   const saveEdit = () => {
+    if (isLocked) return;
     if (editingItemId) {
       if (draftMode) {
         onDraftItemsChange?.(items.map(item => item.id === editingItemId ? { ...item, ...editForm, quantity: Math.max(1, editForm.quantity) } : item));
@@ -414,8 +416,8 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
                         className="flex items-center justify-between p-2 bg-slate-50 rounded" 
                         data-testid={`inventory-item-${item.id}`}
                       >
-                        {editingItemId === item.id ? (
-                          <div className="flex items-center gap-2 flex-1">
+                         {editingItemId === item.id && !isLocked ? (
+                           <div className="flex flex-wrap items-center gap-2 flex-1">
                             <Input 
                               value={editForm.itemName}
                                onChange={(e) => setEditForm({ ...editForm, itemName: e.target.value })}
@@ -427,6 +429,7 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
                               <SelectContent>{Object.keys(categoryLabels).map(cat => <SelectItem key={cat} value={cat}>{getCategoryLabel(cat)}</SelectItem>)}</SelectContent>
                             </Select>
                             <Input placeholder={lang === 'es' ? 'Habitación' : 'Room'} value={editForm.room} onChange={(e) => setEditForm({ ...editForm, room: e.target.value })} className="max-w-[140px]" />
+                             {draftMode && <Input aria-label={lang === 'es' ? 'Notas y dimensiones declaradas' : 'Notes and declared dimensions'} placeholder={lang === 'es' ? 'Notas y dimensiones declaradas' : 'Notes and declared dimensions'} value={editForm.notes} onChange={e => setEditForm({ ...editForm, notes: e.target.value })} />}
                             <Input 
                               type="number"
                               min={1}

@@ -26,11 +26,10 @@ flow.. not a new thing”.
 decision; turning activation off deactivates the partner. Keep technical failures,
 suspended identities and job-specific/financial safeguards explicit.
 
-As of 2026-11-04, the user says U-Storage Go is the only moving partner in
-production. Work on the current activation incident must reuse that existing
-company, not create a duplicate or expand into third-party onboarding.
+Activation repairs must resolve and reuse the intended existing company rather
+than create a duplicate or expand into unrelated third-party onboarding.
 
-**Why:** The user explicitly clarified the live business context and scope.
+**Why:** The user explicitly limited activation repairs to the existing identity.
 
 **How to apply:** Resolve the existing identity before any approved live action.
 Keep generic authorization for all Movers; never use the company name as an
