@@ -16,3 +16,16 @@ Longer-lived quote attribution is not evidence of the current visit's source.
 Keep unknown historical source/environment details explicit. Synthetic browser
 or preview traffic cannot establish that published-site collection works;
 production confirmation remains a separate approved post-publication check.
+
+Treat repeated real-site zero results as a collection incident, not a reason to
+ask the owner to repeat the same visit check. Keep telemetry activation
+target-specific and separate from publication, fresh-launch activation and
+general application write authority.
+
+**Why:** The owner repeated the published-site visit/refresh check without
+recorded traffic; writable synthetic fixtures did not establish that the
+existing-platform read-only configuration could persist views.
+
+**How to apply:** Reproduce real pool behavior in isolation and verify committed
+rows against report totals. Separate configured production settings from actual
+runtime evidence. Do not claim live recovery without approved fresh real visits.

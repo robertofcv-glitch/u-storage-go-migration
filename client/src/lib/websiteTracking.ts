@@ -2,6 +2,24 @@ import { safeWebsiteView, WEBSITE_SESSION_PATTERN } from "@shared/websiteAnalyti
 import { publicLandingPath } from "@shared/quoteAttribution";
 
 const KEY = "ruku_website_session_v1";
+export type WebsiteSubmission = "recorded" | "excluded" | "unavailable";
+// Bounded document-local outcome only, without visitor details. Never retry an
+// ambiguous write automatically: the server may have committed before disconnect.
+let lastSubmission: WebsiteSubmission | null = null;
+export function websiteSubmissionStatus() { return lastSubmission; }
+export async function submitWebsitePageView(path: string, locale: string): Promise<WebsiteSubmission> {
+  try {
+    const payload = websiteTrackingPayload(path, locale);
+    if (!payload) return lastSubmission = "excluded";
+    const response = await fetch("/api/track/pageview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit",
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return lastSubmission = "unavailable";
+    const result = await response.json();
+    return lastSubmission = result.success === true ? "recorded" : result.excluded === true ? "excluded" : "unavailable";
+  } catch { return lastSubmission = "unavailable"; }
+}
 let memory: { id: string; acquisition: Record<string, unknown> } | undefined;
 export function websiteTrackingOptOut() {
   return navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;

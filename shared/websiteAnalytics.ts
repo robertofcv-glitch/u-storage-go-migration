@@ -3,8 +3,23 @@ import { makeAcquisitionTouch, marketingText, publicLandingPath, referringHost }
 export const WEBSITE_TIMEZONE = "UTC";
 export const WEBSITE_SESSION_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export type WebsiteEnvironment = "published" | "preview" | "legacy";
+export type WebsiteCollectionFailure = "approval-required" | "storage-unavailable" | "read-only" |
+  "permission-denied" | "connection-unavailable" | "write-failed";
+export interface WebsiteCollectionStatus {
+  environment: "preview" | "published";
+  state: "unverified" | "unavailable" | "recording";
+  reason: WebsiteCollectionFailure | null;
+  checkedAt: string;
+  processStartedAt: string;
+  lastCommittedAt: string | null;
+  lastFailureAt: string | null;
+  lastFailure: WebsiteCollectionFailure | null;
+  scope: "current-process";
+  historicalCompleteness: "unknown";
+}
 export interface WebsiteRange { startDate: string; endDate: string; environment: WebsiteEnvironment }
 export interface WebsiteReport extends WebsiteRange {
+  collection?: WebsiteCollectionStatus;
   timezone: string;
   totalViews: number;
   recordedSessions: number;

@@ -44,8 +44,12 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   const context = await browser.newContext({ viewport: { width: 1920, height: 1050 } });
   const page = await context.newPage(); page.setDefaultTimeout(18000);
+  // Cold Vite imports contend with other registered suites; navigation is not
+  // an application response-time assertion. Keep element assertions bounded.
+  page.setDefaultNavigationTimeout(60000);
   const origin = `http://127.0.0.1:${(server.address() as any).port}`;
   let state = "data", permissions = ["module:marketing"], delay = false;
+  let releaseReport: (() => void) | undefined;
   const reportRequests: URL[] = [], tracks: Record<string, unknown>[] = [], errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   const today = new Date().toISOString().slice(0,10);
@@ -56,7 +60,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     let data: unknown = {};
     if (url.pathname === "/api/admin/website-analytics") {
       reportRequests.push(url);
-      if (delay) await new Promise(resolve => setTimeout(resolve, 600));
+      if (delay) await new Promise<void>(resolve => { releaseReport = resolve; });
       if (state === "error") return route.fulfill({ status: 500, json: { code: "ANALYTICS_REQUEST_FAILED" } });
       if (state === "storage") return route.fulfill({ status: 503, json: { code: "ANALYTICS_STORAGE_UNAVAILABLE" } });
       if (state === "denied") return route.fulfill({ status: 403, json: {} });
@@ -67,6 +71,14 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
           sessionId: "synthetic-two", sourceType: `website:v1:${range.environment === "legacy" ? "published" : range.environment}:organic_search`,
           utmSource: "google", utmMedium: "organic", utmCampaign: "launch", referrerUrl: "google.com" })),
       ], range, `${today}T00:00:00Z`);
+      Object.assign(data as object, { collection: {
+        environment: range.environment === "legacy" ? "preview" : range.environment,
+        state: state === "empty" ? "unverified" : state === "blocked" ? "unavailable" : "recording",
+        reason: state === "blocked" ? "approval-required" : null,
+        checkedAt: new Date().toISOString(), processStartedAt: new Date().toISOString(),
+        lastCommittedAt: state === "data" ? new Date().toISOString() : null,
+        lastFailureAt: null, lastFailure: null, scope: "current-process", historicalCompleteness: "unknown",
+      } });
     } else if (url.pathname === "/api/impersonate/current") data = { user: { id: "synthetic-marketing", email: "synthetic@example.test", fullName: "Synthetic Marketing",
       roles: [{ role: "admin" }], platformRoles: ["fixture_marketing"], effectivePermissions: permissions, activePlatformRole: "fixture_marketing" }, isImpersonated: false };
     else if (url.pathname === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout([]) };
@@ -80,10 +92,12 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     delay = true;
     await page.goto(origin + target + "?lang=en");
     await page.getByLabel("Loading the report…").waitFor();
-    await page.getByText("Recorded views", { exact: true }).waitFor(); delay = false;
+    delay = false; releaseReport?.();
+    await page.getByText("Recorded views", { exact: true }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Analytics", exact: true }).count(), 0);
     await page.getByText("/QR", { exact: true }).waitFor();
     await page.getByText("google.com", { exact: true }).waitFor();
+    await page.getByText("Collection status: View committed by this server", { exact: true }).waitFor();
     assert.equal(reportRequests.at(-1)?.searchParams.get("environment"), "published");
     assert.equal(await page.getByText("Conversions", { exact: true }).count(), 0);
     const width = await page.locator(".dashboard-content > div").last().boundingBox();
@@ -118,6 +132,10 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.getByText("Analytics storage unavailable", { exact: true }).waitFor();
     state = "empty"; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("No records for this selection.", { exact: true }).first().waitFor();
+    await page.getByText("Collection status: Unverified · no confirmed commit yet", { exact: true }).waitFor();
+    state = "blocked"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Collection status: Unavailable", { exact: true }).waitFor();
+    await page.getByText("Target-specific telemetry approval is required.", { exact: true }).waitFor();
     state = "denied"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.getByText("Access denied", { exact: true }).waitFor();
     state = "data";

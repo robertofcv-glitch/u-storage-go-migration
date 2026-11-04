@@ -295,12 +295,12 @@ isValidation = true
 name = "website-analytics"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs shared/websiteAnalytics.test.ts server/websiteAnalytics.integration.test.ts server/websiteAnalytics.browser.test.ts shared/adminPageAccess.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs shared/websiteAnalytics.test.ts server/websiteTelemetry.integration.test.ts server/websiteAnalytics.integration.test.ts server/websiteAnalytics.browser.test.ts server/privateLogging.test.ts shared/adminPageAccess.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts"
 
 [[workflows.workflow]]
 name = "partner-activation"

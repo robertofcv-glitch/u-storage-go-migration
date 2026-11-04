@@ -10,7 +10,7 @@ import { fleetReadIdentifiers } from "./fleetReadContract";
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
-  "blog.action_failed" | "blog.view_count_failed" |
+  "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
   "pricing.configuration_write_failed" |
   "lead_report.failed" |
   "clara.stage" |
@@ -135,7 +135,9 @@ export function logEvent(event: Event, metadata: {
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
    if (metadata.reason && (authReasons.has(metadata.reason) || (event.startsWith("quote.budget") && budgetReasons.has(metadata.reason))
-     || (event === "quote.persistence_failed" && metadata.reason === "storage-measurements-unavailable"))) record.reason = metadata.reason;
+      || (event === "quote.persistence_failed" && metadata.reason === "storage-measurements-unavailable")
+      || (event === "website.collection_failed" && ["approval-required", "storage-unavailable", "read-only",
+        "permission-denied", "connection-unavailable", "write-failed"].includes(metadata.reason)))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
   if (event.startsWith("auth.") && metadata.failureClass && ["provider-timeout", "provider-transport",

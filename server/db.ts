@@ -5,10 +5,11 @@ import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 import { quoteAuditContext } from "./quoteAuditContext";
 import { hasQuoteWriteScope } from "./quotePersistenceContext";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Request } from "express";
 import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
 import { and, eq, sql } from "drizzle-orm";
+import { safeWebsiteView } from "@shared/websiteAnalytics";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -264,4 +265,67 @@ export async function persistBlogRemoval(req: Request, id: string, command: "unp
 export async function closeBlogActionDatabase() {
   await blogActionPool?.end();
   blogActionPool = undefined;
+}
+
+// Target-bound approval grants ONLY validated telemetry inserts. No writer,
+// SQL callback or ambient scope escapes this module. Never install schema here.
+const telemetryTarget = new URL(connectionString);
+telemetryTarget.username = "";
+telemetryTarget.password = "";
+export const websiteTelemetryApprovalReference = createHash("sha256")
+  .update(`website-pageviews:v1:${telemetryTarget.toString()}`).digest("hex");
+let telemetryPool: Pool | undefined;
+function telemetryWriter() {
+  if (process.env.WEBSITE_TELEMETRY_APPROVAL !== websiteTelemetryApprovalReference)
+    throw Object.assign(new Error("Telemetry approval required"), { code: "TELEMETRY_APPROVAL_REQUIRED" });
+  telemetryPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 2000,
+    statement_timeout: 3000, idleTimeoutMillis: 1000, options: "-c default_transaction_read_only=on" });
+  return drizzle({ client: telemetryPool, schema });
+}
+export async function inspectWebsiteTelemetryWriter() {
+  // READ WRITE is transaction-local, not a global or pooled-session release.
+  return telemetryWriter().transaction(async tx => {
+    await tx.execute(sql`set transaction read write`);
+    await tx.execute(sql`select page_path, locale, session_id, source_type, utm_source,
+      utm_medium, utm_campaign, referrer_url, created_at from marketing_page_views limit 0`);
+    const result = await tx.execute(sql`select
+      has_table_privilege(current_user, 'marketing_page_views', 'INSERT') as insert_allowed,
+      has_table_privilege(current_user, 'marketing_page_views', 'SELECT') as select_allowed,
+      current_setting('transaction_read_only') = 'off' as writable`);
+    if (!result.rows[0]?.insert_allowed || !result.rows[0]?.select_allowed)
+      throw Object.assign(new Error("Telemetry permission unavailable"), { code: "42501" });
+    if (!result.rows[0]?.writable)
+      throw Object.assign(new Error("Telemetry read only"), { code: "25006" });
+  });
+}
+export async function persistWebsitePageView(payload: unknown, ownHosts: string[]) {
+  // Revalidate at the persistence boundary; callers cannot supply stored fields.
+  const view = safeWebsiteView(payload, ownHosts);
+  if (!view) throw new Error("Invalid telemetry command");
+  const environment = process.env.REPLIT_DEPLOYMENT === "1" ? "published" : "preview";
+  const sessionId = view.sessionId
+    ? createHash("sha256").update(`website:v1:${environment}:${view.sessionId}`).digest("hex") : null;
+  await telemetryWriter().transaction(async tx => {
+    await tx.execute(sql`set transaction read write`);
+    await tx.execute(sql`set local lock_timeout = '1500ms'`);
+    if (sessionId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
+    const [first] = sessionId ? await tx.select({
+      sourceType: schema.marketingPageViews.sourceType, utmSource: schema.marketingPageViews.utmSource,
+      utmMedium: schema.marketingPageViews.utmMedium, utmCampaign: schema.marketingPageViews.utmCampaign,
+      referrerUrl: schema.marketingPageViews.referrerUrl,
+    }).from(schema.marketingPageViews).where(eq(schema.marketingPageViews.sessionId, sessionId))
+      .orderBy(schema.marketingPageViews.createdAt, schema.marketingPageViews.id).limit(1) : [];
+    await tx.insert(schema.marketingPageViews).values({
+      pagePath: view.pagePath, locale: view.locale, sessionId,
+      sourceType: first?.sourceType || `website:v1:${environment}:${view.channel}`,
+      utmSource: first ? first.utmSource : view.utmSource,
+      utmMedium: first ? first.utmMedium : view.utmMedium,
+      utmCampaign: first ? first.utmCampaign : view.utmCampaign,
+      referrerUrl: first ? first.referrerUrl : view.referrerUrl,
+    });
+  });
+}
+export async function closeWebsiteTelemetryDatabase() {
+  await telemetryPool?.end();
+  telemetryPool = undefined;
 }

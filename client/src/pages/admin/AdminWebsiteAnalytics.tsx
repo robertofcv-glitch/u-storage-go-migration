@@ -316,6 +316,37 @@ export default function AdminWebsiteAnalytics() {
 
         {report && !error && !query.isLoading && (
           <>
+            <section role="status" data-testid="website-collection-status"
+              className="rounded-xl border border-[#d9d8b8] bg-[#f8f7ed] px-5 py-4 text-sm text-[#615b44]">
+              <p className="font-semibold">{es ? "Estado de recopilación" : "Collection status"}: {
+                !report.collection || report.collection.environment !== environment
+                  ? (es ? "Sin verificar para este entorno" : "Unverified for this environment")
+                  : report.collection.state === "recording"
+                    ? (es ? "Vista guardada por este servidor" : "View committed by this server")
+                    : report.collection.state === "unavailable"
+                      ? (es ? "No disponible" : "Unavailable")
+                      : (es ? "Sin verificar · aún sin guardado confirmado" : "Unverified · no confirmed commit yet")
+              }</p>
+              {report.collection?.environment === environment && report.collection.reason && <p className="mt-1">{
+                ({
+                  "approval-required": es ? "Falta aprobación específica del destino de telemetría." : "Target-specific telemetry approval is required.",
+                  "storage-unavailable": es ? "El almacenamiento requerido no está disponible." : "Required storage is unavailable.",
+                  "read-only": es ? "El destino solo permite lectura." : "The target is read-only.",
+                  "permission-denied": es ? "El destino no permite guardar telemetría." : "The target does not permit telemetry writes.",
+                  "connection-unavailable": es ? "No se pudo conectar o completar el guardado a tiempo." : "Connection or write deadline unavailable.",
+                  "write-failed": es ? "Falló el guardado; revisa el diagnóstico seguro." : "Persistence failed; review safe diagnostics.",
+                })[report.collection.reason]
+              }</p>}
+              <p className="mt-1 text-xs">{es
+                ? "Solo refleja este proceso y su entorno, no todos los servidores. Cero registros no prueba cero visitas. La integridad histórica es desconocida; estar listo no confirma un guardado."
+                : "Current process and environment only, not all servers. Zero records does not prove zero visits. Historical completeness is unknown; readiness does not confirm a write."}</p>
+              {report.collection?.environment === environment && report.collection.lastCommittedAt && <p className="mt-1 text-xs">
+                {es ? "Último guardado confirmado" : "Last confirmed commit"}: {report.collection.lastCommittedAt}
+              </p>}
+              {report.collection?.environment === environment && report.collection.lastFailureAt && <p className="mt-1 text-xs">
+                {es ? "Último fallo" : "Last failure"}: {report.collection.lastFailureAt} · {report.collection.lastFailure}
+              </p>}
+            </section>
             <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label={text.title}>
               <MetricCard label={text.views} value={number(report.totalViews, locale)} hint={text.viewsHint} icon={Eye} accent="bg-[#3f8c7a]" />
               <MetricCard label={text.sessions} value={number(report.recordedSessions, locale)} hint={text.sessionsHint} icon={UsersRound} accent="bg-[#618ca0]" />

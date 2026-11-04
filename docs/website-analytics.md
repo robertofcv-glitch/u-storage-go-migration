@@ -74,6 +74,26 @@ or returning incomplete totals; use a smaller date range.
 
 ## Owner check after an approved publication — no queries needed
 
+Do not repeat visits while collection is blocked. The repair is not live merely
+because isolated tests pass, and this task does not approve publication, database
+changes, or activation on any live target.
+
+Before that check, an authorized engineer must obtain separate approval for the
+selected database target and this telemetry-only operation. The non-secret
+`WEBSITE_TELEMETRY_APPROVAL` must match the application's
+`websiteTelemetryApprovalReference`: SHA-256 of
+`website-pageviews:v1:` plus the startup connection URL serialized with username
+and password removed. It is an approval reference, not a database credential.
+Use the application's computed reference rather than manually copying or
+printing connection URLs. Never put credentials in logs or approval requests.
+The same code/target must be reviewed before setting that environment value;
+do not copy approvals between targets. No value was set by this repair.
+
+The approval enables only the private page-view command; it cannot authorize
+quote writes, sending, schema installation, or a migration cutover. A target
+change invalidates it. Missing/incompatible schema or target permissions require
+their own review, not automatic schema creation or a global write release.
+
 1. Open the published site in a new tab with privacy blocking/DNT/GPC off.
    Visit `/?utm_source=owner-check&utm_medium=email&utm_campaign=website-check`.
 2. In that same tab visit About, then `/QR`. Do not reuse an older tab's session.
@@ -90,3 +110,80 @@ or returning incomplete totals; use a smaller date range.
 This is a proposed post-publication check, not evidence of production collection.
 Implementation verification uses synthetic isolated databases and browser
 fixtures; it does not publish or inspect/mutate production data.
+
+If the report shows **Collection unavailable**, stop repeating the visit check.
+Have the engineer inspect its safe reason (target approval, storage, read-only,
+permission, connection/deadline, or unclassified write failure). If it shows
+**Unverified**, no commit has been confirmed by that server process. Only perform
+the fresh-visit check once the target has been approved and inspected. A
+**View committed by this server** status confirms a commit, not every visitor or
+past traffic completeness. Check the matching campaign/page totals as evidence,
+not an HTTP 200, an absence of browser errors, or a green readiness probe.
+
+## Incident diagnosis and bounded repair
+
+### Verified vs not yet verified
+
+- Verified code failure: outside fresh-launch/test mode the general pool defaults
+  to read-only transactions. The old collector used that pool, caught write
+  failures, and returned HTTP 200 with `success:false`; the browser ignored it.
+- Isolated reproduction uses the actual non-test pool construction branch with
+  fresh-launch **off**, existing-platform **on**, and synthetic PostgreSQL data.
+  The former write fails with PostgreSQL `25006`. The telemetry command commits
+  while general telemetry INSERT and unrelated CREATE remain denied.
+- Configured production environment inspection during diagnosis showed
+  `CLERK_ACCOUNT_MODE=existing-platform`, shared `MIGRATION_MODE=true`, and no
+  configured `FRESH_LAUNCH_MODE` override. These settings support the hypothesis;
+  they do **not** prove the currently serving build's runtime transaction state,
+  exact failure cause, schema, or completeness. No production SQL or write was run.
+- No live recovery is claimed. Publication, target approval/configuration and
+  fresh real-site verification remain separately approved steps. Unrecorded
+  visits cannot be reconstructed.
+
+### Persistence and diagnostics contract
+
+The dedicated pool uses the startup-selected connection string, at most two
+connections, a two-second connection wait and three-second statement deadline.
+Its default remains read-only; only a private, validated page-view transaction
+uses transaction-local READ WRITE, with a 1.5-second lock timeout. The command
+revalidates inputs, hashes the session with its server-selected environment,
+locks first-touch/session creation, and inserts only allowlisted telemetry
+fields. It exposes no pool, ORM, arbitrary SQL callback, or ambient write scope.
+It does not use account, pricing, commercial or quote writers.
+
+Public aliases return 201 only after commit, 503 with the fixed
+`COLLECTION_UNAVAILABLE` code for persistence failure, 400 for invalid paths,
+and 200 with `excluded:true` for server privacy opt-outs. Browser-side privacy or
+capability-route exclusions send no request. The browser checks status and JSON
+success and keeps only a document-local categorical outcome. Its five-second
+deadline never blocks navigation; it does not retry ambiguous failures and
+therefore cannot silently duplicate a possibly committed view.
+
+The Marketing-authorized report includes a read-only readiness inspection and
+current-process commit/failure metadata. It never includes database text,
+visitor payloads or identities. Safe structured `website.collection_failed`
+events contain only fixed reason classifications, limited to a repeated reason
+once per minute per process. Report storage failures stay errors, not zero
+reports. The status banner explicitly distinguishes current-process evidence,
+unverified collection, unavailable collection, and another selected environment.
+The last failure remains visible after recovery.
+
+In autoscaling deployments the displayed status covers only the responding
+process, not every instance; a restart loses that process's counters, but not
+persisted page views. The report totals remain database-backed and environment
+filtered. Current readiness is not historical completeness.
+
+### Regression evidence
+
+The registered `website-analytics` check includes
+`server/websiteTelemetry.integration.test.ts`. Its child fixture validates its
+isolated target before entering the real restored-mode pool branch. It proves
+general write denial before and after approved collection, target mismatch
+rejection, commit-based report totals, concurrent first-touch preservation,
+both aliases, server opt-outs, invalid paths, environment isolation, missing
+storage, and write-time read-only/permission failures. Real Chromium submissions
+then verify committed rows, session acquisition across navigation/reload, and
+nonblocking unavailable collection against that same isolated database.
+Dashboard browser fixtures separately cover bilingual/mobile status, refresh,
+empty/unverified and unavailable states, authorization-shaped errors, client
+opt-outs and SPA tracking. These fixtures are not production visits.

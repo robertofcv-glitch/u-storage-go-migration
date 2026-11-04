@@ -4,7 +4,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { sql } from "drizzle-orm";
-import { db, pool } from "./db";
+import { db, pool, websiteTelemetryApprovalReference, closeWebsiteTelemetryDatabase } from "./db";
 import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
@@ -12,6 +12,7 @@ import { storage } from "./storage";
 import { websiteAnalyticsReport, websiteTrackingBodyParser } from "./websiteAnalytics";
 
 test("both public aliases enforce privacy, session continuity and Marketing-only aggregates through full route guards", { timeout: 120000 }, async () => {
+  process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_website_test_secret";
@@ -123,6 +124,7 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     assert.ok(burst.some(response => response.status === 429), "Both aliases share rate limiting");
     assert.equal((await request(url, "marketing")).status, 200, "Report reads do not share public collection rate limits");
   } finally {
-    mock.restoreAll(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end();
+    mock.restoreAll(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await closeWebsiteTelemetryDatabase(); await pool.end();
   }
 });
