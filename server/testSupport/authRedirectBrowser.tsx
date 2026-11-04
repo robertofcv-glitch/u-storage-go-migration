@@ -8,7 +8,8 @@ import ManagedSignIn from "../../client/src/pages/ManagedSignIn";
 import { PostSignInRedirect } from "../../client/src/components/PostSignInRedirect";
 import "../../client/src/index.css";
 const i18n = createInstance();
-await i18n.init({ lng: "es", resources: { es: { translation: {} } } });
+await i18n.init({ lng: new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "es",
+  resources: { es: { translation: {} }, en: { translation: {} } } });
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async ({ queryKey }) => {
   const response = await fetch(String(queryKey[0]));
   if (!response.ok) throw new Error("Synthetic status unavailable");

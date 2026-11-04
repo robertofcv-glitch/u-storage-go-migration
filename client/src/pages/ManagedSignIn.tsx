@@ -10,6 +10,7 @@ import { clerkAuthAppearance } from "@/components/clerkAppearance";
 import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { AUTH_BACK_STORAGE_KEY, getAuthBackHref } from "@/lib/authBackNavigation";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
+import { AuthRecoveryHelp } from "@/components/AuthRecoveryHelp";
 import { hasPlatformInvitationReturn } from "@/lib/platformInvitationContext";
 import { useQuery } from "@tanstack/react-query";
 import { Redirect } from "wouter";
@@ -549,6 +550,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
                 appearance={clerkAuthAppearance}
               />
             )}
+            {!signup && <AuthRecoveryHelp isSpanish={isSpanish} />}
             {invitation ? <a href={`${signup ? signInPath : signUpPath}${invitationQuery}`} className="usg-auth-staff">
               {signup ? (isSpanish ? "Ya tengo cuenta · Iniciar sesión" : "Already have an account · Sign in") : copy.createAccount}
             </a> : <a href={`${basePath}/staff-access`} className="usg-auth-staff">

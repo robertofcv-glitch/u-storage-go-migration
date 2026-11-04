@@ -36,7 +36,7 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
       },
     }],
   });
-  app.get(["/sign-in", "/sign-up", "/sign-up/verify-email-address", "/auth/continue"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+  app.get(["/sign-in", "/sign-in/reset-password", "/sign-in/factor-one", "/sign-in/factor-two", "/sign-up", "/sign-up/verify-email-address", "/auth/continue"], async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/authRedirectBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -47,6 +47,39 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
   const base = `http://127.0.0.1:${address.port}`;
   const errors: string[] = [];
   try {
+    // This is the application/provider boundary, not a hosted Clerk reset test.
+    // Recovery stays mounted under the same native component for every workspace.
+    for (const language of ["es", "en"]) {
+      for (const destination of ["/dashboard/quotes/q1", "/mover/dashboard/my-jobs", "/admin/dashboard/quotes"]) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+        await context.addInitScript(returnTo => {
+          (window as any).__authFixture = { signedIn: false };
+          sessionStorage.setItem("launch_return_to", returnTo);
+        }, destination);
+        const page = await context.newPage();
+        page.on("pageerror", error => errors.push(error.message));
+        for (const step of ["reset-password", "factor-one", "factor-two"]) {
+          await page.goto(`${base}/sign-in/${step}?lang=${language}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+          await page.locator("#clerk-login").waitFor();
+          const help = page.getByTestId("auth-recovery-help");
+          await help.locator("summary").focus();
+          await page.keyboard.press("Enter");
+          assert.equal(await help.getAttribute("open"), "");
+          assert.match(await help.innerText(), language === "es" ? /no cambia tu contraseña/ : /does not change your password/);
+          assert.match(await help.innerText(), /Google/);
+          assert.match(await help.innerText(), language === "es" ? /clientes, Movers y administradores/ : /customers, Movers and administrators/);
+          assert.deepEqual(await page.evaluate(() => {
+            const props = (window as any).__clerkProps;
+            return { routing: props.routing, path: props.path, forceRedirectUrl: props.forceRedirectUrl };
+          }), { routing: "path", path: "/sign-in", forceRedirectUrl: "/auth/continue" });
+          assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), destination);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+          assert.equal(await page.locator("input[type=password]").count(), 0,
+            "the application does not introduce a second password or reset form");
+        }
+        await context.close();
+      }
+    }
     // Native name collection precedes provider signup, but never blocks login or
     // interrupts an existing provider email-verification flow.
     for (const width of [390, 1280]) {
