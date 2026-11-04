@@ -10,6 +10,9 @@ import { clerkAuthAppearance } from "@/components/clerkAppearance";
 import { PostSignInRedirect } from "@/components/PostSignInRedirect";
 import { AUTH_BACK_STORAGE_KEY, getAuthBackHref } from "@/lib/authBackNavigation";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
+import { hasPlatformInvitationReturn } from "@/lib/platformInvitationContext";
+import { useQuery } from "@tanstack/react-query";
+import { Redirect } from "wouter";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const signInPath = `${basePath}/sign-in`;
@@ -340,12 +343,26 @@ export interface ManagedSignInProps {
 }
 
 export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
+  const invitation = hasPlatformInvitationReturn();
   const [accountNames, setAccountNames] = useState({ firstName: "", lastName: "" });
   const [namesCollected, setNamesCollected] = useState(false);
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { clerkSignedIn, identityError, isLoading } = useAuth();
-  const forceRedirectUrl = `${basePath}/auth/continue`;
+  const invitationContext = useQuery<{ status: string }>({
+    queryKey: ["invitation-auth-context"],
+    queryFn: async () => {
+      const response = await fetch("/api/platform-invitation/status", { credentials: "include", cache: "no-store" });
+      if (!response.ok) throw new Error("Invitation context unavailable");
+      return response.json();
+    },
+    enabled: invitation && !clerkSignedIn && !isLoading,
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  const forceRedirectUrl = `${basePath}/auth/continue${invitation ? "?invitation=admin" : ""}`;
+  const invitationQuery = invitation ? "?invitation=admin" : "";
   let storedBackPath: string | null = null;
   try {
     storedBackPath = window.sessionStorage.getItem(AUTH_BACK_STORAGE_KEY);
@@ -440,6 +457,9 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
     </header>
   );
 
+  // Once Clerk activates a session, local provisioning is application progress,
+  // never another registration step.
+  if (clerkSignedIn && invitation) return <PostSignInRedirect />;
   if (isLoading) return (
     <div className="usg-auth-page">
       {platformHeader}
@@ -458,6 +478,14 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
   );
   if (clerkSignedIn && identityError) return <IdentityAccessStatus />;
   if (clerkSignedIn) return <PostSignInRedirect />;
+  if (invitation && (invitationContext.isError ||
+      invitationContext.data && !["pending", "accepted"].includes(invitationContext.data.status)))
+    return <Redirect to="/admin-invitation" replace />;
+  if (invitation && invitationContext.isPending) return <div role="status" className="usg-auth-loading-center">
+    {isSpanish ? "Verificando la invitación…" : "Checking your invitation…"}
+  </div>;
+  if (invitation && signup && invitationContext.data?.status === "accepted")
+    return <Redirect to={`${signInPath}?invitation=admin`} replace />;
 
   return (
     <div className="usg-auth-page">
@@ -471,8 +499,10 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
             </a>
             <span className="usg-auth-eyebrow">{copy.memberAccess}</span>
             <h1>{signup ? copy.signupHeadline : copy.signinHeadline}</h1>
-            <p>{signup ? copy.signupDescription : copy.signinDescription}</p>
-            <p className="usg-auth-account-guidance">{copy.accountGuidance}</p>
+            <p>{invitation
+              ? (isSpanish ? "Usa el correo de tu invitación. Al verificar tu cuenta, activaremos el acceso asignado y abriremos tu espacio de trabajo." : "Use the email from your invitation. Once your account is verified, we will activate your allocated access and open your workspace.")
+              : signup ? copy.signupDescription : copy.signinDescription}</p>
+            {!invitation && <p className="usg-auth-account-guidance">{copy.accountGuidance}</p>}
             <div className="usg-auth-caption" aria-hidden="true">
               <span className="usg-auth-caption-mark" />
               <span>{copy.secureAccess}</span>
@@ -484,7 +514,7 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
               <span>{signup ? copy.createAccount : copy.welcomeBack}</span>
               <span className="usg-auth-form-accent" aria-hidden="true" />
             </div>
-            {signup && !namesCollected && window.location.pathname.replace(/\/$/, "") === signUpPath ? (
+            {signup && !invitation && !namesCollected && window.location.pathname.replace(/\/$/, "") === signUpPath ? (
               <form className="space-y-4" onSubmit={event => {
                 event.preventDefault();
                 if (accountNames.firstName.trim() && accountNames.lastName.trim()) setNamesCollected(true);
@@ -504,22 +534,26 @@ export default function ManagedSignIn({ signup = false }: ManagedSignInProps) {
                 unsafeMetadata={namesCollected ? { accountFirstName: accountNames.firstName.trim(), accountLastName: accountNames.lastName.trim() } : undefined}
                 routing="path"
                 path={signUpPath}
-                signInUrl={signInPath}
+                signInUrl={`${signInPath}${invitationQuery}`}
                 forceRedirectUrl={forceRedirectUrl}
+                signInForceRedirectUrl={forceRedirectUrl}
                 appearance={clerkAuthAppearance}
               />
             ) : (
               <SignIn
                 routing="path"
                 path={signInPath}
-                signUpUrl={signUpPath}
+                signUpUrl={`${signUpPath}${invitationQuery}`}
                 forceRedirectUrl={forceRedirectUrl}
+                signUpForceRedirectUrl={forceRedirectUrl}
                 appearance={clerkAuthAppearance}
               />
             )}
-            <a href={`${basePath}/staff-access`} className="usg-auth-staff">
+            {invitation ? <a href={`${signup ? signInPath : signUpPath}${invitationQuery}`} className="usg-auth-staff">
+              {signup ? (isSpanish ? "Ya tengo cuenta · Iniciar sesión" : "Already have an account · Sign in") : copy.createAccount}
+            </a> : <a href={`${basePath}/staff-access`} className="usg-auth-staff">
               {copy.staffAccess}
-            </a>
+            </a>}
           </div>
         </section>
         <div className="usg-auth-contact">

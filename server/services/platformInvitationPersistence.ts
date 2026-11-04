@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAccountDatabase } from "../db";
 import { platformInvitations, activityLogs } from "@shared/schema";
+import { PLATFORM_INVITATION_COMMUNICATION_VERSION } from "./platformInvitationMessage";
 
 // Only the approved invitation transport can select this writer. This is not
 // an application/database write scope: unrelated db queries remain read-only.
@@ -27,7 +28,7 @@ export async function withPlatformInvitationPersistence<T>(
     eq(activityLogs.entityType, "platform_invitation"), eq(activityLogs.entityId, id),
     inArray(activityLogs.action, ["admin.invitation.send_intent", "admin.invitation.resent_intent"]),
     sql`${activityLogs.details}->>'version' = ${String(version)}`,
-    sql`${activityLogs.details}->>'communicationVersion' = '2'`,
+    sql`${activityLogs.details}->>'communicationVersion' = ${String(PLATFORM_INVITATION_COMMUNICATION_VERSION)}`,
     sql`${activityLogs.details}->>'language' = 'es'`,
   )).limit(1);
   if (!composition) throw new Error("Contenido histórico inmutable: requiere una nueva invitación autorizada en español.");

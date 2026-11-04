@@ -85,7 +85,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
         deliveryStatus: pathname.endsWith("/resend") ? "uncertain" : "provider_accepted" };
       json = { invitation: rows[index] };
     } else if (pathname === "/api/admin/active-platform-role") json = { activePlatformRole: "operations", effectivePermissions: ["module:quotes"] };
-    else if (pathname.endsWith("/status")) json = { status: recipientStatus, canAccept: recipientStatus === "pending", roleName: "Quotes only" };
+    else if (pathname.endsWith("/status")) json = { status: recipientStatus, canAccept: recipientStatus === "pending", canContinue: recipientStatus === "accepted", roleName: "Quotes only" };
     else if (pathname.endsWith("/accept")) { recipientStatus = "accepted"; json = { invitation: { status: "accepted" } }; }
     return route.fulfill({ json });
   });
@@ -387,12 +387,11 @@ test("real invitation components save before sending, show lifecycle recovery, a
     deliveryReady = true;
     const token = "11111111-1111-4111-8111-111111111111." + "s".repeat(43);
     await page.goto(base + "/admin-invitation#" + token);
-    await page.getByRole("button", { name: "Accept invitation", exact: true }).waitFor();
+    await page.getByTestId("destination").waitFor();
     assert.equal(new URL(page.url()).hash, "");
     assert.deepEqual(calls.filter(c => c.path.endsWith("/context")).map(c => c.body), [{ token }]);
     assert.equal(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes("ssssssss")), false);
-    await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
-    await page.getByTestId("destination").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Accept invitation", exact: true }).count(), 0);
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
     assert.equal(calls.filter(c => c.path.endsWith("/accept")).length, 1);
     recipientStatus = "expired";
@@ -416,16 +415,18 @@ test("real invitation components save before sending, show lifecycle recovery, a
           await registration.getByText(lang === "es" ? /elige tu propia contraseña/ : /choose your own password/).waitFor();
           assert.ok(!(await create.getAttribute("class"))?.includes("border-input"), "registration is the primary action");
           await create.click();
-          await registration.locator("#signup-first-name").waitFor();
           assert.equal(new URL(registration.url()).pathname, "/sign-up");
           assert.equal(await registration.evaluate(() => sessionStorage.getItem("launch_return_to")),
             invitationPath === "/admin-invitation" ? invitationPath : returnPath);
-          await registration.locator("#signup-first-name").fill("Synthetic");
-          await registration.locator("#signup-last-name").fill("Invitee");
-          await registration.getByRole("button", { name: /^(Continuar|Continue)$/ }).click();
+          if (invitationPath !== "/admin-invitation") {
+            await registration.locator("#signup-first-name").fill("Synthetic");
+            await registration.locator("#signup-last-name").fill("Invitee");
+            await registration.getByRole("button", { name: /^(Continuar|Continue)$/ }).click();
+          } else assert.equal(await registration.locator("#signup-first-name").count(), 0);
           await registration.getByTestId("clerk-signup").waitFor();
           assert.equal(await registration.getByTestId("clerk-signin").count(), 0);
-          assert.equal(await registration.evaluate(() => (window as any).__signupProps.forceRedirectUrl), "/auth/continue");
+          assert.equal(await registration.evaluate(() => (window as any).__signupProps.forceRedirectUrl),
+            invitationPath === "/admin-invitation" ? "/auth/continue?invitation=admin" : "/auth/continue");
           assert.equal(mutationRequests.length, before, "auth navigation never accepts, saves or sends invitations");
           await registration.goto(base + returnPath);
           await registration.getByRole("button", { name: lang === "es" ? "Ya tengo cuenta · Iniciar sesión" : "Already have an account · Sign in", exact: true }).click();

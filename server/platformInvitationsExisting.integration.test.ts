@@ -2,7 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { pool, getAccountDatabase, closeAccountDatabase } from "./db";
-import { users, userRoles, adminPermissions, platformRoles, platformRoleModules, supportMailboxes, platformInvitations } from "@shared/schema";
+import { users, userRoles, adminPermissions, platformRoles, platformRoleModules, supportMailboxes, platformInvitations, activityLogs } from "@shared/schema";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import type { GmailProvider } from "./services/supportGmailProvider";
 import { simpleParser } from "mailparser";
@@ -72,6 +72,9 @@ test("existing-platform sends only the approved invitation through a scoped writ
       await database.update(platformInvitations).set({ status: "pending", deliveryStatus: "queued", issuerId: owner.id,
         tokenHash: "historical-hash", expiresAt: new Date(Date.now() + 86400_000) }).where(eq(platformInvitations.id, legacy.id));
       const [before] = await database.select().from(platformInvitations).where(eq(platformInvitations.id, legacy.id));
+      await database.insert(activityLogs).values({ userId: owner.id, actorRole: "admin", action: "admin.invitation.send_intent",
+        entityType: "platform_invitation", entityId: legacy.id,
+        details: { version: before.version, communicationVersion: 2, language: "es" } });
       await assert.rejects(invitationDelivery.send(before, "unused-historical-token", provider), /nueva invitación autorizada en español/);
       const [after] = await database.select().from(platformInvitations).where(eq(platformInvitations.id, legacy.id));
       assert.deepEqual(after, before);

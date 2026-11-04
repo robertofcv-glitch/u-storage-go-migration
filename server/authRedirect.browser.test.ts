@@ -94,7 +94,8 @@ test("signed-in users never mount Clerk login/setup; actual routing reaches perm
       await page.getByTestId("destination").waitFor({ timeout: 15_000 });
       assert.equal(new URL(page.url()).pathname, fixture.destination);
       assert.equal(await page.evaluate(() => (window as any).__clerkMounted), undefined);
-      assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), null);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")),
+        fixture.returnTo === "/admin-invitation" ? "/admin-invitation" : null);
       await context.close();
     }
     for (const state of [{ signedIn: false, loading: true }, { signedIn: true, error: true }, { signedIn: false }]) {

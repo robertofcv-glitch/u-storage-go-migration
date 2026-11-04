@@ -53,7 +53,18 @@ can choose their own passwords; sign-in is secondary for existing accounts.
 **Why:** The user explicitly asked that invitations to create accounts lead to
 account creation rather than login, so recipients can create their own passwords.
 
-**How to apply:** Preserve the invitation through authentication and return to
-explicit acceptance with the matching verified account. Do not assign passwords,
-auto-accept access or introduce an extra password gate for already authenticated
-users.
+**How to apply:** Preserve the invitation through authentication. Do not assign
+passwords or introduce an extra password gate for already authenticated users.
+
+Administrator invitation access is allocated by the administrator, not separately
+requested and accepted by the recipient. Completing verified signup or signing
+in through a valid invitation implicitly accepts the allocation; activate it
+automatically and open the first permitted workspace without an acceptance screen.
+
+**Why:** The owner explicitly superseded the earlier separate-acceptance
+requirement for administrator invitations only.
+
+**How to apply:** Require server-held invitation context and the matching verified
+authenticated identity. Ordinary signup alone never grants staff access. Preserve
+review checks and never replace existing staff roles or restore revoked access
+from a consumed invitation. Company and Mover invitations retain their own flows.

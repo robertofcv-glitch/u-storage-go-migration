@@ -36,6 +36,16 @@ input variant still reset border width, making fields almost invisible.
 in anonymous live UI without submitting credentials or sending email.
 Keep account fixtures explicitly synthetic when no authorized session exists.
 
+Provider-readiness fixtures must distinguish first-load initialization from
+restored state on later documents.
+
+**Why:** Browser initialization scripts run on every navigation. Resetting a
+simulated loading flag there can falsely leave a healthy invitation continuation
+waiting forever after a reload.
+
+**How to apply:** Model readiness transitions and their persistence explicitly;
+do not interpret a reset fixture as evidence of a real provider/session failure.
+
 For production-compiled browser fixtures, a production React define alone does
 not override Vite's JSX development transform when the runner inherits
 `NODE_ENV=test`. Keep the transform mode and React runtime mode consistent.

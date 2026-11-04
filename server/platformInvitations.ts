@@ -16,7 +16,7 @@ import { withPlatformInvitationPersistence } from "./services/platformInvitation
 import type { GmailProvider } from "./services/supportGmailProvider";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import { invitationOnlyEnabled, invitationOnlyReadiness, sendInvitationOnlyEmail } from "./services/platformInvitationEmail";
-import { platformInvitationMessage } from "./services/platformInvitationMessage";
+import { PLATFORM_INVITATION_COMMUNICATION_VERSION, platformInvitationMessage } from "./services/platformInvitationMessage";
 
 type Invitation = typeof platformInvitations.$inferSelect;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -110,7 +110,7 @@ export async function sendPlatformInvitation(who: StaffActor, id: string, versio
       expiresAt: ready ? new Date(Date.now() + 7 * 86400_000) : current.expiresAt, updatedAt: new Date(),
     }).where(eq(platformInvitations.id, id)).returning();
     await audit(tx, who.id, id, ready ? resend ? "resent_intent" : "send_intent" : "send_blocked",
-      { version: updated.version, communicationVersion: 2, language: "es" });
+      { version: updated.version, communicationVersion: PLATFORM_INVITATION_COMMUNICATION_VERSION, language: "es" });
     return updated;
   });
   if (!ready) return dto(row);
@@ -193,6 +193,11 @@ export async function acceptPlatformInvitation(who: StaffActor, context?: Invita
       else await tx.insert(userRoles).values({ userId: who.id, role, isActive: true, grantedBy: row.issuerId });
     }
     await tx.update(users).set({ userType: "admin", updatedAt: new Date() }).where(eq(users.id, who.id));
+    // The inviter already collected the recipient's display name. Clerk owns
+    // registration fields; do not require a second application name screen when
+    // the tenant does not collect names. Descriptive only, never identity proof.
+    if (!target.fullName?.trim()) await tx.update(users).set({ fullName: row.fullName })
+      .where(eq(users.id, who.id));
     // Reconcile only the bound identity's pending application, never email-link another account.
     await tx.update(adminAccessRequests).set({ status: "approved", reviewedBy: row.issuerId, reviewedAt: new Date(),
       reviewNotes: `Invitation accepted; workspace role: ${row.roleSlug}`, updatedAt: new Date() })
@@ -286,6 +291,8 @@ export function registerPlatformInvitationRouter() {
       const mismatched = proof && proof.email !== row.email;
       res.json({ status: expired ? "expired" : mismatched ? "wrong_email" : row.status, roleName: row.roleSlug,
         ...(proof ? { email: proof.email } : {}),
+        canContinue: row.status === "accepted" && !!proof && !mismatched &&
+          row.acceptedUserId === userId && !isAdminImpersonating(req),
         canAccept: row.status === "pending" && !expired && !!proof && !mismatched && !isAdminImpersonating(req) });
     } catch (error) { errorResponse(res, error); }
   });

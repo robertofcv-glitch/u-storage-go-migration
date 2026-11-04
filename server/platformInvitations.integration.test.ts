@@ -132,6 +132,14 @@ test("application-owned invitation save/send/verified activation, replay and del
       const responses = await Promise.all([request("client", "/platform-invitation/accept", "POST", {}),
         request("client", "/platform-invitation/accept", "POST", {})]);
       assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+      const continuation = await request("client", "/platform-invitation/status");
+      assert.equal((await continuation.json()).canContinue, true, "consumed context permits a read-only continuation for its bound account");
+      await context("", links.get(row.id)!);
+      assert.equal((await (await request("", "/platform-invitation/status")).json()).canContinue, false,
+        "a consumed capability alone is not authenticated continuation");
+      await context("other", links.get(row.id)!);
+      assert.equal((await (await request("other", "/platform-invitation/status")).json()).canContinue, false,
+        "another verified account cannot continue the recipient's consumed allocation");
       const roles = await db.select().from(userRoles).where(and(eq(userRoles.userId, client.id), eq(userRoles.isActive, true)));
       assert.deepEqual(roles.map(r => r.role).sort(), ["admin", "client", definition.slug].sort());
       assert.equal(roles.filter(r => r.role === definition.slug).length, 1);
@@ -145,6 +153,8 @@ test("application-owned invitation save/send/verified activation, replay and del
       await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, client.id),
         eq(userRoles.role, definition.slug)));
       assert.equal((await request("client", "/platform-invitation/accept", "POST", {})).status, 409);
+      assert.equal((await (await request("client", "/platform-invitation/status")).json()).canContinue, true,
+        "continuation after revocation reads current authorization, never replays a grant");
       assert.equal((await db.select().from(userRoles).where(and(eq(userRoles.userId, client.id),
         eq(userRoles.role, definition.slug))))[0].isActive, false);
     });
@@ -168,6 +178,7 @@ test("application-owned invitation save/send/verified activation, replay and del
       assert.equal((await context("", links.get(sent.id)!)).status, 200);
       cookies.newuser = cookies[""];
       const signedIn = await user("newuser");
+      assert.equal(signedIn.fullName, null, "tenant without name fields does not trigger a second registration screen");
       await pool.query(`CREATE FUNCTION reject_invitation_audit() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN IF NEW.action='admin.invitation.accepted' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$;
         CREATE TRIGGER reject_invitation_audit BEFORE INSERT ON activity_logs FOR EACH ROW EXECUTE FUNCTION reject_invitation_audit()`);
@@ -177,7 +188,9 @@ test("application-owned invitation save/send/verified activation, replay and del
       await pool.query("DROP TRIGGER reject_invitation_audit ON activity_logs; DROP FUNCTION reject_invitation_audit()");
       assert.equal((await request("newuser", "/platform-invitation/accept", "POST", {})).status, 200);
       assert.equal((await db.select().from(users)).filter(u => u.email === identities.newuser.email).length, 1);
-      assert.equal((await user("newuser")).id, signedIn.id);
+      const activated = await user("newuser");
+      assert.equal(activated.id, signedIn.id);
+      assert.equal(activated.fullName, sent.fullName, "allocated display name is retained without becoming identity evidence");
     });
     await t.test("current verified primary email, active account and active role are required at acceptance", async () => {
       let invitation = await action(await save(identities.other.email), "send");

@@ -1,3 +1,88 @@
+# Administrator invitation registration and automatic activation
+
+Administrator access is preallocated by the administrator. Verified registration
+or matching sign-in through that invitation implicitly accepts the allocation.
+There is no recipient acceptance button, consent page or success/continue page.
+This supersedes the older explicit-acceptance requirement **only for platform
+administrator invitations**; company and Mover invitations are unchanged.
+
+The application journey now:
+
+- Exchanges the scrubbed email fragment for server-held preferences-session
+  context. Opening the link/status GET alone does not grant access.
+- Offers Create account first, with existing-account sign-in secondary. Invited
+  signup mounts the installed Clerk `SignUp` directly, without the standalone
+  application name form. Clerk owns password input, verification subroutes,
+  registration persistence and session activation; the app does not implement
+  passwords or call signup again during continuation.
+- Uses the installed component's `forceRedirectUrl` and cross-flow
+  `signInForceRedirectUrl`/`signUpForceRedirectUrl` to pass through the shared
+  continuation route back to the invitation. It waits for provider readiness;
+  when returned without an active session it opens sign-in, never signup again.
+  A fixed navigation-only query hint supports sign-in switching without exposing
+  the capability. The stored return hint is retained through identity/permission
+  remounts and cleared on workspace navigation, not before invitation arrival.
+- Lets Clerk collect names when its tenant requires them. Those provider names
+  still pass through ordinary verified local provisioning. The inviter already
+  supplied a required full name; activation fills an absent local display name
+  from that allocation, without replacing existing names or using names as
+  identity/authorization evidence. No provider setting was changed.
+- Validates invitation context before mounting invited auth; missing, expired or
+  replaced context returns to application recovery, never a fresh signup.
+- Waits for provider readiness and local verified identity, then makes the same
+  authenticated transactional activation POST automatically. All existing
+  email/subject, account, issuer, role-policy, staff-collision and audit checks
+  remain authoritative. Ordinary customer signup does not activate staff access.
+- Rechecks status before retries and after activation. Only the bound verified
+  recipient receives `canContinue` for a consumed invitation. This is permission
+  to refresh **current** authorization, not to rerun the grant. Concurrent
+  transactions still permit one grant/audit; replay cannot restore revoked roles.
+- Opens the first currently permitted workspace directly after a fresh identity
+  read. Slow synchronization and failed/ambiguous reads keep application progress
+  or retry recovery, not a registration/login loop.
+- New invitation emails describe automatic activation. The composition revision
+  is advanced with its persistence guard; older queued messages cannot silently
+  borrow the new wording or send identity. Historical sent evidence is unchanged.
+
+Application defects verified during inspection: the previous standalone name
+form kept progress only in component state; invitation return intent was removed
+before destination arrival; and an activation-success/identity-refresh-failure
+had no reliable automatic continuation. These explain risks, not a proven
+diagnosis of the reported live-provider sequence.
+
+The isolated `adminInvitationSignup.browser.test.ts` uses actual auth, invitation,
+query and routing components with a **synthetic Clerk boundary**. It covers
+password-oriented signup, required verification before any activation, subroute
+reload, signup/sign-in switching, a simulated provider-required subsequent
+sign-in, provider/local-identity delay, identity retry, automatic signed-in
+activation, ambiguous POST outcome, refresh failure, concurrent tabs, remounts,
+consumed recovery and missing/mismatched/expired/revoked context. Existing
+integration tests exercise real disposable PostgreSQL grant/audit transactions
+and server identity checks. None of these prove hosted Clerk password signup,
+real verification delivery, automatic session creation, or published-origin
+cookie behavior.
+
+Repeat the focused regressions with `npm run test:administrator-invitation-signup`,
+then `npm run check` and `npm run build`. The browser entry includes the real
+session-scoped query boundary and permission-scope remounts. Cookie-context
+establishment is joined across those remounts so slow preparation cannot be
+mistaken for a missing invitation.
+
+Separately approved real-provider enrollment verification remains open in the
+existing release checklist below. Do not create real accounts, send invitations,
+change provider configuration or publish as part of application-code validation.
+
+Validation on 2026-11-04: all nine focused isolated files passed, together with
+type checking, the dropdown audit, production build and whitespace checks. The
+final continuation-route adjustment was additionally checked by rerunning the
+three affected browser files. Build warnings remain the existing large-chunk
+and seed CommonJS/import.meta warnings. The preview restarted cleanly and the
+public missing-context recovery page was visually checked at 390×844. Signed-in
+behavior was exercised only through synthetic browser/provider fixtures, not
+visually verified with a real signed-in Clerk account. No production/schema or
+provider-configuration changes, real enrollment, real email or publishing were
+performed.
+
 # Individual invitations and CSV onboarding in the isolated preview
 
 The preview failure reported on 2026-10-28 was correlated to its exact support
@@ -415,11 +500,20 @@ published origin. Record environment and evidence without secrets.
 - [ ] Fresh recipient opens the link, completes real Clerk signup and primary
       email verification using a supported method. Context must survive external
       auth and page refresh without exposing a token in storage, analytics or logs.
-- [ ] Already signed-in recipient sees application-owned acceptance/recovery, not
-      another profile/password/Google-linking/staff-onboarding gate.
-- [ ] Existing verified client accepts into the same local account. Selected
+- [ ] Already signed-in matching recipient automatically activates and reaches
+      the first permitted workspace, with no acceptance, success/continue or
+      profile/password/Google-linking/staff-onboarding gate.
+- [ ] Existing signed-out client signs in once and automatically activates into the same local account. Selected
       platform modules and client role appear on a fresh identity read without
       signing out; landing area is permitted and client switching works.
+- [ ] New email/password account registers once, verifies the primary email,
+      survives verification reload and continues automatically signed in when
+      supported by the tenant. If Clerk genuinely requires subsequent sign-in,
+      record that provider evidence and verify exactly one sign-in without
+      restarting registration. Confirm the effective name fields collect once.
+- [ ] Simulated safe local identity/permission-read failures keep the invitation
+      and recover without a second account or grant, including a successful
+      activation followed by a failed permissions refresh.
 - [ ] Wrong primary email, unverified email, changed identity, inactive account,
       existing staff policy, inactive/changed role and revoked issuer cannot grant.
 - [ ] Replaced/revoked/expired links fail. Two concurrent accepts yield one grant.

@@ -147,6 +147,8 @@ test("new company and administrator invitation compositions are Spanish despite 
     assert.doesNotMatch(administrator.html + administrator.text, /Administrator invitation|Preapproved role|Sign in with|Review invitation|Expires in/);
     assert.match(administrator.html, /Original English name &lt;script&gt;/);
     assert.match(administrator.text, /custom-role/);
+    assert.match(administrator.text, /se activará automáticamente/);
+    assert.doesNotMatch(administrator.text, /acepta en la aplicación/);
   } finally {
     send.mock.restore();
     if (originalOrigin === undefined) delete process.env.APP_URL; else process.env.APP_URL = originalOrigin;
