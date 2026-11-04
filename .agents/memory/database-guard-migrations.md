@@ -50,6 +50,9 @@ those require a separately approved manual production SQL-console installation.
 **Why:** The discard-history table appeared in production while none of its
 required guards did, even though the managed development database had them.
 The feature consequently remained blocked for superadmins after publication.
+The owner also confirmed that restoring missing commercial guard objects through
+the production SQL console recovered actual Nueva → En revisión changes without
+republishing. Do not substitute another unchanged publish for this object repair.
 
 **How to apply:** Verify production catalogs independently after Publish. Do not
 recommend an unchanged republish as a proven solution to missing custom SQL
