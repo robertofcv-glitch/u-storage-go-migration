@@ -80,7 +80,7 @@ export function registerServiceOperationsRouter() {
     try {
       const payment = await manualPaymentRequest(req.params.token);
       const esc = (v: unknown) => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-      res.type("html").send(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>U-Storage Go — Solicitud de pago / Payment request</title>
+      res.type("html").send(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>U-Storage Go</title>
         <style>body{font:16px/1.6 system-ui;background:#fbf9f6;color:#351d3d;margin:0;padding:24px}main{max-width:640px;margin:4vh auto;background:white;padding:24px;border:1px solid #d9d0df;border-radius:16px}h1{font-size:24px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}small{display:block;color:#6d6075}</style><main>
         <small>U-Storage Go</small><h1>Cobro adicional / Additional payment request</h1>
         <p>${esc(payment.concept)}</p><p><b>${esc(payment.amount)} ${esc(payment.currency)}</b></p>

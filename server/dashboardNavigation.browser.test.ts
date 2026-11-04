@@ -20,6 +20,7 @@ import { measureMobilePerformance } from "./testSupport/mobilePerformance";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
 import { commercialOutcomeReport } from "../shared/commercialOutcome";
 import { checkSalesLayout } from "./testSupport/salesLayoutAssertions";
+import { checkBrowserTitles, titleQuoteFixture } from "./testSupport/browserTitleAssertions";
 
 // Production-compiled actual App, routes, hooks and pages. Only the external
 // provider and non-navigation widgets are synthetic; no application auth bypass.
@@ -44,6 +45,7 @@ const partnersOnly = process.env.NAV_PARTNERS_ONLY === "1";
 const moversOnly = process.env.NAV_MOVERS_ONLY === "1";
 const servicesOnly = process.env.NAV_SERVICES_ONLY === "1";
 const salesOnly = process.env.NAV_SALES_ONLY === "1";
+const titlesOnly = process.env.NAV_TITLES_ONLY === "1";
 const scrollOnly = process.env.NAV_SCROLL_ONLY === "1";
 const mobileAudit = process.env.NAV_MOBILE_AUDIT === "1";
 const baselineRef = process.env.NAV_BASELINE_REF || "0f215d31b557c8200e67a0a58a49c3c1f5774006";
@@ -102,7 +104,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
-    const defaultAudiences: Array<"client" | "mover" | "admin" | "restricted" | "public"> = salesOnly ? ["admin", "restricted"] : process.env.NAV_MOBILE_PUBLIC === "1" ? ["public"] : process.env.NAV_MOBILE_PERF === "1" ? ["client", "admin"] : moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
+    const defaultAudiences: Array<"client" | "mover" | "admin" | "restricted" | "public"> = titlesOnly ? ["public", "client", "mover", "restricted"] : salesOnly ? ["admin", "restricted"] : process.env.NAV_MOBILE_PUBLIC === "1" ? ["public"] : process.env.NAV_MOBILE_PERF === "1" ? ["client", "admin"] : moversOnly ? ["mover"] : partnersOnly || servicesOnly ? ["admin"] : ["client", "mover", "admin", "restricted"];
     const audiences = defaultAudiences.filter(role => !process.env.MOBILE_AUDIT_ROLES || process.env.MOBILE_AUDIT_ROLES.split(",").includes(role));
     for (const role of audiences) {
       const context = await browser.newContext({ viewport: { width: 1365, height: 768 } });
@@ -188,7 +190,12 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           catalogItems[index] = { ...catalogItems[index], ...body, version: catalogItems[index].version + 1 };
           data = { addOn: catalogItems[index] };
         }
-        else if (p === "/api/admin/quotes/viewing-access") data = { canManage: true };
+        else if (titlesOnly && p === "/api/admin/quotes/title-fixture") data = { quote: titleQuoteFixture };
+        else if (titlesOnly && p === "/api/admin/quotes/title-fixture/commercial") data = { stage: "submitted_new" };
+        else if (titlesOnly && p.endsWith("/documents")) data = { documents: [] };
+        else if (titlesOnly && p.endsWith("/attachments")) data = { attachments: [] };
+        else if (titlesOnly && p.endsWith("/timeline")) data = { events: [], sources: {} };
+        else if (p === "/api/admin/quotes/viewing-access") data = { canManage: !titlesOnly };
         else if (p === "/api/admin/quotes/sales-attribution") data = { mine: [], unknown: [], scope: "all_available_history" };
         else if (p === "/api/admin/quotes/my-sales-results") data = commercialOutcomeReport({
           quotes: [], services: [], completions: [], offers: [], receipts: [], cancellations: [], refunds: [], financeEvents: [],
@@ -240,6 +247,13 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         if (message.type() === "error" && !message.text().startsWith("Failed to load resource")
           && !(expectedChunkFailure && /Failed to fetch dynamically imported module|Importing a module script failed/.test(message.text()))) errors.push(message.text());
       });
+      if (titlesOnly) {
+        await checkBrowserTitles(page, origin, role);
+        assert.deepEqual(errors, [], `${role} title application exceptions`);
+        results.push({ role, browserTitles: "passed" });
+        await context.close();
+        continue;
+      }
       if (salesOnly) {
         await checkSalesLayout(page, origin, role);
         for (const width of [1920, 1365, 390, 320]) {

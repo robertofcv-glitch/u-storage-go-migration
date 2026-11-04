@@ -43,7 +43,8 @@ export function SEO({
   const fullImage = image.startsWith('http') ? image : `${BASE_URL}${image}`;
 
   useEffect(() => {
-    document.title = fullTitle;
+    // The tab stays brand-only; sharing metadata retains the descriptive title.
+    document.title = 'U-Storage Go';
 
     const updateMeta = (name: string, content: string, isProperty = false) => {
       const attr = isProperty ? 'property' : 'name';
