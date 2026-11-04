@@ -45,6 +45,14 @@ schema activation. If evidence dependencies are incomplete, show saved quotes
 with an explicit unavailable-evidence marker and require review; do not infer
 sent/paid states, return an empty list, or auto-run the full financial migration.
 
+Apply the same distinction to optional commercial review screens: preserve
+available saved details with an explicit read-only setup state, not fabricated
+empty offers or verified financial status.
+
+**Why:** Routine review-screen reads otherwise turn a known optional-schema gap
+into database exceptions and repeated health alerts. A successful partial read
+must not grant preparation, editing, sending or payment authority.
+
 **Why:** The admin list's read-only commercial projection depended on newer offer
 columns even for quotes with no offers, so saved submissions became invisible
 despite working quote persistence.

@@ -44,6 +44,9 @@ closed on unclassified tables.
 Publication of a table is also not proof that its custom functions and triggers
 reached production.
 
+Replit's supported Publish diff does not copy functions, procedures or triggers;
+those require a separately approved manual production SQL-console installation.
+
 **Why:** The discard-history table appeared in production while none of its
 required guards did, even though the managed development database had them.
 The feature consequently remained blocked for superadmins after publication.

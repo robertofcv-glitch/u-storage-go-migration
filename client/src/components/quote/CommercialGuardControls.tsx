@@ -103,20 +103,17 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
   const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new"
     && !(data.stage === "submitted_new" && t.toStage === "under_review")
     && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
-  const transitionAction = <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
+  const transitionAction = manualTransitions.length > 0 ? <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
     <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-3 sm:flex-row sm:items-end">
-      <label className="min-w-0 flex-1 text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
-        <Textarea className="mt-1 min-h-10" value={transitionReason} onChange={event => setTransitionReason(event.target.value)} maxLength={2000} />
-      </label>
       <div className="flex min-w-0 flex-wrap gap-2">{manualTransitions.map(item => <div key={item.toStage} className="flex min-w-0 flex-col items-start gap-1">
-        <Button variant="outline" disabled={state.isFetching || state.isError || !!item.blockedReason || !transitionReason.trim() || command.isPending}
-          onClick={event => { transitionTriggerRef.current = event.currentTarget; setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); }}>
+        <Button variant="outline" disabled={state.isFetching || state.isError || !!item.blockedReason || command.isPending}
+          onClick={event => { transitionTriggerRef.current = event.currentTarget; setTransitionReason(""); command.reset(); setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); }}>
           {COMMERCIAL_LABELS[item.toStage][lang]}
         </Button>
         {item.blockedReason && <span className="max-w-64 text-xs text-muted-foreground">{blockedCopy(item.blockedReason)} <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(item.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button></span>}
       </div>)}</div>
     </div>
-  </section>;
+  </section> : null;
   return <Card data-testid="commercial-guard-controls">
     {actionSlot && createPortal(transitionAction, actionSlot)}
     <CardHeader><CardTitle>{COMMERCIAL_LABELS[data.stage][lang]}</CardTitle></CardHeader>
@@ -195,7 +192,9 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           <DialogHeader><DialogTitle>{lang === "es" ? "Confirmar cambio de etapa" : "Confirm stage change"}</DialogTitle>
             <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[data.stage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
           </DialogHeader>
-          <p className="text-sm">{lang === "es" ? "Motivo registrado" : "Recorded reason"}: {transitionReason || "—"}</p>
+          <label className="block text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
+            <Textarea className="mt-2" value={transitionReason} onChange={event => setTransitionReason(event.target.value)} maxLength={2000} disabled={command.isPending} />
+          </label>
           {transitionOpenedVersion !== null && data.version !== transitionOpenedVersion && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
           {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
             ? (lang === "es" ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")

@@ -13,6 +13,8 @@ The user approved running these checks one at a time.
 **How to apply:** Preserve the same tests and assertions. Keep the shared
 workspace-local validation lock for browser suites, and distinguish scheduling
 failures from application regressions. Type checking can run independently.
+Allow cold fixture navigation its own startup budget (up to 60 seconds), rather
+than extending interaction assertions when dependency optimization delays loading.
 
 Do not assume the specialized testing callback or Playwright's downloaded browser is available. Check local Chromium before installing another browser.
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { FinalOfferDelivery } from "@/components/quote/FinalOfferDelivery";
+import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
 import "@/index.css";
 
@@ -19,6 +20,9 @@ const offer = {
 };
 function Fixture() {
   const [actionError, setActionError] = useState("");
+  if (params.has("setup")) return <QueryClientProvider client={queryClient}>
+    <FinalQuoteReview quoteId="guard-fixture" lang={lang} canPrepare />
+  </QueryClientProvider>;
   return <QueryClientProvider client={queryClient}>
     <CommercialActionSlotProvider><main className="min-h-[100dvh] p-4">
       <div data-testid="fixture-summary">Lifecycle summary</div>

@@ -5363,6 +5363,13 @@ export async function registerRoutes(
       .from(quoteServices).innerJoin(services, eq(quoteServices.serviceId, services.id)).where(eq(quoteServices.quoteId, quoteId));
     const selectedAddOns = await db.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
       .from(quoteAddOns).innerJoin(addOns, eq(quoteAddOns.addOnId, addOns.id)).where(eq(quoteAddOns.quoteId, quoteId));
+    const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
+    if (!await commercialReadSchemaReady()) return {
+      quote: { ...quote, inventoryItems: items, services: selectedServices, addOns: selectedAddOns },
+      availability: "setup_required", code: "QUOTE_REVIEW_SETUP_REQUIRED", readOnly: true,
+      editable: false, lockReason: "Commercial review setup is incomplete; existing commitments could not be verified",
+      attachments: attachments.map(attachmentSummary),
+    };
     const stage = await commercialQuoteState(quote);
     const evidence = await commercialEvidence(db, quote);
     const retainedOffer = await (await import("./services/quoteLifecycle")).retainedReviewOfferLocked(db, quote);

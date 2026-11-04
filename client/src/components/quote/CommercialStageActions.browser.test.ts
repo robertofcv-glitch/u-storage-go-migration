@@ -76,23 +76,27 @@ test("manual commercial transitions and offer delivery require confirmation and 
     return route.fulfill({ json: { ok: true } });
   });
   const page = await context.newPage();
+  // A fresh isolated Vite cache can take longer than an action assertion.
+  page.setDefaultNavigationTimeout(60_000);
   page.setDefaultTimeout(15000);
   const runtimeErrors: string[] = [];
   page.on("pageerror", error => runtimeErrors.push(error.message));
   const base = `http://127.0.0.1:${address.port}/`;
   try {
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
+    assert.equal(await page.getByLabel("Transition reason (required)").count(), 0, "reason is not rendered outside the confirmation");
     const transition = page.getByRole("button", { name: "Sent to customer", exact: true });
     await transition.click();
     const dialog = page.getByTestId("commercial-transition-dialog");
     await dialog.waitFor();
+    assert.equal(await page.getByTestId("confirm-commercial-transition").isDisabled(), true, "empty reason cannot be confirmed");
     assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true, "transition confirmation receives keyboard focus");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await transition.evaluate(el => el === document.activeElement), true, "cancel restores focus to the manual transition trigger");
     assert.equal(transitionBodies.length, 0, "cancel does not send a transition command");
     await transition.click();
+    await dialog.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
     const confirm = page.getByTestId("confirm-commercial-transition");
     await confirm.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
     await dialog.getByText(/The operation could not be completed/).waitFor();
@@ -106,8 +110,8 @@ test("manual commercial transitions and offer delivery require confirmation and 
     assert.equal(transitionBodies.length, 2);
     assert.equal(transitionBodies[1].key, transitionKey, "retry keeps the operation identity");
     staleTransition = true;
-    await page.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
     await transition.click();
+    await dialog.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
     await confirm.click();
     await dialog.getByText(/stage or version changed/i).waitFor();
     assert.equal(await confirm.isDisabled(), true, "a refreshed version or permission blocker disables stale confirmation");
@@ -149,12 +153,26 @@ test("manual commercial transitions and offer delivery require confirmation and 
     permissionBlocked = false;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}?lang=es`, { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Motivo de avance (obligatorio)").fill("Se confirmó el siguiente paso con el cliente");
+    assert.equal(await page.getByLabel("Motivo de avance (obligatorio)").count(), 0);
     await page.getByRole("button", { name: "Enviada al cliente", exact: true }).click();
     const spanishDialog = page.getByTestId("commercial-transition-dialog");
+    await spanishDialog.getByLabel("Motivo de avance (obligatorio)").fill("Se confirmó el siguiente paso con el cliente");
     await page.getByTestId("confirm-commercial-transition").click();
     await spanishDialog.getByText("No se pudo completar la operación. Reintenta; si continúa, contacta soporte.").waitFor();
     assert.equal(await spanishDialog.getByText("Service operation failed", { exact: true }).count(), 0, "legacy generic 500 is localized instead of exposing the English response in Spanish");
+    await context.route("**/api/admin/quotes/guard-fixture/final-review", route => route.fulfill({
+      json: { availability: "setup_required", code: "QUOTE_REVIEW_SETUP_REQUIRED", readOnly: true, quoteReviewVersion: 1 },
+    }));
+    for (const language of ["es", "en"]) {
+      await page.goto(`${base}?setup=1&lang=${language}`, { waitUntil: "domcontentloaded" });
+      const setup = page.getByTestId("final-review-setup-required");
+      await setup.waitFor();
+      await setup.getByRole("status").getByText(language === "es" ? /no significa que no existan/ : /does not mean none exist/).waitFor();
+      assert.equal(await page.getByTestId("offer-send-confirmation").count(), 0);
+      assert.equal(await page.getByRole("textbox").count(), 0, "incomplete setup exposes no preparation or payment editor");
+      await setup.getByRole("button", { name: language === "es" ? "Verificar de nuevo" : "Check again" }).click();
+      await setup.waitFor();
+    }
     legacyGenericDeliveryFail = true;
     await page.goto(`${base}?delivery=1&lang=es`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Enviar correo con PDF exacto" }).click();

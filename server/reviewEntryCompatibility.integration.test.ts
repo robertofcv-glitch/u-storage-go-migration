@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
-import { db, pool, closeAccountDatabase } from "./db";
+import { db, pool, closeAccountDatabase, closeQuoteDatabase } from "./db";
 import { users, userRoles, adminPermissions, quotes, quoteBusinessActions, quoteActivityLog, quoteAuditEvents, quoteStatusHistory } from "@shared/schema";
 import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
 import { installPrivateConsole, requestLogging } from "./privateLogging";
@@ -87,6 +87,17 @@ test("routed review entry repairs the missing-relation 500 with reviewed guards 
     await install("0072_review_entry_ownership.sql");
     assert.deepEqual(await db.select().from(quoteActivityLog), activityBeforeRepair);
     assert.deepEqual(await db.select().from(quoteAuditEvents), auditBeforeRepair);
+    // Reproduce the published connection policy, not just the writable fixture.
+    const generalClients = await Promise.all(Array.from({ length: pool.totalCount }, () => pool.connect()));
+    await Promise.all(generalClients.map(client => client.query("SET default_transaction_read_only=on")));
+    generalClients.forEach(client => client.release());
+    const protectNewGeneralClient = (client: any) => { void client.query("SET default_transaction_read_only=on"); };
+    pool.on("connect", protectNewGeneralClient);
+    await assert.rejects(
+      db.update(quotes).set({ updatedAt: new Date() }).where(eq(quotes.id, entries[0].id)),
+      (error: any) => (error.cause?.code || error.code) === "25006",
+      "ordinary writes must stay read-only while review claims use their bounded writer",
+    );
     for (const quote of entries) {
       const saved = await post(quote);
       assert.equal(saved.status, 200, await saved.clone().text());
@@ -107,6 +118,11 @@ test("routed review entry repairs the missing-relation 500 with reviewed guards 
       assert.equal(claims.length, 1);
       assert.equal((claims[0].metadata as any).previousOwnerId, quote.followUpOwnerId);
     }
+    assert.equal((await pool.query("SHOW default_transaction_read_only")).rows[0].default_transaction_read_only, "on");
+    pool.removeListener("connect", protectNewGeneralClient);
+    const restoredClients = await Promise.all(Array.from({ length: pool.totalCount }, () => pool.connect()));
+    await Promise.all(restoredClients.map(client => client.query("SET default_transaction_read_only=off")));
+    restoredClients.forEach(client => client.release());
     // Optional-schema independence does not turn review entry into send,
     // payment or service-completion authority.
     for (const target of ["sent", "confirmed", "completed"]) {
@@ -118,12 +134,19 @@ test("routed review entry repairs the missing-relation 500 with reviewed guards 
       assert.notEqual(response.status, 200);
       assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, entries[0].id) }))!.commercialStage, "under_review");
     }
+    const recordedActions = await db.select().from(quoteBusinessActions);
+    await db.execute(sql.raw("ALTER TABLE quotes DISABLE TRIGGER guard_quote_commercial"));
+    const unavailable = await post(entries[0]);
+    assert.equal(unavailable.status, 503, "schema-only publication must not bypass missing version/audit protection");
+    assert.equal((await unavailable.json()).code, "COMMERCIAL_REVIEW_SETUP_REQUIRED");
+    assert.deepEqual(await db.select().from(quoteBusinessActions), recordedActions);
     assert.ok(!logs.join("\n").includes("Synthetic origin"));
     assert.ok(!logs.join("\n").includes("deliberate-retry-"));
   } finally {
     restore();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await closeAccountDatabase();
+    await closeQuoteDatabase();
     await pool.end();
   }
 });

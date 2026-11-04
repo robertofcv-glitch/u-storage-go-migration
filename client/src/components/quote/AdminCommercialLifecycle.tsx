@@ -211,7 +211,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const workspace = useQuery({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`], enabled: !!quoteId, queryFn: async () => {
     const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { credentials: "include" });
     if (!response.ok) throw new Error("Could not load review permissions");
-    return response.json() as Promise<{ editable: boolean; lockReason?: string | null }>;
+    return response.json() as Promise<{ editable: boolean; lockReason?: string | null; availability?: "setup_required" }>;
   }});
   const serviceCatalog = useQuery({ queryKey: ["/api/services"], queryFn: async () => (await fetch("/api/services", { credentials: "include" })).json() });
   const officialBranches = useQuery<{ branches: UStorageBranch[] }>({
@@ -795,7 +795,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
        <Dialog open={workspaceOpen} onOpenChange={open => { if (!open) resetWorkspaceDraft(); setWorkspaceOpen(open); }}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
            <DialogHeader><DialogTitle>{t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle><DialogDescription>{t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>
-           {!editable && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" />{workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
+           {!editable && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" />{workspace.data?.availability === "setup_required"
+             ? t(lang, "La configuración comercial está incompleta. Se conservan los datos guardados; los compromisos existentes no se pudieron verificar y la edición permanece deshabilitada.", "Commercial setup is incomplete. Saved details are preserved; existing commitments could not be verified and editing remains disabled.")
+             : workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
            <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
              <div><Label htmlFor="review-contact-name">{t(lang, "Nombre del cliente", "Customer name")}</Label><Input id="review-contact-name" value={intake.contactName} onChange={e => setIntake(v => ({ ...v, contactName: e.target.value }))} /></div>
             <div><Label>{t(lang, "Correo", "Email")}</Label><Input type="email" value={intake.contactEmail} onChange={e => setIntake(v => ({ ...v, contactEmail: e.target.value }))} /></div>

@@ -27,6 +27,8 @@ type FinalOffer = {
   deactivationEvidence?: string | null;
 };
 type ReviewPayload = {
+  availability?: "setup_required";
+  readOnly?: boolean;
   appointmentSetup?: { pickup?: { city: string; timezone: string }; destination?: { city: string; timezone: string }; needsReview: boolean; message?: string };
   delivery?: DeliveryReadiness;
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
@@ -146,7 +148,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const versionConflict = !!review.data && savedVersion.current !== null && review.data.quoteReviewVersion !== savedVersion.current;
 
   useEffect(() => {
-    if (!review.data) return;
+    if (!review.data || review.data.availability === "setup_required") return;
     if (initializedVersion.current !== null &&
       (initializedVersion.current === review.data.quoteReviewVersion || preparationDirty || reviewChangesDirty)) return;
     initializedVersion.current = review.data.quoteReviewVersion;
@@ -342,6 +344,14 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
 
   if (review.isLoading) return <Card className="border-[#d9d0df] bg-white"><CardContent className="space-y-3 p-5"><div className="h-5 w-48 animate-pulse rounded bg-[#eee6f0]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /><div className="h-9 w-32 animate-pulse rounded bg-[#f7f1f8]" /></CardContent></Card>;
   if (review.isError) return <Card className="border-[#e6b4ac] bg-[#fff8f6]"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-5"><p role="alert" className="text-sm text-[#8e352c]">{tx(lang, "No se pudo cargar la revisión final.", "Could not load final review.")} {(review.error as Error).message}</p><Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button></CardContent></Card>;
+  if (data?.availability === "setup_required") return <Card data-testid="final-review-setup-required" className="border-amber-200 bg-amber-50">
+    <CardContent className="space-y-3 p-5">
+      <p role="status" className="text-sm text-amber-950">{tx(lang,
+        "La configuración de revisión comercial está incompleta. Las ofertas y los compromisos existentes no se pudieron verificar; esto no significa que no existan. Preparar, enviar y cobrar permanece deshabilitado.",
+        "Commercial review setup is incomplete. Existing offers and commitments could not be verified; this does not mean none exist. Preparation, sending and payment actions remain disabled.")}</p>
+      <Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Verificar de nuevo", "Check again")}</Button>
+    </CardContent>
+  </Card>;
 
   return <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">

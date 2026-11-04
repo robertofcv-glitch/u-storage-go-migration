@@ -86,6 +86,8 @@ export function inDatabaseTransaction<T>(work: () => Promise<T>): Promise<T> {
 }
 let quotePool: Pool | undefined;
 let quoteDb: typeof readOnlyDb | undefined;
+let reviewPool: Pool | undefined;
+let reviewDb: typeof readOnlyDb | undefined;
 function getQuoteDatabase(): typeof readOnlyDb {
   if (!quoteDb) {
     quotePool = new Pool({
@@ -108,6 +110,22 @@ export async function inspectQuoteWriterReadiness() {
 export async function inspectQuoteWriter<T>(inspect: (database: typeof readOnlyDb) => Promise<T>): Promise<T> {
   return inspect(getQuoteDatabase());
 }
+/** Only authenticated quote lifecycle commands use this transaction. It never
+ * grants ambient access to the capture writer or changes the general pool. */
+export function inQuoteCommercialTransaction<T>(
+  work: (tx: Parameters<Parameters<typeof readOnlyDb.transaction>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  if (!reviewDb) {
+    reviewPool = new Pool({
+      connectionString, max: 2,
+      connectionTimeoutMillis: 10_000, statement_timeout: 15_000,
+      ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
+    });
+    attachQuoteAuditContext(reviewPool);
+    reviewDb = drizzle({ client: reviewPool, schema });
+  }
+  return reviewDb.transaction(work);
+}
 // Existing services continue to use db; only an approved, active quote request
 // can select the dedicated writer. General application writes stay read-only.
 export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
@@ -120,8 +138,11 @@ export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
 });
 export async function closeQuoteDatabase() {
   await quotePool?.end();
+  await reviewPool?.end();
   quotePool = undefined;
   quoteDb = undefined;
+  reviewPool = undefined;
+  reviewDb = undefined;
 }
 
 // In-place Clerk provisioning gets its own narrowly used connection pool.

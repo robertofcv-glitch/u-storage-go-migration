@@ -16,6 +16,7 @@ import { mailboxStatus } from "./services/supportMailboxControl";
 import { finalOfferShare } from "@shared/finalOfferDelivery";
 import { configuredAppointmentCity } from "./services/cityAppointments";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
+import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -28,6 +29,10 @@ export function registerFinalOfferRouter() {
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) return res.status(404).json({ message: "Quote not found" });
+      if (!await commercialReadSchemaReady()) return res.json({
+        availability: "setup_required", code: "QUOTE_REVIEW_SETUP_REQUIRED", readOnly: true,
+        quoteReviewVersion: q.quoteReviewVersion,
+      });
       const c = await finalReviewContext(db, q);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         appointmentSetup: await (async () => {

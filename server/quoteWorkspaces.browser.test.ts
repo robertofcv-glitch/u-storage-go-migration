@@ -392,8 +392,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
          page.on("framenavigated", onNavigate);
          await page.getByRole("button", { name: lang === "es" ? "Pasar a Revisión" : "Move to review", exact: true }).click();
          const claimDialog = page.getByRole("dialog");
-         await claimDialog.getByRole("checkbox").check();
-         await claimDialog.getByRole("button", { name: lang === "es" ? "Confirmar y reclamar" : "Confirm and claim", exact: true }).click();
+         await claimDialog.getByLabel(lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)").fill("Revisión de la solicitud");
+         await claimDialog.getByRole("button", { name: lang === "es" ? "Confirmar cambio" : "Confirm change", exact: true }).click();
          await stageLabel.getByText(COMMERCIAL_LABELS.under_review[lang], { exact: true }).waitFor();
          assert.equal(stage, "under_review");
           await checkLifecycle(lang, "under_review");
@@ -420,8 +420,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         assert.equal(await button.isEnabled(), true);
         await button.click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByRole("checkbox").check();
-        await dialog.getByRole("button", { name: lang === "es" ? "Confirmar y reclamar" : "Confirm and claim", exact: true }).click();
+        await dialog.getByLabel(lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)").fill("Revisión de la solicitud");
+        await dialog.getByRole("button", { name: lang === "es" ? "Confirmar cambio" : "Confirm change", exact: true }).click();
         await checkLifecycle(lang, "under_review");
         stage = "submitted_new";
         intakeBlocked = true;
@@ -614,8 +614,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     conflict = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
     await page.getByRole("button", { name: "Move to review", exact: true }).click();
-    await page.getByRole("dialog").getByRole("checkbox").check();
-    await page.getByRole("dialog").getByRole("button", { name: "Confirm and claim", exact: true }).click();
+    await page.getByRole("dialog").getByLabel("Transition reason (required)").fill("Reviewed intake");
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm change", exact: true }).click();
     await page.getByRole("dialog").getByText("Quote changed; reload before retrying", { exact: false }).waitFor();
     assert.equal(commands, 1, "stale commands never replay automatically");
     await page.goto(`${base}/dashboard/quotes/workspace-fixture?lang=en`);

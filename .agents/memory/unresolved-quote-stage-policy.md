@@ -68,3 +68,13 @@ historical quotes.
 or schema safeguards. Preserve original dates/provenance and exclude
 initialization revisions from new submission/sales credit. Confirm the actual
 target and candidate snapshot before execution.
+
+Keep the advancement reason inside the same popup that confirms the stage
+change, not as a field on the page. Use one confirmation action, without a
+redundant acknowledgment checkbox.
+
+**Why:** The user explicitly requested the reason and stage confirmation together
+and asked to remove unnecessary obstacles after repeated failed review entry.
+
+**How to apply:** Explain any ownership change in the dialog, record the supplied
+reason, and preserve authorization, concurrency and financial safeguards.

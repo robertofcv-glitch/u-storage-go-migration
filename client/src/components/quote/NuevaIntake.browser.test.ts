@@ -119,7 +119,7 @@ test("Nueva intake renders complete and missing records in both languages, with 
 
     await page.getByRole("button", { name: "Move to review" }).click();
     const dialog = page.getByRole("dialog");
-    const confirm = dialog.getByRole("button", { name: "Confirm and claim" });
+    const confirm = dialog.getByRole("button", { name: "Confirm change" });
     await dialog.waitFor();
     assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true, "opening the confirmation moves keyboard focus into the dialog");
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -129,13 +129,13 @@ test("Nueva intake renders complete and missing records in both languages, with 
     assert.equal(await page.getByRole("dialog").count(), 0);
     await page.getByRole("button", { name: "Move to review" }).click();
     await page.getByRole("dialog").waitFor();
-    await page.getByRole("checkbox").check();
+    await page.getByLabel("Transition reason (required)").fill("Intake reviewed with the customer");
     commercialVersion = 8;
     commercialOwnerId = "owner-changed";
     await page.evaluate(() => (window as any).refreshNuevaCommercial());
     await page.getByText("The owner, version, or stage changed after this confirmation opened. Cancel and verify again.").waitFor();
-    assert.equal(await page.getByRole("checkbox").isChecked(), false, "owner/version changes clear the old acknowledgement");
-    assert.equal(await page.getByRole("button", { name: "Confirm and claim" }).isDisabled(), true, "stale owner/version cannot be claimed");
+    assert.equal(await page.getByRole("checkbox").count(), 0, "the confirmation button replaces the redundant acknowledgement checkbox");
+    assert.equal(await page.getByRole("button", { name: "Confirm change" }).isDisabled(), true, "stale owner/version cannot be claimed");
     assert.equal(claimBodies.length, 0, "stale confirmation makes no command request");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -144,8 +144,8 @@ test("Nueva intake renders complete and missing records in both languages, with 
     commercialOwnerId = "owner-current";
     await page.evaluate(() => (window as any).refreshNuevaCommercial());
     await page.getByRole("button", { name: "Move to review" }).click();
-    assert.equal(await confirm.isDisabled(), true, "claim requires explicit acknowledgement");
-    await dialog.getByRole("checkbox").click();
+    assert.equal(await confirm.isDisabled(), true, "claim requires a reason in the confirmation");
+    await dialog.getByLabel("Transition reason (required)").fill("Intake reviewed with the customer");
     assert.equal(await confirm.isDisabled(), false);
     await confirm.click();
     await dialog.getByText("The operation could not be completed. Retry; if it continues, share the support reference.").waitFor();
@@ -157,7 +157,7 @@ test("Nueva intake renders complete and missing records in both languages, with 
     assert.equal(claimBodies.length, 2);
     assert.equal(claimBodies[0].command, "claim_review");
     assert.equal(claimBodies[0].expectedVersion, 7);
-    assert.equal(claimBodies[0].reason, "claim_to_review");
+    assert.equal(claimBodies[0].reason, "Intake reviewed with the customer");
     assert.ok(typeof firstKey === "string");
     assert.equal(claimBodies[1].expectedVersion, 7);
     assert.equal(claimBodies[1].key, firstKey, "same-version retries reuse the stable idempotency key");
@@ -179,8 +179,8 @@ test("Nueva intake renders complete and missing records in both languages, with 
     await page.getByTestId("nueva-intake").waitFor();
     await page.getByRole("button", { name: "Move to review" }).click();
     const conflictDialog = page.getByRole("dialog");
-    const conflictConfirm = conflictDialog.getByRole("button", { name: "Confirm and claim" });
-    await conflictDialog.getByRole("checkbox").click();
+    const conflictConfirm = conflictDialog.getByRole("button", { name: "Confirm change" });
+    await conflictDialog.getByLabel("Transition reason (required)").fill("Reassigning review after customer contact");
     await conflictConfirm.click();
     await page.getByText("Ana Reviewer", { exact: true }).waitFor();
     assert.equal(claimBodies.length, 3);

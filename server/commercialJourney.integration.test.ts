@@ -154,8 +154,8 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
       assert.equal((await load(id)).commercialVersion, q.commercialVersion, "cancel leaves persisted commercial state unchanged");
       await page.getByRole("button", { name: "Move to review", exact: true }).click();
       const claimDialog = page.getByRole("dialog");
-      await claimDialog.getByRole("checkbox").check();
-      await claimDialog.getByRole("button", { name: "Confirm and claim", exact: true }).click();
+       await claimDialog.getByLabel("Transition reason (required)").fill("Reviewed intake with the customer");
+       await claimDialog.getByRole("button", { name: "Confirm change", exact: true }).click();
       await page.getByTestId("review-call-sections").waitFor();
       assert.equal((await load(id)).followUpOwnerId, root.id);
       await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();

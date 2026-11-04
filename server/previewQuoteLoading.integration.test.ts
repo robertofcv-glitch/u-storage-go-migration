@@ -62,6 +62,33 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
       return body.quotes[0];
     };
     assert.equal((await read()).commercialEvidenceUnavailable, false);
+    // Both alerted endpoints used to SELECT missing optional columns and fail.
+    // Rename and restore the real fixture column to retain its original type.
+    await db.execute(sql`ALTER TABLE quote_offer_revisions RENAME COLUMN snapshot TO fixture_saved_snapshot`);
+    try {
+      const workspaceResponse = await request(`${path}/fixture-saved/review-workspace`);
+      assert.equal(workspaceResponse.status, 200);
+      const workspace = await workspaceResponse.json();
+      assert.equal(workspace.availability, "setup_required");
+      assert.equal(workspace.editable, false);
+      assert.equal(workspace.readOnly, true);
+      assert.equal(workspace.quote.fromAddress, "Synthetic origin");
+      assert.equal(workspace.quote.inventoryItems[0].quantity, 7);
+      const finalResponse = await request(`${path}/fixture-saved/final-review`);
+      assert.equal(finalResponse.status, 200);
+      const final = await finalResponse.json();
+      assert.equal(final.availability, "setup_required");
+      assert.equal(final.readOnly, true);
+      assert.equal("offers" in final, false, "unknown offers must not be represented as an empty list");
+      assert.equal("calculated" in final, false, "setup absence does not fabricate calculation evidence");
+    } finally {
+      await db.execute(sql`ALTER TABLE quote_offer_revisions RENAME COLUMN fixture_saved_snapshot TO snapshot`);
+    }
+    for (const suffix of ["review-workspace", "final-review"]) {
+      const restored = await request(`${path}/fixture-saved/${suffix}`);
+      assert.equal(restored.status, 200);
+      assert.notEqual((await restored.json()).availability, "setup_required");
+    }
     const first = makeAcquisitionTouch({ landingPage: "/", capturedAt: Date.now() - 1000, utmSource: "google" })!;
     const latest = makeAcquisitionTouch({ landingPage: "/quote", capturedAt: Date.now(), utmSource: "instagram" })!;
     const acquisition = { version: 1 as const, first, latest };
@@ -160,7 +187,7 @@ test("admin HTTP list/detail retry, denied access and retained closures with mis
     assert.equal(workflow.commercialEvidenceUnavailable, true);
     assert.equal(workflow.fullyPaid, null, "unavailable evidence is not evidence of unpaid status");
     assert.deepEqual(workflow.transitions, []);
-    assert.ok(workflow.intakeBlockedReason, "workflow placement never authorizes unverified commercial commands");
+    assert.equal(workflow.intakeBlockedReason, null, "ownership-only review entry is independent of optional evidence; downstream transitions remain unavailable");
     assert.equal(body.quote.storageExistingMeasurementsAvailable, false);
     assert.equal(body.quote.inventoryItems[0].quantity, 7);
     assert.equal((await request(`${path}/fixture-closed`)).status, 410);

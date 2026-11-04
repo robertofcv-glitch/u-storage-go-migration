@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Owner = { id?: string; fullName?: string | null; email?: string | null } | null;
@@ -12,12 +12,12 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
   const cache = useQueryClient();
   const path = `/api/admin/quotes/${quoteId}/commercial`;
   const requestLock = useRef(false);
-  const keyForVersion = useRef<{ version: number; ownerId: string | null; key: string } | null>(null);
+  const keyForVersion = useRef<{ version: number; ownerId: string | null; reason: string; key: string } | null>(null);
   const observedState = useRef<{ version: number; ownerId: string | null } | null>(null);
   const [openedContext, setOpenedContext] = useState<{ version: number; ownerId: string | null } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  const [reason, setReason] = useState("");
   const [conflictOwner, setConflictOwner] = useState<Owner | undefined>();
   const state = useQuery<{ stage: string; version: number; ownerId?: string | null; owner?: Owner }>({
     queryKey: [path],
@@ -34,7 +34,6 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
     const previous = observedState.current;
     if (previous && (previous.version !== next.version || previous.ownerId !== next.ownerId)) {
       keyForVersion.current = null;
-      if (open) setConfirmed(false);
     }
     observedState.current = next;
   }, [state.data?.version, currentOwnerId, open]);
@@ -46,12 +45,14 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
         throw new Error(copy(lang, "La cotización cambió. Verifica la etapa y abre una nueva confirmación.", "The quote changed. Verify its stage and open a new confirmation."));
       }
       const version = openedContext.version;
-      if (!keyForVersion.current || keyForVersion.current.version !== version || keyForVersion.current.ownerId !== openedContext.ownerId) {
-        keyForVersion.current = { version, ownerId: openedContext.ownerId, key: crypto.randomUUID() };
+      const submittedReason = reason.trim();
+      if (!submittedReason) throw new Error(copy(lang, "Escribe el motivo del cambio.", "Enter the reason for this change."));
+      if (!keyForVersion.current || keyForVersion.current.version !== version || keyForVersion.current.ownerId !== openedContext.ownerId || keyForVersion.current.reason !== submittedReason) {
+        keyForVersion.current = { version, ownerId: openedContext.ownerId, reason: submittedReason, key: crypto.randomUUID() };
       }
       const response = await fetch(path, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: "claim_review", expectedVersion: version, key: keyForVersion.current.key, reason: "claim_to_review" }),
+        body: JSON.stringify({ command: "claim_review", expectedVersion: version, key: keyForVersion.current.key, reason: submittedReason }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -80,7 +81,7 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
         cache.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
         cache.invalidateQueries({ queryKey: ["admin-quotes"] }),
       ]);
-      setOpen(false); setConfirmed(false); setConflictOwner(undefined); setOpenedContext(null);
+      setOpen(false); setReason(""); setConflictOwner(undefined); setOpenedContext(null);
     },
     onError: async () => {
       await Promise.all([
@@ -95,12 +96,14 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
   const ownerName = owner?.fullName || owner?.email || state.data?.ownerId || copy(lang, "Sin asignar", "Unassigned");
   const failure = claim.error as (Error & { code?: string; supportReference?: string }) | null;
   const serviceFailure = failure?.code === "SERVICE_OPERATION_FAILED" || failure?.message === "Service operation failed";
-  const explanation = serviceFailure
+  const explanation = failure?.code === "COMMERCIAL_REVIEW_SETUP_REQUIRED"
+    ? copy(lang, "Falta completar la configuración para guardar cambios de etapa. No se modificó la cotización.", "Stage-change setup is incomplete. The quote was not changed.")
+    : serviceFailure
     ? copy(lang, "No se pudo completar la operación. Inténtalo de nuevo; si continúa, comparte la referencia de soporte.", "The operation could not be completed. Retry; if it continues, share the support reference.")
     : failure?.message;
   const begin = () => {
     if (!state.data || state.isFetching || state.isError || state.data.stage !== "submitted_new") return;
-    setConfirmed(false); setConflictOwner(undefined); claim.reset();
+    setReason(""); setConflictOwner(undefined); claim.reset();
     setOpenedContext({ version: state.data.version, ownerId: currentOwnerId });
     setOpen(true);
   };
@@ -108,7 +111,7 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
     state.data?.stage !== "submitted_new" || state.data?.version !== openedContext.version ||
     currentOwnerId !== openedContext.ownerId;
   const submit = () => {
-    if (requestLock.current || claim.isPending || !confirmed || confirmationStale) return;
+    if (requestLock.current || claim.isPending || !reason.trim() || confirmationStale) return;
     requestLock.current = true;
     claim.mutate();
   };
@@ -125,7 +128,7 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
       {state.isError && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive">{copy(lang, "No se pudo verificar la etapa. La acción está bloqueada.", "Stage could not be verified. The action is blocked.")}<Button variant="outline" size="sm" onClick={() => state.refetch()}>{copy(lang, "Reintentar", "Retry")}</Button></div>}
       {failure && <p role="alert" className="mt-3 text-sm text-destructive">{explanation}{serviceFailure && failure.supportReference && <span className="mt-1 block text-xs">{copy(lang, "Referencia de soporte", "Support reference")}: {failure.supportReference}</span>}</p>}
     </section>
-    <Dialog open={open} onOpenChange={next => { if (!claim.isPending) { setOpen(next); if (!next) { setConfirmed(false); setOpenedContext(null); } } }}>
+    <Dialog open={open} onOpenChange={next => { if (!claim.isPending) { setOpen(next); if (!next) { setReason(""); setOpenedContext(null); } } }}>
       <DialogContent data-testid="nueva-claim-dialog" onCloseAutoFocus={event => {
         event.preventDefault();
         if (triggerRef.current?.isConnected) triggerRef.current.focus();
@@ -135,13 +138,15 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
           if (fallback) { fallback.tabIndex = -1; fallback.focus(); }
         }
       }}>
-        <DialogHeader><DialogTitle>{copy(lang, "Confirmar responsable de revisión", "Confirm review ownership")}</DialogTitle>
+        <DialogHeader><DialogTitle>{copy(lang, "Confirmar cambio de etapa", "Confirm stage change")}</DialogTitle>
           <DialogDescription>{copy(lang, "La etapa cambiará de Nueva a En revisión y la solicitud se asignará a tu usuario. El responsable anterior puede cambiar.", "The stage will change from New to In review and the request will be assigned to you. The current owner may change.")}</DialogDescription></DialogHeader>
         <div className="rounded-lg border bg-muted/40 p-3 text-sm"><p className="font-medium">{copy(lang, "Responsable registrado", "Current owner")}</p><p>{ownerName}</p>{owner?.email && owner?.fullName && <p className="text-muted-foreground">{owner.email}</p>}</div>
         {confirmationStale && <p role="alert" className="text-sm text-amber-900">{copy(lang, "Cambió el responsable, la versión o la etapa desde que abriste esta confirmación. Cancela y verifica de nuevo.", "The owner, version, or stage changed after this confirmation opened. Cancel and verify again.")}</p>}
-        <label className="flex cursor-pointer items-start gap-3 text-sm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><span>{copy(lang, "Entiendo que esta acción me asignará la revisión y cambiará la etapa comercial.", "I understand this action assigns the review to me and changes the commercial stage.")}</span></label>
+        <label className="block text-sm font-medium">{copy(lang, "Motivo de avance (obligatorio)", "Transition reason (required)")}
+          <Textarea className="mt-2" value={reason} onChange={event => setReason(event.target.value)} maxLength={2000} disabled={claim.isPending} />
+        </label>
         {failure && <p role="alert" className="text-sm text-destructive">{explanation}{serviceFailure && failure.supportReference && <span className="mt-1 block text-xs">{copy(lang, "Referencia de soporte", "Support reference")}: {failure.supportReference}</span>}</p>}
-        <DialogFooter><Button variant="outline" disabled={claim.isPending} onClick={() => { setOpen(false); setOpenedContext(null); setConfirmed(false); }}>{copy(lang, "Cancelar", "Cancel")}</Button><Button data-testid="confirm-nueva-claim" disabled={!confirmed || claim.isPending || confirmationStale} onClick={submit}>{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Confirmar y reclamar", "Confirm and claim")}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" disabled={claim.isPending} onClick={() => { setOpen(false); setOpenedContext(null); setReason(""); }}>{copy(lang, "Cancelar", "Cancel")}</Button><Button data-testid="confirm-nueva-claim" disabled={!reason.trim() || claim.isPending || confirmationStale} onClick={submit}>{claim.isPending ? copy(lang, "Guardando…", "Saving…") : copy(lang, "Confirmar cambio", "Confirm change")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>;

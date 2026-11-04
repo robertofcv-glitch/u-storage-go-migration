@@ -149,6 +149,41 @@ support reference. ES/EN clients localize recovery instructions. Authored
 allowlisted error code and technical/permission/version-or-eligibility/
 validation classification, never SQL, raw errors, contact data or payloads.
 
+### Current preparation and publication boundary
+
+A subsequent read-only production catalog inspection found the commercial
+idempotency and audit tables absent, along with the foundation guard functions.
+This is a distinct, earlier failure than the optional-evidence guard problem:
+the command reads the idempotency table before trying to change the quote.
+Do not describe the old optional-table inference as the confirmed current cause.
+
+The owner approved preparing missing commercial structure on the managed
+development database without replacing data. The reviewed compatibility manifest
+was rehearsed with rollback, then installed atomically on that development
+target only. Existing quote, account, company and activity counts were unchanged;
+the commercial read/guard catalog inspection subsequently reported no missing
+dependencies. This does not authorize production writes or a historical backfill.
+
+Commercial lifecycle commands use their own bounded transaction connection after active
+quote-management checks; the general read-only pool and capture writer scope
+remain unchanged. Missing core version/audit protection returns
+`COMMERCIAL_REVIEW_SETUP_REQUIRED` without acknowledging a saved stage change.
+
+The advancement reason is collected inside the stage-confirmation dialog.
+For Nueva, that same confirmation acknowledges assignment to the current user;
+no additional checkbox is required. Retries of identical payloads reuse their
+operation key, while a changed reason gets a different key.
+
+Replit's documented Publish schema diff copies tables and supported schema
+objects, but **not functions, procedures or triggers**. After reviewing and
+publishing the additive table/column diff, the corresponding reviewed custom
+protection definitions require a separately approved, manual production
+SQL-console installation. Do not add a production runner or startup/build DDL,
+and do not declare live recovery until catalog checks, writer behavior and an
+authorized persisted review claim have been verified.
+
+Reference: https://docs.replit.com/features/data-and-storage/development-and-production
+
 ## Verification notes
 
 `npm run check` passes. Isolated intake, lifecycle, compatibility, final-offer,

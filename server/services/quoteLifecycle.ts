@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
-import { db } from "../db";
+import { db, inQuoteCommercialTransaction } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
    quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts, quoteServiceCompletions, quoteCancellations, servicePhysicalCompletions } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
@@ -186,15 +186,31 @@ export async function quoteCommand(input: {
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }, activeRole?: string | null) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  return db.transaction(async tx => {
+  // Stage, owner and follow-up commands have their own bounded writer. Do not
+  // release capture, payment, outbound or general application writes.
+  return inQuoteCommercialTransaction(async tx => {
     // Replay is not a permission grant to an inactive or demoted operator.
-    if (input.command === "claim_review") {
+    {
       const actor = await tx.query.users.findFirst({ where: eq(users.id, input.actorId) });
       const access = await getPlatformAdminAccess(input.actorId, activeRole);
       const permissions = await tx.query.adminPermissions.findFirst({ where: eq(adminPermissions.userId, input.actorId) });
       if (!actor?.isActive || !access.activePlatformRole || !(access.effectivePermissions.includes("*") ||
         (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true)))
         throw new QuoteLifecycleError("Active quote-management capability is required", 403);
+      const setup = await tx.execute(sql`SELECT
+        to_regclass('public.quote_business_actions') IS NOT NULL
+        AND to_regclass('public.quote_audit_events') IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES ('guard_quote_commercial'), ('quote_durable_audit')) required(name)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.quotes')
+              AND t.tgname=required.name AND t.tgenabled='O' AND NOT t.tgisinternal
+          )
+        ) AS ready`);
+      if (setup.rows[0]?.ready !== true)
+        throw new QuoteLifecycleError("Review setup is incomplete. No changes were saved.", 503, {
+          code: "COMMERCIAL_REVIEW_SETUP_REQUIRED",
+        });
     }
     const withOwner = async (result: any) => input.command === "claim_review" ? { ...result, owner: await tx.query.users.findFirst({
       where: eq(users.id, result.followUpOwnerId), columns: { id: true, fullName: true, email: true },
