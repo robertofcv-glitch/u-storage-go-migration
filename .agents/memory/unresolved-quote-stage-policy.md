@@ -78,3 +78,15 @@ and asked to remove unnecessary obstacles after repeated failed review entry.
 
 **How to apply:** Explain any ownership change in the dialog, record the supplied
 reason, and preserve authorization, concurrency and financial safeguards.
+
+Do not report production stage changes as fixed solely because a source change
+merged or isolated tests passed. Distinguish verified production prerequisites
+from a verified persisted stage change and reload; state any write-access blocker.
+
+**Why:** The owner repeatedly reported that stage changes still failed in
+production after earlier completion claims and explicitly asked for an actual
+fix rather than another claim that it was done.
+
+**How to apply:** Check the actual target's required functions and enabled
+triggers, preserve the fail-closed safeguards, and report only the verification
+that was actually performed.
