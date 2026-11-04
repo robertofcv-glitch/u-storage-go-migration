@@ -5,7 +5,7 @@ import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
 
 export function MailboxStatusCards({ status, es, locale }: { status: MailboxStatus; es: boolean; locale: string }) {
   const sharedStatus = status as MailboxStatus & { shared?: boolean; storeReady?: boolean };
-  return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  return <div className="grid min-w-0 grid-cols-1 gap-3 break-words sm:grid-cols-2 xl:grid-cols-4 [&>div]:min-w-0">
     <div className="rounded-xl border bg-card p-3.5">
       <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{es ? "Buzón" : "Mailbox"}</span><AtSign className="h-4 w-4 text-primary" /></div>
       <p className="mt-2 truncate text-sm font-semibold">{status.senderName} · {status.from || status.approvedAddress}</p>

@@ -110,6 +110,10 @@ args = "blog-removal"
 task = "workflow.run"
 args = "review-stage"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "communication-settings"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -327,6 +331,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/reviewInventory.test.ts shared/reviewPreparation.test.ts server/reviewJourney.integration.test.ts server/reviewJourney.browser.test.ts server/services/finalOffers.db.test.ts server/services/communicationsBranding.test.ts client/src/components/quote/FinalQuoteReview.browser.test.ts server/finalOfferDelivery.browser.test.ts server/communicationsBranding.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "communication-settings"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/communicationAccess.test.ts server/communicationSettings.integration.test.ts server/communicationSettings.browser.test.ts server/supportInboxSettings.browser.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

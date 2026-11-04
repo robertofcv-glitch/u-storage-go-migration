@@ -1,4 +1,6 @@
 import { Router, type Response } from "express";
+import { requireCommunicationAccess } from "./communicationAuthorization";
+import { canReadCommunicationInbox } from "@shared/communicationAccess";
 import { z, ZodError } from "zod";
 import { pool as businessPool } from "./db";
 import { inboxPool as pool, sharedMailboxKey, sharedStoreConfigured, sharedStoreBinding, supportStoreError } from "./services/supportInboxStore";
@@ -30,11 +32,11 @@ async function staffList() {
   for (const row of rows) {
     // Role assignment must grant communications in at least one selectable role.
     const access = await getPlatformAdminAccess(row.id);
-    let allowed = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:communications");
+    let allowed = canReadCommunicationInbox(access.effectivePermissions);
     for (const role of access.platformRoles) {
       if (allowed) break;
       const candidate = await getPlatformAdminAccess(row.id, role);
-      allowed = candidate.effectivePermissions.includes("*") || candidate.effectivePermissions.includes("module:communications");
+      allowed = canReadCommunicationInbox(candidate.effectivePermissions);
     }
     if (allowed) staff.push({ id: staffIdentity(row.id), name: row.name, environment: inboxEnvironment() });
   }
@@ -55,7 +57,11 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
       res.status(status).json(body);
     } catch (error) { errors(res, error); }
   });
-  r.use("/admin/email-inbox", requireAdmin, requirePlatformPermission("module:communications"));
+  r.use("/admin/email-inbox", requireAdmin, (req, res, next) => {
+    const surface = /^\/status\/?$/.test(req.path) ? "status"
+      : /^\/(?:connections|switch-preview|switch|verify|activation|pause|release|sync)\/?$/.test(req.path) ? "settings" : "inbox";
+    return requireCommunicationAccess(surface)(req, res, next);
+  });
   r.use("/admin/email-inbox", (_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
   const owner = requirePlatformPermission("*");
   const actor = (req: any) => staffIdentity(getCallerUserId(req)!);

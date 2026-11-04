@@ -1,7 +1,9 @@
 import { canReadServices, hasPlatformPermission, PLATFORM_CAPABILITIES } from "./platformAdmin";
+import { canManageCommunicationSettings, canReadCommunicationContent, canReadCommunicationInbox } from "./communicationAccess";
 
 // Most specific pages first. Unknown administration pages fail closed.
 export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
+  ["/admin/dashboard/communication-settings", ["module:communication_settings"]],
   ["/admin/dashboard/commercial-overview", ["module:quotes"]],
   ["/admin/dashboard/assisted-sales", ["module:quotes"]],
   ["/admin/dashboard/quote-stages", ["module:quotes"]],
@@ -22,6 +24,7 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
   const path = location.split("?")[0].replace(/\/+$/, "");
   if (path === "/admin/dashboard/services" || path.startsWith("/admin/dashboard/services/")) return canReadServices(permissions);
   if (path === "/admin/dashboard") return hasPlatformPermission(permissions, "module:dashboard");
+  if (path === "/admin/dashboard/communications") return canReadCommunicationContent(permissions) || canReadCommunicationInbox(permissions);
   if (path === "/admin/dashboard/usuarios") {
     return hasPlatformPermission(permissions, "module:users") || hasPlatformPermission(permissions, "module:companies");
   }
@@ -30,6 +33,7 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
 }
 
 export function canSeeAdminLink(link: { permission?: string; relatedPermissions?: string[] }, permissions: string[]) {
+  if (link.permission === "module:communication_settings") return canManageCommunicationSettings(permissions);
   if (link.permission === PLATFORM_CAPABILITIES.SERVICE_READ) return canReadServices(permissions);
   if (link.permission === "module:role_management") return permissions.includes("*");
   return !link.permission || [link.permission, ...(link.relatedPermissions || [])].some(module => hasPlatformPermission(permissions, module));

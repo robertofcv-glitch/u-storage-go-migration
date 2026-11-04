@@ -27,8 +27,6 @@ export async function getEmailDeliveryInventory() {
     db.select({ id: emailCampaigns.id, templateId: emailCampaigns.templateId,
       channel: emailCampaigns.channel, status: emailCampaigns.status, isActive: emailCampaigns.isActive }).from(emailCampaigns),
   ]);
-  let mailbox;
-  try { mailbox = await mailboxStatus(); } catch { /* Unknown, not healthy. */ }
   return {
     ...emailDeliveryInventory(catalog, triggers),
     senders: {
@@ -38,13 +36,20 @@ export async function getEmailDeliveryInventory() {
     },
     events: events.map(event => ({ ...event, catalogDispatcher: null })),
     campaigns: campaigns.map(campaign => ({ ...campaign, dispatcher: null, executable: false })),
-    readiness: emailDeliveryReadiness({
+    readiness: await getCommunicationReadiness(),
+  };
+}
+
+/** Reuse the inventory contract without granting catalog/conversation access. */
+export async function getCommunicationReadiness() {
+  let mailbox;
+  try { mailbox = await mailboxStatus(); } catch { /* Unknown, not healthy. */ }
+  return emailDeliveryReadiness({
       environment: process.env.NODE_ENV === "production" ? "production" : "development",
       binding: sharedStoreBinding(), migrationBlocked: migrationMode,
       providerActivationAllowed: inboxProviderActivationAllowed(), mailbox,
       invitationOnlyConfigured: process.env.NODE_ENV === "production" &&
         process.env.ADMIN_INVITATION_EMAIL_ENABLED === "true" &&
         !!process.env.ADMIN_INVITATION_GMAIL_CONNECTION_ID && !!process.env.APP_URL,
-    }),
-  };
+    });
 }

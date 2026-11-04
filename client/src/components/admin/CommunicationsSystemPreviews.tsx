@@ -94,7 +94,7 @@ export function CommunicationsSystemPreviews() {
           <p className="text-xs text-muted-foreground">
             {language === "es" ? "Vista sintética · sin destinatarios" : "Synthetic preview · no recipients"}
           </p>
-          <div className="flex items-center gap-1 rounded-md border bg-background p-1">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-md border bg-background p-1">
             <Button
               type="button"
               size="sm"

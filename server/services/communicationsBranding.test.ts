@@ -177,7 +177,7 @@ test("new company and administrator invitation compositions are Spanish despite 
 });
 test("preview route requires communications authority and seed paths do not overwrite stored templates", async () => {
   const routes = await readFile("server/routes.ts", "utf8");
-  assert.match(routes, /communication-previews", requireAdmin, requirePlatformPermission\("module:communications"\)/);
+  assert.match(routes, /communication-previews", requireAdmin, requireCommunicationAccess\("content"\)/);
   assert.match(routes, /composeCatalogEmail\(template,[\s\S]*?req\.body\.language/);
   const seed = await readFile("server/seed.ts", "utf8");
   assert.doesNotMatch(seed, /updateEmailTemplate\(tpl\.id/);

@@ -6,7 +6,7 @@ export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/website-analytics", "/admin/dashboard/blog"] },
   { key: "admin-finance", label: { en: "Finance", es: "Finanzas" }, routes: ["/admin/dashboard/payments", "/admin/dashboard/ancillary-services"] },
   { key: "admin-organization", label: { en: "Organization", es: "Organización" }, routes: ["/admin/dashboard/usuarios", "/admin/dashboard/roles"] },
-  { key: "admin-system", label: { en: "System", es: "Sistema" }, routes: ["/admin/dashboard/database", "/admin/dashboard/settings"] },
+  { key: "admin-system", label: { en: "System", es: "Sistema" }, routes: ["/admin/dashboard/database", "/admin/dashboard/settings", "/admin/dashboard/communication-settings"] },
 ] as const;
 
 export type AdminWorkspaceKey = typeof ADMIN_WORKSPACE_DEFINITIONS[number]["key"];

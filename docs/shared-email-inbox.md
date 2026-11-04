@@ -1,5 +1,34 @@
 # Dedicated email inbox: setup and approval gates
 
+## Administration destinations and authority
+
+Technical configuration now lives in **Sistema → Comunicaciones** at
+`/admin/dashboard/communication-settings`. The existing mailbox approval service
+and controls are reused; merely visiting the page never switches a mailbox,
+initializes policy, resets configuration or releases held messages.
+
+- `module:communication_settings` grants technical policy/readiness access,
+  not customer conversations. Mailbox connection discovery, verification,
+  switching, intake/send activation, pause and general release retain their
+  independent superadmin owner checks and existing approval evidence.
+- `module:communications_content` grants content/business-trigger access.
+- `module:communications_inbox` grants conversation operations and read-only
+  readiness, never connection/settings/diagnostic authority.
+- Existing explicit `module:communications` grants retain content and inbox
+  access, not technical configuration. No stored role policy is rewritten.
+  Superadmin `*` continues to cover every surface.
+- Old `communications?tab=connection` and `communications#connection` links
+  pass through the settings permission guard; unauthorized visitors receive
+  access denied rather than bypassing permissions through the old page.
+- Preview inactivity is intentional. Use the published application to inspect
+  its actual gates; preview metadata never proves the production connection
+  failed. The settings readiness uses the same structured, diagnostic-only
+  contract as the delivery inventory, without exposing catalog or tickets.
+- Email-category policy saves change only category booleans. They cannot
+  change provider, credentials, mailbox binding, sender identity or approvals.
+  Catalog sender references are limited to the approved primary identity.
+  WhatsApp remains inactive and has no new activation path in this screen.
+
 ## Current scope: production only
 
 The owner removed the requirement to mirror inbox state in preview. The current

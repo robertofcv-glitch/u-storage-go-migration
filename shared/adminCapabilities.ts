@@ -34,7 +34,11 @@ export const ADMIN_CAPABILITY_MATRIX = [
   capability("/api/admin/partner-documents", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["document.reviewed"]),
   capability("/api/admin/documents", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read", "update"], [], ["document.reviewed"]),
   capability("/api/admin/toku", ADMIN_MODULE_PERMISSIONS.PAYMENTS, ["read","create","manage","lifecycle"], ["payment.expire","refund.request","operation.approve"], ["toku.admin_view","toku.admin_command","toku.link_created","toku.refund_requested","toku.operation_approved"]),
-  capability("/api/admin/email-inbox", ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS, ["read", "create", "update", "manage", "lifecycle"], ["mailbox.switch", "mailbox.activate", "email.send"], ["email.intent_created", "email.gmail_accepted", "ticket.updated", "ticket.private_note_added", "mailbox.switch_approved"]),
+  ...["connections", "switch-preview", "switch", "verify", "activation", "pause", "release", "sync"].map(action =>
+    capability(`/api/admin/email-inbox/${action}`, ADMIN_MODULE_PERMISSIONS.COMMUNICATION_SETTINGS, ["read", "manage"], ["mailbox.switch", "mailbox.activate"], ["mailbox.switch_approved"])),
+  capability("/api/admin/email-inbox", ADMIN_MODULE_PERMISSIONS.COMMUNICATIONS_INBOX, ["read", "create", "update"], ["email.send"], ["email.intent_created", "email.gmail_accepted", "ticket.updated", "ticket.private_note_added"]),
+  ...["email-config", "gmail-status", "whatsapp-config", "whatsapp-status", "service-readiness", "communication-readiness"].map(prefix =>
+    capability(`/api/admin/${prefix}`, ADMIN_MODULE_PERMISSIONS.COMMUNICATION_SETTINGS, ["read", "manage"], [], [])),
   capability("/api/admin/organization/companies", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["organization.companies.viewed"]),
   capability("/api/admin/organization/users", ADMIN_MODULE_PERMISSIONS.USERS, ["read", "lifecycle"], ["user.suspend", "user.delete"], ["organization.users.viewed", "user.status_changed"]),
   capability("/api/admin/organization/reconciliation", ADMIN_MODULE_PERMISSIONS.COMPANIES, ["read"], [], ["organization.reconciliation.viewed"]),

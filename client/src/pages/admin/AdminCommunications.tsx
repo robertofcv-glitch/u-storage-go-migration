@@ -50,21 +50,11 @@ import {
   Users
 } from "lucide-react";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
-import { AdminServiceReadiness } from "@/components/admin/AdminServiceReadiness";
 import { usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 import { EmailInbox } from "@/components/admin/email-inbox/EmailInbox";
-
-interface EmailConfig {
-  id: string;
-  provider: string;
-  isConfigured: boolean;
-  senderName: string;
-  senderEmail: string | null;
-  replyToEmail: string | null;
-  functionalEmailsEnabled: boolean;
-  transactionalEmailsEnabled: boolean;
-  marketingEmailsEnabled: boolean;
-}
+import { useCurrentIdentity } from "@/hooks/useAuth";
+import { canManageCommunicationSettings, canReadCommunicationContent, canReadCommunicationInbox } from "@shared/communicationAccess";
+import { Link, Redirect } from "wouter";
 
 interface EmailTemplate {
   id: string;
@@ -177,31 +167,6 @@ interface EmailStats {
   read: number;
 }
 
-interface GmailStatus {
-  isConnected: boolean;
-  primaryEmail: string | null;
-  sendAsAddresses: Array<{ email: string; displayName: string; isDefault: boolean; isPrimary: boolean }>;
-  error?: string;
-}
-
-interface WhatsappStatus {
-  isConnected: boolean;
-  whatsappNumber: string | null;
-  accountSid: string | null;
-  connectionStatus: string;
-  lastChecked: string | null;
-  error?: string;
-}
-
-interface WhatsappConfigData {
-  isConfigured: boolean;
-  twilioAccountSid: string | null;
-  whatsappNumber: string | null;
-  isActive: boolean;
-  connectionStatus: string;
-  lastConnectionCheck: string | null;
-}
-
 interface EmailSender {
   id: string;
   displayName: string;
@@ -212,7 +177,40 @@ interface EmailSender {
   updatedAt: string;
 }
 
+function InboxOnlyCommunications() {
+  const { i18n } = useTranslation();
+  return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
+    <div className="space-y-5">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">{i18n.language.startsWith("es") ? "ATENCIÓN AL CLIENTE" : "CUSTOMER CARE"}</p>
+        <h1 className="mt-1 text-2xl font-semibold">{i18n.language.startsWith("es") ? "Comunicaciones" : "Communications"}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{i18n.language.startsWith("es") ? "Atiende conversaciones reales y consulta la preparación del buzón." : "Handle customer conversations and review read-only mailbox readiness."}</p>
+      </header>
+      <EmailInbox />
+    </div>
+  </DashboardLayout>;
+}
+
 export default function AdminCommunications() {
+  const identity = useCurrentIdentity();
+  const effectivePermissions = identity.data?.isImpersonated
+    ? identity.data.operatorAccess?.effectivePermissions || []
+    : identity.data?.user?.effectivePermissions || [];
+  const canInbox = canReadCommunicationInbox(effectivePermissions);
+  const canContent = canReadCommunicationContent(effectivePermissions);
+  const canManageSettings = canManageCommunicationSettings(effectivePermissions);
+  const hasTechnicalAlias = typeof window !== "undefined" && (
+    ["connection", "settings", "configuration"].includes(new URLSearchParams(window.location.search).get("tab") || "") ||
+    ["#connection", "#settings", "#configuration"].includes(window.location.hash)
+  );
+  if (hasTechnicalAlias) return <Redirect to="/admin/dashboard/communication-settings" />;
+  if (identity.isLoading) return <div className="min-h-[40vh] animate-pulse p-8"><div className="workspace-skeleton h-24 rounded-xl" /></div>;
+  if (canContent) return <CommunicationsContent showInbox={canInbox} showSettingsLink={canManageSettings} />;
+  if (canInbox) return <InboxOnlyCommunications />;
+  return null;
+}
+
+function CommunicationsContent({ showInbox, showSettingsLink }: { showInbox: boolean; showSettingsLink: boolean }) {
   const { t, i18n } = useTranslation();
   const isEs = i18n.language === 'es';
   const { toast } = useToast();
@@ -225,13 +223,10 @@ export default function AdminCommunications() {
       && publicFeatures?.migrationBlocked === false;
   };
   
-  const [config, setConfig] = useState<EmailConfig | null>(null);
   const [editingTemplate, setEditingTemplate] = useState<EmailTemplate | null>(null);
   const [previewLanguage, setPreviewLanguage] = useState<'es' | 'en'>('es');
   const [showPreview, setShowPreview] = useState(false);
   const [editingTrigger, setEditingTrigger] = useState<EmailTrigger | null>(null);
-  const [showAddSenderDialog, setShowAddSenderDialog] = useState(false);
-  const [newSender, setNewSender] = useState({ displayName: '', email: '' });
   const [showCreateTemplateDialog, setShowCreateTemplateDialog] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | 'email' | 'whatsapp'>('all');
   const [newTemplate, setNewTemplate] = useState({
@@ -274,67 +269,6 @@ export default function AdminCommunications() {
   });
 
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
-
-  const { data: emailConfig, isLoading: configLoading } = useQuery<EmailConfig>({
-    queryKey: ['/api/admin/email-config'],
-    queryFn: async () => {
-      const res = await fetch('/api/admin/email-config');
-      if (!res.ok) throw new Error('Failed to fetch email config');
-      return res.json();
-    },
-  });
-
-  const { data: gmailStatus, isLoading: gmailStatusLoading, refetch: refetchGmailStatus } = useQuery<GmailStatus>({
-    queryKey: ['/api/admin/gmail-status'],
-    queryFn: async () => {
-      const res = await fetch('/api/admin/gmail-status');
-      if (!res.ok) throw new Error('Failed to fetch Gmail status');
-      return res.json();
-    },
-  });
-
-  const { data: whatsappConfigData, isLoading: waConfigLoading, refetch: refetchWaConfig } = useQuery<WhatsappConfigData>({
-    queryKey: ['/api/admin/whatsapp-config'],
-    queryFn: async () => {
-      const res = await fetch('/api/admin/whatsapp-config');
-      if (!res.ok) throw new Error('Failed to fetch WhatsApp config');
-      return res.json();
-    },
-  });
-
-  const { data: whatsappStatus, isLoading: waStatusLoading, refetch: refetchWaStatus } = useQuery<WhatsappStatus>({
-    queryKey: ['/api/admin/whatsapp-status'],
-    queryFn: async () => {
-      const res = await fetch('/api/admin/whatsapp-status');
-      if (!res.ok) throw new Error('Failed to fetch WhatsApp status');
-      return res.json();
-    },
-    enabled: !!whatsappConfigData?.isConfigured,
-  });
-
-  const [waEditing, setWaEditing] = useState(false);
-  const [waForm, setWaForm] = useState({ twilioAccountSid: '', twilioAuthToken: '', whatsappNumber: '' });
-
-  const saveWhatsappConfigMutation = useMutation({
-    mutationFn: async (data: Record<string, any>) => {
-      const res = await fetch('/api/admin/whatsapp-config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error('Failed to save WhatsApp config');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/whatsapp-config'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/whatsapp-status'] });
-      setWaEditing(false);
-      toast({ title: isEs ? 'Configuración guardada' : 'Configuration saved' });
-    },
-    onError: (err: any) => {
-      toast({ title: isEs ? 'Error' : 'Error', description: err.message, variant: 'destructive' });
-    },
-  });
 
   const { data: emailSenders, isLoading: sendersLoading } = useQuery<EmailSender[]>({
     queryKey: ['/api/admin/email-senders'],
@@ -441,38 +375,6 @@ export default function AdminCommunications() {
     },
   });
 
-  useEffect(() => {
-    if (emailConfig) {
-      setConfig(emailConfig);
-    }
-  }, [emailConfig]);
-
-  const saveConfigMutation = useMutation({
-    mutationFn: async (configData: Partial<EmailConfig>) => {
-      const res = await fetch('/api/admin/email-config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(configData),
-      });
-      if (!res.ok) throw new Error('Failed to save config');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/email-config'] });
-      toast({
-        title: isEs ? 'Guardado' : 'Saved',
-        description: isEs ? 'Configuración guardada exitosamente' : 'Configuration saved successfully',
-      });
-    },
-    onError: () => {
-      toast({
-        title: isEs ? 'Error' : 'Error',
-        description: isEs ? 'No se pudo guardar la configuración' : 'Failed to save configuration',
-        variant: "destructive",
-      });
-    },
-  });
-
   const saveTemplateMutation = useMutation({
     mutationFn: async (template: EmailTemplate) => {
       const res = await fetch(`/api/admin/email-templates/${template.id}`, {
@@ -575,77 +477,6 @@ export default function AdminCommunications() {
       toast({
         title: isEs ? 'Error' : 'Error',
         description: isEs ? 'No se pudo eliminar el disparador' : 'Failed to delete trigger',
-        variant: "destructive",
-      });
-    },
-  });
-
-  const createSenderMutation = useMutation({
-    mutationFn: async (data: { displayName: string; email: string }) => {
-      const res = await fetch('/api/admin/email-senders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error('Failed to create sender');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/email-senders'] });
-      setShowAddSenderDialog(false);
-      setNewSender({ displayName: '', email: '' });
-      toast({
-        title: isEs ? 'Creado' : 'Created',
-        description: isEs ? 'Remitente creado exitosamente' : 'Sender created successfully',
-      });
-    },
-    onError: () => {
-      toast({
-        title: isEs ? 'Error' : 'Error',
-        description: isEs ? 'No se pudo crear el remitente' : 'Failed to create sender',
-        variant: "destructive",
-      });
-    },
-  });
-
-  const deleteSenderMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await fetch(`/api/admin/email-senders/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete sender');
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/email-senders'] });
-      toast({
-        title: isEs ? 'Eliminado' : 'Deleted',
-        description: isEs ? 'Remitente eliminado' : 'Sender deleted',
-      });
-    },
-    onError: () => {
-      toast({
-        title: isEs ? 'Error' : 'Error',
-        description: isEs ? 'No se pudo eliminar el remitente' : 'Failed to delete sender',
-        variant: "destructive",
-      });
-    },
-  });
-
-  const setDefaultSenderMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await fetch(`/api/admin/email-senders/${id}/set-default`, { method: 'PATCH' });
-      if (!res.ok) throw new Error('Failed to set default sender');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/email-senders'] });
-      toast({
-        title: isEs ? 'Actualizado' : 'Updated',
-        description: isEs ? 'Remitente predeterminado actualizado' : 'Default sender updated',
-      });
-    },
-    onError: () => {
-      toast({
-        title: isEs ? 'Error' : 'Error',
-        description: isEs ? 'No se pudo actualizar el remitente' : 'Failed to update sender',
         variant: "destructive",
       });
     },
@@ -838,12 +669,6 @@ export default function AdminCommunications() {
     },
   });
 
-  const handleSaveConfig = () => {
-    if (config) {
-      saveConfigMutation.mutate(config);
-    }
-  };
-
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'sent':
@@ -875,7 +700,7 @@ export default function AdminCommunications() {
   };
 
   const ChannelFilterButtons = () => (
-    <div className="flex items-center gap-1 bg-muted rounded-lg p-1" data-testid="channel-filter">
+    <div className="flex max-w-full flex-wrap items-center gap-1 bg-muted rounded-lg p-1" data-testid="channel-filter">
       <Button
         variant={channelFilter === 'all' ? 'default' : 'ghost'}
         size="sm"
@@ -949,583 +774,41 @@ export default function AdminCommunications() {
             {isEs ? 'Gestiona email y WhatsApp: plantillas, campañas y disparadores' : 'Manage email & WhatsApp: templates, campaigns and triggers'}
           </p>
         </div>
-        <AdminServiceReadiness />
+        {showSettingsLink && <Link href="/admin/dashboard/communication-settings" className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent">
+          <Settings2 className="h-4 w-4" />{isEs ? "Preparación y ajustes técnicos" : "Readiness & technical settings"}
+        </Link>}
 
-        <Tabs defaultValue="inbox" className="space-y-4">
-          <TabsList className="grid grid-cols-7 w-full max-w-4xl">
-            <TabsTrigger value="inbox" className="gap-2">
+        <Tabs defaultValue={showInbox ? "inbox" : "templates"} className="space-y-4">
+          <TabsList className={`grid ${showInbox ? "grid-cols-6" : "grid-cols-5"} w-full max-w-4xl`}>
+            {showInbox && <TabsTrigger value="inbox" className="gap-2" aria-label={isEs ? "Bandeja" : "Inbox"}>
               <Mail className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Bandeja' : 'Inbox'}</span>
-            </TabsTrigger>
-            <TabsTrigger value="connection" className="gap-2">
-              <Plug className="w-4 h-4" />
-              <span className="hidden sm:inline">{isEs ? 'Conexión' : 'Connection'}</span>
-            </TabsTrigger>
-            <TabsTrigger value="templates" className="gap-2">
+            </TabsTrigger>}
+            <TabsTrigger value="templates" className="gap-2" aria-label={isEs ? "Plantillas" : "Templates"}>
               <FileText className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Plantillas' : 'Templates'}</span>
             </TabsTrigger>
-            <TabsTrigger value="campaigns" className="gap-2">
+            <TabsTrigger value="campaigns" className="gap-2" aria-label={isEs ? "Campañas" : "Campaigns"}>
               <Megaphone className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Campañas' : 'Campaigns'}</span>
             </TabsTrigger>
-            <TabsTrigger value="triggers" className="gap-2">
+            <TabsTrigger value="triggers" className="gap-2" aria-label={isEs ? "Comunicaciones automáticas" : "Automated Communications"}>
               <Zap className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Comunicaciones automáticas' : 'Automated Communications'}</span>
             </TabsTrigger>
-            <TabsTrigger value="logs" className="gap-2">
+            <TabsTrigger value="logs" className="gap-2" aria-label={isEs ? "Historial" : "Logs"}>
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Historial' : 'Logs'}</span>
             </TabsTrigger>
-            <TabsTrigger value="stats" className="gap-2">
+            <TabsTrigger value="stats" className="gap-2" aria-label={isEs ? "Estadísticas" : "Stats"}>
               <BarChart3 className="w-4 h-4" />
               <span className="hidden sm:inline">{isEs ? 'Estadísticas' : 'Stats'}</span>
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="inbox" className="space-y-4">
+          {showInbox && <TabsContent value="inbox" className="space-y-4">
             <EmailInbox />
-          </TabsContent>
-
-          <TabsContent value="connection" className="space-y-4">
-            <Card className="border-2 border-[hsl(var(--success)/.2)]">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-[hsl(var(--success)/.12)] rounded-xl">
-                      <MessageCircle className="w-8 h-8 text-[hsl(var(--success))]" />
-                    </div>
-                    <div>
-                      <CardTitle className="text-xl">WhatsApp</CardTitle>
-                      <CardDescription>
-                        {isEs ? 'Canal de mensajería WhatsApp vía Twilio' : 'WhatsApp messaging channel via Twilio'}
-                      </CardDescription>
-                    </div>
-                  </div>
-                  <Badge className="bg-[hsl(var(--action)/.12)] text-[hsl(var(--action))] py-1.5 px-3">
-                    <AlertTriangle className="w-4 h-4 mr-1.5" />
-                    {isEs ? 'Configuración Externa' : 'External Setup'}
-                  </Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="p-4 bg-[hsl(var(--success)/.08)] border border-[hsl(var(--success)/.25)] rounded-lg">
-                  <div className="flex items-start gap-3">
-                    <Info className="w-5 h-5 text-[hsl(var(--success))] mt-0.5" />
-                    <div>
-                      <p className="font-medium text-[hsl(var(--success))]">
-                        {isEs ? 'Plantillas de WhatsApp' : 'WhatsApp Templates'}
-                      </p>
-                      <p className="text-sm text-[hsl(var(--success))] mt-1">
-                        {isEs 
-                          ? 'Las plantillas de WhatsApp deben ser pre-aprobadas por Meta a través de la consola de Twilio. Crea las plantillas aquí y luego envíalas para aprobación en Twilio.'
-                          : 'WhatsApp templates must be pre-approved by Meta via the Twilio console. Create templates here, then submit them for approval in Twilio.'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <div className="grid gap-3 md:grid-cols-3">
-                  <div className="p-4 border rounded-lg text-center">
-                    <FileText className="w-6 h-6 mx-auto text-green-500 mb-2" />
-                    <p className="text-sm font-medium">{isEs ? 'Plantillas WA' : 'WA Templates'}</p>
-                    <p className="text-2xl font-bold text-green-600">
-                      {templates?.filter(t => t.channel === 'whatsapp').length || 0}
-                    </p>
-                  </div>
-                  <div className="p-4 border rounded-lg text-center">
-                    <Megaphone className="w-6 h-6 mx-auto text-green-500 mb-2" />
-                    <p className="text-sm font-medium">{isEs ? 'Campañas WA' : 'WA Campaigns'}</p>
-                    <p className="text-2xl font-bold text-green-600">
-                      {campaigns?.filter(c => c.channel === 'whatsapp').length || 0}
-                    </p>
-                  </div>
-                  <div className="p-4 border rounded-lg text-center">
-                    <Zap className="w-6 h-6 mx-auto text-green-500 mb-2" />
-                    <p className="text-sm font-medium">{isEs ? 'Disparadores WA' : 'WA Triggers'}</p>
-                    <p className="text-2xl font-bold text-green-600">
-                      {triggers?.filter(t => t.channel === 'whatsapp').length || 0}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-2 border-primary/20">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-destructive/10 rounded-xl">
-                      <svg className="w-8 h-8" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                        <path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z"/>
-                      </svg>
-                    </div>
-                    <div>
-                      <CardTitle className="text-xl">Gmail</CardTitle>
-                      <CardDescription>
-                        {isEs ? 'Integración de correo electrónico' : 'Email integration'}
-                        {gmailStatus?.primaryEmail && (
-                          <span className="ml-2 text-action">({gmailStatus.primaryEmail})</span>
-                        )}
-                      </CardDescription>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => refetchGmailStatus()}
-                      disabled={gmailStatusLoading}
-                      data-testid="button-refresh-gmail-status"
-                    >
-                      <RefreshCw className={`w-4 h-4 ${gmailStatusLoading ? 'animate-spin' : ''}`} />
-                    </Button>
-                    <Badge className="bg-[hsl(var(--action)/.12)] text-[hsl(var(--action))] py-1.5 px-3">
-                        <AlertTriangle className="w-4 h-4 mr-1.5" />
-                        {isEs ? 'Prueba en vivo no verificada' : 'Live proof unverified'}
-                    </Badge>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {gmailStatus?.isConnected ? (
-                  <div className="p-4 bg-[hsl(var(--action)/.08)] border border-[hsl(var(--action)/.25)] rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-[hsl(var(--action))] mt-0.5" />
-                      <div>
-                        <p className="font-medium text-[hsl(var(--action))]">
-                          {isEs ? 'Se detectó una cuenta, pero el envío en vivo no está verificado' : 'An account was detected, but live sending is unverified'}
-                        </p>
-                        <p className="text-sm text-[hsl(var(--action))] mt-1">
-                          {isEs 
-                            ? `Cuenta conectada: ${gmailStatus.primaryEmail}`
-                            : `Connected account: ${gmailStatus.primaryEmail}`}
-                        </p>
-                        {gmailStatus.sendAsAddresses.length > 1 && (
-                          <p className="text-sm text-[hsl(var(--action))] mt-1">
-                            {isEs 
-                              ? `${gmailStatus.sendAsAddresses.length} direcciones de envío disponibles`
-                              : `${gmailStatus.sendAsAddresses.length} send-as addresses available`}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-accent border border-border rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-primary mt-0.5" />
-                      <div>
-                        <p className="font-medium text-accent-foreground">
-                          {isEs ? 'Configuración requerida' : 'Configuration required'}
-                        </p>
-                        <p className="text-sm text-accent-foreground mt-1">
-                          {isEs 
-                            ? 'Conecta Gmail en la sección de integraciones de Replit para habilitar el envío de correos.'
-                            : 'Connect Gmail in the Replit integrations section to enable email sending.'}
-                        </p>
-                        {gmailStatus?.error && (
-                          <p className="text-xs text-red-600 mt-2">
-                            Error: {gmailStatus.error}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="border-t pt-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-semibold">{isEs ? 'Correos de Remitente Disponibles' : 'Available Sender Emails'}</h3>
-                    <Button 
-                      variant="outline" 
-                      size="sm"
-                      onClick={() => setShowAddSenderDialog(true)}
-                      data-testid="button-add-sender"
-                    >
-                      <Plus className="w-4 h-4 mr-2" />
-                      {isEs ? 'Agregar Correo' : 'Add Email'}
-                    </Button>
-                  </div>
-                  
-                  {sendersLoading ? (
-                    <div className="text-center py-4 text-slate-500">
-                      {isEs ? 'Cargando...' : 'Loading...'}
-                    </div>
-                  ) : emailSenders && emailSenders.length > 0 ? (
-                    <div className="space-y-2">
-                      {emailSenders.map((sender) => (
-                        <div 
-                          key={sender.id} 
-                          className={`flex items-center justify-between p-3 border rounded-lg ${sender.isDefault ? 'border-primary bg-primary/5' : ''}`}
-                          data-testid={`sender-row-${sender.id}`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className="p-2 bg-slate-100 rounded-lg">
-                              <Mail className="w-4 h-4 text-slate-600" />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{sender.displayName}</span>
-                                {sender.isDefault && (
-                                  <Badge className="bg-action/20 text-action text-xs">
-                                    <Star className="w-3 h-3 mr-1" />
-                                    {isEs ? 'Predeterminado' : 'Default'}
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="text-sm text-slate-500">{sender.email}</p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {!sender.isDefault && (
-                              <>
-                                <Button 
-                                  variant="ghost" 
-                                  size="sm"
-                                  onClick={() => setDefaultSenderMutation.mutate(sender.id)}
-                                  disabled={setDefaultSenderMutation.isPending}
-                                  data-testid={`button-set-default-${sender.id}`}
-                                >
-                                  <Star className="w-4 h-4" />
-                                </Button>
-                                <Button 
-                                  variant="ghost" 
-                                  size="sm"
-                                  onClick={() => deleteSenderMutation.mutate(sender.id)}
-                                  disabled={deleteSenderMutation.isPending}
-                                  className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                                  data-testid={`button-delete-sender-${sender.id}`}
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-center py-8 border-2 border-dashed rounded-lg">
-                      <Mail className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-                      <p className="text-slate-500">
-                        {isEs ? 'No hay correos de remitente configurados' : 'No sender emails configured'}
-                      </p>
-                      <Button 
-                        variant="outline" 
-                        size="sm"
-                        className="mt-2"
-                        onClick={() => setShowAddSenderDialog(true)}
-                      >
-                        <Plus className="w-4 h-4 mr-2" />
-                        {isEs ? 'Agregar el primero' : 'Add the first one'}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t pt-6">
-                  <h3 className="font-semibold mb-4">{isEs ? 'Categorías de Correo' : 'Email Categories'}</h3>
-                  <div className="grid gap-4 md:grid-cols-3">
-                    <div className="flex items-center justify-between p-4 border rounded-lg">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-blue-100 rounded-lg">
-                          <ShieldCheck className="w-5 h-5 text-blue-600" />
-                        </div>
-                        <div>
-                          <p className="font-medium">{isEs ? 'Funcionales' : 'Functional'}</p>
-                          <p className="text-xs text-slate-500">{isEs ? 'Contraseñas, verificación' : 'Passwords, verification'}</p>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={config?.functionalEmailsEnabled ?? true}
-                        onCheckedChange={(v) => setConfig(c => c ? {...c, functionalEmailsEnabled: v} : null)}
-                        data-testid="switch-functional-emails"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between p-4 border rounded-lg">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-green-100 rounded-lg">
-                          <Bell className="w-5 h-5 text-green-600" />
-                        </div>
-                        <div>
-                          <p className="font-medium">{isEs ? 'Transaccionales' : 'Transactional'}</p>
-                          <p className="text-xs text-slate-500">{isEs ? 'Cotizaciones, ofertas' : 'Quotes, bids'}</p>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={config?.transactionalEmailsEnabled ?? true}
-                        onCheckedChange={(v) => setConfig(c => c ? {...c, transactionalEmailsEnabled: v} : null)}
-                        data-testid="switch-transactional-emails"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between p-4 border rounded-lg">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-purple-100 rounded-lg">
-                          <Megaphone className="w-5 h-5 text-purple-600" />
-                        </div>
-                        <div>
-                          <p className="font-medium">Marketing</p>
-                          <p className="text-xs text-slate-500">{isEs ? 'Promociones, noticias' : 'Promotions, news'}</p>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={config?.marketingEmailsEnabled ?? false}
-                        onCheckedChange={(v) => setConfig(c => c ? {...c, marketingEmailsEnabled: v} : null)}
-                        data-testid="switch-marketing-emails"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-4">
-                  <Button 
-                    className="bg-primary hover:bg-primary/90"
-                    onClick={handleSaveConfig}
-                    disabled={saveConfigMutation.isPending}
-                    data-testid="button-save-email-config"
-                  >
-                    <Save className="w-4 h-4 mr-2" />
-                    {saveConfigMutation.isPending 
-                      ? (isEs ? 'Guardando...' : 'Saving...') 
-                      : (isEs ? 'Guardar Configuración' : 'Save Configuration')}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-2 border-green-500/20">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-green-100 rounded-xl">
-                      <MessageSquare className="w-8 h-8 text-green-600" />
-                    </div>
-                    <div>
-                      <CardTitle className="text-xl">WhatsApp</CardTitle>
-                      <CardDescription>
-                        {isEs ? 'Integración de mensajería via Twilio' : 'Messaging integration via Twilio'}
-                        {whatsappConfigData?.whatsappNumber && (
-                          <span className="ml-2 text-green-600">({whatsappConfigData.whatsappNumber})</span>
-                        )}
-                      </CardDescription>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => { refetchWaConfig(); refetchWaStatus(); }}
-                      disabled={waConfigLoading || waStatusLoading}
-                      data-testid="button-refresh-whatsapp-status"
-                    >
-                      <RefreshCw className={`w-4 h-4 ${(waConfigLoading || waStatusLoading) ? 'animate-spin' : ''}`} />
-                    </Button>
-                    <Badge className="bg-yellow-100 text-yellow-800 py-1.5 px-3">
-                      <AlertTriangle className="w-4 h-4 mr-1.5" />
-                      {isEs ? 'Prueba en vivo no verificada' : 'Live proof unverified'}
-                    </Badge>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {whatsappStatus?.isConnected ? (
-                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-amber-700 mt-0.5" />
-                      <div>
-                        <p className="font-medium text-amber-900">
-                          {isEs ? 'Credenciales detectadas; envío pausado hasta verificar la disponibilidad' : 'Credentials detected; sending remains paused until availability is verified'}
-                        </p>
-                        <p className="text-sm text-amber-900 mt-1">
-                          {isEs
-                            ? `Número configurado: ${whatsappConfigData?.whatsappNumber}`
-                            : `Configured number: ${whatsappConfigData?.whatsappNumber}`}
-                        </p>
-                        {whatsappStatus.accountSid && (
-                        <p className="text-sm text-amber-800 mt-1">
-                            Twilio Account: {whatsappStatus.accountSid.substring(0, 8)}...
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ) : whatsappConfigData?.isConfigured ? (
-                  <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-yellow-600 mt-0.5" />
-                      <div>
-                        <p className="font-medium text-yellow-800">
-                          {isEs ? 'Credenciales configuradas pero no se pudo conectar' : 'Credentials configured but connection failed'}
-                        </p>
-                        {whatsappStatus?.error && (
-                          <p className="text-xs text-red-600 mt-2">
-                            Error: {whatsappStatus.error}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div className="flex items-start gap-3">
-                      <Info className="w-5 h-5 text-blue-600 mt-0.5" />
-                      <div>
-                        <p className="font-medium text-blue-800">
-                          {isEs ? 'Configuración requerida' : 'Configuration required'}
-                        </p>
-                        <p className="text-sm text-blue-700 mt-1">
-                          {isEs
-                            ? 'Ingresa tus credenciales de Twilio para habilitar WhatsApp.'
-                            : 'Enter your Twilio credentials to enable WhatsApp.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="border-t pt-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-semibold">{isEs ? 'Credenciales de Twilio' : 'Twilio Credentials'}</h3>
-                    {!waEditing && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setWaForm({
-                            twilioAccountSid: '',
-                            twilioAuthToken: '',
-                            whatsappNumber: whatsappConfigData?.whatsappNumber || '',
-                          });
-                          setWaEditing(true);
-                        }}
-                        data-testid="button-edit-whatsapp-config"
-                      >
-                        <Edit2 className="w-4 h-4 mr-2" />
-                        {isEs ? 'Editar' : 'Edit'}
-                      </Button>
-                    )}
-                  </div>
-
-                  {waEditing ? (
-                    <div className="space-y-4">
-                      <div>
-                        <Label>{isEs ? 'Account SID de Twilio' : 'Twilio Account SID'}</Label>
-                        <Input
-                          type="text"
-                          value={waForm.twilioAccountSid}
-                          onChange={(e) => setWaForm(f => ({ ...f, twilioAccountSid: e.target.value }))}
-                          placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                          data-testid="input-twilio-account-sid"
-                        />
-                      </div>
-                      <div>
-                        <Label>{isEs ? 'Auth Token de Twilio' : 'Twilio Auth Token'}</Label>
-                        <Input
-                          type="password"
-                          value={waForm.twilioAuthToken}
-                          onChange={(e) => setWaForm(f => ({ ...f, twilioAuthToken: e.target.value }))}
-                          placeholder="••••••••••••••••••••••••••••••••"
-                          data-testid="input-twilio-auth-token"
-                        />
-                      </div>
-                      <div>
-                        <Label>{isEs ? 'Número de WhatsApp' : 'WhatsApp Number'}</Label>
-                        <Input
-                          type="text"
-                          value={waForm.whatsappNumber}
-                          onChange={(e) => setWaForm(f => ({ ...f, whatsappNumber: e.target.value }))}
-                          placeholder="+5215512345678"
-                          data-testid="input-whatsapp-number"
-                        />
-                        <p className="text-xs text-slate-500 mt-1">
-                          {isEs
-                            ? 'Número registrado en Twilio para WhatsApp Business (incluir código de país)'
-                            : 'Number registered with Twilio for WhatsApp Business (include country code)'}
-                        </p>
-                      </div>
-                      <div className="flex gap-2 justify-end">
-                        <Button variant="outline" onClick={() => setWaEditing(false)} data-testid="button-cancel-whatsapp-config">
-                          {isEs ? 'Cancelar' : 'Cancel'}
-                        </Button>
-                        <Button
-                          className="bg-green-600 hover:bg-green-700"
-                          disabled={saveWhatsappConfigMutation.isPending}
-                          onClick={() => {
-                            const data: Record<string, any> = {};
-                            if (waForm.twilioAccountSid) data.twilioAccountSid = waForm.twilioAccountSid;
-                            if (waForm.twilioAuthToken) data.twilioAuthToken = waForm.twilioAuthToken;
-                            if (waForm.whatsappNumber) data.whatsappNumber = waForm.whatsappNumber;
-                            data.isActive = true;
-                            saveWhatsappConfigMutation.mutate(data);
-                          }}
-                          data-testid="button-save-whatsapp-config"
-                        >
-                          <Save className="w-4 h-4 mr-2" />
-                          {saveWhatsappConfigMutation.isPending
-                            ? (isEs ? 'Guardando...' : 'Saving...')
-                            : (isEs ? 'Guardar' : 'Save')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between p-3 border rounded-lg">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-slate-100 rounded-lg">
-                            <Settings2 className="w-4 h-4 text-slate-600" />
-                          </div>
-                          <div>
-                            <p className="font-medium text-sm">Account SID</p>
-                            <p className="text-sm text-slate-500">
-                              {whatsappConfigData?.twilioAccountSid || (isEs ? 'No configurado' : 'Not configured')}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between p-3 border rounded-lg">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-slate-100 rounded-lg">
-                            <Phone className="w-4 h-4 text-slate-600" />
-                          </div>
-                          <div>
-                            <p className="font-medium text-sm">{isEs ? 'Número de WhatsApp' : 'WhatsApp Number'}</p>
-                            <p className="text-sm text-slate-500">
-                              {whatsappConfigData?.whatsappNumber || (isEs ? 'No configurado' : 'Not configured')}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t pt-6">
-                  <h3 className="font-semibold mb-3">{isEs ? 'Webhooks' : 'Webhooks'}</h3>
-                  <div className="space-y-2">
-                    <div className="p-3 bg-slate-50 border rounded-lg">
-                      <p className="text-xs font-medium text-slate-600 mb-1">{isEs ? 'URL de mensajes entrantes' : 'Inbound Messages URL'}</p>
-                      <code className="text-xs text-slate-800 break-all" data-testid="text-webhook-inbound-url">
-                        {typeof window !== 'undefined' ? `${window.location.origin}/api/webhooks/whatsapp/inbound` : '/api/webhooks/whatsapp/inbound'}
-                      </code>
-                    </div>
-                    <div className="p-3 bg-slate-50 border rounded-lg">
-                      <p className="text-xs font-medium text-slate-600 mb-1">{isEs ? 'URL de estado de entrega' : 'Delivery Status URL'}</p>
-                      <code className="text-xs text-slate-800 break-all" data-testid="text-webhook-status-url">
-                        {typeof window !== 'undefined' ? `${window.location.origin}/api/webhooks/whatsapp/status` : '/api/webhooks/whatsapp/status'}
-                      </code>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-2">
-                      {isEs
-                        ? 'Configura estas URLs en tu cuenta de Twilio para recibir mensajes y actualizaciones de estado.'
-                        : 'Configure these URLs in your Twilio account to receive messages and status updates.'}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
+          </TabsContent>}
 
           <TabsContent value="templates" className="space-y-4">
             <CommunicationsSystemPreviews />
@@ -1536,8 +819,8 @@ export default function AdminCommunications() {
             </p>
             <Card>
               <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0">
                     <CardTitle>{isEs ? 'Plantillas de Comunicación' : 'Communication Templates'}</CardTitle>
                     <CardDescription>
                       {isEs 
@@ -1545,7 +828,7 @@ export default function AdminCommunications() {
                         : 'Manage email and WhatsApp templates. Use {{variable}} for dynamic data.'}
                     </CardDescription>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <ChannelFilterButtons />
                     <Button 
                       className="bg-primary hover:bg-primary/90"
@@ -2431,66 +1714,6 @@ export default function AdminCommunications() {
                 {saveTriggerMutation.isPending 
                   ? (isEs ? 'Guardando...' : 'Saving...') 
                   : (isEs ? 'Guardar' : 'Save')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={showAddSenderDialog} onOpenChange={setShowAddSenderDialog}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{isEs ? 'Agregar Correo de Remitente' : 'Add Sender Email'}</DialogTitle>
-              <DialogDescription>
-                {isEs 
-                  ? 'Agrega un nuevo correo electrónico para enviar comunicaciones.'
-                  : 'Add a new email address to send communications from.'}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="new-sender-name">{isEs ? 'Nombre del Remitente' : 'Display Name'}</Label>
-                <Input
-                  id="new-sender-name"
-                  value={newSender.displayName}
-                  onChange={(e) => setNewSender(s => ({...s, displayName: e.target.value}))}
-                  placeholder={isEs ? 'Ej: Soporte U-Storage Go' : 'E.g., U-Storage Go Support'}
-                  data-testid="input-new-sender-name"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="new-sender-email">{isEs ? 'Correo Electrónico' : 'Email Address'}</Label>
-                <Input
-                  id="new-sender-email"
-                  type="email"
-                  value={newSender.email}
-                  onChange={(e) => setNewSender(s => ({...s, email: e.target.value}))}
-                  placeholder="correo@u-storage-go.com"
-                  data-testid="input-new-sender-email"
-                />
-                <p className="text-xs text-slate-500">
-                  {isEs 
-                    ? 'Debe ser un correo verificado en tu cuenta de Gmail.'
-                    : 'Must be a verified email in your Gmail account.'}
-                </p>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => {
-                setShowAddSenderDialog(false);
-                setNewSender({ displayName: '', email: '' });
-              }}>
-                {isEs ? 'Cancelar' : 'Cancel'}
-              </Button>
-              <Button
-                className="bg-primary hover:bg-primary/90"
-                onClick={() => createSenderMutation.mutate(newSender)}
-                disabled={createSenderMutation.isPending || !newSender.displayName || !newSender.email}
-                data-testid="button-submit-new-sender"
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                {createSenderMutation.isPending 
-                  ? (isEs ? 'Agregando...' : 'Adding...') 
-                  : (isEs ? 'Agregar Correo' : 'Add Email')}
               </Button>
             </DialogFooter>
           </DialogContent>

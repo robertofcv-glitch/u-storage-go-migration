@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { canAccessAdminPage } from "@shared/adminPageAccess";
+import { COMMUNICATION_SETTINGS_ROUTE, isLegacyCommunicationSettingsLink } from "@shared/communicationAccess";
 import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { roleDashboard } from "@/lib/authRedirect";
@@ -79,7 +80,10 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
   if (isAdminPage && !operatorAccess?.activePlatformRole && operatorAccess?.availablePlatformRoles?.length) {
     return <AdminRoleRecovery roles={operatorAccess.availablePlatformRoles} />;
   }
-  if (isAdminPage && !canAccessAdminPage(location, modulePermissions)) {
+  const accessLocation = location === "/admin/dashboard/communications" &&
+    isLegacyCommunicationSettingsLink(window.location.search, window.location.hash)
+    ? COMMUNICATION_SETTINGS_ROUTE : location;
+  if (isAdminPage && !canAccessAdminPage(accessLocation, modulePermissions)) {
     // Do not redirect back to a dashboard the role may also be unable to see.
     return <div role="alert" className="p-8">Access denied. Your workspace role cannot access this module.</div>;
   }

@@ -38,7 +38,7 @@ test("stable path identities distinguish executable paths, blocked legacy helper
   assert.match(auth, /app\.all\(path,[\s\S]*?status\(410\)/);
   const routes = await readFile("server/routes.ts", "utf8");
   assert.match(routes, /Historical bidding is read-only/);
-  assert.match(routes, /email-delivery-inventory", requireAdmin, requirePlatformPermission\("module:communications"\)/);
+  assert.match(routes, /email-delivery-inventory", requireAdmin, requireCommunicationAccess\("content"\)/);
 });
 
 test("custom definitions and enabled triggers never imply executable automation or change stored records", () => {

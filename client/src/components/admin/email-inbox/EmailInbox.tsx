@@ -4,16 +4,17 @@ import { useTranslation } from "react-i18next";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { hasPlatformPermission } from "../../../../../shared/platformAdmin";
+import { canManageCommunicationSettings } from "@shared/communicationAccess";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { AlertCircle, CheckCircle2, Mail, Plus, Settings2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Mail, Plus, X, ArrowUpRight, LockKeyhole } from "lucide-react";
 import { ConversationThread } from "./ConversationThread";
 import { InboxTicketList } from "./InboxTicketList";
-import { MailboxSettings } from "./MailboxSettings";
 import { MailboxStatusCards } from "./MailboxStatusCards";
 import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
 import { NewConversationDialog } from "./NewConversationDialog";
 import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxStaff, InboxTicket, InboxTicketPage, jsonRequest, MailboxStatus } from "./types";
+import { Link } from "wouter";
 
 type EnvironmentFilter = "all" | "production" | "development" | "unclassified";
 
@@ -29,7 +30,6 @@ export function EmailInbox() {
   const [assignment, setAssignment] = useState<"all" | "mine" | "unassigned">("all");
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [actionError, setActionError] = useState("");
@@ -90,13 +90,11 @@ export function EmailInbox() {
     : identity.data?.user?.effectivePermissions || [];
   const canLinkQuote = hasPlatformPermission(effectivePermissions, "module:quotes");
   const canLinkContact = hasPlatformPermission(effectivePermissions, "module:users");
+  const canManageSettings = canManageCommunicationSettings(effectivePermissions);
   const tickets = status?.storeReady ? ticketsQuery.data?.tickets ?? [] : [];
-  const releaseForGeneration = (_generation: number) => {
-    queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, "status"] });
-  };
   const queryFailure = statusQuery.isError || ticketsQuery.isError;
 
-  return <section className="space-y-4" aria-label={es ? "Bandeja de soporte por correo" : "Email support inbox"}>
+  return <section className="min-w-0 space-y-4 break-words [overflow-wrap:anywhere]" aria-label={es ? "Bandeja de soporte por correo" : "Email support inbox"}>
     <div className="workspace-hero !rounded-xl !px-5 !py-5">
       <div className="relative z-[1] flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
@@ -105,7 +103,13 @@ export function EmailInbox() {
           <p className="mt-1 max-w-xl text-sm text-white/75">{es ? "Respuestas de clientes, operación y notas internas en un solo hilo." : "Customer replies, operational messages and private staff notes in one thread."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => setSettingsOpen((value) => !value)}><Settings2 className="mr-2 h-4 w-4" />{es ? "Configuración" : "Settings"}</Button>
+          {canManageSettings
+            ? <Link href="/admin/dashboard/communication-settings" className="inline-flex h-10 items-center rounded-md border border-white/25 bg-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/20">
+                <ArrowUpRight className="mr-2 h-4 w-4" />{es ? "Ajustes técnicos" : "Technical settings"}
+              </Link>
+            : <span className="inline-flex items-center gap-2 rounded-md border border-white/20 bg-white/5 px-3 py-2 text-xs text-white/75">
+                <LockKeyhole className="h-3.5 w-3.5" />{es ? "Ajustes: propietario del sistema" : "Settings: system owner"}
+              </span>}
           <Button className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
         </div>
       </div>
@@ -113,7 +117,7 @@ export function EmailInbox() {
 
     {statusQuery.isLoading ? <div className="workspace-skeleton h-24 animate-pulse" /> : status && <MailboxStatusCards status={status} es={es} locale={locale} />}
 
-    {status && sharedStatus?.shared && !sharedStatus.storeReady && <div role="status" className="flex gap-3 rounded-xl border border-amber-700/25 bg-amber-700/[.07] p-4 text-sm">
+    {status && status.reason !== "production_only_paused" && sharedStatus?.shared && !sharedStatus.storeReady && <div role="status" className="flex gap-3 rounded-xl border border-amber-700/25 bg-amber-700/[.07] p-4 text-sm">
       <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />
       <div><p className="font-semibold text-amber-950">{es ? "Almacenamiento compartido pendiente" : "Shared ticket store is not ready"}</p>
         <p className="mt-1 text-amber-950/80">{es ? "La bandeja compartida está diseñada para conservar el mismo estado de tickets entre desarrollo y producción. El almacenamiento compartido aún no está listo; esta vista no confirma activación." : "This inbox is intended to keep one ticket state across development and production. The shared store is not ready yet; this view does not confirm activation."}</p></div>
@@ -121,22 +125,23 @@ export function EmailInbox() {
 
     {status && (!status.configured || !status.readEnabled || !status.readReady) && <div className="flex gap-3 rounded-xl border border-amber-700/25 bg-amber-700/[.07] p-4 text-sm">
       <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />
-      <div><p className="font-semibold text-amber-950">{es ? "El buzón permanece en pausa" : "Mailbox remains paused"}</p>
-        <p className="mt-1 text-amber-950/80">{status.reason === "prelaunch_paused"
-          ? (es ? "Modo previo al lanzamiento: la sincronización y el envío de Gmail están inactivos hasta aprobar el almacenamiento compartido de producción." : "Prelaunch mode: Gmail sync and sending are inactive until shared production storage is approved.")
-          : inboxReadinessExplanation(status.reason, es)} {es ? "La aceptación de Gmail no confirma entrega ni lectura." : "Gmail acceptance does not prove delivery or read."}</p></div>
+      <div><p className="font-semibold text-amber-950">{status.reason === "production_only_paused"
+        ? (es ? "Vista previa inactiva" : "Preview is inactive")
+        : (es ? "El buzón permanece en pausa" : "Mailbox remains paused")}</p>
+        <p className="mt-1 text-amber-950/80">{inboxReadinessExplanation(status.reason, es)} {es ? "La aceptación de Gmail no confirma entrega ni lectura." : "Gmail acceptance does not prove delivery or read."}</p></div>
     </div>}
     {status && !status.configured && <div className="rounded-xl border border-primary/20 bg-card p-4">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-        <div><p className="font-semibold">{es ? "Configuración del buzón pendiente" : "Mailbox setup is incomplete"}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{status?.reason === "production_only_paused"
-            ? inboxReadinessExplanation(status.reason, es)
-            : (es ? "No hay conversaciones de muestra. Completa las comprobaciones del buzón de producción antes de sincronizar." : "There are no sample conversations. Complete production mailbox checks before synchronizing.")}</p>
-          <ul className="mt-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-            {(es ? ["Buzón compartido y remitente U-Storage Go", "Verificar identidad y acceso de lectura", "Aislar vínculos por aplicación y entorno", "Definir etiqueta y fecha de corte"] : ["Shared mailbox and U-Storage Go sender", "Verify identity and read access", "Isolate bindings by app and environment", "Set Gmail label and import cutoff"]).map((step) => <li key={step} className="flex items-center gap-2"><CheckCircle2 className="h-3.5 w-3.5 text-primary" />{step}</li>)}
-          </ul>
+        <div><p className="font-semibold">{status.reason === "production_only_paused"
+          ? (es ? "Abre la aplicación publicada para usar la bandeja" : "Open the published app to use the inbox")
+          : (es ? "Configuración del buzón pendiente" : "Mailbox setup is incomplete")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{inboxReadinessExplanation(status.reason, es)}</p>
         </div>
-        <Button variant="outline" onClick={() => setSettingsOpen(true)}><Settings2 className="mr-2 h-4 w-4" />{es ? "Abrir configuración" : "Open setup"}</Button>
+        {status.reason === "production_only_paused"
+          ? <span className="max-w-xs text-xs text-muted-foreground">{es ? "La vista previa no accede a conversaciones ni Gmail." : "Preview does not access conversations or Gmail."}</span>
+          : canManageSettings
+          ? <Link href="/admin/dashboard/communication-settings" className="inline-flex h-9 items-center justify-center rounded-md border px-3 text-sm font-medium transition-colors hover:bg-accent">{es ? "Abrir ajustes" : "Open settings"}</Link>
+          : <p className="max-w-xs text-xs text-muted-foreground">{es ? "El propietario del sistema puede revisar los ajustes técnicos." : "The system owner can review technical settings."}</p>}
       </div>
     </div>}
 
@@ -147,17 +152,8 @@ export function EmailInbox() {
     {successMessage && <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-700/20 bg-emerald-700/[.06] p-3 text-sm text-emerald-900"><CheckCircle2 className="h-4 w-4" />{successMessage}<button className="ml-auto" onClick={() => setSuccessMessage("")} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
     {actionError && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span>{actionError}</span><button className="ml-auto" onClick={() => setActionError("")} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
 
-    {settingsOpen && <MailboxSettings
-      status={status}
-      onClose={() => setSettingsOpen(false)}
-      onSuccess={reportSuccess}
-      onError={reportError}
-      generalReleaseConfirmed={generalReleaseConfirmed}
-      onGeneralRelease={releaseForGeneration}
-    />}
-
     <Card className="overflow-hidden">
-      <CardContent className="grid min-h-[620px] p-0 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <CardContent className="grid min-h-[620px] min-w-0 grid-cols-1 p-0 lg:grid-cols-[320px_minmax(0,1fr)]">
         <InboxTicketList
           tickets={tickets}
           page={ticketsQuery.data}

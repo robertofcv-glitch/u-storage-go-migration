@@ -85,6 +85,7 @@ const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
 const AdminActivity = lazy(() => import("@/pages/admin/AdminActivity"));
 const AdminRatings = lazy(() => import("@/pages/admin/AdminRatings"));
 const AdminCommunications = lazy(() => import("@/pages/admin/AdminCommunications"));
+const AdminCommunicationSettings = lazy(() => import("@/pages/admin/AdminCommunicationSettings"));
 const AdminDatabase = lazy(() => import("@/pages/admin/AdminDatabase"));
 const AdminAIAgent = lazy(() => import("@/pages/admin/AdminAIAgent"));
 const AdminPricing = lazy(() => import("@/pages/admin/AdminPricing"));
@@ -186,6 +187,7 @@ function Router() {
               <Route path="/admin/dashboard/activity" component={AdminActivity} />
               <Route path="/admin/dashboard/ratings" component={AdminRatings} />
               <Route path="/admin/dashboard/communications" component={AdminCommunications} />
+               <Route path="/admin/dashboard/communication-settings" component={AdminCommunicationSettings} />
               <Route path="/admin/dashboard/database" component={AdminDatabase} />
               <Route path="/admin/dashboard/ai-agent" component={AdminAIAgent} />
               <Route path="/admin/dashboard/pricing" component={AdminPricing} />

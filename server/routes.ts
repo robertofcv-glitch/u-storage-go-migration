@@ -1,5 +1,7 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteTrackingLimit } from "./websiteAnalytics";
 import { blogActionHandler } from "./blogActionHandlers";
+import { requireCommunicationAccess } from "./communicationAuthorization";
+import { emailConfig as emailConfiguration } from "@shared/schema";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -328,7 +330,7 @@ export async function registerRoutes(
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
   app.post("/api/quotes/:id/link-user", isAuthenticated, lockQuoteDraft, finalizeQuote);
-  app.get("/api/admin/pre-quote-communications", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+  app.get("/api/admin/pre-quote-communications", requireAdmin, requireCommunicationAccess("content"), async (_req, res) => {
     try {
       res.set("Cache-Control", "no-store").json(await preQuoteAutomationStatus());
     } catch (error) {
@@ -357,9 +359,18 @@ export async function registerRoutes(
       res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Feature availability could not be checked" });
     }
   });
-  app.get("/api/admin/service-readiness", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+  app.get("/api/admin/service-readiness", requireAdmin, requireCommunicationAccess("settings"), async (_req, res) => {
     try { res.json(await getServiceReadiness()); }
     catch { res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Service readiness could not be checked" }); }
+  });
+  app.get("/api/admin/communication-readiness", requireAdmin, requireCommunicationAccess("settings"), async (_req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    try {
+      const { getCommunicationReadiness } = await import("./services/emailDeliveryInventory");
+      res.json(await getCommunicationReadiness());
+    } catch {
+      res.status(503).json({ message: "Communication readiness could not be verified" });
+    }
   });
   app.use(enforcePartnerSurface);
   app.use("/api", registerCompanyRouter());
@@ -371,6 +382,7 @@ export async function registerRoutes(
   app.use("/api", registerSupportInboxRouter());
   // New support mail has exactly one approved primary sender. Legacy sender
   // management cannot introduce aliases or bypass the inbox approval gates.
+  app.use("/api/admin/email-senders", requireAdmin, (req, res, next) => requireCommunicationAccess(req.method === "GET" ? "content" : "settings")(req, res, next));
   app.use("/api/admin/email-senders", (req, res, next) => {
     if (req.method === "GET") return next();
     res.status(409).json({ message: "Sender identity is managed by the approved dedicated mailbox switch. Additional aliases are not enabled." });
@@ -411,8 +423,11 @@ export async function registerRoutes(
   guardAdminModule("module:analytics", ["analytics"]);
   guardAdminModule("module:ratings", ["ratings", "rating-requests"]);
   guardAdminModule("module:activity", ["activity-logs"]);
-  guardAdminModule("module:communications", ["conversations", "email-campaigns", "email-config", "email-event-types", "email-logs", "email-senders", "email-stats", "email-templates", "email-triggers", "gmail-status", "translate-template"]);
-  guardAdminModule("module:whatsapp", ["whatsapp", "whatsapp-config", "whatsapp-status"]);
+  for (const prefix of ["conversations", "email-campaigns", "email-event-types", "email-logs", "email-stats", "email-templates", "email-triggers", "translate-template"])
+    app.use(`/api/admin/${prefix}`, requireAdmin, requireCommunicationAccess("content"));
+  for (const prefix of ["email-config", "gmail-status", "whatsapp-config", "whatsapp-status"])
+    app.use(`/api/admin/${prefix}`, requireAdmin, requireCommunicationAccess("settings"));
+  guardAdminModule("module:whatsapp", ["whatsapp"]);
   guardAdminModule("module:ai_agent", ["ai-agent", "ai-agent-config", "ai-config", "ai-models", "ai-pricing-prompts", "llm", "seed-ai-config"]);
   guardAdminModule("module:inventory", ["inventory-categories", "inventory-rooms", "category-keywords", "room-keywords", "preset-inventories", "preset-inventory-items", "truck-types"]);
   guardAdminModule("module:pricing", ["pricing-defaults", "pricing-formula-parameters", "pricing-templates"]);
@@ -9358,10 +9373,11 @@ Return [] if no items found. Return ONLY the JSON array.`;
   // ---------- EMAIL SENDERS ROUTES (Admin) ----------
 
   // Get all email senders
-  app.get("/api/admin/email-senders", requireAdmin, requirePlatformPermission("module:communications"), async (req: Request, res: Response) => {
+  app.get("/api/admin/email-senders", requireAdmin, requireCommunicationAccess("content"), async (req: Request, res: Response) => {
     try {
       const senders = await storage.getEmailSenders();
-      res.json(senders);
+      res.json(senders.filter(sender => sender.isActive && sender.email.toLowerCase() === SUPPORT_MAILBOX)
+        .map(sender => ({ ...sender, displayName: SUPPORT_SENDER_NAME })));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -9414,20 +9430,32 @@ Return [] if no items found. Return ONLY the JSON array.`;
   // ---------- EMAIL CONFIG ROUTES (Admin) ----------
 
   // Get email config
-  app.get("/api/admin/email-config", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.get("/api/admin/email-config", requireAdmin, requireCommunicationAccess("settings"), async (req: Request, res: Response) => {
     try {
-      const config = await storage.getEmailConfig();
-      res.json(config);
+      const [config] = await db.select().from(emailConfiguration).limit(1);
+      // Reading a relocated screen must not initialize or rewrite configuration.
+      if (!config) return res.status(404).json({ message: "Email policy has not been configured" });
+      res.set("Cache-Control", "private, no-store").json({
+        functionalEmailsEnabled: config.functionalEmailsEnabled,
+        transactionalEmailsEnabled: config.transactionalEmailsEnabled,
+        marketingEmailsEnabled: config.marketingEmailsEnabled,
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });
 
   // Update email config
-  app.put("/api/admin/email-config", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.put("/api/admin/email-config", requireAdmin, requireCommunicationAccess("settings"), async (req: Request, res: Response) => {
     try {
-      const config = await storage.updateEmailConfig({ ...req.body, senderName: SUPPORT_SENDER_NAME,
-        senderEmail: SUPPORT_MAILBOX, replyToEmail: SUPPORT_MAILBOX, isConfigured: false, providerSettings: null });
+      // A category-policy save cannot rewrite provider configuration, identity
+      // or readiness, and never changes the independently approved mailbox.
+      const policy = z.object({
+        functionalEmailsEnabled: z.boolean().optional(),
+        transactionalEmailsEnabled: z.boolean().optional(),
+        marketingEmailsEnabled: z.boolean().optional(),
+      }).strict().parse(req.body);
+      const config = await storage.updateEmailConfig(policy);
       res.json(config);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -9474,7 +9502,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
   });
 
   // ---------- EMAIL TEMPLATES ROUTES (Admin) ----------
-  app.get("/api/admin/email-delivery-inventory", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+  app.get("/api/admin/email-delivery-inventory", requireAdmin, requireCommunicationAccess("content"), async (_req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const { getEmailDeliveryInventory } = await import("./services/emailDeliveryInventory");
@@ -9483,7 +9511,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
       res.status(503).json({ code: "EMAIL_INVENTORY_UNAVAILABLE", message: "No se pudo verificar el inventario de comunicaciones." });
     }
   });
-  app.get("/api/admin/communication-previews", requireAdmin, requirePlatformPermission("module:communications"), async (req, res) => {
+  app.get("/api/admin/communication-previews", requireAdmin, requireCommunicationAccess("content"), async (req, res) => {
     const { communicationPreviews } = await import("./services/communicationPreviews");
     res.json(communicationPreviews(req.query.language === "en" ? "en" : "es", req.query.content === "minimal" ? "minimal" : "full"));
   });
