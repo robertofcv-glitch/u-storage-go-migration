@@ -5572,7 +5572,10 @@ export async function registerRoutes(
         const ancillary = await resolveAncillarySelection(tx, { ...intake, ...(body.addOnIds !== undefined ? { addOnIds: body.addOnIds } : {}),
           ...(body.addOnQuantities !== undefined ? { addOnQuantities: body.addOnQuantities } : {}) }, quote, true, body.reconfirmUnavailableIds);
         const previousAncillary = Object.keys(ancillary).length ? await ancillaryReviewContext(tx, quote) : null;
-        if (previousAncillary && (JSON.stringify((ancillary as any).finalReview?.ancillarySelections) !== JSON.stringify(quote.finalReview?.ancillarySelections)
+        // An older quote with no ancillary snapshot and no selected extras has
+        // the same scope as an explicit empty list. Hydration alone is not a
+        // pricing change; actual legacy add-on removals are still caught by IDs.
+        if (previousAncillary && (JSON.stringify((ancillary as any).finalReview?.ancillarySelections) !== JSON.stringify(quote.finalReview?.ancillarySelections ?? [])
           || JSON.stringify(previousAncillary.selected.map(s => s.id).sort()) !== JSON.stringify((ancillary as any).finalReview.ancillarySelections.map((s: any) => s.id).sort()))) {
           before.addOns = previousAncillary.selected;
           after.addOns = (ancillary as any).finalReview.ancillarySelections;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -21,7 +21,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets") } },
     cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get("/__ancillary", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-    `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/ancillaryBrowser.tsx")}"></script></body></html>`)));
+     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/ancillaryBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -54,6 +54,7 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       let catalogError = false, adminCatalogError = false, translationError = false, reorderError = false, ready = true, writes: any[] = [];
       const reorderWrites: any[] = [];
       let unavailableServices: "empty" | "inactive" | null = null;
+      let legacyCatalogRequests = 0;
       let savedQuote: any = { id: "fixture", updatedAt: "2026-01-01", quoteReviewVersion: 0,
         commercialStage: "under_review", workflowMode: "dispatch", fromAddress: "Fixture origin",
         toAddress: "Fixture destination", needsInsurance: true, quoteServices: [],
@@ -142,7 +143,10 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           }
           return route.fulfill({ json: { editable: true, quote: savedQuote } });
         }
-        if (p === "/api/services") return route.fulfill({ json: { services: [] } });
+         if (p === "/api/services") {
+           legacyCatalogRequests++;
+           return route.fulfill({ status: 503, json: { message: "Legacy catalog must not be needed for review" } });
+         }
         if (p.startsWith("/api/admin/services")) return route.fulfill({ json: { services: [] } });
         if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
         return route.fulfill({ json: {} });
@@ -451,6 +455,22 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       const dialog = page.getByRole("dialog");
       const insuranceChoice = dialog.getByRole("checkbox", { name: new RegExp(insurance) });
       assert.equal(await insuranceChoice.count(), 1);
+      assert.equal(await dialog.getByTestId("review-legacy-scope").count(), 0, "Fresh quotes have no empty historical panel");
+      assert.equal(await dialog.getByText(/Base services \(not extras|Servicios base \(no adicionales/).count(), 0);
+      const optional = dialog.getByTestId("review-optional-services");
+      await dialog.evaluate(async el => { await Promise.all(el.getAnimations().map(animation => animation.finished)); });
+      const optionalLayout = await optional.evaluate(el => {
+        const parent = el.parentElement!.getBoundingClientRect(), box = el.getBoundingClientRect();
+        return { parentWidth: parent.width, width: box.width, left: box.left, right: box.right, viewport: innerWidth };
+      });
+      assert.ok(Math.abs(optionalLayout.parentWidth - optionalLayout.width) < 2 && optionalLayout.left >= 0 && optionalLayout.right <= optionalLayout.viewport,
+        `Optional services use the full available width on desktop and mobile: ${JSON.stringify(optionalLayout)}`);
+      // A legacy service can share a label with a Finance option; IDs and scope
+      // must remain independent, including an inactive saved association.
+      const legacyLinks = [
+        { id: "saved-active-link", serviceId: "old-boxes", service: { id: "old-boxes", name: "Boxes", nameEs: "Cajas", active: true } },
+        { id: "saved-inactive-link", serviceId: "old-packing", service: { id: "old-packing", name: "Previously packed", nameEs: "Empaque anterior", active: false } },
+      ];
       await insuranceChoice.uncheck();
       await page.evaluate(() => window.dispatchEvent(new Event("ancillary-refetch")));
       assert.equal(await insuranceChoice.isChecked(), false);
@@ -459,13 +479,34 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await dialog.waitFor({ state: "hidden" });
       assert.deepEqual(writes.at(-1).addOnIds, []);
       assert.equal(writes.at(-1).intake.needsInsurance, false);
+      assert.equal(Object.hasOwn(writes.at(-1), "serviceIds"), false);
+      savedQuote.quoteServices = structuredClone(legacyLinks);
       await visit("mode=workspace");
       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
+      const history = page.getByTestId("review-legacy-scope");
+      await history.getByText(lang === "en" ? "Previously saved scope · Read only" : "Alcance guardado anteriormente · Solo lectura", { exact: true }).waitFor();
+      assert.match(await history.innerText(), lang === "en" ? /Previously packed/ : /Empaque anterior/);
+      assert.equal(await history.getByRole("checkbox").count(), 0);
+      assert.equal(await history.getByRole("spinbutton").count(), 0);
+      assert.equal(await page.getByText(/Pending changes|Cambios pendientes/).count(), 0, "Legacy hydration does not dirty the draft");
+      await page.getByRole("dialog").locator("textarea").first().fill("Unrelated customer notes");
+      await page.getByRole("dialog").getByRole("button", { name: /Save changes|Guardar cambios/, exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      assert.equal(Object.hasOwn(writes.at(-1), "serviceIds"), false, "Unrelated saves omit legacy scope");
+      assert.deepEqual(savedQuote.quoteServices, legacyLinks);
+      await visit("mode=workspace");
+      await page.getByRole("button", { name: /Open intake details|Abrir datos de intake/ }).click();
+      await history.waitFor();
+      assert.equal(await page.getByText(/Pending changes|Cambios pendientes/).count(), 0);
+      await history.scrollIntoViewIfNeeded();
+      await mkdir("generated-artifacts", { recursive: true });
+      await page.screenshot({ path: `generated-artifacts/review-services-${lang}.png`, animations: "disabled" });
       assert.equal(await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(insurance) }).isChecked(), false);
       await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(boxLabel) }).check();
       await page.getByRole("dialog").getByRole("button", { name: lang === "en" ? "Save changes" : "Guardar cambios", exact: true }).click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.deepEqual(writes.at(-1).addOnIds, ["ancillary-boxes"]);
+      assert.deepEqual(savedQuote.quoteServices, legacyLinks, "Selecting similarly named extras does not replace historical services");
       ready = true;
       await visit("mode=workspace");
       await page.getByRole("button", { name: lang === "en" ? "Open intake details" : "Abrir datos de intake", exact: true }).click();
@@ -505,6 +546,9 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
        await removeDialog.waitFor({ state: "hidden" });
        assert.deepEqual(writes.at(-1).addOnIds, []);
        assert.deepEqual(writes.at(-1).addOnQuantities, {});
+       assert.deepEqual(savedQuote.quoteServices, legacyLinks, "Quantity edits and explicit add-on removals preserve historical scope");
+       assert.equal(Object.hasOwn(writes.at(-1), "serviceIds"), false);
+       assert.equal(legacyCatalogRequests, 0, "The review editor never loads the active legacy catalog");
       // Current options and retained evidence have distinct states in the real editor.
       const baselineItems = structuredClone(items);
       const oldQuote = structuredClone(savedQuote);
@@ -546,15 +590,18 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
       await visit("mode=workspace");
       await page.getByRole("button", { name: /Open intake details|Abrir datos de intake/ }).click();
       await page.getByTestId("review-extras-empty").waitFor();
+      assert.equal(await page.getByTestId("review-legacy-scope").getByRole("listitem").count(), legacyLinks.length);
       assert.equal(await page.getByTestId("review-extra-choice").count(), 0);
       ready = false;
       await page.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
       await page.getByText(/Catalog setup is incomplete|La configuración del catálogo está incompleta/).waitFor();
+      assert.equal(await page.getByTestId("review-legacy-scope").getByRole("listitem").count(), legacyLinks.length);
       assert.equal(await page.getByTestId("review-extras-empty").count(), 0);
       assert.equal(await page.getByText(/four requests|cuatro solicitudes/).count(), 0);
       adminCatalogError = true;
       await page.getByRole("button", { name: /Refresh catalog|Actualizar catálogo/ }).click();
       await page.getByText(/Could not load the current catalog|No se pudo cargar el catálogo vigente/).waitFor();
+      assert.equal(await page.getByTestId("review-legacy-scope").getByRole("listitem").count(), legacyLinks.length, "Historical scope does not depend on catalog availability");
       assert.doesNotMatch(await page.getByRole("dialog").innerText(), /private_schema/);
       assert.equal(await page.getByRole("dialog").getByRole("button", { name: /^(Save changes|Guardar cambios)$/ }).isDisabled(), true);
       adminCatalogError = false; ready = true;

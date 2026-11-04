@@ -20,6 +20,17 @@ selector as apparently hardcoded.
 inactive/historical selections. Starting identities are compatibility history,
 not authority to offer an unconfigured or deactivated service.
 
+Commercial review uses Finance → Additional services as the only source for
+new optional-service choices. Previously saved base-catalog services remain
+read-only scope, separate from the moving estimate and current extras.
+
+**Why:** The owner approved removing the overlapping base-service selector
+because duplicate packing, unpacking and assembly options were confusing.
+
+**How to apply:** Do not translate historical base scope into current extras by
+name or make ordinary review saves edit those associations. Preserve inactive
+saved scope without offering legacy services as new selections.
+
 Reconfirmation of an unavailable saved selection preserves historical scope;
 it is not permission to include an unavailable service in a new priced offer.
 Keep stored activation separate from price readiness.
@@ -71,6 +82,12 @@ re-merging that older intent silently brings removed services back.
 **How to apply:** Keep one editable selection state and derive compatibility
 flags from it. Preserve unknown saved selections visibly for an explicit
 decision, and never infer alias identity from display labels.
+For genuinely empty historical scope, an absent ancillary snapshot and an
+explicit empty list must compare as unchanged; still compare saved association
+IDs so removing an old linked extra remains a material edit.
+
+**Why:** Normalizing an untouched old quote to an empty selection is not new
+scope and must not invalidate its moving estimate.
 
 Explain staff-facing setup status in terms of available actions, not an
 unexplained "compatibility mode" flag. Keep schema/migration diagnostics in

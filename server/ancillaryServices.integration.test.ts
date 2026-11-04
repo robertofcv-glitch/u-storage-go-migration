@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { addOns, quoteAddOns, activityLogs, adminPermissions, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches } from "@shared/schema";
+import { addOns, quoteAddOns, activityLogs, adminPermissions, freshLaunchState, platformRoleModules, platformRoles, quotes, userRoles, ustorageBranches, services, quoteServices, quoteActivityLog } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
@@ -210,6 +210,60 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       items: [{ id: "small", name: "Small", nameEs: "Chica", unitPrice: "12.34", active: true },
         { id: "large", name: "Large", nameEs: "Grande", unitPrice: "20.50", active: true }],
     }))).addOn;
+    // Review omits serviceIds: preserve complete historical associations, not
+    // merely IDs, even when a current Finance service has the same display name.
+    {
+      await pool.query(await readFile("migrations/0023_assisted_existing_storage.sql", "utf8"));
+      const legacy = await db.insert(services).values([
+        { name: catalogService.name, nameEs: catalogService.nameEs, description: "Saved base scope", active: true },
+        { name: "Inactive historical assembly", nameEs: "Armado histórico inactivo", description: "Saved inactive scope", active: false },
+      ]).returning();
+      const [legacyQuote] = await db.insert(quotes).values({
+        fromAddress: "Synthetic origin", toAddress: branch.address, homeSize: "studio", workflowMode: "dispatch",
+        storageBranchId: branch.id, storageBranchName: branch.name, storageMoveType: "into_storage", serviceMode: "branch_connected",
+        estimatedCost: "1000.00", estimatedCostHigh: "2000.00",
+      }).returning();
+      await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, legacyQuote.id));
+      const links = await db.insert(quoteServices).values(legacy.map(service => ({
+        quoteId: legacyQuote.id, serviceId: service.id, createdByAdminId: root.id, followUpOwnerId: root.id,
+      }))).returning();
+      const path = `/api/admin/quotes/${legacyQuote.id}`;
+      const exactLinks = async () => {
+        const current = await db.select().from(quoteServices).where(eq(quoteServices.quoteId, legacyQuote.id));
+        assert.deepEqual(current.sort((a, b) => a.id.localeCompare(b.id)), [...links].sort((a, b) => a.id.localeCompare(b.id)));
+        const reopened = (await ok(await request(path))).quote;
+        assert.deepEqual(reopened.quoteServices.map((item: any) => item.service.id).sort(), legacy.map(item => item.id).sort());
+        assert.equal(reopened.quoteServices.find((item: any) => item.service.id === legacy[1].id).service.active, false);
+        return reopened;
+      };
+      let current = await exactLinks();
+      const save = async (body: Record<string, unknown>) => {
+        const result = await ok(await request(`${path}/review-workspace`, "PATCH", {
+          expectedReviewVersion: current.quoteReviewVersion, ...body,
+        }));
+        assert.ok(!result.changes.includes("services"), "Omitted legacy state must not invent a scope edit");
+        current = await exactLinks();
+        return result;
+      };
+      const unchanged = await save({ addOnIds: [], addOnQuantities: {} });
+      assert.equal(unchanged.pricingImpact, false);
+      assert.equal(current.estimatedCost, "1000.00", "No-op saves do not invalidate the moving estimate");
+      await save({ intake: { contactName: "Corrected customer name" }, addOnIds: [], addOnQuantities: {} });
+      assert.equal(current.estimatedCost, "1000.00", "Contact edits do not invent legacy service changes");
+      await save({ intake: { clientNotes: "Confirmed scope" }, addOnIds: [], addOnQuantities: {} });
+      await save({ inventoryItems: [{ itemName: "Silla", quantity: 2 }] });
+      await save({ intake: { fromAddress: "Corrected synthetic origin", fromPlaceId: "synthetic-origin" } });
+      await save({ addOnIds: [catalogService.id], addOnQuantities: { [catalogService.id]: { small: 2 } } });
+      assert.equal(current.finalReview.ancillarySelections[0].id, catalogService.id);
+      await save({ addOnIds: [catalogService.id], addOnQuantities: { [catalogService.id]: { small: 4 } } });
+      await save({ addOnIds: [], addOnQuantities: {} });
+      const beforeRefresh = await db.select().from(quoteServices).where(eq(quoteServices.quoteId, legacyQuote.id));
+      await ok(await request(`${path}/addon-catalog`));
+      await exactLinks();
+      assert.deepEqual(await db.select().from(quoteServices).where(eq(quoteServices.quoteId, legacyQuote.id)), beforeRefresh);
+      const auditRows = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, legacyQuote.id));
+      assert.ok(auditRows.every(row => !(row.metadata as any)?.changes?.includes("services")));
+    }
     // Real /chat handler, synthetic provider transport only. Conflicting saved
     // instructions must lose to the latest customer catalog and UI selections.
     {

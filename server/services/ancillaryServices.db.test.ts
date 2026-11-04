@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
-import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions, truckTypes, cityTruckPricing } from "@shared/schema";
+import { addOns, ancillaryServiceConfig, quotes, users, userRoles, adminPermissions, inventoryItems, quoteAddOns, quoteOfferRevisions, truckTypes, cityTruckPricing, services, quoteServices } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewCatalog, resolveAncillarySelection, saveAncillaryConfiguration, persistAncillaryLinks, ancillaryReviewContext, validateAncillarySubmission } from "./ancillaryServices";
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
@@ -249,6 +249,13 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.ok(!(await project({ ...draft, estimatedCurrency: "USD" })).addOns.some(s => s.id === service.id));
   });
   await t.test("base recalculation excludes add-ons; fixed charges included once and request-only requires explicit amount", async () => {
+    const [legacyService] = await db.insert(services).values({
+      name: "Previously agreed packing", nameEs: "Empaque acordado anteriormente",
+      description: "Historical base scope, not a newly priced extra", active: false, basePrice: "999.99",
+    }).returning();
+    const [legacyLink] = await db.insert(quoteServices).values({
+      quoteId: q.id, serviceId: legacyService.id, createdByAdminId: actor,
+    }).returning();
     // A reviewed calculation uses configured pricing, never an invented truck.
     const [truck] = await db.insert(truckTypes).values({ name: "Synthetic ancillary truck", nameEs: "Camión sintético",
       capacityTons: "3.5", capacityKg: 3500, capacityM3: "25", baseRate: "1500",
@@ -294,6 +301,9 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     assert.equal(offer.snapshot!.ancillaryBreakdown.lines.find((s: any) => s.id === percent.id).percentageBase, "1000.00");
     assert.deepEqual(offer.snapshot!.ancillaryBreakdown.lines.find((s: any) => s.id === itemCatalog.id).itemQuantities, { s: 3, l: 2 });
     const original = JSON.stringify(offer.snapshot);
+    assert.deepEqual(offer.snapshot!.services, [{ id: legacyService.id, name: legacyService.name, nameEs: legacyService.nameEs }]);
+    assert.ok(!offer.snapshot!.ancillaryBreakdown.lines.some((line: any) => line.id === legacyService.id),
+      "Saved base services never acquire new ancillary charges");
     await sendFinalOffer(q.id, offer.id, actor, "en", (async () => ({ state: "accepted", id: "synthetic-provider-id" })) as any);
     await update(fixed.id, { active: false, fixedAmount: "999.99", name: "Changed after send" });
     await update(percent.id, { percentageRate: "99" });
@@ -311,6 +321,9 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
     await db.transaction(tx => assertFinalOfferCurrent(tx, q, offer.id));
     const saved = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) });
     assert.equal(JSON.stringify(saved!.snapshot), original, "sent historical commitment remains immutable");
+    assert.deepEqual(await db.select().from(quoteServices).where(eq(quoteServices.quoteId, q.id)), [legacyLink]);
+    assert.equal(saved!.amount, offer.amount);
+    assert.equal(saved!.deadline!.getTime(), offer.deadline!.getTime());
     const freshContext = await db.transaction(tx => finalReviewContext(tx, q));
     assert.equal(freshContext.checklist.scope, false, "new review detects changed catalog");
     await assert.rejects(storage.updateQuote(q.id, { addOnIds: [] }), /authorized versioned/);
