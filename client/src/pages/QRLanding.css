@@ -40,6 +40,12 @@
   margin: 0 auto;
 }
 
+.qr-home {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+}
+
 .qr-logo {
   display: block;
   width: clamp(220px, 19vw, 310px);

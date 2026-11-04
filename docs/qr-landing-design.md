@@ -1,8 +1,36 @@
-# QR holding page reference and verification
+# QR landing page reference and verification
 
-The permanent `/QR` page mirrors the existing reference at
-`https://u-storage-go.com.mx/QR`. It remains a coming-soon page with only a
-telephone action, not a quotation entry point.
+The permanent `/QR` page offers the public quotation journey and the existing
+telephone, WhatsApp and email destinations. Its reverse logo links to Home at
+`/` in the same tab, with a localized accessible home-link name and visible
+keyboard focus. Artwork, contact labels and layout remain unchanged.
+
+## Visitor-controlled contact drafts
+
+Both display languages use these Spanish drafts. Links open editable drafts,
+where supported by the visitor's apps; they do not send anything, request extra
+personal data or claim delivery.
+
+- WhatsApp recipient: `+52 55 4485 5947` (`https://wa.me/525544855947`).
+- WhatsApp text: “¡Hola, equipo U-Storage Go! 👋 Escaneé su QR y aquí estoy: listo para moverme, pero no para cargar el sofá 😅 ¿Me ayudan con mi mudanza?”
+- Email recipient: `hola@u-storage.com.mx`.
+- Email subject: “Del QR a mi próxima mudanza 🚚 | U-Storage Go”.
+- Email body:
+
+```text
+¡Hola, equipo U-Storage Go!
+
+Escaneé su QR y vine a dar el primer paso… porque el sofá no se va a mover solo 😅
+
+Me gustaría que me ayudaran a organizar mi mudanza. ¿Por dónde empezamos?
+
+¡Gracias!
+```
+
+Each field is encoded once using `encodeURIComponent`. Email line endings are
+CRLF per RFC 6068, including an empty line between paragraphs. WhatsApp retains
+`target="_blank"` and `rel="noopener noreferrer"`. Telephone remains
+`tel:8009660000`, separate from the WhatsApp recipient; quotation remains `/quote`.
 
 ## Artwork
 
@@ -17,7 +45,6 @@ telephone action, not a quotation entry point.
 - The reverse SVG logo is also checked in. No production artwork is fetched
   at runtime.
 
-The Spanish and English messaging was read directly from the reference.
 The shared i18n instance still controls language selection; this page does
 not introduce a separate persistence mechanism.
 
@@ -32,33 +59,39 @@ npm run build
 ```
 
 The browser check covers direct load and refresh for `/QR`, `/QR/`, `/qr`,
-`/qr/`, `/Qr`, `/qR/`, both languages, the shared telephone destination,
-loaded local images, focus styling, touch targets, no horizontal overflow,
-and the absence of navigation/quotation/WhatsApp actions. It records Spanish
-and English screenshots at 1280, 390 and 320 pixels under
+`/qr/`, `/Qr`, `/qR/`, both languages, exact decoded Spanish drafts and recipients,
+emoji/accent/punctuation round-trips, CRLF paragraph breaks, external-link
+protections, telephone and quotation links, action order, local artwork and its
+printed QR, metadata, focus styling, touch targets, reduced motion and enlarged
+text without horizontal overflow. It clicks the logo and activates it with Enter,
+verifying that Home actually renders in the same tab and language is preserved
+on return. It never activates the telephone, WhatsApp or email links.
+It records Spanish and English screenshots at 1280, 390 and 320 pixels under
 `generated-artifacts/qr-landing/`.
 
-### Task workspace limitation
+### Verification evidence
 
-On 2026-10-21 this task workspace did not contain the private prepared/rehearsed
-launch dataset. The normal `npm run dev:launch` command correctly refused
-to start, without falling back to the restored source database.
-
-For the presentation checks only, the existing workflow temporarily ran
-`npm run dev:client`, and the browser check ran with:
-
-```sh
-TEST_FRONTEND_ONLY=1 node scripts/check-qr-landing.mjs
-```
-
-This mode intercepts only the browser's unrelated pageview telemetry write,
-because the frontend-only server has no API. It separately reports any hosted
-Clerk development-network console failures; it does not mock authentication,
-page content or routing. The successful final run had no such provider errors.
-Backend-backed telemetry and signed-in behavior are not verified by this mode.
-The original guarded launch workflow configuration was restored after checking.
-
-Type checking, production build and all three viewport checks passed.
-The build retains existing large-chunk and server CommonJS/import.meta warnings.
-Reference and result screenshots remain in the ignored generated-artifacts
+On 2026-11-04, the browser check passed all three viewports against the running
+guarded `npm run dev:launch` preview, without frontend-only mode or authentication
+mocks. Type checking and the production build passed. The build retains existing
+large-chunk and server CommonJS/import.meta warnings. A full-page 390px preview
+was also visually checked. Screenshots remain in the ignored generated-artifacts
 directory. No publication, database changes or outbound activation were performed.
+
+### Owner spot-check after a separately approved release
+
+On a phone with WhatsApp and a configured mail app:
+
+1. Scan the printed QR or open `/QR`. Tap WhatsApp and confirm the conversation
+   is addressed to `+52 55 4485 5947`, with the complete Spanish text above,
+   including 👋 and 😅. Edit a word to confirm editability, then discard/back out
+   without sending.
+2. Tap email. Confirm `hola@u-storage.com.mx`, the exact subject (including 🚚),
+   and all four body paragraphs with blank lines. Edit, then discard without
+   sending.
+3. Switch the page to English and repeat: the labels change, the drafts stay
+   Spanish. Tap the logo and confirm Home opens in the same tab.
+
+Preview automation verified the rendered link contents and browser navigation,
+not native app launch/composition. App installation, browser handoff and mail-app
+configuration can affect device behavior; no native-device result is claimed.

@@ -5,8 +5,23 @@ import { SEO } from "@/components/SEO";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
 import "./QRLanding.css";
 
+// Contact drafts stay Spanish regardless of the visitor's display language.
+const whatsappDraft = "¡Hola, equipo U-Storage Go! 👋 Escaneé su QR y aquí estoy: listo para moverme, pero no para cargar el sofá 😅 ¿Me ayudan con mi mudanza?";
+const emailSubject = "Del QR a mi próxima mudanza 🚚 | U-Storage Go";
+const emailBody = `¡Hola, equipo U-Storage Go!
+
+Escaneé su QR y vine a dar el primer paso… porque el sofá no se va a mover solo 😅
+
+Me gustaría que me ayudaran a organizar mi mudanza. ¿Por dónde empezamos?
+
+¡Gracias!`;
+const whatsappHref = `https://wa.me/525544855947?text=${encodeURIComponent(whatsappDraft)}`;
+// RFC 6068 mailto bodies use CRLF line endings.
+const emailHref = `mailto:hola@u-storage.com.mx?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody.replace(/\n/g, "\r\n"))}`;
+
 const copy = {
   es: {
+    home: "U-Storage Go — Ir al inicio",
     description: "Cotiza tu mudanza o habla con el equipo de U-Storage Go.",
     languageLabel: "Cambiar idioma a inglés",
     eyebrow: "MUDANZAS CON UN EQUIPO REAL",
@@ -20,6 +35,7 @@ const copy = {
     vehicleAlt: "Camioneta de U-Storage Go, blanca, morada y naranja",
   },
   en: {
+    home: "U-Storage Go — Go to home",
     description: "Get a moving quote or talk with the U-Storage Go team.",
     languageLabel: "Switch language to Spanish",
     eyebrow: "MOVING WITH A REAL TEAM",
@@ -38,8 +54,6 @@ export default function QRLanding() {
   const { i18n } = useTranslation();
   const isSpanish = i18n.language.toLowerCase().startsWith("es");
   const text = isSpanish ? copy.es : copy.en;
-  const whatsappHref = "https://wa.me/525544855947";
-  const emailHref = "mailto:hola@u-storage.com.mx";
 
   const toggleLanguage = () => {
     void i18n.changeLanguage(isSpanish ? "en" : "es");
@@ -53,11 +67,13 @@ export default function QRLanding() {
     >
       <SEO title={text.heading} description={text.description} />
       <header className="qr-header">
-        <img
-          src="/brand/v1/logos/official-reverse.svg"
-          alt="U-Storage Go"
-          className="qr-logo"
-        />
+        <Link href="/" data-testid="qr-home" aria-label={text.home} className="qr-home qr-focus">
+          <img
+            src="/brand/v1/logos/official-reverse.svg"
+            alt="U-Storage Go"
+            className="qr-logo"
+          />
+        </Link>
         <button
           type="button"
           onClick={toggleLanguage}

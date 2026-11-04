@@ -18,6 +18,35 @@ const headings = {
   es: "Tu mudanza empieza aquí.",
   en: "Your move starts here.",
 };
+const whatsappDraft = "¡Hola, equipo U-Storage Go! 👋 Escaneé su QR y aquí estoy: listo para moverme, pero no para cargar el sofá 😅 ¿Me ayudan con mi mudanza?";
+const emailSubject = "Del QR a mi próxima mudanza 🚚 | U-Storage Go";
+const emailParagraphs = [
+  "¡Hola, equipo U-Storage Go!",
+  "Escaneé su QR y vine a dar el primer paso… porque el sofá no se va a mover solo 😅",
+  "Me gustaría que me ayudaran a organizar mi mudanza. ¿Por dónde empezamos?",
+  "¡Gracias!",
+];
+
+async function checkContactDrafts(page, language) {
+  const whatsapp = new URL(await page.getByTestId("qr-whatsapp").getAttribute("href"));
+  assert.equal(whatsapp.origin, "https://wa.me");
+  assert.equal(whatsapp.pathname, "/525544855947");
+  assert.deepEqual([...whatsapp.searchParams], [["text", whatsappDraft]], `${language}: exact Spanish WhatsApp draft after one decode`);
+  const email = new URL(await page.getByTestId("qr-email").getAttribute("href"));
+  assert.equal(email.protocol, "mailto:");
+  assert.equal(email.pathname, "hola@u-storage.com.mx");
+  assert.deepEqual([...email.searchParams], [
+    ["subject", emailSubject],
+    ["body", emailParagraphs.join("\r\n\r\n")],
+  ], `${language}: exact Spanish subject, emojis, accents and paragraph breaks after one decode`);
+  const home = page.getByTestId("qr-home");
+  assert.equal(await home.getAttribute("href"), "/");
+  assert.equal(await home.getAttribute("target"), null);
+  await page.getByRole("link", { name: language === "es" ? "U-Storage Go — Ir al inicio" : "U-Storage Go — Go to home", exact: true }).waitFor();
+  const box = await home.boundingBox();
+  assert.ok(box.width >= 48 && box.height >= 48, "home touch target");
+}
+
 const browser = await chromium.launch({
   executablePath: existsSync("/repl/tools/bin/chromium") ? "/repl/tools/bin/chromium" : undefined,
   headless: true,
@@ -73,10 +102,12 @@ try {
     const logo = page.locator('img[src="/brand/v1/logos/official-reverse.svg"]');
     await logo.evaluate((image) => image.decode());
     assert.ok(await logo.evaluate((image) => image.naturalWidth > 0));
+    await checkContactDrafts(page, "es");
     await page.screenshot({ path: `${screenshotDir}/qr-${width}-es.png`, fullPage: true });
     await page.getByRole("button", { name: "Cambiar idioma a inglés" }).click();
     await page.getByRole("heading", { name: headings.en, exact: true }).waitFor();
     assert.equal(await page.getByTestId("qr-landing").getAttribute("lang"), "en");
+    await checkContactDrafts(page, "en");
      assert.equal(await page.title(), "U-Storage Go");
     // The language choice remains shared through i18n on client-side route changes.
     await page.evaluate(() => {
@@ -98,15 +129,13 @@ try {
     assert.match(await page.getByTestId("qr-phone").innerText(), /800 966 0000/);
      assert.equal(await page.getByTestId("qr-quote").getAttribute("href"), "/quote");
      assert.equal(await page.getByTestId("qr-quote").getAttribute("target"), null);
-     assert.equal(await page.getByTestId("qr-whatsapp").getAttribute("href"), "https://wa.me/525544855947");
      assert.equal(await page.getByTestId("qr-whatsapp").getAttribute("target"), "_blank");
      assert.match(await page.getByTestId("qr-whatsapp").getAttribute("rel"), /noopener/);
      assert.match(await page.getByTestId("qr-whatsapp").getAttribute("rel"), /noreferrer/);
      assert.match(await page.getByTestId("qr-whatsapp").innerText(), /\+52 55 4485 5947/);
-     assert.equal(await page.getByTestId("qr-email").getAttribute("href"), "mailto:hola@u-storage.com.mx");
      assert.match(await page.getByTestId("qr-email").innerText(), /hola@u-storage\.com\.mx/);
      assert.equal(await page.getByTestId("qr-landing").locator("nav").count(), 1);
-     assert.deepEqual(await page.getByTestId("qr-landing").locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href"))), ["/quote", "tel:8009660000", "https://wa.me/525544855947", "mailto:hola@u-storage.com.mx"]);
+     assert.deepEqual(await page.getByTestId("qr-landing").locator("a").evaluateAll((links) => links.map((link) => link.dataset.testid)), ["qr-home", "qr-quote", "qr-phone", "qr-whatsapp", "qr-email"]);
      assert.doesNotMatch(await page.getByTestId("qr-landing").innerText(), /Próximamente|Coming soon/i);
      for (const name of ["description", "og:title", "og:description", "twitter:title", "twitter:description"]) {
        const content = await page.locator(`meta[name="${name}"], meta[property="${name}"]`).getAttribute("content");
@@ -116,6 +145,11 @@ try {
     assert.equal(artworkRequests.some((url) => new URL(url).hostname === "u-storage-go.com.mx"), false, "no runtime production artwork dependency");
      // Real keyboard traversal follows visual action order; don't activate native apps.
      await page.getByTestId("qr-landing").getByRole("button").focus();
+     await page.keyboard.press("Shift+Tab");
+     assert.equal(await page.getByTestId("qr-home").evaluate((el) => el === document.activeElement), true);
+     assert.equal(await page.getByTestId("qr-home").evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
+     await page.keyboard.press("Tab");
+     assert.equal(await page.getByTestId("qr-landing").getByRole("button").evaluate((el) => el === document.activeElement), true);
      for (const id of ["qr-quote", "qr-phone", "qr-whatsapp", "qr-email"]) {
        await page.keyboard.press("Tab");
        assert.equal(await page.getByTestId(id).evaluate((el) => el === document.activeElement), true);
@@ -148,9 +182,26 @@ try {
        }, originalStyles);
        if (lang === "en") await page.getByTestId("qr-landing").getByRole("button").click();
      }
-    assert.deepEqual(errors, [], `browser errors at ${width}`);
+     // Activate only internal navigation, never contact apps or calls.
+     for (const language of ["es", "en"]) {
+       if (language === "en") await page.getByTestId("qr-landing").getByRole("button").click();
+       if (language === "es") {
+         await page.getByTestId("qr-home").click();
+       } else {
+         await page.getByTestId("qr-home").focus();
+         await page.keyboard.press("Enter");
+       }
+       await page.waitForURL((url) => url.pathname === "/");
+       await page.getByTestId("text-hero-brand").waitFor();
+       assert.equal(await page.getByTestId("qr-landing").count(), 0, "Home really rendered");
+       assert.equal(page.context().pages().length, 1, "home opens in the same tab");
+       await page.goBack();
+       await page.getByTestId("qr-landing").waitFor();
+       assert.equal(await page.getByTestId("qr-landing").getAttribute("lang"), language, "home navigation preserves language");
+     }
+     assert.deepEqual(errors, [], `browser errors at ${width}`);
     if (providerErrors.length) console.warn(`NOTE ${providerErrors.length} external Clerk development network errors at ${width}; hosted auth is outside this frontend-only check.`);
-     console.log(`PASS QR aliases/refresh, languages, local artwork/QR, launched metadata, four destinations, touch targets, keyboard focus, reduced motion and enlarged text: ${width}px`);
+     console.log(`PASS QR aliases/refresh, both Spanish drafts in both languages, local artwork/QR, metadata, contact destinations, same-tab Home click/keyboard navigation, touch targets, keyboard focus, reduced motion and enlarged text: ${width}px`);
     await page.close();
   }
 } finally {
