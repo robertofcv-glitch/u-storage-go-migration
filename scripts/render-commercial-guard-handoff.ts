@@ -104,7 +104,10 @@ ${objects.map(({ source, sql }) => ` -- Existing reviewed source: migrations/${s
 END
 $guard_repair$;
 
-SELECT 'SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM' AS repair_status;
+SELECT CASE WHEN EXISTS (${verify})
+ THEN 'NOT_INSTALLED_SELECT_AND_RUN_THE_COMPLETE_BATCH'
+ ELSE 'SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM'
+END AS repair_status;
 `;
 const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -116,9 +119,9 @@ The owner chose to proceed without a confirmed backup or another disposable test
 Recovery availability remains unverified. This batch restores database functions and triggers; it does not edit existing quote records.</aside>
 <h2>1. Run the complete batch once</h2>
 <ol><li>Open <strong>Database → Production → My Data → SQL console</strong>.</li>
-<li>Copy the entire batch below, replace the earlier check in the editor, and run the complete selection once. Do not run fragments.</li>
+<li>Copy the entire batch below and replace the earlier check in the editor. Click inside the editor and press Command+A on Mac or Ctrl+A on Windows/Linux to select every line, then run the complete selection once. Do not run just the statement containing the cursor.</li>
 <li>If an error appears, stop and share only the error. Do not disable guards, retry individual statements, or change the batch.</li>
-<li>The expected result is <code>SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM</code>.</li></ol>
+<li>The expected result is <code>SAFEGUARDS_INSTALLED_TEST_ONE_REVIEW_CLAIM</code>. This result now checks the required functions and enabled triggers. If only the final check runs while safeguards are missing, it returns <code>NOT_INSTALLED_SELECT_AND_RUN_THE_COMPLETE_BATCH</code>, not a success message.</li></ol>
 <p>All object changes are inside one atomic statement. An installation error rolls them all back.
 The batch rejects incompatible column prerequisites and existing guard functions rather than overwriting an unknown installation.
 A repeated run after success intentionally stops without overwriting anything.</p>

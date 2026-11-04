@@ -60,6 +60,18 @@ Use the reviewed final definitions and dependency order; never add production
 connection runners, deployment DDL or startup hooks. Schema-generated fixtures
 do not substitute for a persisted, authorized stage change on the actual target.
 
+A manual SQL console success result must calculate actual postconditions, not
+return an unconditional success label.
+
+**Why:** A console displayed the expected label while independent production
+inspection still reported missing safeguards. A final status SELECT can run
+independently of the preceding repair, so its text alone proves nothing.
+
+**How to apply:** Make the final read-only query inspect required objects. Give
+explicit select-all instructions for multi-statement console batches. If the
+primary-console result and a replica inspection disagree, distinguish target
+identity and replication visibility before declaring either success or failure.
+
 Compare the workspace development database, isolated launch-preview database,
 and production separately before approving publishing schema changes.
 
