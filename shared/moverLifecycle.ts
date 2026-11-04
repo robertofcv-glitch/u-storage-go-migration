@@ -38,8 +38,8 @@ export function nextMoverLifecycle(status: string | null, action: MoverAction): 
   if (!rule || !rule.from.includes(current as MoverLifecycle)) throw new Error("Invalid lifecycle transition");
   return rule.to;
 }
-export type ReadinessState = "ready" | "blocked" | "unknown" | "unavailable";
-export type ReadinessDimension = { state: ReadinessState; reasons: string[] };
+export type ReadinessState = "ready" | "blocked" | "unknown" | "unavailable" | "excepted";
+export type ReadinessDimension = { state: ReadinessState; reasons: string[]; evidenceState?: ReadinessState };
 const dimension = (value: boolean | null | undefined, reason: string): ReadinessDimension =>
   ({ state: value === undefined ? "unavailable" : value === null ? "unknown" : value ? "ready" : "blocked",
     reasons: value === true ? [] : [reason] });
@@ -51,6 +51,7 @@ export function evaluateMoverReadiness(input: {
   participation: boolean | null | undefined;
   technicalReady: boolean | null | undefined;
   jobFit: boolean | null | undefined;
+  administrativeException?: boolean;
 }) {
   const lifecycle = moverLifecycle(input.status);
   const dimensions = {
@@ -61,6 +62,16 @@ export function evaluateMoverReadiness(input: {
     technicalReadiness: dimension(input.technicalReady, "resources_not_ready"),
     jobFit: dimension(input.jobFit, "job_fit_not_verified"),
   };
+  if (input.administrativeException && lifecycle === "active" && input.companyActive === true) {
+    // Display the company-level exception without replacing raw evidence or
+    // claiming job-specific dispatchability.
+    for (const key of ["profileCompletion", "documentCompliance"] as const) {
+      if (dimensions[key].state !== "ready") dimensions[key] = {
+        state: "excepted", evidenceState: dimensions[key].state,
+        reasons: ["administrative_activation_exception", ...dimensions[key].reasons],
+      };
+    }
+  }
   return { lifecycle, label: lifecycleLabels[lifecycle], dimensions,
     dispatchable: Object.values(dimensions).every(value => value.state === "ready"),
     reasons: Object.values(dimensions).flatMap(value => value.reasons) };

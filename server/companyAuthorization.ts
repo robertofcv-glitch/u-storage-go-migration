@@ -5,6 +5,7 @@ import { moverProfiles, partnerCompanyMemberships, companyMemberships, companies
 import { getActiveUserId } from "./authMiddleware";
 import { partnerPermissionsForRole, partnerProfileAccessRevoked, type PartnerPermission } from "@shared/partnerAccess";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 
 export type CompanyPermission = PartnerPermission;
 
@@ -83,17 +84,13 @@ export function requireCompanyPermission(permission: CompanyPermission) {
       if (["suspended", "inactive", "deactivated"].includes(active.company.partnerStatus || "")) {
         return res.status(403).json({ message: "This company is not active" });
       }
-      const operatingOverride = active.company.partnerStatus === "active" && active.company.operatingToolsOverride === true;
-      if (!operatingOverride && ["own:read", "assigned-jobs:read"].includes(permission) && active.company.partnerStatus !== "active")
-        return res.status(403).json({ message: "Operational access requires an active approved company" });
-      if (!operatingOverride && ["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") &&
-          !["company:read", "company:manage"].includes(permission)) {
-        return res.status(403).json({ message: "This company must be approved before using operational tools" });
-      }
-      if (!operatingOverride && ["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission) &&
-          active.company.onboardingComplete !== true) {
-        return res.status(403).json({ message: "Complete the company onboarding profile before using operational tools" });
-      }
+      const operationalAccess = companyOperationalAccess(active.company);
+      const operational = ["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission);
+      if ((operational && !operationalAccess.allowed) ||
+          (permission === "members:manage" && active.company.partnerStatus !== "active"))
+        return res.status(403).json({ code: operationalAccess.code, message: operationalAccess.code === "PROFILE_COMPLETION_REQUIRED"
+          ? "Confirm profile completion or ask Operations to confirm the administrative activation exception"
+          : "This company must be active before using operational tools" });
       const allowed = permissionsForRole(active.membership.role).includes(permission);
       if (!allowed) return res.status(403).json({ message: "Insufficient company permissions" });
       (req as any).company = active.company;

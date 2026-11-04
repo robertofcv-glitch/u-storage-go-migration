@@ -26,6 +26,16 @@ flow.. not a new thing”.
 decision; turning activation off deactivates the partner. Keep technical failures,
 suspended identities and job-specific/financial safeguards explicit.
 
+As of 2026-11-04, the user says U-Storage Go is the only moving partner in
+production. Work on the current activation incident must reuse that existing
+company, not create a duplicate or expand into third-party onboarding.
+
+**Why:** The user explicitly clarified the live business context and scope.
+
+**How to apply:** Resolve the existing identity before any approved live action.
+Keep generic authorization for all Movers; never use the company name as an
+authorization exception. Do not deactivate the live partner as a test.
+
 **Why:** These are the owner's explicit answers when choosing the governing policies for this redesign.
 
 **How to apply:** Enforce waiver authority on the server and keep waived requirements distinct from approved evidence. Do not require a ready fleet merely to approve a company, and do not expose an approved company as dispatchable without job-specific readiness. Do not infer permission to execute payouts or invent compensation/commission formulas.

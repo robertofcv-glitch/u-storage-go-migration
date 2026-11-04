@@ -25,7 +25,7 @@ export const moverWorkspaceProfileInput = z.object({
 }).strict().refine(value => Object.keys(value).length > 0, "No profile changes");
 
 export class MoverWorkspaceError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
 async function profileProjection(executor: any = db) {

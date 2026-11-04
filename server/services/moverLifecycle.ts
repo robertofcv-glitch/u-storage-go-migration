@@ -2,16 +2,16 @@ import { and, desc, eq, getTableColumns, getTableName, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { companies, moverProfiles, moverLifecycleEvents, moverDocumentWaiverEvents, partnerStatusHistory,
-  users, userRoles, platformRoles, platformRoleModules, documentTypes, partnerDocuments,
+  documentTypes,
   partnerVehicles, partnerCrews, partnerParticipation } from "@shared/schema";
 import { evaluateMoverReadiness, moverLifecycle, nextMoverLifecycle, lifecycleProjection, MOVER_ACTIONS } from "@shared/moverLifecycle";
-import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
 import { companyProfileSetup } from "@shared/companyProfileSetup";
-import { isRetiredPlatformRole } from "../platformRoleRetirement";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 import { scopedDocumentWaiver, onboardingProjection } from "./moverOnboarding";
+import { moverAuthority } from "../platformAccessPolicy";
 
 export class MoverLifecycleError extends Error {
-  constructor(message: string, public status = 409) { super(message); }
+  constructor(message: string, public status = 409, public code = "LIFECYCLE_CONFLICT") { super(message); }
 }
 export type MoverActor = { userId: string; role?: string | null; impersonating?: boolean };
 export const lifecycleInput = z.object({
@@ -53,24 +53,11 @@ export async function lockMoverLifecycle(tx: any, id: string) {
 /** Lock the live authority rows through commit. Missing definitions never grant access.
  * No legacy document-review flag, company module or impersonated identity is a waiver grant. */
 export async function requireMoverAuthority(tx: any, actor: MoverActor, waiver = false, administrativeActivation = false) {
-  if (actor.impersonating) throw new MoverLifecycleError("Non-impersonating administrator required", 403);
-  const [user] = await tx.select().from(users).where(eq(users.id, actor.userId)).for("share");
-  const roles = await tx.select().from(userRoles).where(eq(userRoles.userId, actor.userId)).for("share");
-  if (!user?.isActive) throw new MoverLifecycleError("Active administrator required", 403);
-  const assigned = roles.filter((r: any) => r.isActive === true).map((r: any) => r.role);
-  const selected = actor.role ?? (assigned.includes("super_admin") ? "super_admin" : null);
-  if (!selected || !assigned.includes(selected)) throw new MoverLifecycleError("Current lifecycle authority required", 403);
-  const [definition] = await tx.select().from(platformRoles).where(eq(platformRoles.slug, selected)).for("share");
-  if (!definition?.isActive || await isRetiredPlatformRole(tx, definition.id))
-    throw new MoverLifecycleError("Active permission definition required", 403);
-  const modules = await tx.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, definition.id)).for("share");
-  const keys = modules.map((m: any) => m.moduleKey);
-  const superadmin = selected === "super_admin" && keys.length === 1 && keys[0] === "*";
-  if (!superadmin && (waiver || keys.some((key: string) => !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(key)) ||
-      keys.includes("module:role_management") || !(administrativeActivation
-        ? keys.includes("module:companies")
-        : keys.includes(PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE))))
-    throw new MoverLifecycleError(waiver ? "Only a current superadmin can change document waivers" : "Lifecycle permission required", 403);
+  const decision = await moverAuthority(tx, actor, waiver ? "document_waiver" : administrativeActivation ? "activation" : "lifecycle");
+  if (!decision.allowed) throw new MoverLifecycleError(
+    decision.code === "ACTIVATION_IMPERSONATION_DENIED" ? "Non-impersonating administrator required" :
+      waiver ? "Only a current superadmin with an active definition can change document waivers" : "Lifecycle permission/authority or active definition required",
+    403, decision.code);
 }
 export async function lifecycleHistory(id: string, tx: any = db) {
   const available = await moverLifecycleSchemaReady(tx);
@@ -167,14 +154,17 @@ export async function moverReadiness(id: string) {
     const staff = resourcesAvailable ? await tx.select({ id: partnerCrews.id }).from(partnerCrews)
       .where(and(eq(partnerCrews.moverProfileId, id), eq(partnerCrews.isActive, true))) : [];
     const base = { status: profile.partnerStatus, companyActive: company ? company.isActive && ["partner", "both"].includes(company.classification) : true,
-      profileComplete: companyProfileSetup(profile).complete, documentsCompliant: documents.compliant,
+       profileComplete: companyProfileSetup(profile).complete, documentsCompliant: documents.compliant,
+       administrativeException: companyOperationalAccess(profile).exception,
       // Presence is necessary, not sufficient technical evidence. Capacity,
       // personnel qualifications and resource documents need resource review.
       technicalReady: resourcesAvailable ? vehicles.length > 0 && staff.length > 0 ? null : false : undefined, jobFit: null };
     return { ...evaluateMoverReadiness({ ...base, participation: settings ? settings.enabled : participationAvailable ? null : undefined }),
       methods: Object.fromEntries(["directAllocation", "bidding"].map(method => [method,
         evaluateMoverReadiness({ ...base, participation: settings ? settings.enabled && settings[method as "bidding" | "directAllocation"] : participationAvailable ? null : undefined })])),
-      documents, resources: { available: resourcesAvailable, activeVehicles: resourcesAvailable ? vehicles.length : null, activeStaff: resourcesAvailable ? staff.length : null },
+       operationalAccess: companyOperationalAccess(profile, !!company && company.isActive && ["partner", "both"].includes(company.classification)),
+       evidence: { profileComplete: base.profileComplete, documentsCompliant: documents.compliant },
+       documents, resources: { available: resourcesAvailable, activeVehicles: resourcesAvailable ? vehicles.length : null, activeStaff: resourcesAvailable ? staff.length : null },
       history: await lifecycleHistory(id, tx) };
   });
 }

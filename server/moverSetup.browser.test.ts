@@ -15,7 +15,8 @@ import { registerCompanyRouter } from "./companyRouter";
 import { enforcePartnerSurface } from "./partnerTeamRouter";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { companyInvitationTransport } from "./services/companyInvitationDelivery";
-import { authIdentities, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users } from "@shared/schema";
+import { authIdentities, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users, userRoles } from "@shared/schema";
+import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
 
 test("owner completes missing and stale profiles, explicitly retries admin invitation, and keeps company scope in both languages", { timeout: 240_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "false";
@@ -23,6 +24,9 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
   await db.execute(sql.raw(await readFile("migrations/admin_deletion_operations.sql", "utf8")));
   const owner = randomUUID(), recipient = randomUUID(), viewer = randomUUID();
   const company = randomUUID(), other = randomUUID();
+  const administrator = randomUUID();
+  await db.insert(users).values({ id: administrator, email: "activation-browser@example.test", isActive: true });
+  await db.insert(userRoles).values({ userId: administrator, role: "operations" });
   for (const id of [owner, recipient, viewer]) {
     await db.insert(users).values({ id, email: `${id}@example.test`, isActive: true });
     await db.insert(authIdentities).values({ userId: id, subject: `fixture-${id}`, initialVerifiedEmail: `${id}@example.test` });
@@ -65,6 +69,7 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     return res.json([]);
   });
   app.use("/api", registerCompanyRouter());
+  app.use("/api", registerOperationsPartnersRouter());
   const { createServer: createVite } = await import("vite");
   const context = path.resolve("client/src/pages/mover/MoverSetup.browser.context.tsx");
   const vite = await createVite({
@@ -282,6 +287,37 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
       await page.getByText(es ? "Configuración de personal operativo requerida" : "Operational personnel setup required", { exact: true }).waitFor();
       assert.equal(await page.getByRole("button", { name: es ? "Enviar invitación" : "Send invitation", exact: true }).isDisabled(), true);
     }
+    // Real administrative command on an Active, valid but unconfirmed profile.
+    // The company page/fleet notice must recognize the stored exception after
+    // reload, without an owner resaving the profile.
+    await db.update(moverProfiles).set({ onboardingComplete: false }).where(eq(moverProfiles.id, other));
+    await db.execute(sql.raw(await readFile("migrations/0069_mover_lifecycle.sql", "utf8")));
+    await page.setExtraHTTPHeaders({ "x-test-user": owner });
+    await page.goto(`${base}/mover/dashboard/fleet?partnerCompany=${other}&language=en`);
+    await page.getByText(/The profile meets the requirements/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Add vehicle", exact: true }).isDisabled(), true);
+    const lifecycleUrl = `${base}/api/admin/operations/partners/${other}/lifecycle`;
+    const initialActivation = await page.request.get(lifecycleUrl, { headers: { "x-test-user": administrator } });
+    assert.equal(initialActivation.status(), 200);
+    const initialState = await initialActivation.json();
+    assert.equal(initialState.activation.enabled, true);
+    assert.equal(initialState.activation.bypassed, false);
+    assert.equal(initialState.capabilities.canActivate, true);
+    const confirmation = await page.request.post(lifecycleUrl, {
+      headers: { "x-test-user": administrator },
+      data: { action: "activate", bypassRequirements: true, reason: "Browser fixture administrative confirmation",
+        expectedUpdatedAt: initialState.activation.updatedAt, expectedVersion: initialState.history.version },
+    });
+    assert.equal(confirmation.status(), 200, await confirmation.text());
+    await page.reload();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(button => button.textContent?.trim() === "Add vehicle" && !button.disabled));
+    assert.equal(await page.getByText(/The profile meets the requirements/).count(), 0);
+    const persisted = await page.request.get(lifecycleUrl, { headers: { "x-test-user": administrator } });
+    assert.equal((await persisted.json()).activation.bypassed, true);
+    assert.equal((await db.select().from(moverProfiles).where(eq(moverProfiles.id, other)))[0].onboardingComplete, false);
+    resourceUnavailable = true;
+    await page.reload();
+    await page.getByRole("alert").filter({ hasText: "technical or database" }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close(); await vite.close();

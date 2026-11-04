@@ -1,11 +1,8 @@
 import { Request, Response, NextFunction } from "express";
 import { storage } from "./storage";
-import { db } from "./db";
-import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@shared/schema";
-import { and, eq, inArray } from "drizzle-orm";
-import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, hasPlatformPermission, isAssistedQuotesRole } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission } from "@shared/platformAdmin";
 import { partnerProfileAccessRevoked } from "@shared/partnerAccess";
-import { isRetiredPlatformRole } from "./platformRoleRetirement";
+import { resolvePlatformContext } from "./platformAccessPolicy";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -238,51 +235,8 @@ export async function getPlatformAdminAccess(userId: string, requestedRole?: str
 /** Fresh per-call database context. Never cache this across requests, identities
  * or selected roles, and never accept caller-supplied role assignments. */
 export async function getPlatformAdminContext(userId: string, requestedRole?: string | null) {
-  const [roles, legacy] = await Promise.all([
-    storage.getUserRoles(userId),
-    storage.getAdminPermissions(userId),
-  ]);
-  const activeRoles = roles.filter((role) => role.isActive).map((role) => role.role);
-  const candidateRoles = activeRoles.filter((role) => !["client", "mover", "admin"].includes(role));
-  const storedDefinitions = candidateRoles.length
-    ? await db.select().from(platformRoleDefinitions).where(and(inArray(platformRoleDefinitions.slug, candidateRoles), eq(platformRoleDefinitions.isActive, true)))
-    : [];
-  const definitions = [];
-  for (const definition of storedDefinitions) {
-    if (!await isRetiredPlatformRole(db, definition.id)) definitions.push(definition);
-  }
-  definitions.sort((a, b) => a.slug.localeCompare(b.slug));
-  const platformRoles = definitions.map((role) => role.slug);
-  // A legacy flag remains an explicit compatibility grant, but not for an
-  // account whose admin assignment has been revoked.
-  const legacySuperAdmin = legacy?.isSuperAdmin === true && activeRoles.includes("admin");
-  if (legacySuperAdmin && !platformRoles.includes("super_admin")) platformRoles.push("super_admin");
-  const availablePlatformRoles = definitions.map(({ slug, name }) => ({ slug, name }));
-  if (legacySuperAdmin && !availablePlatformRoles.some((role) => role.slug === "super_admin")) {
-    availablePlatformRoles.unshift({ slug: "super_admin", name: "Super Admin" });
-  }
-  const activePlatformRole = requestedRole !== null && requestedRole !== undefined
-    ? platformRoles.includes(requestedRole) ? requestedRole : null
-    : platformRoles.includes("super_admin")
-      ? "super_admin"
-      : platformRoles[0] || null;
-  // Never infer a compatibility grant from an unresolved/inactive role (or
-  // merely from "admin"). Migration 0003 records compatibility explicitly as
-  // an assigned legacy_admin definition with its reviewed module policy.
-  const modules = activePlatformRole
-    ? (await db.select({ moduleKey: platformRoleModules.moduleKey }).from(platformRoleModules)
-            .innerJoin(platformRoleDefinitions, eq(platformRoleModules.roleId, platformRoleDefinitions.id))
-             .where(and(eq(platformRoleDefinitions.slug, activePlatformRole), eq(platformRoleDefinitions.isActive, true)))).map((row) => row.moduleKey)
-    : [];
-  const validModules = modules.every((module) =>
-    PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) ||
-     (module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES && isAssistedQuotesRole(activePlatformRole)));
-  const effectivePermissions = activePlatformRole === "super_admin"
-    ? legacySuperAdmin || (modules.length === 1 && modules[0] === "*") ? ["*"] : []
-    : validModules && (activePlatformRole === "legacy_admin" || !modules.includes("module:role_management"))
-      ? modules
-      : [];
-  return { roles, access: { platformRoles, availablePlatformRoles, activePlatformRole, effectivePermissions } };
+  const { roles, access } = await resolvePlatformContext(userId, requestedRole);
+  return { roles, access };
 }
 
 export async function activateCallerPlatformRole(req: Request, role: string) {
@@ -305,7 +259,7 @@ export function requirePlatformPermission(permission: string) {
     try {
       const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
       if (!hasPlatformPermission(access.effectivePermissions, permission)) {
-        return res.status(403).json({ message: "This workspace role cannot access this module" });
+        return res.status(403).json({ code: "PLATFORM_ROLE_DENIED", message: "This workspace role cannot access this module" });
       }
       (req as any).platformAdminAccess = access;
       next();

@@ -1,25 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useCurrentIdentity } from "@/hooks/useAuth";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { requestJson } from "./api";
+import { activationError, MoverRequestError, requestJson } from "./api";
 import type { Partner } from "./types";
 
 type Activation = { enabled: boolean; bypassed: boolean; available: boolean; updatedAt: string };
 type HistoryResponse = {
   history: { available: boolean; commandsAvailable: boolean; version: number };
   activation: Activation;
+  capabilities: { canActivate: boolean; canDeactivate: boolean; code: string };
 };
 
 /** Simple administrative activation, on the existing lifecycle endpoint.
  * Ordinary document evidence and permission grants are never fabricated. */
 export function LifecycleActions({ partner, scope }: { partner: Partner; scope: string }) {
   const es = useTranslation().i18n.language.startsWith("es");
-  const identity = useCurrentIdentity().data;
-  const permissions = identity?.user?.effectivePermissions || [];
-  const allowed = !identity?.isImpersonated && (permissions.includes("*") || permissions.includes("module:companies"));
   const url = `/api/admin/operations/partners/${encodeURIComponent(partner.id)}/lifecycle`;
   const client = useQueryClient();
   const [notice, setNotice] = useState("");
@@ -27,12 +24,18 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
   active.current = { url, scope };
   const controller = useRef<AbortController | null>(null);
   const query = useQuery<HistoryResponse>({
-    queryKey: [url, scope], enabled: allowed, retry: false,
-    queryFn: ({ signal }) => requestJson(url, { signal }),
+    queryKey: [url, scope], retry: false, staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const result = await requestJson<HistoryResponse>(url, { signal });
+      if (!result?.activation || !result?.history || !result?.capabilities)
+        throw new MoverRequestError(503, "ACTIVATION_SETUP_REQUIRED");
+      return result;
+    },
   });
   useEffect(() => {
     active.current = { url, scope };
     setNotice("");
+    mutation.reset();
     return () => {
       active.current = { url: "", scope: "retired" }; controller.current?.abort();
       void client.cancelQueries({ queryKey: [url, scope] });
@@ -40,41 +43,46 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
     };
   }, [url, scope, client]);
   const mutation = useMutation({
-    mutationFn: (enabled: boolean) => {
+    mutationFn: (command: { enabled: boolean; url: string; scope: string; partnerId: string; updatedAt: string; version: number }) => {
       controller.current = new AbortController();
-      return requestJson<{ activation: Activation; version: number }>(url, {
+      return requestJson<{ activation: Activation; version: number }>(command.url, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: enabled ? "activate" : "deactivate", bypassRequirements: true,
-          expectedUpdatedAt: query.data!.activation.updatedAt,
-          expectedVersion: query.data!.history.version,
-          reason: enabled ? "Partner activated by Operations with company-requirement exception" : "Partner deactivated by Operations",
+          action: command.enabled ? "activate" : "deactivate", bypassRequirements: true,
+          expectedUpdatedAt: command.updatedAt,
+          expectedVersion: command.version,
+          reason: command.enabled ? "Partner activated by Operations with company-requirement exception" : "Partner deactivated by Operations",
         }), signal: controller.current.signal,
       });
     },
-    onSuccess: result => {
-      if (active.current.url !== url || active.current.scope !== scope) return;
-      client.setQueryData<HistoryResponse>([url, scope], old => old ? {
+    onSuccess: (result, command) => {
+      if (active.current.url !== command.url || active.current.scope !== command.scope) return;
+      client.setQueryData<HistoryResponse>([command.url, command.scope], old => old ? {
         ...old, activation: result.activation, history: { ...old.history, version: result.version },
       } : old);
       setNotice(result.activation.enabled
         ? (es ? "Partner activado. Su equipo autorizado puede utilizar las herramientas operativas." : "Partner activated. Its authorized team can use operating tools.")
         : (es ? "Partner desactivado. Se mantienen los registros y compromisos existentes." : "Partner deactivated. Existing records and commitments are retained."));
       for (const endpoint of ["/api/admin/operations/partners",
-        `/api/admin/operations/partners/${encodeURIComponent(partner.id)}`,
-        `/api/admin/operations/partners/${encodeURIComponent(partner.id)}/readiness`])
-        void client.invalidateQueries({ queryKey: [endpoint, scope] });
+        `/api/admin/operations/partners/${encodeURIComponent(command.partnerId)}`,
+        `/api/admin/operations/partners/${encodeURIComponent(command.partnerId)}/readiness`])
+        void client.invalidateQueries({ queryKey: [endpoint, command.scope] });
+      void client.invalidateQueries({ predicate: q => ["partner-company", "partner-companies"].includes(String(q.queryKey[0])) });
       void query.refetch();
     },
-    onError: (error: Error) => {
-      if (active.current.url !== url || active.current.scope !== scope || error.name === "AbortError") return;
+    onError: (error: Error, command) => {
+      if (active.current.url !== command.url || active.current.scope !== command.scope || error.name === "AbortError") return;
       setNotice("");
-      void query.refetch();
+      // A permission denial is not a stale-state retry.
     },
   });
-  if (!allowed) return <p className="rounded-lg border p-3 text-sm text-muted-foreground">{es
-    ? "Utiliza una sesión propia de administrador con acceso a Movers para activar el partner."
-    : "Use your own administrator session with Mover management access to activate the partner."}</p>;
+  const save = (enabled: boolean) => {
+    if (!query.data) return;
+    mutation.mutate({ enabled, url, scope, partnerId: partner.id,
+      updatedAt: query.data.activation.updatedAt, version: query.data.history.version });
+  };
+  const capabilities = query.data?.capabilities;
+  const allowed = query.data?.activation?.enabled ? capabilities?.canDeactivate : capabilities?.canActivate;
   return <section className="space-y-3 rounded-xl border bg-card p-5">
     <div className="flex items-center justify-between gap-4">
       <div>
@@ -85,22 +93,26 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
       </div>
       <Switch aria-label={es ? "Activar partner" : "Activate partner"}
         aria-describedby="partner-activation-description" checked={query.data?.activation?.enabled === true}
-        disabled={query.isFetching || mutation.isPending || !query.data?.activation?.available}
-        onCheckedChange={enabled => mutation.mutate(enabled)} />
+        disabled={query.isFetching || mutation.isPending || !query.data?.activation?.available || !allowed}
+        onCheckedChange={save} />
     </div>
     {query.data?.activation?.enabled && !query.data.activation.bypassed && <Button variant="outline"
-      disabled={query.isFetching || mutation.isPending} onClick={() => mutation.mutate(true)}>
+      disabled={query.isFetching || mutation.isPending || !capabilities?.canActivate} onClick={() => save(true)}>
       {es ? "Confirmar activación sin requisitos" : "Confirm activation without prerequisites"}
     </Button>}
     <p className="text-xs text-muted-foreground">{es
       ? "La excepción queda registrada dentro de la activación. Al desactivar, se bloquea el acceso operativo; no se eliminan recursos ni compromisos. Los permisos y controles técnicos siguen vigentes."
       : "The exception is recorded as part of activation. Deactivation blocks operational access without deleting resources or commitments. Permissions and technical checks remain in force."}</p>
     {query.isLoading && <p role="status">{es ? "Verificando activación…" : "Checking activation…"}</p>}
+    {capabilities && !allowed && <p role="alert">{activationError(
+      new MoverRequestError(capabilities.code === "ACTIVATION_SETUP_REQUIRED" ? 503 : 403, capabilities.code), es)}</p>}
     {(query.isError || query.data?.activation?.available === false) && <div role="alert">
-      <p>{es ? "No se pudo verificar la activación. Revisa la configuración técnica antes de cambiarla." : "Activation could not be verified. Check technical setup before changing it."}</p>
-      <Button variant="outline" onClick={() => void query.refetch()}>{es ? "Reintentar activación" : "Retry activation"}</Button>
+      <p>{query.error ? activationError(query.error, es) : (es ? "La configuración técnica de activación no está disponible." : "Technical activation setup is unavailable.")}</p>
+      <Button variant="outline" onClick={() => void query.refetch()}>{es ? "Consultar estado" : "Check state"}</Button>
     </div>}
-    {mutation.isError && <p role="alert">{es ? "No se guardó la activación. Actualiza y reintenta." : "Activation was not saved. Refresh and retry."} {mutation.error.message}</p>}
+    {mutation.isError && <div role="alert"><p>{activationError(mutation.error, es)}</p>
+      <Button variant="outline" onClick={() => void query.refetch()}>{es ? "Consultar estado" : "Check state"}</Button>
+    </div>}
     {notice && <p role="status">{notice}</p>}
   </section>;
 }

@@ -25,13 +25,14 @@ import { companyProfileSetup } from "@shared/companyProfileSetup";
 import { hasRevokedPartnerProfile } from "./companyAuthorization";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { recordMoverApplication } from "./services/moverLifecycle";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
 const safeCompany = (c: any) => {
   if (!c) return c;
   const { userId: _legacyOwnerId, ...company } = c;
-  return company;
+  return { ...company, operationalAccess: companyOperationalAccess(company) };
 };
 const membershipView = (m: any) => m ? ({
   id: m.id, companyId: m.companyId, userId: m.userId, invitedEmail: m.invitedEmail,

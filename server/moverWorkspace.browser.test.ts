@@ -69,6 +69,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
         serviceAreas: ["CDMX"], serviceCapabilities: null, travelBufferMinutes: null, turnaroundBufferMinutes: null,
       }]));
       let lifecycleVersion = 0;
+      let activationFailure = false;
       let optionalUnavailable = false, profileDenied = false, pendingRead: (() => void) | undefined;
       let holdNext = false, readStarted: (() => void) | undefined, writes = 0;
       let resourceDenied = false, resourceSaveFails = false, resourceUnavailable = false, resourceVersion = 0;
@@ -115,6 +116,9 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
             bypassed: profiles[id].operatingToolsOverride === true, available: true,
             updatedAt: profiles[id].updatedAt || "2026-11-03T00:00:00.000Z" });
           if (method === "POST") {
+            if (activationFailure) return route.fulfill({ status: 403, json: {
+              code: "PLATFORM_ROLE_DENIED", message: "This workspace role cannot access this module",
+            } });
             const body = route.request().postDataJSON();
             assert.equal(body.expectedVersion, lifecycleVersion);
             assert.equal(body.bypassRequirements, true);
@@ -128,7 +132,8 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
             partner.partnerStatus = enabled ? "active" : "inactive"; partner.lifecycle = enabled ? "active" : "deactivated";
             return route.fulfill({ json: { lifecycle: partner.lifecycle, version: lifecycleVersion, activation: activation() } });
           }
-          return route.fulfill({ json: { history: { available: true, commandsAvailable: true, version: lifecycleVersion }, activation: activation() } });
+          return route.fulfill({ json: { history: { available: true, commandsAvailable: true, version: lifecycleVersion }, activation: activation(),
+            capabilities: { canActivate: true, canDeactivate: true, code: "ALLOWED" } } });
         }
         if (feature === "profile") {
           if (profileDenied) return route.fulfill({ status: 403, json: {} });
@@ -192,7 +197,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       const search = page.getByRole("textbox", { name: es ? "Buscar empresa, zona o responsable" : "Search company, area or owner" });
       await search.fill("CDMX");
       await page.getByRole("link", { name: /Synthetic Mover A/ }).first().click();
-      const shell = await page.getByTestId("persistent-shell").elementHandle();
+      let shell = await page.getByTestId("persistent-shell").elementHandle();
       assert.equal(new URL(page.url()).searchParams.get("q"), "CDMX");
       const activation = page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true });
       console.info(`Checking partner activation: ${lang}, ${width}px`);
@@ -206,6 +211,19 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       await activation.click();
       await page.getByText(es ? "Partner activado. Su equipo autorizado puede utilizar las herramientas operativas." : "Partner activated. Its authorized team can use operating tools.", { exact: true }).waitFor();
       assert.equal(partners[0].lifecycle, "active");
+      await page.reload();
+      await page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true, checked: true }).waitFor();
+      assert.equal(await page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true }).isChecked(), true);
+      activationFailure = true;
+      await page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: es ? "Tu rol actual no permite esta acción" : "Your current role cannot perform this action" }).waitFor();
+      assert.equal(await page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true }).isChecked(), true);
+      assert.equal(partners[0].partnerStatus, "active", "a denied save must not show or persist success");
+      assert.equal(profiles.a.operatingToolsOverride, true);
+      activationFailure = false;
+      await page.reload();
+      await page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true, checked: true }).waitFor();
+      shell = await page.getByTestId("persistent-shell").elementHandle();
       console.info(`Partner activation confirmed: ${lang}, ${width}px`);
       await page.getByRole("switch", { name: es ? "Elegible para nuevas oportunidades" : "Eligible for new opportunities" }).check();
       await page.getByRole("button", { name: es ? "Guardar configuración" : "Save configuration", exact: true }).click();

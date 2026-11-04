@@ -13,6 +13,7 @@ import { clerkMiddleware } from "@clerk/express";
 import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
 import { websiteTrackingBodyParser } from "./websiteAnalytics";
+import { requireSameOrigin } from "./sameOrigin";
 
 const app = express();
 // Bearer checkout pages must not be cached or disclose their URL as a referrer.
@@ -199,38 +200,7 @@ app.use((req, res, next) => {
 //  - When Origin is absent but Referer is present, Referer host is checked.
 //  - When neither header is present the request is allowed through (direct
 //    API clients / curl do not carry a session cookie so auth will stop them).
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-
-  if (!STATE_CHANGING_METHODS.has(req.method)) return next();
-  if (req.path.startsWith('/embed/')) return next();
-  if (process.env.NODE_ENV !== 'production') return next();
-
-  const serverHost = req.headers['host'];
-  const originHeader = req.headers['origin'] as string | undefined;
-  const refererHeader = req.headers['referer'] as string | undefined;
-
-  const reject = () =>
-    res.status(403).json({ message: 'CSRF validation failed: cross-site request rejected' });
-
-  if (originHeader) {
-    try {
-      const originHost = new URL(originHeader).host;
-      if (originHost !== serverHost) return reject();
-    } catch {
-      return reject();
-    }
-  } else if (refererHeader) {
-    try {
-      const refererHost = new URL(refererHeader).host;
-      if (refererHost !== serverHost) return reject();
-    } catch {
-      return reject();
-    }
-  }
-
-  next();
-});
+app.use(requireSameOrigin);
 
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {

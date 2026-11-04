@@ -14,7 +14,7 @@ import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse 
 import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
 import { readMoverWorkspaceProfile, updateMoverWorkspaceProfile, MoverWorkspaceError } from "./services/moverWorkspace";
-import { readMoverOperatingAccess, setMoverOperatingAccess } from "./services/moverOperatingAccess";
+import { activationCapabilities, readMoverOperatingAccess, setMoverOperatingAccess } from "./services/moverOperatingAccess";
 import { registerMoverFinanceRouter } from "./moverFinanceRouter";
 import { operationsResourcesRouter } from "./operationsResourcesRouter";
 import { assessPartnerCapacity } from "./services/partnerCapacity";
@@ -22,6 +22,7 @@ import { capacityWindowInput, suitabilityInput } from "@shared/partnerCapacity";
 import { moverWork } from "./services/moverWork";
 import { SourcingError } from "./services/quoteSourcing";
 import { registerMoverQualityRouter } from "./moverQualityRouter";
+import { logEvent } from "./privateLogging";
 
 export function registerOperationsPartnersRouter() {
   const router = Router();
@@ -31,9 +32,10 @@ export function registerOperationsPartnersRouter() {
   const actor = (req: any) => ({ userId: getCallerUserId(req)!, role: req.session?.activePlatformRole,
     impersonating: isAdminImpersonating(req) || !!req.session?.impersonatedUser || !!req.session?.originalAdminUser });
   const lifecycleError = (res: any, error: unknown) => {
-    if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid lifecycle command" });
-    if (error instanceof MoverLifecycleError) return res.status(error.status).json({ message: error.message });
-    throw error;
+    if (error instanceof z.ZodError) return res.status(400).json({ code: "INVALID_ACTIVATION_COMMAND", message: "Invalid lifecycle command" });
+    if (error instanceof MoverLifecycleError) return res.status(error.status).json({ code: error.code, message: error.message });
+    logEvent("http.error", { error, status: 500, route: "/api/admin/operations/partners/:id/lifecycle" }, "error");
+    return res.status(500).json({ code: "ACTIVATION_UNEXPECTED_FAILURE", message: "The change could not be confirmed. Check the saved state before another change." });
   };
   router.use("/admin/operations/partners", requireAdmin, requirePlatformPermission("module:companies"));
   router.use("/admin/operations/partners/:id/resources", operationsResourcesRouter());
@@ -63,16 +65,21 @@ export function registerOperationsPartnersRouter() {
     catch (error) { lifecycleError(res, error); }
   });
   router.get("/admin/operations/partners/:id/lifecycle", async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const [profile] = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, req.params.id));
     if (!profile) return res.status(404).json({ message: "Mover not found" });
-    res.json({ history: await lifecycleHistory(profile.id), activation: await readMoverOperatingAccess(profile.id) });
+    const activation = await readMoverOperatingAccess(profile.id);
+    res.json({ history: await lifecycleHistory(profile.id), activation,
+      capabilities: await activationCapabilities(profile.id, actor(req), activation.available) });
   });
   router.post("/admin/operations/partners/:id/lifecycle", async (req, res) => {
     try { res.json(req.body?.bypassRequirements === true
       ? await setMoverOperatingAccess(req.params.id, actor(req), req.body)
       : await transitionMover(req.params.id, actor(req), req.body)); }
     catch (error) {
-      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({ message: error.message });
+      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({
+        code: error.code || (error.status === 503 ? "ACTIVATION_SETUP_REQUIRED" : error.status === 404 ? "MOVER_NOT_FOUND" : "ACTIVATION_CONFLICT"),
+        message: error.message });
       lifecycleError(res, error);
     }
   });
