@@ -56,8 +56,8 @@ export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "w
     notes: quote.clientNotes?.trim() ? `\n${es ? "Notas del cliente" : "Customer notes"}:\n${quote.clientNotes.trim()}\n` : "",
   };
   const interpolate = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] || "");
-  const text = interpolate(language === "es" ? template.bodyEs : template.bodyEn);
-  const subject = interpolate(language === "es" ? template.subjectEs : template.subjectEn).replace(/[\r\n]/g, " ");
+  const text = interpolate(language === "es" ? requireSpanish(template.bodyEs, "acuse de pre-cotización") : template.bodyEn);
+  const subject = interpolate(language === "es" ? requireSpanish(template.subjectEs, "asunto de pre-cotización") : template.subjectEn).replace(/[\r\n]/g, " ");
   return {
     to: channel === "email" ? (email.success ? email.data : null) : quote.contactPhone?.trim() || null,
     language, subject, text,

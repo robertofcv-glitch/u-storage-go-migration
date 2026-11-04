@@ -9447,6 +9447,15 @@ Return [] if no items found. Return ONLY the JSON array.`;
   });
 
   // ---------- EMAIL TEMPLATES ROUTES (Admin) ----------
+  app.get("/api/admin/email-delivery-inventory", requireAdmin, requirePlatformPermission("module:communications"), async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { getEmailDeliveryInventory } = await import("./services/emailDeliveryInventory");
+      res.json(await getEmailDeliveryInventory());
+    } catch {
+      res.status(503).json({ code: "EMAIL_INVENTORY_UNAVAILABLE", message: "No se pudo verificar el inventario de comunicaciones." });
+    }
+  });
   app.get("/api/admin/communication-previews", requireAdmin, requirePlatformPermission("module:communications"), async (req, res) => {
     const { communicationPreviews } = await import("./services/communicationPreviews");
     res.json(communicationPreviews(req.query.language === "en" ? "en" : "es", req.query.content === "minimal" ? "minimal" : "full"));

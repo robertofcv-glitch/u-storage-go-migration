@@ -9,8 +9,10 @@ import { getStorageMoveContext, type StorageMoveContext } from '@shared/storageM
 import { db } from "./db";
 import { quoteOfferRevisions } from "@shared/schema";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { ancillarySummarySelections, type AncillaryService } from "@shared/ancillaryServices";
+import type { AncillaryService } from "@shared/ancillaryServices";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { deliveryLanguage, requireSpanish } from "./services/communicationLanguage";
+import { spanishLegacyPdfScope } from "./services/legacyPdfLanguage";
 
 export async function assertLegacyPdfAvailable(quoteId: string) {
   const offer = await db.query.quoteOfferRevisions.findFirst({ where: and(
@@ -45,6 +47,7 @@ interface QuoteDataForPdf {
 }
 
 export async function generateQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'): Promise<Buffer> {
+  language = deliveryLanguage(language);
   await assertLegacyPdfAvailable(quoteId);
   const quote = await storage.getQuote(quoteId);
   if (!quote) {
@@ -62,9 +65,8 @@ export async function generateQuotePdf(quoteId: string, language: 'es' | 'en' = 
   const data: QuoteDataForPdf = {
     quote,
     inventory,
-    services: services.map(s => ({ name: s.name, nameEs: s.nameEs || s.name, basePrice: s.basePrice })),
-    // Legacy sample prices are never quote charges. Use saved requested scope.
-    addOns: ancillarySummarySelections({ ...quote, quoteAddOns: addOns.map(a => ({ addOn: a })) }),
+    // Validate Spanish at its source, before display fallbacks hide omissions.
+    ...spanishLegacyPdfScope(quote, services, addOns),
     user: user ? { fullName: user.fullName, email: user.email, phone: user.phone } : undefined,
     moveContext: getStorageMoveContext(quote),
   };
@@ -420,7 +422,7 @@ function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; n
     doc.font('Helvetica').fontSize(10).fillColor(BRAND_COLORS.slateMist);
     
     for (const svc of services) {
-      doc.text(`• ${svc.nameEs || svc.name}`, 55, y);
+      doc.text(`• ${requireSpanish(svc.nameEs, "nombre del servicio en PDF")}`, 55, y);
       y += 15;
     }
     
@@ -450,10 +452,10 @@ function addServicesSection(doc: PDFKit.PDFDocument, services: { name: string; n
         : addon.pricingMode === "percentage"
           ? `${formatQuantity(addon.percentageRate, language)}% · ${es ? "subtotal base antes de impuestos y adicionales" : "base subtotal before taxes and extras"}`
           : es ? "Precio pendiente de configurar" : "Price pending configuration";
-      scopeLine(`• ${es ? addon.nameEs || addon.name : addon.name} · ${price}`);
+      scopeLine(`• ${es ? requireSpanish(addon.nameEs, "nombre del adicional en PDF") : addon.name} · ${price}`);
       for (const [id, quantity] of Object.entries(addon.itemQuantities || {})) {
         const item = addon.items?.find(i => i.id === id);
-        scopeLine(`  ${item ? es ? item.nameEs || item.name : item.name : id} × ${quantity}`);
+        scopeLine(`  ${item ? es ? requireSpanish(item.nameEs, "nombre del artículo en PDF") : item.name : id} × ${quantity}`);
       }
     }
     scopeLine(es ? "La estimación base excluye servicios adicionales; no es una oferta final." : "The base estimate excludes additional services; this is not a final offer.");
@@ -569,6 +571,7 @@ function addFooter(doc: PDFKit.PDFDocument, t: Translations) {
 }
 
 export async function saveQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'): Promise<QuoteDocument> {
+  language = deliveryLanguage(language);
   const pdfBuffer = await generateQuotePdf(quoteId, language);
   
   const quote = await storage.getQuote(quoteId);

@@ -11,6 +11,11 @@ or production activation is authorized by this implementation.
 
 # Ruku Move - Moving Services Marketplace
 
+## Email operations inventory
+
+- Current runtime-path contract, read-only readiness semantics, V1 coverage and production verification handoff: `docs/email-delivery-inventory.md`.
+- Use actual reachable callers, not saved template/trigger names, to identify delivery paths. Preview pauses never establish production readiness. Inventory access does not authorize provider calls, queue processing or historical replay.
+
 ## Dropdown controls
 
 - Use platform-styled Select/Command/Popover or DropdownMenu for application-owned dropdowns, never visible HTML `<select>` pickers.

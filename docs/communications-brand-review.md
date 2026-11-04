@@ -2,6 +2,10 @@
 
 ## Scope and evidence
 
+Current reachability and production-evidence corrections are maintained in
+[`email-delivery-inventory.md`](email-delivery-inventory.md). The metadata below is
+the earlier development snapshot, not a current production diagnosis.
+
 This review covers the complete built-in Plantillas catalog, its existing-platform
 development metadata, manual catalog sending, and the three independent quote
 renderers. No customer message bodies were queried. Metadata inspection found
@@ -19,13 +23,13 @@ event links describe intent, not proof that a real runtime reads the template.
 
 | Stable catalog key | Intended event / audience | Actual dispatch and lifecycle meaning |
 | --- | --- | --- |
-| welcome | user.registered / new user | Registration calls `sendWelcomeEmail`; hardcoded system content, not this database body. Catalog remains independently editable/manual. |
+| welcome | user.registered / new user | Legacy registration caller is shadowed by Clerk's earlier 410 handler. Hardcoded helper and editable catalog body remain separate. |
 | quote_confirmation | quote.created / customer | Legacy request-received acknowledgment, **not payment, reservation or service confirmation**. No current runtime caller to `sendQuoteConfirmationEmail`. Actual intake receipt uses `preQuoteNotifications`. |
-| quote_invitation | quote.available / Mover | Legacy bidding invitation routes call `sendQuoteInvitationEmail`, not the catalog body. Not a final customer offer. |
+| quote_invitation | quote.invitation_sent / Mover | Legacy helper callers are blocked by the earlier historical-bidding 409 guard. Reviewed sourcing uses its own composer, not the catalog body. |
 | bid_received | bid.submitted / customer | Legacy bid notification default; no current runtime caller to `sendBidReceivedEmail`. Not a reviewed final quote. |
-| bid_accepted | bid.accepted / Mover | Legacy bidding routes call `sendBidAcceptedEmail`, not this catalog body. Does not replace verified-payment confirmation. |
+| bid_accepted | bid.accepted / Mover | Legacy helper callers are blocked by the historical-bidding 409 guard. Does not replace verified-payment confirmation. |
 | quote_status_update | quote.status_changed / customer | Status-update default; no current runtime caller to `sendQuoteStatusUpdateEmail`. Catalog editing does not change stage authority. |
-| password_reset | user.password_reset / user | Password-reset route calls `sendPasswordResetEmail`, not this catalog body. |
+| password_reset | user.password_reset / user | Legacy caller is shadowed by Clerk's earlier 410 handler; current recovery mail is provider-owned, not this catalog body. |
 | admin_approval | admin.access_approved / staff | Access-approval default; no current runtime caller to `sendAdminApprovalEmail`. Not a customer support line. |
 | rating_request_client | rating.request_client / customer | Editable default, no generic automatic catalog dispatcher. Separate service feedback work must not be inferred to use this body. |
 | rating_request_partner | rating.request_partner / Mover | Editable default, no generic automatic catalog dispatcher. |

@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { getAccountDatabase, closeAccountDatabase, pool } from "./db";
 import { generateQuotePdf } from "./pdfService";
 
-test("referenced runtime brand assets decode and legacy quotes generate PDFs in both languages", async () => {
+test("referenced runtime brand assets decode and legacy quotes generate PDFs under either requested language", async () => {
   process.env.CLERK_ACCOUNT_MODE = "existing-platform";
   const writer = getAccountDatabase();
   try {
