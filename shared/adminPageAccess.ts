@@ -9,7 +9,7 @@ export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
   ["/admin/dashboard/roles", ["*"]],
   ...Object.entries({
     "whatsapp-inbox": "whatsapp", communications: "communications",
-    "seo-marketing": "marketing", usuarios: "users", roles: "role_management",
+    "seo-marketing": "marketing", "website-analytics": "marketing", usuarios: "users", roles: "role_management",
     users: "users", movers: "companies", companies: "companies", admins: "users",
     "workflow-statuses": "settings", analytics: "analytics", quotes: "quotes",
     services: "quotes", "partner-documents": "companies", ratings: "ratings", activity: "activity", "ai-agent": "ai_agent",

@@ -86,3 +86,4 @@
 - [Quote list currencies](quote-list-currency-policy.md) — compare amounts within currency groups; exchange-rate conversion needs separate approval.
 - [Review conversation and pricing](review-conversation-pricing-intent.md) — Clara inventory editing, administrator-requested ranges and durable recalculation evidence; branded final email.
 - [City pricing write boundary](city-pricing-write-boundary.md) — pricing-only recovery is not general write enablement or historical repricing; live saves need target/value approval.
+- [Website traffic evidence](website-traffic-evidence.md) — sessions are not people; website acquisition is separate from commercial history, and preview tests do not prove published collection.

@@ -96,6 +96,7 @@ export function DashboardLayout({ children, links, userType }: DashboardLayoutPr
 function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProps) {
   useNoIndex();
   const [location, setLocation] = useLocation();
+  const isWebsiteAnalytics = userType === "admin" && location === "/admin/dashboard/website-analytics";
    const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/commercial-overview" ||
      location === "/admin/dashboard/assisted-sales" ||
      location === "/admin/dashboard/quotes/assisted" ||
@@ -606,7 +607,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </div>}
            {/* Sales owns the entire available area, not the generic centered
                max-width page. This persistent shell reserves no sidebar space. */}
-           <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : "workspace-page")}>{children}</div>
+           <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : isWebsiteAnalytics ? "w-full" : "workspace-page")}>{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

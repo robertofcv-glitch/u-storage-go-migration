@@ -4284,7 +4284,20 @@ export class DatabaseStorage implements IStorage {
       .groupBy(sql`coalesce(${marketingPageViews.sourceType}, 'direct')`)
       .orderBy(sql`count(*) desc`);
 
-    const sourceBreakdown = sourceBreakdownResult.map(s => ({
+    // Preserve the legacy report vocabulary when reading versioned collectors.
+    // Its public response shape and Analytics-only permission remain unchanged.
+    const compatibleSources = new Map<string, number>();
+    for (const row of sourceBreakdownResult) {
+      const channel = row.source.match(/^website:v1:(?:published|preview):([a-z_]+)$/)?.[1];
+      const source = channel ? ({
+        organic_search: "organic", paid_search: "paid", organic_social: "social",
+        paid_social: "paid", tagged: "referral", qr: "qr", email: "email",
+        ai: "ai", referral: "referral", direct_unknown: "direct",
+      } as Record<string, string>)[channel] || "direct" : row.source;
+      compatibleSources.set(source, (compatibleSources.get(source) || 0) + row.views);
+    }
+    const sourceBreakdown = [...compatibleSources].map(([source, views]) => ({ source, views }))
+      .sort((a, b) => b.views - a.views).map(s => ({
       source: s.source,
       views: s.views,
       percentage: totalPageViews > 0 ? Math.round((s.views / totalPageViews) * 100) : 0,
@@ -4354,7 +4367,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         sql`${marketingPageViews.createdAt} >= ${start}`,
         sql`${marketingPageViews.createdAt} <= ${end}`,
-        eq(marketingPageViews.sourceType, 'ai')
+        or(eq(marketingPageViews.sourceType, 'ai'), sql`${marketingPageViews.sourceType} like 'website:v1:%:ai'`)
       ))
       .groupBy(marketingPageViews.referrerUrl)
       .orderBy(sql`count(*) desc`)

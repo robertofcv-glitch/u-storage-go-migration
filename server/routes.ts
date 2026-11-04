@@ -1,3 +1,4 @@
+import { collectWebsiteView, websiteAnalyticsReport, websiteTrackingLimit } from "./websiteAnalytics";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -417,7 +418,8 @@ export async function registerRoutes(
   guardAdminModule("module:ustorage", ["ustorage"]);
   guardAdminModule("module:payments", ["stripe"]);
   guardAdminModule("module:database", ["db", "database"]);
-  guardAdminModule("module:marketing", ["seo", "blog"]);
+  guardAdminModule("module:marketing", ["seo", "blog", "website-analytics"]);
+  app.get("/api/admin/website-analytics", isAuthenticated, requireAdmin, websiteAnalyticsReport);
   guardAdminModule("module:settings", ["settings", "website-config", "quote-workflow-statuses", "cities", "countries", "services", "addons", "crm", "seed-config"]);
   registerCoverageRoutes(app,requireAdmin,requirePlatformPermission("module:settings"));
   guardAdminModule("module:role_management", ["platform-roles"]);
@@ -10757,69 +10759,7 @@ ${customRules}
   // ---------- PAGE VIEW TRACKING (Public) ----------
   
   // Track page view for marketing analytics
-  app.post("/api/track/pageview", async (req: Request, res: Response) => {
-    try {
-      const { 
-        pagePath, pageTitle, locale, 
-        utmSource, utmMedium, utmCampaign, utmTerm, utmContent,
-        partner, referrerUrl, sessionId
-      } = req.body;
-      
-      if (!pagePath) {
-        return res.status(400).json({ message: "pagePath is required" });
-      }
-
-      // Classify source type based on UTM params and referrer
-      const classifySource = (
-        utmSource?: string, 
-        utmMedium?: string, 
-        referrer?: string
-      ): string => {
-        if (utmMedium === 'cpc' || utmMedium === 'paid' || utmMedium === 'ppc') return 'paid';
-        if (utmMedium === 'email' || utmSource === 'newsletter') return 'email';
-        if (utmMedium === 'social' || ['facebook', 'twitter', 'instagram', 'linkedin', 'tiktok'].includes(utmSource?.toLowerCase() || '')) return 'social';
-        if (referrer) {
-          const refLower = referrer.toLowerCase();
-          if (refLower.includes('google.com') || refLower.includes('bing.com') || refLower.includes('duckduckgo')) return 'organic';
-          if (refLower.includes('facebook.com') || refLower.includes('instagram.com') || refLower.includes('twitter.com') || refLower.includes('linkedin.com')) return 'social';
-          if (refLower.includes('chat.openai') || refLower.includes('claude.ai') || refLower.includes('perplexity.ai')) return 'ai';
-          return 'referral';
-        }
-        if (utmSource) return 'referral';
-        return 'direct';
-      };
-
-      const sourceType = classifySource(utmSource, utmMedium, referrerUrl);
-      
-      // Get user info from session if available
-      const userId = getActiveUserId(req);
-      const userAgent = req.headers['user-agent'] || undefined;
-      
-      await storage.createPageView({
-        pagePath,
-        pageTitle,
-        locale: locale || 'es',
-        utmSource,
-        utmMedium,
-        utmCampaign,
-        utmTerm,
-        utmContent,
-        partner,
-        referrerUrl,
-        sourceType,
-        userId: userId || undefined,
-        sessionId,
-        userAgent,
-      });
-
-      res.json({ success: true });
-    } catch (error: any) {
-      console.error("Page view tracking error:", error);
-      // Don't fail the response for tracking errors
-      res.json({ success: false });
-    }
-  });
-
+  app.post("/api/track/pageview", websiteTrackingLimit, collectWebsiteView);
   // ---------- ANALYTICS ROUTES (Admin) ----------
 
   app.use("/api", registerQuoteFunnelRouter());
@@ -12212,44 +12152,7 @@ ${customRules}
   });
   
   // Track page view (public endpoint for telemetry)
-  app.post("/api/analytics/page-view", async (req: Request, res: Response) => {
-    try {
-      const { pagePath, pageTitle, locale, utmSource, utmMedium, utmCampaign, utmTerm, utmContent, partner, referrerUrl, sourceType, sessionId } = req.body;
-      
-      if (!pagePath) {
-        return res.status(400).json({ message: "pagePath is required" });
-      }
-      
-      // Get user ID if authenticated
-      const user = req.user as any;
-      
-      await storage.createPageView({
-        pagePath,
-        pageTitle,
-        locale: locale || 'es',
-        utmSource,
-        utmMedium,
-        utmCampaign,
-        utmTerm,
-        utmContent,
-        partner,
-        referrerUrl,
-        sourceType: sourceType || classifySourceType(utmSource, utmMedium, referrerUrl),
-        userId: user?.id,
-        sessionId,
-        userAgent: req.headers['user-agent'],
-        ipCountry: req.headers['cf-ipcountry'] as string || undefined,
-        ipCity: req.headers['cf-ipcity'] as string || undefined,
-      });
-      
-      res.status(201).json({ success: true });
-    } catch (error: any) {
-      // Don't fail the request if analytics fails
-      console.error("Page view tracking error:", error);
-      res.status(200).json({ success: false });
-    }
-  });
-  
+  app.post("/api/analytics/page-view", websiteTrackingLimit, collectWebsiteView);
   // Get marketing analytics summary
   app.get("/api/admin/analytics/marketing", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -12264,27 +12167,6 @@ ${customRules}
     }
   });
   
-  // Helper function to classify traffic source type
-  function classifySourceType(utmSource?: string, utmMedium?: string, referrerUrl?: string): string {
-    if (utmSource && utmMedium) {
-      const medium = utmMedium.toLowerCase();
-      if (medium === 'cpc' || medium === 'ppc' || medium === 'paid') return 'paid';
-      if (medium === 'email') return 'email';
-      if (medium === 'social') return 'social';
-      if (medium === 'referral') return 'referral';
-    }
-    
-    if (referrerUrl) {
-      const ref = referrerUrl.toLowerCase();
-      if (ref.includes('google') || ref.includes('bing') || ref.includes('yahoo')) return 'organic';
-      if (ref.includes('facebook') || ref.includes('twitter') || ref.includes('linkedin') || ref.includes('instagram')) return 'social';
-      if (ref.includes('chatgpt') || ref.includes('claude') || ref.includes('perplexity') || ref.includes('openai')) return 'ai';
-      return 'referral';
-    }
-    
-    return 'direct';
-  }
-
   // -----------------------------------------------------
   // BLOG MANAGEMENT ROUTES
   // -----------------------------------------------------

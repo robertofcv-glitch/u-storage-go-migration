@@ -12,6 +12,7 @@ import { databaseTargetReference } from "./db";
 import { clerkMiddleware } from "@clerk/express";
 import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
+import { websiteTrackingBodyParser } from "./websiteAnalytics";
 
 const app = express();
 // Bearer checkout pages must not be cached or disclose their URL as a referrer.
@@ -46,6 +47,8 @@ declare module "http" {
   }
 }
 
+// Public telemetry has no reason to accept the upload-sized general body limit.
+app.use(["/api/track/pageview", "/api/analytics/page-view"], websiteTrackingBodyParser);
 app.use(
   express.json({
     limit: '15mb',
