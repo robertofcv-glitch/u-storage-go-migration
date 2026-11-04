@@ -82,3 +82,4 @@
 - [Capture density scope](capture-density-scope.md) — compact the whole assisted journey; share chat responsiveness with public quoting without imposing staff density or overriding zoom.
 - [Communications language policy](communications-language-policy.md) — Spanish-only sending is independent of UI/preferences; retain future English previews without rewriting frozen artifacts.
 - [Account recovery scope](account-recovery-scope.md) — cover customer, Mover and admin login sections; preserve destinations and permissions across recovery and code access.
+- [Read schema cache safety](read-schema-cache-policy.md) — read-only cooldowns must not hide authoritative schema repairs or allow retired probes to restore stale unavailability.

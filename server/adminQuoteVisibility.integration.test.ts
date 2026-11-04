@@ -48,9 +48,12 @@ test("admin quotes remain visible on pre-commercial production schema without ch
     assert.equal(submitted.commercialEvidenceUnavailable, true);
     assert.equal(list.find(row => row.id === "synthetic-draft")?.commercialState, "draft");
     assert.equal(list.find(row => row.id === "synthetic-reviewed")?.commercialState, "under_review");
+    const schemaWarnings = logs.filter(line => line.includes('"event":"quote.read_schema"')).length;
     assert.equal((await storage.getAdminQuotesList("needs_review")).length, 0);
     assert.equal((await storage.getAdminQuotesList("submitted_new")).length, 1);
     assert.equal((await storage.getAdminQuotesList("confirmed")).length, 0);
+    assert.equal(logs.filter(line => line.includes('"event":"quote.read_schema"')).length, schemaWarnings,
+      "repeated list reads reuse the unavailable probe instead of repeating catalog queries and diagnostics");
     const details = await storage.getQuoteWithDetails("synthetic-submitted");
     assert.equal(details?.inventoryItems?.[0].quantity, 13);
     assert.equal(details?.commercialEvidenceUnavailable, true);

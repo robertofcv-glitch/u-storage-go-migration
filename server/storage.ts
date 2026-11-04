@@ -1836,9 +1836,9 @@ export class DatabaseStorage implements IStorage {
     const { discardedDraftIds } = await import("./services/assistedDraftClosure");
     const discarded = await quoteReadStage("quote-closures", discardedDraftIds);
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
-    const { commercialReadSchemaReady } = await import("./services/quoteReadSchema");
+    const { quoteListReadSchemaReady } = await import("./services/quoteReadSchema");
     const evidenceSchemaReady = results.some(r => !r.quote.isPartial && r.quote.commercialStage !== "draft")
-      ? await quoteReadStage("quote-evidence", commercialReadSchemaReady) : true;
+      ? await quoteReadStage("quote-evidence", quoteListReadSchemaReady) : true;
     
     const quotesWithDetails: QuoteWithDetails[] = [];
     
