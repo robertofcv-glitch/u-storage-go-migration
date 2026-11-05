@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { quotePrimarySource } from "@shared/quoteAttribution";
 import { db } from "../db";
 import { quotes, quoteAuditEvents, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
@@ -225,8 +225,9 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
 
 /** Consistent read-only snapshot; no reconciliation, providers or mutation. */
 export async function getQuoteFunnel(filters: FunnelFilters = {}): Promise<QuoteFunnelReport> {
+  // Request audit identity runs a SELECT after BEGIN; set isolation in BEGIN,
+  // before that SELECT, rather than changing it inside the callback.
   return db.transaction(async tx => {
-    await tx.execute(sql`set transaction isolation level repeatable read, read only`);
     const qs = await tx.select().from(quotes);
     const ids = qs.map(q => q.id);
     const scoped = async (table: any) => ids.length ? tx.select().from(table).where(inArray(table.quoteId, ids)) : [];
@@ -244,5 +245,5 @@ export async function getQuoteFunnel(filters: FunnelFilters = {}): Promise<Quote
     const identities = [...new Set(qs.flatMap(q => [q.createdByAdminId, q.followUpOwnerId, q.ownerAtSendId, q.ownerAtConfirmationId]).filter((id): id is string => !!id))];
     const people = identities.length ? await tx.select({ id: users.id, fullName: users.fullName }).from(users).where(inArray(users.id, identities)) : [];
      return aggregateQuoteFunnel({ quotes: qs, audits, offers, states, decisions, receipts, windows, cancellations, refunds, services, collections, users: people, activities, completions: verifiedCompletions, financeEvents, additionalReceipts }, filters);
-  });
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
