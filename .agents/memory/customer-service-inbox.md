@@ -9,6 +9,19 @@ The user wants an inbox inside this platform where staff can see automated outbo
 
 **How to apply:** Plan email conversations as part of the longer-term support workflow, not merely as outbound send logs.
 
+The first unified inbox is email-only and operationally separate from template
+and trigger management. Embedded quote/service panels are a later phase.
+Customer-wide history and quote/service subsets are different scopes; service
+relationships may cover several quotes. Linking never grants customer account
+authority or permission to merge identities.
+
+**Why:** The owner explicitly set this V1 boundary to reuse the existing
+production-only inbox without activating WhatsApp or importing unrelated history.
+
+**How to apply:** Require explicit, permission-checked relationships rather than
+display-name, email/phone or company-membership guesses. Preserve provider thread
+identities, unmatched contacts and distinct customer/context scopes.
+
 The user wants a pre-quote confirmation email and a corresponding WhatsApp
 message housed under Communications Hub → Automated Communications. WhatsApp
 is not set up yet.

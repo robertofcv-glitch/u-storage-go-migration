@@ -71,7 +71,7 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
         });
         const settings = actor === "settings";
         await page.goto(base + (settings ? "/admin/dashboard/communication-settings" : "/admin/dashboard/communications"));
-        await page.getByRole("heading", { name: settings ? "Communications settings" : actor === "inbox" ? "Communications inbox" : "Messages, under control", exact: true }).waitFor();
+        await page.getByRole("heading", { name: settings ? "Communications settings" : actor === "inbox" ? "Unified inbox" : "Messages, under control", exact: true }).first().waitFor();
         await page.evaluate(() => { document.documentElement.style.fontSize = "24px"; });
         if (settings) {
           await page.getByRole("status").filter({ hasText: "Preview does not access tickets" }).waitFor();
@@ -87,12 +87,12 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
           assert.equal(requests.includes("/api/admin/email-config"), false);
           assert.equal(requests.includes("/api/admin/service-readiness"), false);
           if (actor === "inbox") {
-            await page.getByRole("heading", { name: "Support inbox" }).waitFor();
-            await page.getByText("Preview is inactive", { exact: true }).waitFor();
+            await page.getByRole("heading", { name: "Unified inbox", exact: true }).first().waitFor();
+            await page.getByText("Preview is inactive", { exact: true }).first().waitFor();
             assert.equal(await page.getByRole("link", { name: "Technical settings" }).count(), 0);
             assert.equal(requests.some(p => /email-(templates|campaigns|logs|stats|senders|triggers)/.test(p)), false);
           } else if (actor === "content") {
-            assert.equal(await page.getByRole("heading", { name: "Support inbox" }).count(), 0);
+            assert.equal(await page.getByRole("heading", { name: "Unified inbox" }).count(), 0);
             assert.equal(requests.includes("/api/admin/email-inbox/status"), false);
           } else {
             const link = page.getByRole("link", { name: "Technical settings", exact: true }).first();

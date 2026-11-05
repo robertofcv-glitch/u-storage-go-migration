@@ -371,6 +371,21 @@ test("ambiguous send is review; same stable legacy identity cannot send again; e
   assert.equal(parsed.rfcMessageId, message.rfc_message_id);
   assert.equal((await pool.query("SELECT state FROM delivery_operations WHERE key=$1", [message.intent_key])).rows[0].state, "accepted");
 });
+test("uncertain human replies cannot be duplicated with a fresh intent or changed context", async () => {
+  const p = new FakeGmail(); p.add("human-uncertainty");
+  const ticket = await importedTicket(p);
+  const preview = await recipientPreview(ticket.id);
+  const input = { body: "Con gusto revisamos tu solicitud.", mode: "reply", to: preview.to, cc: preview.cc, parentId: preview.parentId, attachments: [] };
+  p.sendError = new Error("fixture ambiguous acceptance");
+  await assert.rejects(sendStaffEmail(input, "human_uncertain_intent", staffId, ticket.id, p));
+  assert.equal(p.sends.length, 1);
+  const held = (await pool.query("SELECT * FROM support_email_messages WHERE origin='human'")).rows[0];
+  assert.equal(held.state, "review");
+  await assert.rejects(sendStaffEmail(input, "human_fresh_context_intent", staffId, ticket.id, p), { code: "SEND_REVIEW_REQUIRED" });
+  await assert.rejects(sendStaffEmail(input, "human_uncertain_intent", staffId, ticket.id, p), { code: "SEND_REVIEW_REQUIRED" });
+  assert.equal(p.sends.length, 1);
+  assert.equal((await pool.query("SELECT count(*) FROM support_email_messages WHERE origin='human'")).rows[0].count, "1");
+});
 test("accepted provider/local timeline write failure parks review and cannot replay", async () => {
   const p = new FakeGmail();
   await pool.query(`CREATE FUNCTION fixture_timeline_failure() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -512,6 +527,95 @@ test("all content, attachment, reply, assignment and notes routes deny customers
     assert.equal(switchDenied.status, 403);
   } finally {
     server.closeAllConnections(); await new Promise<void>(r => server.close(() => r()));
+  }
+});
+test("customer and many-quote service scopes fence search, paging, reads, attachments and every mutation", async () => {
+  const { resolveInboxScope, ticketInInboxScope, scopedTicketDto } = await import("./supportInboxScope");
+  const owner = randomUUID(), a = randomUUID(), b = randomUUID(), q1 = randomUUID(), q2 = randomUUID(), q3 = randomUUID(), service = randomUUID();
+  for (const uid of [owner, a, b]) {
+    await pool.query("INSERT INTO users(id,email,is_active,full_name) VALUES($1,$2,true,'Same display name')", [uid, `${uid}@example.test`]);
+  }
+  await pool.query("INSERT INTO user_roles(user_id,role,is_active) VALUES($1,'super_admin',true)", [owner]);
+  for (const [qid, uid] of [[q1, a], [q2, a], [q3, b]]) {
+    await pool.query(`INSERT INTO quotes(id,user_id,from_address,to_address,home_size,is_partial,service_mode) VALUES($1,$2,'From','To','small',false,'general_move')`, [qid, uid]);
+  }
+  await pool.query("INSERT INTO services(id,name,description) VALUES($1,'Fixture service','Fixture')", [service]);
+  for (const qid of [q1, q1, q2, q3]) await pool.query("INSERT INTO quote_services(quote_id,service_id) VALUES($1,$2)", [qid, service]);
+  const scope = await resolveInboxScope({ customerId: a, serviceId: service }, ["*"]);
+  assert.deepEqual(scope.quoteIds!.sort(), [q1, q2].sort(), "deduplicate explicit many-to-many links, exclude another customer");
+  await assert.rejects(resolveInboxScope({ customerId: a, quoteId: q3 }, ["*"]), { code: "INBOX_SCOPE_DENIED" });
+  for (const context of [{ customerId: a }, { quoteId: q1 }, { serviceId: service }])
+    await assert.rejects(resolveInboxScope(context, ["module:communications_inbox"]), { code: "INBOX_SCOPE_DENIED" });
+  await assert.rejects(resolveInboxScope({ quoteId: q1, serviceId: service }, ["*"]), { code: "INVALID_SCOPE" });
+  const tickets: any[] = [];
+  for (let i = 0; i < 28; i++) {
+    tickets.push((await pool.query(`INSERT INTO support_tickets(mailbox_id,subject,participants,quote_id,contact_id,link_environment)
+      VALUES('email:shared',$1,'["same@example.test"]',$2,$3,'development') RETURNING *`,
+      [`Scoped fixture ${i}`, i === 27 ? q2 : q1, a])).rows[0]);
+  }
+  const p = new FakeGmail(); p.add("outside-scope"); await syncSupportInbox(p);
+  const outside = (await pool.query("SELECT * FROM support_tickets WHERE provider_thread_id='thread-outside-scope'")).rows[0];
+  await pool.query("UPDATE support_tickets SET quote_id=$2,contact_id=$3,link_environment='development',subject='Secret other customer' WHERE id=$1", [outside.id, q3, b]);
+  const message = (await pool.query("SELECT * FROM support_email_messages WHERE ticket_id=$1", [outside.id])).rows[0];
+  const attachmentId = randomUUID();
+  await pool.query("UPDATE support_email_messages SET attachments=$2 WHERE id=$1", [message.id, JSON.stringify([{ id: attachmentId, filename: "private.txt", downloadable: true, data: "cHJpdmF0ZQ==" }])]);
+  assert.equal(ticketInInboxScope({ ...tickets[0], contact_id: b }, scope), false);
+  assert.equal(ticketInInboxScope({ ...tickets[0], link_environment: "production" }, scope), false);
+  const masked = await scopedTicketDto(tickets[0], ["module:communications_inbox"]);
+  assert.equal(masked.contactId, null); assert.equal(masked.quoteId, null); assert.equal(masked.customer, null);
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = owner; next(); });
+  app.use("/api", registerSupportInboxRouter(() => { throw Error("Scoped tests must not contact Gmail"); }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const root = `http://127.0.0.1:${(server.address() as any).port}/api/admin/email-inbox`;
+  const params = new URLSearchParams({ customerId: a, serviceId: service });
+  const call = (path: string, method = "GET", body?: object) => fetch(`${root}${path}${path.includes("?") ? "&" : "?"}${params}`, {
+    method, headers: { "Content-Type": "application/json", "Idempotency-Key": "fixture_scoped_reply" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  try {
+    const first = await call("/tickets");
+    assert.equal(first.status, 200);
+    const page = await first.json();
+    assert.equal(page.tickets.length, 25); assert.equal(page.hasMore, true);
+    const second = await (await call("/tickets?offset=25")).json();
+    assert.equal(second.tickets.length, 3); assert.equal(second.hasMore, false);
+    assert.equal(new Set([...page.tickets, ...second.tickets].map(t => t.id)).size, 28);
+    assert.equal((await (await call("/tickets?q=Secret")).json()).tickets.length, 0);
+    for (const [path, method, body] of [
+      [`/tickets/${outside.id}`, "GET", undefined],
+      [`/tickets/${outside.id}/recipients`, "GET", undefined],
+      [`/tickets/${outside.id}/link-candidates?type=customer&q=Same`, "GET", undefined],
+      [`/messages/${message.id}/attachments/${attachmentId}`, "GET", undefined],
+      [`/tickets/${outside.id}`, "PATCH", { status: "resolved" }],
+      [`/tickets/${outside.id}`, "PATCH", { assignedTo: null }],
+      [`/tickets/${outside.id}/notes`, "POST", { body: "Must not escape scope" }],
+      [`/tickets/${outside.id}/reply`, "POST", {}],
+    ] as const) {
+      const response = await call(path, method, body);
+      assert.equal(response.status, 404, `${method} ${path}`);
+      assert.ok(!(await response.text()).includes("Fixture reply"));
+    }
+    assert.equal((await call("/tickets", "POST", {})).status, 403);
+    const selected = tickets[0].id;
+    const candidates = await (await call(`/tickets/${selected}/link-candidates?type=customer&q=Same`)).json();
+    assert.deepEqual(candidates.candidates.map((record: any) => record.id), [a]);
+    const quoteCandidates = await (await call(`/tickets/${selected}/link-candidates?type=quote&q=small`)).json();
+    assert.equal(quoteCandidates.candidates.length, 0);
+    assert.equal((await call(`/tickets/${selected}`, "PATCH", { contactId: b })).status, 409);
+    assert.equal((await call(`/tickets/${selected}`, "PATCH", { quoteId: null })).status, 404, "cannot move a scoped conversation out of context");
+    assert.equal((await call(`/tickets/${selected}`, "PATCH", { status: "resolved" })).status, 200);
+    assert.equal((await call(`/tickets/${selected}/notes`, "POST", { body: "Solo equipo" })).status, 201);
+    const detail = await (await call(`/tickets/${selected}`)).json();
+    assert.equal(detail.notes[0].body, "Solo equipo");
+    assert.equal(detail.messages.length, 0);
+    assert.equal(detail.ticket.customer.id, a);
+    assert.equal(detail.ticket.quote.id, q1);
+    assert.equal((await pool.query("SELECT status FROM support_tickets WHERE id=$1", [outside.id])).rows[0].status, "open");
+    assert.equal((await pool.query("SELECT count(*) FROM support_private_notes WHERE ticket_id=$1", [outside.id])).rows[0].count, "0");
+  } finally {
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 test("migration is idempotent and support approvals/content are excluded from restored fresh-launch data", async () => {

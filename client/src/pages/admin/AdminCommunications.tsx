@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { CatalogTemplatePreview } from "@/components/admin/CatalogTemplatePreview";
 import { TemplateRevisionReview } from "@/components/admin/TemplateRevisionReview";
-import { EmailInbox } from "@/components/admin/email-inbox/EmailInbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -188,23 +187,6 @@ function isSecondaryPath(path: EmailPath) {
   return path.id.startsWith("legacy.") || path.id === "quote.legacy-estimate-pdf";
 }
 
-function InboxOnlyCommunications() {
-  const { i18n } = useTranslation();
-  const isEs = i18n.language.startsWith("es");
-  return (
-    <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
-      <div className="space-y-5">
-        <header>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">{isEs ? "ATENCIÓN AL CLIENTE" : "CUSTOMER CARE"}</p>
-          <h1 className="mt-1 text-2xl font-semibold">{isEs ? "Buzón de comunicaciones" : "Communications inbox"}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{isEs ? "Conversaciones reales y herramientas de respuesta autorizadas." : "Real conversations and authorized reply tools."}</p>
-        </header>
-        <EmailInbox />
-      </div>
-    </DashboardLayout>
-  );
-}
-
 export default function AdminCommunications() {
   const identity = useCurrentIdentity();
   const effectivePermissions = identity.data?.isImpersonated
@@ -221,9 +203,9 @@ export default function AdminCommunications() {
   if (identity.isLoading) {
     return <div className="min-h-[40vh] animate-pulse p-8"><div className="workspace-skeleton h-24 rounded-xl" /></div>;
   }
-  if (canContent && params.get("tab") === "inbox" && canInbox) return <InboxOnlyCommunications />;
+  if (params.get("tab") === "inbox") return <Redirect to="/admin/dashboard/inbox" />;
   if (canContent) return <CommunicationsContent showInboxLink={canInbox} showSettingsLink={canManageSettings} />;
-  if (canInbox) return <InboxOnlyCommunications />;
+  if (canInbox) return <Redirect to="/admin/dashboard/inbox" />;
   return null;
 }
 
@@ -367,7 +349,7 @@ function CommunicationsContent({ showInboxLink, showSettingsLink }: { showInboxL
             </p>
           </div>
           <nav aria-label={isEs ? "Herramientas de comunicaciones" : "Communications tools"} className="flex flex-wrap gap-2">
-            {showInboxLink && <Link href="/admin/dashboard/communications?tab=inbox" className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors hover:bg-muted">
+            {showInboxLink && <Link href="/admin/dashboard/inbox" className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors hover:bg-muted">
               <Mail className="h-4 w-4" />{isEs ? "Buzón" : "Inbox"}<ArrowRight className="h-3.5 w-3.5" />
             </Link>}
             {showSettingsLink && <Link href="/admin/dashboard/communication-settings" className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors hover:bg-muted">

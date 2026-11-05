@@ -4,21 +4,25 @@ import { useTranslation } from "react-i18next";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { hasPlatformPermission } from "../../../../../shared/platformAdmin";
-import { canManageCommunicationSettings } from "@shared/communicationAccess";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { AlertCircle, CheckCircle2, Mail, Plus, X, ArrowUpRight, LockKeyhole } from "lucide-react";
+import { AlertCircle, CheckCircle2, Mail, Plus, X } from "lucide-react";
 import { ConversationThread } from "./ConversationThread";
 import { InboxTicketList } from "./InboxTicketList";
 import { MailboxStatusCards } from "./MailboxStatusCards";
-import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
-import { NewConversationDialog } from "./NewConversationDialog";
-import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxStaff, InboxTicket, InboxTicketPage, jsonRequest, MailboxStatus } from "./types";
+import { canManageCommunicationSettings } from "@shared/communicationAccess";
 import { Link } from "wouter";
+import { NewConversationDialog } from "./NewConversationDialog";
+import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxScope, InboxStaff, InboxTicket, InboxTicketPage, inboxScopeKey, inboxScopedUrl, jsonRequest, MailboxStatus } from "./types";
 
 type EnvironmentFilter = "all" | "production" | "development" | "unclassified";
 
-export function EmailInbox() {
+export function EmailInbox({ scope }: { scope?: InboxScope }) {
+  const scopeKey = inboxScopeKey(scope);
+  return <InboxWorkspace key={scopeKey} scope={scope} scopeKey={scopeKey} />;
+}
+
+function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: string }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const locale = es ? "es-MX" : "en-US";
@@ -33,40 +37,45 @@ export function EmailInbox() {
   const [newOpen, setNewOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [actionError, setActionError] = useState("");
+  const scoped = !!(scope?.customerId?.trim() || scope?.quoteId?.trim() || scope?.serviceId?.trim());
+  const scopeLabel = scope?.quoteId?.trim() || scope?.serviceId?.trim()
+    ? (es ? "Vista filtrada a esta cotización o servicio" : "Filtered to this quote or service")
+    : scope?.customerId?.trim()
+      ? (es ? "Todas las conversaciones de este cliente" : "All conversations for this customer")
+      : (es ? "Todos los clientes" : "All customers");
 
   const statusQuery = useQuery<MailboxStatus>({
-    queryKey: [EMAIL_INBOX_API, "status"],
-    queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/status`),
+    queryKey: [EMAIL_INBOX_API, scopeKey, "status"],
+    queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/status`, scope)),
   });
   const status = statusQuery.data;
-  const sharedStatus = status as (MailboxStatus & { shared?: boolean; storeReady?: boolean }) | undefined;
   const generalReleaseConfirmed = !!status?.generalReleaseApproved;
   const ticketsQuery = useQuery<InboxTicketPage>({
-    queryKey: [EMAIL_INBOX_API, "tickets", query, statusFilter, assignment, environmentFilter, offset],
+    queryKey: [EMAIL_INBOX_API, scopeKey, "tickets", query, statusFilter, assignment, environmentFilter, offset],
     queryFn: () => {
       const params = new URLSearchParams({ q: query, status: statusFilter, assignment, environment: environmentFilter, offset: String(offset) });
-      return jsonRequest(`${EMAIL_INBOX_API}/tickets?${params}`);
+       return jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets?${params}`, scope));
     },
     enabled: !!status?.storeReady,
   });
   const detailQuery = useQuery<InboxDetail>({
-    queryKey: [EMAIL_INBOX_API, "tickets", selectedId],
-    queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/tickets/${selectedId}`),
+    queryKey: [EMAIL_INBOX_API, scopeKey, "tickets", selectedId],
+    queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets/${selectedId}`, scope)),
     enabled: !!selectedId && !!status?.storeReady,
   });
   const staffQuery = useQuery<{ staff: InboxStaff[] }>({
-    queryKey: [EMAIL_INBOX_API, "staff"],
-    queryFn: () => jsonRequest(`${EMAIL_INBOX_API}/staff`),
+    queryKey: [EMAIL_INBOX_API, scopeKey, "staff"],
+    queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/staff`, scope)),
     enabled: !!status?.storeReady,
   });
   const createMessage = useMutation({
     mutationFn: (payload: { to: string[]; subject: string; body: string; attachments: Array<{ filename: string; mimeType: string; data: string }> }) =>
-      sendWithIntent(`${EMAIL_INBOX_API}/tickets`, payload),
+      sendWithIntent(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets`, scope), payload),
     onSuccess: (message: InboxMessage) => {
       setNewOpen(false);
       if (message.ticketId) setSelectedId(message.ticketId);
       setOffset(0);
-      queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, "tickets"] });
+       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets"] });
       setSuccessMessage(es ? "Conversación creada" : "Conversation created");
       setActionError("");
     },
@@ -74,7 +83,7 @@ export function EmailInbox() {
   });
 
   const refreshAll = () => {
-    queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
+    queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey] });
     setSuccessMessage("");
     setActionError("");
   };
@@ -90,60 +99,29 @@ export function EmailInbox() {
     : identity.data?.user?.effectivePermissions || [];
   const canLinkQuote = hasPlatformPermission(effectivePermissions, "module:quotes");
   const canLinkContact = hasPlatformPermission(effectivePermissions, "module:users");
-  const canManageSettings = canManageCommunicationSettings(effectivePermissions);
   const tickets = status?.storeReady ? ticketsQuery.data?.tickets ?? [] : [];
   const queryFailure = statusQuery.isError || ticketsQuery.isError;
 
-  return <section className="min-w-0 space-y-4 break-words [overflow-wrap:anywhere]" aria-label={es ? "Bandeja de soporte por correo" : "Email support inbox"}>
+  return <section className="min-w-0 space-y-4 break-words [overflow-wrap:anywhere]" aria-label={es ? "Bandeja unificada de correo" : "Unified email inbox"}>
     <div className="workspace-hero !rounded-xl !px-5 !py-5">
       <div className="relative z-[1] flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <p className="workspace-kicker !text-orange-200">{es ? "SOPORTE · GMAIL" : "SUPPORT · GMAIL"}</p>
-          <h2 className="mt-1 text-2xl font-semibold text-white">{es ? "Bandeja de soporte" : "Support inbox"}</h2>
-          <p className="mt-1 max-w-xl text-sm text-white/75">{es ? "Respuestas de clientes, operación y notas internas en un solo hilo." : "Customer replies, operational messages and private staff notes in one thread."}</p>
+          <p className="workspace-kicker !text-orange-200">{es ? "ATENCIÓN AL CLIENTE · CORREO" : "CUSTOMER CARE · EMAIL"}</p>
+          <h2 className="mt-1 text-2xl font-semibold text-white">{es ? "Conversaciones de correo" : "Email conversations"}</h2>
+          <p className="mt-1 max-w-xl text-sm text-white/75">{es ? "Respuestas, asignaciones y notas privadas en un mismo hilo." : "Replies, assignments, and private notes in one thread."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canManageSettings
-            ? <Link href="/admin/dashboard/communication-settings" className="inline-flex h-10 items-center rounded-md border border-white/25 bg-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/20">
-                <ArrowUpRight className="mr-2 h-4 w-4" />{es ? "Ajustes técnicos" : "Technical settings"}
-              </Link>
-            : <span className="inline-flex items-center gap-2 rounded-md border border-white/20 bg-white/5 px-3 py-2 text-xs text-white/75">
-                <LockKeyhole className="h-3.5 w-3.5" />{es ? "Ajustes: propietario del sistema" : "Settings: system owner"}
-              </span>}
-          <Button className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
+          {canManageCommunicationSettings(effectivePermissions) && <Link href="/admin/dashboard/communication-settings" className="inline-flex min-h-10 items-center rounded-md border border-white/25 px-3 text-sm text-white">{es ? "Sistema · Comunicaciones" : "System · Communications"}</Link>}
+          <Button disabled={scoped || !status?.sendReady} title={scoped ? (es ? "Inicia un correo nuevo desde la bandeja general." : "Start a new email from the full inbox.") : undefined} className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
         </div>
       </div>
     </div>
 
-    {statusQuery.isLoading ? <div className="workspace-skeleton h-24 animate-pulse" /> : status && <MailboxStatusCards status={status} es={es} locale={locale} />}
-
-    {status && status.reason !== "production_only_paused" && sharedStatus?.shared && !sharedStatus.storeReady && <div role="status" className="flex gap-3 rounded-xl border border-amber-700/25 bg-amber-700/[.07] p-4 text-sm">
-      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />
-      <div><p className="font-semibold text-amber-950">{es ? "Almacenamiento compartido pendiente" : "Shared ticket store is not ready"}</p>
-        <p className="mt-1 text-amber-950/80">{es ? "La bandeja compartida está diseñada para conservar el mismo estado de tickets entre desarrollo y producción. El almacenamiento compartido aún no está listo; esta vista no confirma activación." : "This inbox is intended to keep one ticket state across development and production. The shared store is not ready yet; this view does not confirm activation."}</p></div>
-    </div>}
-
-    {status && (!status.configured || !status.readEnabled || !status.readReady) && <div className="flex gap-3 rounded-xl border border-amber-700/25 bg-amber-700/[.07] p-4 text-sm">
-      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />
-      <div><p className="font-semibold text-amber-950">{status.reason === "production_only_paused"
-        ? (es ? "Vista previa inactiva" : "Preview is inactive")
-        : (es ? "El buzón permanece en pausa" : "Mailbox remains paused")}</p>
-        <p className="mt-1 text-amber-950/80">{inboxReadinessExplanation(status.reason, es)} {es ? "La aceptación de Gmail no confirma entrega ni lectura." : "Gmail acceptance does not prove delivery or read."}</p></div>
-    </div>}
-    {status && !status.configured && <div className="rounded-xl border border-primary/20 bg-card p-4">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-        <div><p className="font-semibold">{status.reason === "production_only_paused"
-          ? (es ? "Abre la aplicación publicada para usar la bandeja" : "Open the published app to use the inbox")
-          : (es ? "Configuración del buzón pendiente" : "Mailbox setup is incomplete")}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{inboxReadinessExplanation(status.reason, es)}</p>
-        </div>
-        {status.reason === "production_only_paused"
-          ? <span className="max-w-xs text-xs text-muted-foreground">{es ? "La vista previa no accede a conversaciones ni Gmail." : "Preview does not access conversations or Gmail."}</span>
-          : canManageSettings
-          ? <Link href="/admin/dashboard/communication-settings" className="inline-flex h-9 items-center justify-center rounded-md border px-3 text-sm font-medium transition-colors hover:bg-accent">{es ? "Abrir ajustes" : "Open settings"}</Link>
-          : <p className="max-w-xs text-xs text-muted-foreground">{es ? "El propietario del sistema puede revisar los ajustes técnicos." : "The system owner can review technical settings."}</p>}
-      </div>
-    </div>}
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
+      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{es ? "Alcance de esta vista" : "Current view"}</span>
+      <span className="text-sm font-medium">{scopeLabel}</span>
+    </div>
+    {statusQuery.isLoading ? <div className="workspace-skeleton h-14 animate-pulse" /> : status && <MailboxStatusCards status={status} es={es} />}
 
     {queryFailure && <div className="flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
       <span>{es ? "No se pudo cargar el estado o la bandeja." : "Could not load mailbox status or inbox."}</span>
@@ -178,8 +156,9 @@ export function EmailInbox() {
           locale={locale}
         />
         {selectedId ? <ConversationThread
-          key={selectedId}
+          key={`${scopeKey}:${selectedId}`}
           ticketId={selectedId}
+          scope={scope}
           detail={detailQuery.data}
           isLoading={detailQuery.isLoading}
           isError={detailQuery.isError}
@@ -197,13 +176,13 @@ export function EmailInbox() {
         /> : <main className="hidden min-w-0 flex-col items-center justify-center p-8 text-center lg:flex">
           <Mail className="h-10 w-10 text-primary/35" />
           <h3 className="mt-3 font-semibold">{es ? "Todo listo para atender" : "Ready for the next reply"}</h3>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">{es ? "Elige un hilo real o inicia un correo nuevo." : "Select a real thread or start a new email."}</p>
+          <p className="mt-1 max-w-sm text-sm text-muted-foreground">{es ? "Elige una conversación para revisar o responder." : "Select a conversation to review or reply."}</p>
         </main>}
       </CardContent>
     </Card>
 
     <NewConversationDialog
-      open={newOpen}
+      open={newOpen && !scoped}
       pending={createMessage.isPending}
       status={status}
       releaseConfirmed={generalReleaseConfirmed}

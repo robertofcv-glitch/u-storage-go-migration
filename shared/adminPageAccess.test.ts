@@ -16,6 +16,17 @@ test("separate sales pages and unchanged capture URLs require selected-role quot
   }
 });
 
+test("email inbox access is independent of WhatsApp and content management", () => {
+  for (const permissions of [["module:communications_inbox"], ["module:communications"], ["*"]]) {
+    assert.equal(canAccessAdminPage("/admin/dashboard/inbox", permissions), true);
+    assert.equal(canAccessAdminPage("/admin/dashboard/whatsapp-inbox", permissions), true);
+  }
+  for (const permissions of [[], ["module:communications_content"], ["module:communication_settings"], ["module:whatsapp"]])
+    assert.equal(canAccessAdminPage("/admin/dashboard/inbox", permissions), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/whatsapp-inbox/legacy", ["module:communications_inbox"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/whatsapp-inbox/legacy", ["module:whatsapp"]), true);
+});
+
 test("catalog page access retains the Settings boundary independent of Finance placement", () => {
   for (const location of ["/admin/dashboard/ancillary-services", "/admin/dashboard/ancillary-services/?refresh=1"]) {
     for (const [permissions, allowed] of [

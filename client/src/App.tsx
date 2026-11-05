@@ -85,6 +85,8 @@ const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
 const AdminActivity = lazy(() => import("@/pages/admin/AdminActivity"));
 const AdminRatings = lazy(() => import("@/pages/admin/AdminRatings"));
 const AdminCommunications = lazy(() => import("@/pages/admin/AdminCommunications"));
+const AdminInbox = lazy(() => import("@/pages/admin/AdminInbox"));
+const AdminWhatsAppInboxRedirect = lazy(() => import("@/pages/admin/AdminWhatsAppInboxRedirect"));
 const AdminCommunicationSettings = lazy(() => import("@/pages/admin/AdminCommunicationSettings"));
 const AdminDatabase = lazy(() => import("@/pages/admin/AdminDatabase"));
 const AdminAIAgent = lazy(() => import("@/pages/admin/AdminAIAgent"));
@@ -186,6 +188,7 @@ function Router() {
               <Route path="/admin/dashboard/admins/:adminId">{params => <Redirect to={`/admin/dashboard/users/${params.adminId}?section=access&returnTo=${encodeURIComponent("/admin/dashboard/usuarios?tab=administration")}`} />}</Route>
               <Route path="/admin/dashboard/activity" component={AdminActivity} />
               <Route path="/admin/dashboard/ratings" component={AdminRatings} />
+              <Route path="/admin/dashboard/inbox" component={AdminInbox} />
               <Route path="/admin/dashboard/communications" component={AdminCommunications} />
                <Route path="/admin/dashboard/communication-settings" component={AdminCommunicationSettings} />
               <Route path="/admin/dashboard/database" component={AdminDatabase} />
@@ -198,7 +201,8 @@ function Router() {
               <Route path="/admin/dashboard/payments" component={AdminPayments} />
               <Route path="/admin/dashboard/ancillary-services" component={AdminAncillaryServices} />
               <Route path="/admin/dashboard/partner-documents" component={AdminPartnerDocuments} />
-              <Route path="/admin/dashboard/whatsapp-inbox" component={AdminWhatsAppInbox} />
+               <Route path="/admin/dashboard/whatsapp-inbox/legacy" component={AdminWhatsAppInbox} />
+               <Route path="/admin/dashboard/whatsapp-inbox" component={AdminWhatsAppInboxRedirect} />
               <Route path="/admin/dashboard/settings" component={AdminSettings} />
               <Route component={NotFound} />
             </Switch>

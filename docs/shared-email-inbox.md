@@ -1,5 +1,83 @@
 # Dedicated email inbox: setup and approval gates
 
+## Email-first unified operational inbox
+
+**Atención al cliente → Bandeja unificada** (`/admin/dashboard/inbox`) is the
+single operational email destination. Communications retains template/trigger
+management only. Inbox bookmarks at `communications?tab=inbox` redirect here;
+`whatsapp-inbox` redirects email-authorized staff here and WhatsApp-only staff
+to the independently guarded `whatsapp-inbox/legacy` page. No WhatsApp records,
+API permissions, mailbox bindings or provider approvals are changed.
+
+Email is the only V1 channel. Conversation/message IDs are stable local
+identities, with the existing provider thread, RFC and send-intent identities
+preserved by the transport. Capability flags describe supported operations;
+there are no nonfunctional future-channel tabs or integration controls.
+
+### Reusable context contract
+
+`EmailInbox` accepts optional `customerId`, `quoteId` or `serviceId` context;
+the standalone route also accepts these query parameters. A customer can be
+combined with **one** quote/service subset. Every list, search, page, thread,
+recipient preview, attachment and mutation carries the same context.
+
+- All operational routes retain active-role inbox authority. Customer scope
+  additionally requires user visibility; quote scope requires quote viewing;
+  service scope requires service and quote viewing. Company membership and
+  participant addresses do not confer access.
+- Customer history uses explicit contact links and authoritative
+  `COALESCE(user_id,lead_customer_id)` quote ownership. A conflicting explicit
+  contact is excluded. Foreign-environment links never resolve against local
+  business records.
+- Catalog services resolve **all** explicit `quote_services` relationships and
+  deduplicate quote/conversation results. Operational services resolve their
+  explicit handoff quote. Ambiguous service identities fail closed. When
+  customer scope is supplied, shared catalog services exclude other customers.
+- Filtering runs before search and pagination. Detail, note, status, owner,
+  link, recipient, attachment and send operations recheck conversation scope;
+  replies also check while holding the existing dispatch lock. Scoped views
+  cannot start new conversations or relink one outside the current subset.
+- Manual association uses bounded authorized search and explicit selection;
+  names, email/phone matches and company membership never automatically merge
+  identities. Quote/customer conflicts are rejected. Unmatched mail remains
+  visible. Associations are withheld without their own record-view permission.
+- Context-keyed queries and remounted workspaces retire selection, replies,
+  attachments, notes and linking search on a context change. Embedded panels in
+  quote/service pages are intentionally not part of V1.
+
+### Delivery and correlation
+
+The current intake receipt, reviewed final offer, paid-service confirmation and
+other supported `emailService` paths already converge on
+`sendAutomatedSupportEmail`. Quote-aware callers provide the exact quote ID;
+those new messages can therefore appear in the quote/customer subset. Generic
+catalog/invitation or native Gmail mail without that authoritative correlation
+remains unlinked until explicit selection. No historical delivery evidence is
+fabricated and no subject/address-based thread merge is added.
+
+Inbound receipt, Gmail acceptance, locally held/pending, local failure,
+cancelled and uncertain-review states remain distinct. Acceptance is not
+delivery or read evidence. A pending ambiguous human send blocks additional
+human replies even with a fresh intent/context until provider evidence is
+reconciled; exact accepted intent retries still return the original evidence.
+Private notes remain separate from MIME/recipient construction. System
+rendering stays Spanish; human composers explicitly instruct staff to review
+and write in Spanish without translating customer text or claiming detection.
+
+Preview stays production-only/inactive. No live mailbox read, send, release or
+deployment is performed by this extraction. Real production round-trip
+verification remains the separately approved production verification task.
+
+Isolated regression command (no restored data or external providers):
+
+```sh
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/services/supportInbox.db.test.ts \
+  client/src/components/admin/email-inbox/EmailInbox.browser.test.ts \
+  server/communicationSettings.browser.test.ts shared/adminPageAccess.test.ts \
+  client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts
+```
+
 ## Administration destinations and authority
 
 Technical configuration now lives in **Sistema → Comunicaciones** at

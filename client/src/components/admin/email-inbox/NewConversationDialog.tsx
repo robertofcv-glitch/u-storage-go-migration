@@ -50,6 +50,7 @@ export function NewConversationDialog({ open, pending, status, releaseConfirmed,
     <div role="dialog" aria-modal="true" aria-labelledby="new-mail-title" className="w-full max-w-xl rounded-xl border bg-card p-5 shadow-xl">
       <div className="mb-4 flex items-start justify-between"><div><h3 id="new-mail-title" className="text-lg font-semibold">{es ? "Nuevo correo" : "New email"}</h3><p className="text-sm text-muted-foreground">{es ? "Mensaje de texto sin formato." : "Plain-text message."}</p></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={es ? "Cerrar" : "Close"}><X className="h-4 w-4" /></Button></div>
       <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">Redacta deliberadamente en español y revisa el texto antes de enviarlo. No se traduce automáticamente.</p>
         <div><Label htmlFor="new-mail-to">{es ? "Para (separa direcciones con coma)" : "To (comma-separated)"}</Label><Input id="new-mail-to" type="text" value={to} onChange={(event) => setTo(event.target.value)} /></div>
         <div><Label htmlFor="new-mail-subject">{es ? "Asunto" : "Subject"}</Label><Input id="new-mail-subject" value={subject} onChange={(event) => setSubject(event.target.value)} /></div>
         <Textarea rows={7} value={body} onChange={(event) => setBody(event.target.value)} placeholder={es ? "Escribe el mensaje" : "Write the message"} />

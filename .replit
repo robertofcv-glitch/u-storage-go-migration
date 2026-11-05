@@ -114,6 +114,10 @@ args = "review-stage"
 task = "workflow.run"
 args = "communication-settings"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "unified-inbox"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -342,6 +346,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/communicationAccess.test.ts server/communicationSettings.integration.test.ts server/communicationSettings.browser.test.ts server/supportInboxSettings.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "unified-inbox"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/supportInbox.db.test.ts client/src/components/admin/email-inbox/EmailInbox.browser.test.ts server/communicationSettings.browser.test.ts shared/adminPageAccess.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

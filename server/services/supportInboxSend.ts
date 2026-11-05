@@ -99,13 +99,15 @@ async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string
   await auditInbox(client, payload.actorId, "email.intent_created", row.id, { origin: payload.origin });
   return row;
 }
-async function dispatchIntent(id: string, payload: SendPayload, provider: GmailProvider) {
+async function dispatchIntent(id: string, payload: SendPayload, provider: GmailProvider, authorize?: (ticket: any) => void) {
   try {
     return await mailboxTransaction(async (client, mailbox) => {
       requireMailbox(mailbox);
       const { rows: [message] } = await client.query("SELECT * FROM support_email_messages WHERE id=$1 FOR UPDATE", [id]);
       if (!message || message.mailbox_id !== sharedMailboxKey || message.dispatch_environment !== inboxEnvironment())
         throw new InboxError("NOT_FOUND", "Email intent not found in this dispatch environment", 404);
+      const ticket = await ticketForMailbox(client, mailbox, message.ticket_id);
+      authorize?.(ticket);
       // Already accepted identities return evidence even if a staff member took
       // over afterward; no new dispatch occurs on this path.
       if (message.state === "accepted") return messageDto(message);
@@ -114,7 +116,6 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
         throw new InboxError("SEND_REVIEW_REQUIRED", "Intent is stale or outcome uncertain. Do not resend.");
       allowedToSend(mailbox);
       controlledRecipients(mailbox, message.to_addresses, message.cc_addresses);
-      const ticket = await ticketForMailbox(client, mailbox, message.ticket_id);
       if (message.origin === "system") {
         if (message.automation_policy === "transactional" && mailbox.transactionalPolicy !== "allow")
           throw new InboxError("TRANSACTIONAL_POLICY_PAUSED", "Mandatory transactional notices are paused by the explicit mailbox policy.", 423);
@@ -146,6 +147,8 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
       return messageDto(updated);
     });
   } catch (error) {
+    // An authorization failure must not mutate another context's intent.
+    if (error instanceof InboxError && ["NOT_FOUND", "INBOX_SCOPE_DENIED"].includes(error.code)) throw error;
     const { rows: [intent] } = await pool.query("SELECT intent_key FROM support_email_messages WHERE id=$1", [id]);
     const { rows: [operation] } = await businessPool.query("SELECT state FROM delivery_operations WHERE key=$1", [intent?.intent_key ?? ""]);
     // Preserve acceptance/local-write-failed as review, never a fresh intent.
@@ -160,12 +163,14 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
     throw error;
   }
 }
-export async function sendStaffEmail(input: unknown, intent: string, actorId: string, ticketId?: string, provider: GmailProvider = gmailProvider()) {
+export async function sendStaffEmail(input: unknown, intent: string, actorId: string, ticketId?: string, provider: GmailProvider = gmailProvider(),
+  authorize?: (ticket: any) => void) {
   intentIdentity(intent);
   let payload!: SendPayload;
   const hash = fingerprint([input, ticketId ?? null]);
   const message = await mailboxTransaction(async (client, mailbox) => {
     requireMailbox(mailbox);
+    if (ticketId) authorize?.(await ticketForMailbox(client, mailbox, ticketId));
     const key = `support-gmail:${sharedMailboxKey}:${inboxEnvironment()}:${mailbox.generation}:${fingerprint(intent)}`;
     const { rows: [prior] } = await client.query("SELECT * FROM support_email_messages WHERE mailbox_id=$1 AND intent_key=$2", [sharedMailboxKey, key]);
     if (prior) {
@@ -176,6 +181,9 @@ export async function sendStaffEmail(input: unknown, intent: string, actorId: st
     }
     allowedToSend(mailbox);
     if (ticketId) {
+      if ((await client.query(`SELECT 1 FROM support_email_messages WHERE ticket_id=$1
+          AND origin='human' AND state IN ('review','sending') LIMIT 1`, [ticketId])).rowCount)
+        throw new InboxError("SEND_REVIEW_REQUIRED", "A previous human reply has an uncertain outcome. Reconcile provider evidence before composing another send.", 409);
       const p = replyInput.parse(input);
       const preview = await replyRecipients(client, mailbox, ticketId, p.mode);
       if (preview.parentId !== p.parentId || fingerprint(preview.to) !== fingerprint(p.to) || fingerprint(preview.cc) !== fingerprint(p.cc))
@@ -192,7 +200,7 @@ export async function sendStaffEmail(input: unknown, intent: string, actorId: st
     controlledRecipients(mailbox, payload.to, payload.cc);
     return insertIntent(client, mailbox, intent, hash, payload);
   });
-  return dispatchIntent(message.id, payload, provider);
+  return dispatchIntent(message.id, payload, provider, authorize);
 }
 export async function sendAutomatedSupportEmail(
   to: string, subject: string, html: string, attachment?: { filename: string; mimeType: string; data: string },

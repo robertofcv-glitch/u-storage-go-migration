@@ -34,6 +34,9 @@ export type InboxTicket = {
   status: "open" | "pending" | "resolved"; assignedTo: string | null;
   humanTakeover: boolean; updatedAt: string; quoteId: string | null; contactId: string | null;
   environments: MessageEnvironment[]; linkEnvironment: string | null;
+  customer?: { id: string; name: string | null; email: string | null } | null;
+  quote?: { id: string; number: string | null } | null;
+  capabilities?: { reply: boolean; privateNotes: boolean; assignment: boolean; status: boolean; attachments: boolean };
 };
 export type InboxMessage = {
   id: string; ticketId: string; origin: "customer" | "human" | "system" | "mailbox";

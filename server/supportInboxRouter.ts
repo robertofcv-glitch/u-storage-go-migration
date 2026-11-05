@@ -12,6 +12,7 @@ import { reconcileTicketEnvironments } from "./services/supportInboxEnvironments
 import { syncSupportInbox, invokeSupportSync } from "./services/supportInboxSync";
 import { sendStaffEmail, replyRecipients, intentIdentity } from "./services/supportInboxSend";
 import { migrationMode } from "./migrationSafety";
+import { resolveInboxScope, inboxScopeSql, assertTicketInboxScope, scopedInbox, validateInboxLinks, scopedTicketDto, canReadInboxQuote, canReadInboxCustomer } from "./services/supportInboxScope";
 
 function errors(res: Response, error: unknown) {
   if (error instanceof InboxError) return res.status(error.status).json({ code: error.code, message: error.message });
@@ -83,6 +84,13 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
   r.get("/admin/email-inbox/staff", async (_req, res) => {
     try { res.json({ staff: await staffList() }); } catch (error) { errors(res, error); }
   });
+  r.use("/admin/email-inbox", async (req, res, next) => {
+    if (!/^\/(?:tickets|messages)(?:\/|$)/.test(req.path)) return next();
+    try {
+      res.locals.inboxScope = await resolveInboxScope(req.query, (req as any).platformAdminAccess.effectivePermissions);
+      next();
+    } catch (error) { errors(res, error); }
+  });
   r.get("/admin/email-inbox/tickets", async (req, res) => {
     try {
       const query = z.object({
@@ -93,16 +101,17 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
       }).parse(req.query);
       const mailbox = await sharedContentMailbox();
       if (!mailbox) return res.json({ tickets: [], hasMore: false });
+      const scope = inboxScopeSql(res.locals.inboxScope, 9);
       const rows = (await pool.query(`SELECT t.*,ARRAY(SELECT DISTINCT source_environment FROM support_email_messages WHERE ticket_id=t.id) AS environments
-        FROM support_tickets t WHERE mailbox_id=$1
+        FROM support_tickets t WHERE mailbox_id=$1 AND t.channel='email' AND ${scope.sql}
         AND ($2='all' OR status=$2) AND ($3='all' OR ($3='mine' AND assigned_to=$4) OR ($3='unassigned' AND assigned_to IS NULL))
         AND ($5='' OR subject ILIKE $6 OR participants::text ILIKE $6 OR EXISTS
           (SELECT 1 FROM support_email_messages m WHERE m.ticket_id=t.id AND m.body ILIKE $6))
         AND ($8='all' OR EXISTS(SELECT 1 FROM support_email_messages m WHERE m.ticket_id=t.id AND m.source_environment=$8)
           OR ($8='unclassified' AND NOT EXISTS(SELECT 1 FROM support_email_messages m WHERE m.ticket_id=t.id)))
         ORDER BY updated_at DESC,id DESC LIMIT 26 OFFSET $7`,
-        [sharedMailboxKey, query.status, query.assignment, actor(req), query.q, `%${query.q.replace(/[\\%_]/g, "\\$&")}%`, query.offset, query.environment])).rows;
-      res.json({ tickets: rows.slice(0, 25).map(ticketDto), hasMore: rows.length > 25 });
+         [sharedMailboxKey, query.status, query.assignment, actor(req), query.q, `%${query.q.replace(/[\\%_]/g, "\\$&")}%`, query.offset, query.environment, ...scope.values])).rows;
+      res.json({ tickets: await Promise.all(rows.slice(0, 25).map(row => scopedTicketDto(row, (req as any).platformAdminAccess.effectivePermissions))), hasMore: rows.length > 25 });
     } catch (error) { errors(res, error); }
   });
   r.get("/admin/email-inbox/tickets/:id", async (req, res) => {
@@ -110,11 +119,40 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
       res.json(await mailboxRead(async (client, mailbox) => {
         requireMailbox(mailbox);
         const ticket = await ticketForMailbox(client, mailbox, id.parse(req.params.id), false);
+        assertTicketInboxScope(ticket, res.locals.inboxScope);
         const messages = (await client.query("SELECT * FROM support_email_messages WHERE ticket_id=$1 ORDER BY created_at,id LIMIT 1000", [ticket.id])).rows;
         const notes = (await client.query(`SELECT id,body,actor_id AS "actorId",created_at AS "createdAt"
           FROM support_private_notes WHERE ticket_id=$1 ORDER BY created_at,id LIMIT 1000`, [ticket.id])).rows;
-        return { ticket: ticketDto(ticket), messages: messages.map(messageDto), notes };
+        return { ticket: await scopedTicketDto(ticket, (req as any).platformAdminAccess.effectivePermissions), messages: messages.map(messageDto), notes };
       }));
+    } catch (error) { errors(res, error); }
+  });
+  r.get("/admin/email-inbox/tickets/:id/link-candidates", async (req, res) => {
+    try {
+      const input = z.object({ type: z.enum(["quote", "customer"]), q: z.string().trim().min(2).max(150) }).parse(req.query);
+      const permissions = (req as any).platformAdminAccess.effectivePermissions;
+      if (input.type === "quote" ? !canReadInboxQuote(permissions) : !canReadInboxCustomer(permissions))
+        throw new InboxError("LINK_PERMISSION", "Record viewing permission is required to search links.", 403);
+      await mailboxRead(async (client, mailbox) => {
+        assertTicketInboxScope(await ticketForMailbox(client, mailbox, id.parse(req.params.id), false), res.locals.inboxScope);
+      });
+      const scope = res.locals.inboxScope;
+      const match = `%${input.q.replace(/[\\%_]/g, "\\$&")}%`;
+      // Search is explicit selection, not automatic matching or account merging.
+      // Partial/discarded starts are not candidates for new operational links.
+      const rows = input.type === "quote"
+        ? (await businessPool.query(`SELECT q.id,q.quote_number AS label,q.contact_name AS name,q.contact_email AS email
+            FROM quotes q WHERE q.is_partial=false
+            AND (q.quote_number ILIKE $1 OR q.contact_name ILIKE $1 OR q.contact_email ILIKE $1 OR q.id::text=$2)
+            AND ($3::text[] IS NULL OR q.id=ANY($3::text[]))
+            AND ($4::text IS NULL OR COALESCE(q.user_id,q.lead_customer_id)=$4)
+            ORDER BY q.created_at DESC,q.id LIMIT 20`, [match, input.q, scope.quoteIds, scope.customerId ?? null])).rows
+        : (await businessPool.query(`SELECT id,full_name AS name,email FROM users
+            WHERE (full_name ILIKE $1 OR email ILIKE $1 OR id::text=$2)
+            AND ($3::text IS NULL OR id=$3)
+            AND ($4::text[] IS NULL OR id IN (SELECT COALESCE(user_id,lead_customer_id) FROM quotes WHERE id=ANY($4::text[])))
+            ORDER BY full_name,email,id LIMIT 20`, [match, input.q, scope.customerId ?? null, scope.quoteIds])).rows;
+      res.json({ candidates: rows });
     } catch (error) { errors(res, error); }
   });
   r.patch("/admin/email-inbox/tickets/:id", async (req, res) => {
@@ -136,9 +174,18 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
       res.json(await ticketTransaction(async (client, mailbox) => {
         requireMailbox(mailbox);
         const ticket = await ticketForMailbox(client, mailbox, id.parse(req.params.id));
+        assertTicketInboxScope(ticket, res.locals.inboxScope);
         for (const [key, table] of [["quoteId", "quotes"], ["contactId", "users"]] as const) {
           if (patch[key] && !(await businessPool.query(`SELECT 1 FROM ${table} WHERE id=$1`, [patch[key]])).rowCount)
             throw new InboxError("INVALID_LINK", "Linked record not found", 400);
+        }
+        if (patch.quoteId !== undefined || patch.contactId !== undefined) {
+          const candidate = { ...ticket,
+            quote_id: patch.quoteId === undefined ? ticket.quote_id : patch.quoteId,
+            contact_id: patch.contactId === undefined ? ticket.contact_id : patch.contactId,
+            link_environment: inboxEnvironment() };
+          await validateInboxLinks(candidate, access);
+          assertTicketInboxScope(candidate, res.locals.inboxScope);
         }
         const fields = { status: "status", assignedTo: "assigned_to", humanTakeover: "human_takeover", quoteId: "quote_id", contactId: "contact_id", environment: "classified_environment" };
         if (patch.quoteId !== undefined || patch.contactId !== undefined) {
@@ -159,7 +206,7 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
             WHERE ticket_id=$1 AND source_environment='unclassified'`, [ticket.id, patch.environment]);
           await reconcileTicketEnvironments(client, ticket.id);
         }
-        return ticketDto(await ticketForMailbox(client, mailbox, updated.id));
+        return scopedTicketDto(await ticketForMailbox(client, mailbox, updated.id), access);
       }));
     } catch (error) { errors(res, error); }
   });
@@ -169,6 +216,7 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
       res.status(201).json(await ticketTransaction(async (client, mailbox) => {
         requireMailbox(mailbox);
         const ticket = await ticketForMailbox(client, mailbox, id.parse(req.params.id));
+        assertTicketInboxScope(ticket, res.locals.inboxScope);
         const { rows: [note] } = await client.query(`INSERT INTO support_private_notes(ticket_id,actor_id,body)
           VALUES($1,$2,$3) RETURNING id,body,actor_id AS "actorId",created_at AS "createdAt"`, [ticket.id, actor(req), body]);
         await auditInbox(client, actor(req), "ticket.private_note_added", ticket.id);
@@ -180,6 +228,7 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
     try {
       res.json(await mailboxRead(async (client, mailbox) => {
         requireMailbox(mailbox);
+        assertTicketInboxScope(await ticketForMailbox(client, mailbox, id.parse(req.params.id), false), res.locals.inboxScope);
         const { parent: _parent, ...preview } = await replyRecipients(client, mailbox, id.parse(req.params.id),
           z.enum(["reply", "replyAll"]).parse(req.query.mode ?? "reply"), false);
         return preview;
@@ -187,18 +236,26 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
     } catch (error) { errors(res, error); }
   });
   r.post("/admin/email-inbox/tickets/:id/reply", async (req, res) => {
-    try { res.json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req), id.parse(req.params.id))); }
+    try { res.json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req), id.parse(req.params.id),
+      undefined, ticket => assertTicketInboxScope(ticket, res.locals.inboxScope))); }
     catch (error) { errors(res, error); }
   });
   r.post("/admin/email-inbox/tickets", async (req, res) => {
-    try { res.status(201).json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req))); }
+    try {
+      if (scopedInbox(res.locals.inboxScope)) throw new InboxError("SCOPED_CREATE_DENIED", "Start new email only from the unscoped inbox, then explicitly link it.", 403);
+      res.status(201).json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req)));
+    }
     catch (error) { errors(res, error); }
   });
   r.get("/admin/email-inbox/messages/:messageId/attachments/:attachmentId", async (req, res) => {
     try {
       const mailbox = await sharedContentMailbox(); requireMailbox(mailbox);
-      const { rows: [message] } = await pool.query(`SELECT attachments FROM support_email_messages WHERE id=$1 AND mailbox_id=$2`,
+      const { rows: [message] } = await pool.query(`SELECT attachments,ticket_id FROM support_email_messages WHERE id=$1 AND mailbox_id=$2`,
         [id.parse(req.params.messageId), sharedMailboxKey]);
+      if (!message) throw new InboxError("NOT_FOUND", "Message not found.", 404);
+      await mailboxRead(async (client, contentMailbox) => {
+        assertTicketInboxScope(await ticketForMailbox(client, contentMailbox, message.ticket_id, false), res.locals.inboxScope);
+      });
       const attachment = message?.attachments.find((a: any) => a.id === id.parse(req.params.attachmentId));
       if (!attachment?.downloadable || !attachment.data) throw new InboxError("ATTACHMENT_UNAVAILABLE", "Attachment is blocked or unavailable", 404);
       res.setHeader("Cache-Control", "private, no-store");

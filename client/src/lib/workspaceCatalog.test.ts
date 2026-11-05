@@ -17,6 +17,22 @@ import {
   reconcileAdminWorkspaceLayout,
 } from "@shared/adminWorkspaces";
 
+test("customer care replaces the old inbox placement without duplicating operational email", () => {
+  const links = getAdminSidebarLinks("es");
+  const inbox = links.filter(link => link.href === "/admin/dashboard/inbox");
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].label, "Bandeja unificada");
+  assert.equal(links.some(link => link.href === "/admin/dashboard/whatsapp-inbox"), false);
+  assert.equal(canSeeAdminLink(inbox[0], ["module:communications_inbox"]), true);
+  assert.equal(canSeeAdminLink(inbox[0], ["module:communications"]), true);
+  assert.equal(canSeeAdminLink(inbox[0], ["module:whatsapp"]), false);
+  const layout = reconcileAdminWorkspaceLayout([
+    { href: "/admin/dashboard/whatsapp-inbox", workspaceKey: "admin-customer-care", position: 0 },
+  ]);
+  assert.equal(layout.filter(item => item.href === "/admin/dashboard/inbox").length, 1);
+  assert.equal(layout.find(item => item.href === "/admin/dashboard/inbox")?.workspaceKey, "admin-customer-care");
+});
+
 test("sales sidebar has four ordered bilingual pages and capture selects Assisted sales", () => {
   const paths = ["/admin/dashboard/commercial-overview", "/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"];
   for (const [lang, labels] of [["es-MX", ["Resumen comercial", "Venta asistida", "Cotizaciones", "Etapas de cotización"]],

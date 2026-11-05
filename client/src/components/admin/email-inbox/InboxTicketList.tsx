@@ -52,8 +52,8 @@ export function InboxTicketList(props: Props) {
         <Select value={statusFilter} onValueChange={props.onStatus}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos los estados" : "All statuses"}</SelectItem><SelectItem value="open">{statusLabel("open")}</SelectItem><SelectItem value="pending">{statusLabel("pending")}</SelectItem><SelectItem value="resolved">{statusLabel("resolved")}</SelectItem></SelectContent></Select>
         <Select value={assignment} onValueChange={(value: "all" | "mine" | "unassigned") => props.onAssignment(value)}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{es ? "Todos" : "Everyone"}</SelectItem><SelectItem value="mine">{es ? "Asignados a mí" : "Assigned to me"}</SelectItem><SelectItem value="unassigned">{es ? "Sin asignar" : "Unassigned"}</SelectItem></SelectContent></Select>
       </div>
-      <div>
-        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{es ? "Origen del mensaje" : "Message origin"}</p>
+      <details>
+        <summary className="cursor-pointer text-xs text-muted-foreground">{es ? "Filtrar por origen" : "Filter by origin"}</summary>
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/65 p-1">
           {([
             ["all", es ? "Todos" : "All"],
@@ -65,7 +65,7 @@ export function InboxTicketList(props: Props) {
             className={cn("rounded-md px-2 py-1.5 text-xs transition-colors", environmentFilter === value ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>{label}</button>)}
         </div>
         <p className="mt-1 text-[10px] leading-4 text-muted-foreground">{es ? "Filtra por origen del mensaje, no por el entorno desde el que ves la bandeja." : "Filters by message source, not the runtime environment viewing this inbox."}</p>
-      </div>
+      </details>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">
       {isLoading ? <SkeletonList /> : isError ? <div className="p-5 text-center text-sm"><AlertCircle className="mx-auto mb-2 h-5 w-5 text-destructive" /><p>{es ? "No se pudieron cargar las conversaciones." : "Could not load conversations."}</p><Button className="mt-2" size="sm" variant="outline" onClick={props.onRefresh}>{es ? "Reintentar" : "Retry"}</Button></div>
@@ -73,6 +73,7 @@ export function InboxTicketList(props: Props) {
           : tickets.map((ticket) => <button type="button" key={ticket.id} onClick={() => props.onSelect(ticket)} className={cn("w-full border-b p-3 text-left transition-colors hover:bg-muted/60", selectedId === ticket.id && "border-l-2 border-l-primary bg-accent/60")}>
             <div className="flex items-start justify-between gap-2"><span className="line-clamp-1 text-sm font-semibold">{ticket.subject || (es ? "(Sin asunto)" : "(No subject)")}</span><span className="shrink-0 text-[11px] text-muted-foreground">{dateLabel(ticket.updatedAt, locale)}</span></div>
             <p className="mt-1 truncate text-xs text-muted-foreground">{ticket.participants.join(", ") || "—"}</p>
+            <p className="mt-1 truncate text-xs text-muted-foreground">{es ? "Correo" : "Email"} · {ticket.customer ? `${ticket.customer.name || ticket.customer.email || ticket.customer.id}` : (es ? "Sin cliente vinculado visible" : "No visible customer link")}</p>
              <div className="mt-2 flex items-center justify-between gap-2"><Badge variant="secondary" className="text-[10px]">{statusLabel(ticket.status)}</Badge><span className="truncate text-[11px] text-muted-foreground">{ticket.assignedTo ? staff.find((member) => member.id === ticket.assignedTo)?.name || (es ? "Asignado" : "Assigned") : (es ? "Sin asignar" : "Unassigned")}</span></div>
              {(() => {
                const ticketOrigins = (ticket as InboxTicket & { environments?: string[] }).environments ?? [];
