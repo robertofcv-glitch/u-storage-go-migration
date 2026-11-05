@@ -4163,7 +4163,7 @@ export async function registerRoutes(
       const parsed = assistedQuoteDraftSchema.safeParse(req.body || {});
       if (!parsed.success) throw new AssistedStartError("ASSISTED_CONTACT_INVALID", 422);
       endpointSelection(parsed.data);
-      const result = await startAssistedQuote(getCallerUserId(req)!, parsed.data);
+      const result = await startAssistedQuote(getCallerUserId(req)!, parsed.data, (req as any).session?.activePlatformRole);
       res.set("Cache-Control", "no-store").status(result.recovered ? 200 : 201).json(result);
     } catch (error) { assistedStartFailure(res, error); }
   });

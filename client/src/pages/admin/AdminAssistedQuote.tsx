@@ -121,7 +121,12 @@ function AssistedQuoteFlow() {
     try {
         const status = await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/completion`, { method: "POST" });
         if (status.submitted) { complete(status); return; }
-       await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}`, { method: "PATCH", body: JSON.stringify(data) });
+       // Phone-only leads are valid. The wizard's optional email field is an
+       // empty string when unset; the API expects null/absence, not an invalid
+       // email. Use the same normalization as the incremental draft saves.
+       await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}`, { method: "PATCH", body: JSON.stringify({
+         ...data, contactEmail: data.contactEmail?.trim() || null,
+       }) });
         window.history.replaceState({ ...window.history.state,
           assistedPendingCompletion: { id: draft.id, path: window.location.pathname } }, "", window.location.href);
         const result = await jsonRequest(`/api/admin/assisted-quotes/drafts/${draft.id}/finalize`, { method: "POST" });

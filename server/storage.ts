@@ -1081,7 +1081,8 @@ export class DatabaseStorage implements IStorage {
     const { base, metadata } = splitExistingStorageMetadata(quote);
     const { acquisition, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base as typeof base & Pick<Quote, "acquisition" | "acquisitionAvailable">;
     // Generate a sequential quote number
-    const quoteNumber = await this.generateQuoteNumber();
+    const { assistedWriteStage } = await import("./services/assistedWriteDiagnostics");
+    const quoteNumber = await assistedWriteStage("assisted-allocation", () => this.generateQuoteNumber());
     const companyId = persistableQuote.companyId || null;
     if (companyId) {
       const { assertClientCompanyAssociation } = await import("./clientWorkspace");
@@ -1100,29 +1101,30 @@ export class DatabaseStorage implements IStorage {
         ? { serviceMode: "general_point_to_point" }
         : await resolveQuoteEligibility(quote, undefined, tx, true);
       if (!eligibility.serviceMode) throw new Error("Canonical service mode required");
+      const serviceMode = eligibility.serviceMode;
       const { directLaunchEnabled } = await import("./services/quoteSourcing");
       const sourcingRequired = (persistableQuote.workflowMode || "dispatch") === "dispatch" && await directLaunchEnabled(tx);
       // Origin evidence must be set while the new row is still a draft.
       // For legacy one-step creation, finalize inside this same transaction,
       // before prospect capture or exposing the row to another request.
       const finalizeNewQuote = acquisition !== undefined && persistableQuote.isPartial !== true;
-      const [insertedQuote] = await tx.insert(quotes).values({
+      const [insertedQuote] = await assistedWriteStage("assisted-quote-insert", async () => tx.insert(quotes).values({
         ...persistableQuote,
         ...ancillary,
         ...eligibility,
-        serviceMode: eligibility.serviceMode,
+        serviceMode,
         companyId,
         workflowMode: persistableQuote.workflowMode || "dispatch",
         sourcingRequired,
         sourcingVersion: 0,
         quoteNumber,
         ...(finalizeNewQuote ? { isPartial: true } : {}),
-      }).returning();
+      }).returning());
       await writeQuoteAcquisition(insertedQuote.id, acquisition, tx);
       const newQuote = finalizeNewQuote
         ? (await tx.update(quotes).set({ isPartial: false }).where(eq(quotes.id, insertedQuote.id)).returning())[0]
         : insertedQuote;
-      await captureQuoteProspect(tx, newQuote);
+      await assistedWriteStage("assisted-intake-association", () => captureQuoteProspect(tx, newQuote));
       if (options.customerReturn) await registerProspectReturn(tx, newQuote);
       await persistAncillaryLinks(tx, newQuote);
       await writeExistingStorageMetadata(newQuote.id, metadata, tx);

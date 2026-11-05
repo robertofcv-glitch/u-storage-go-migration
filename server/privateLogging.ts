@@ -7,6 +7,7 @@ import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 import { budgetStages, budgetReasons } from "./services/quoteBudgetDiagnostics";
 import { fleetReadIdentifiers } from "./fleetReadContract";
 import { deletionGuardNames } from "./adminDeletion/policy";
+import { assistedWriteStages } from "./services/assistedWriteDiagnostics";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -101,6 +102,7 @@ export function logEvent(event: Event, metadata: {
   stageDurationMs?: number;
   resultCount?: number; catalogMode?: string;
   quoteStage?: string;
+  writeStage?: string;
   missingIdentifiers?: readonly string[];
   reportDependencies?: readonly string[];
 } = {}, level: "info" | "warn" | "error" = "info"): void {
@@ -156,6 +158,8 @@ export function logEvent(event: Event, metadata: {
     record.stageDurationMs = Math.min(Math.round(metadata.stageDurationMs), 3600000);
   if (metadata.catalogMode && ["browse", "search"].includes(metadata.catalogMode)) record.catalogMode = metadata.catalogMode;
   if (metadata.quoteStage && ["readiness", "draft-lock", "draft-lookup", "draft-save", "submit", "claim"].includes(metadata.quoteStage)) record.quoteStage = metadata.quoteStage;
+  if (event === "quote.persistence_failed" && metadata.writeStage && assistedWriteStages.has(metadata.writeStage))
+    record.writeStage = metadata.writeStage;
   for (const key of ["status", "durationMs", "port", "missingCount", "resultCount"] as const) {
     const value = metadata[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;

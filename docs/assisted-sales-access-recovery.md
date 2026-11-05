@@ -1,3 +1,12 @@
+# Historical procedure — not current remediation
+
+Do not apply the separate assisted-capability grant/rollback procedure below
+to the current Ventas incident. Current assisted access follows selected-role
+`module:quotes`; the older separate-capability repair is obsolete.
+See [the current investigation](ventas-assisted-sales-incident.md) for verified
+evidence, unresolved production access and the owner-policy approval boundary.
+The remainder is retained as historical evidence, not operator instructions.
+
 # Assisted-sales access recovery
 
 ## Current owner-approved policy

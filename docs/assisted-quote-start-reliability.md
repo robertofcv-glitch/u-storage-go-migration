@@ -1,5 +1,10 @@
 # Assisted quote start reliability
 
+The allocation repair documented here is distinct from the 2026-11-05 P0001
+incident. A source guard-chain reproduction now rejects initial ownership for
+new restricted Ventas grants. See [the current investigation](ventas-assisted-sales-incident.md).
+Prior successful ORM-fixture tests do not establish the guarded journey works.
+
 ## Cause and repair
 
 The number-allocation error was reproduced with PostgreSQL error `25006`:

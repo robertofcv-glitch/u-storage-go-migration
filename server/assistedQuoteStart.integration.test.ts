@@ -13,8 +13,11 @@ import { isAssistedPersistenceRoute, setQuotePersistenceReady } from "./quotePer
 import { safeErrorMetadata } from "./privateLogging";
 import { assertOutboundAllowed } from "./migrationSafety";
 import { storage } from "./storage";
+import { readFile } from "node:fs/promises";
+import { assignPlatformAdminRole } from "./adminAccess";
+import { guardedAssistedJourney } from "./testSupport/guardedAssistedJourney";
 
-test("assisted starts allocate real numbers through the scoped writer, never the read-only general pool", { timeout: 120_000 }, async t => {
+test("assisted starts allocate real numbers through the scoped writer, never the read-only general pool", { timeout: 300_000 }, async t => {
   process.env.NODE_ENV = "production";
   process.env.CLERK_ACCOUNT_MODE = "existing-platform";
   process.env.FRESH_LAUNCH_MODE = "false";
@@ -53,6 +56,9 @@ test("assisted starts allocate real numbers through the scoped writer, never the
     emailAddresses: [{ id: "primary", emailAddress: identities[subject]?.email, verification: { status: "verified" } }],
   }));
   const app = express();
+  // Model the trusted TLS-terminating proxy so production secure preference
+  // cookies actually persist selected roles in this loopback-only harness.
+  app.set("trust proxy", "loopback");
   app.use(express.json());
   app.use((req, _res, next) => {
     const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
@@ -71,7 +77,8 @@ test("assisted starts allocate real numbers through the scoped writer, never the
   const cookies: Record<string, string> = {};
   const call = async (path: string, method = "GET", body?: unknown, actor = "sales") => {
     const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
-      method, headers: { Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}`, "Content-Type": "application/json" },
+      method, headers: { Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}`, "Content-Type": "application/json",
+        "X-Forwarded-Proto": "https" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
@@ -335,6 +342,75 @@ test("assisted starts allocate real numbers through the scoped writer, never the
         "/api/admin/quotes", "/api/internal/workers/run"]) assert.equal(isAssistedPersistenceRoute("POST", path), false);
       assert.equal(process.env.MIGRATION_MODE, "true");
       assert.ok((await setup.select().from(quoteActivityLog).where(eq(quoteActivityLog.actionType, "assisted_draft_created"))).length);
+    });
+    await t.test("new Ventas grants reproduce owner rejection with the reviewed commercial guards installed", async () => {
+      // The normal ORM fixture does not install triggers. Keep this last: the
+      // failure is an approval boundary, not permission to alter owner policy.
+      for (const file of ["0017_quote_commercial_foundation.sql", "0020_quote_finance.sql",
+        "0063_commercial_outcomes.sql", "0064_direct_sourcing.sql", "0064_unresolved_quote_intake.sql",
+        "0072_review_entry_ownership.sql"]) {
+        await setup.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
+      }
+      await assignPlatformAdminRole({
+        targetUserId: identities.sales.id, newRole: "ventas", actorId: identities.reviewer.id,
+      });
+      const [permissions] = await setup.select().from(adminPermissions)
+        .where(eq(adminPermissions.userId, identities.sales.id));
+      for (const key of ["canManageQuotes", "canManageUsers", "canManageMovers",
+        "canManageSettings", "canAccessDatabase", "canManageAdmins", "isSuperAdmin"] as const)
+        assert.equal(permissions[key], false, key);
+      const activate = await call("/api/admin/active-platform-role", "POST", { role: "ventas" });
+      assert.equal(activate.status, 200, await activate.clone().text());
+      assert.ok((await activate.json()).effectivePermissions.includes("module:quotes"));
+      const counts = async () => (await setup.execute(sql`SELECT
+        (SELECT count(*)::int FROM quotes) AS quotes,
+        (SELECT count(*)::int FROM quote_activity_log) AS activity,
+        (SELECT count(*)::int FROM quote_audit_events) AS audit,
+        (SELECT count(*)::int FROM quote_prospects) AS associations,
+        (SELECT count(*)::int FROM quote_client_intakes) AS intakes,
+        (SELECT count(*)::int FROM client_prospects) AS prospects,
+        (SELECT count(*)::int FROM users) AS users`)).rows[0];
+      const before = await counts();
+      const original = storage.createQuote.bind(storage);
+      let verifiedOwnerRejections = 0;
+      const observed = mock.method(storage, "createQuote", async (...args: Parameters<typeof original>) => {
+        assert.equal(args[0].followUpOwnerId, identities.sales.id);
+        assert.equal(args[0].actingEmployeeId, identities.sales.id);
+        try { return await original(...args); }
+        catch (error) {
+          // Inspect only inside the synthetic test. Never emit raw DB errors.
+          let cause: any = error;
+          for (let depth = 0; depth < 8 && cause; depth++, cause = cause.cause) {
+            if (cause.code === "P0001" &&
+                cause.message === "Owner must be an active eligible quote administrator") {
+              verifiedOwnerRejections++;
+              break;
+            }
+          }
+          throw error;
+        }
+      });
+      try {
+        for (const prefix of prefixes) {
+          for (const input of [lead(), { customerId: identities.client.id, startKey: randomUUID() }]) {
+            // A repeat of the same start must also leave no partial history.
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const response = await call(`${prefix}/drafts`, "POST", input);
+              assert.equal(response.status, 503);
+              const payload = await response.json();
+              assert.equal(payload.code, "ASSISTED_START_UNCONFIRMED");
+              assert.match(payload.supportReference, /^[a-f0-9-]{36}$/);
+              assert.doesNotMatch(JSON.stringify(payload), /Owner must|P0001|SELECT|@/);
+              assert.deepEqual(await counts(), before);
+            }
+          }
+        }
+        assert.equal(verifiedOwnerRejections, 8,
+          "each real insert failed at the commercial owner check, not allocation, intake or audit");
+      } finally { observed.mock.restore(); }
+    });
+    await t.test("approved initial ownership supports guarded capture through submission, including the real browser", async () => {
+      await guardedAssistedJourney({ setup, app, server, call, identities, lead });
     });
   } finally {
     mock.restoreAll(); setQuotePersistenceReady(false);

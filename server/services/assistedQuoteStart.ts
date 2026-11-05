@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Response } from "express";
 import { and, eq, sql } from "drizzle-orm";
-import { quoteActivityLog, quotes, type User } from "@shared/schema";
+import { quoteActivityLog, quotes, users, type User } from "@shared/schema";
 import { db, inDatabaseTransaction } from "../db";
 import { storage } from "../storage";
 import { logEvent, safeErrorMetadata } from "../privateLogging";
@@ -11,6 +11,10 @@ import { sendQuoteSavingUnavailable } from "./quoteProspectReadiness";
 import { QuoteEligibilityError } from "./quoteEligibilityService";
 import { CoverageError } from "./serviceCoverage";
 import type { z } from "zod";
+import { resolvePlatformContext } from "../platformAccessPolicy";
+import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission } from "@shared/platformAdmin";
+import { quoteAuditContext } from "../quoteAuditContext";
+import { assistedWriteFailureStage, assistedWriteStage } from "./assistedWriteDiagnostics";
 
 export const eligibleAssistedCustomer = (user: User) => user.userType === "client" && user.isActive === true;
 export const assistedCustomerDto = (user: User) => ({
@@ -68,7 +72,7 @@ export function assistedStartFailure(res: Response, error: unknown, stage = "ass
   const controlled = error instanceof AssistedStartError || error instanceof AssistedDraftError;
   const unavailable = ["42P01", "42703", "42501", "25006"].includes(String(databaseCode));
   const code = controlled ? error.code : unavailable ? "ASSISTED_SAVING_UNAVAILABLE" : "ASSISTED_START_UNCONFIRMED";
-  logEvent("quote.persistence_failed", { error, stage, supportReference, result: "failed" }, "error");
+  logEvent("quote.persistence_failed", { error, stage, writeStage: assistedWriteFailureStage(error), supportReference, result: "failed" }, "error");
   return res.status(controlled ? error.status : 503).json({
     code, supportReference, message: "The assisted quote operation could not be completed.",
     outcome: controlled || unavailable ? "not_saved" : "unknown",
@@ -76,7 +80,7 @@ export function assistedStartFailure(res: Response, error: unknown, stage = "ass
   });
 }
 
-export async function startAssistedQuote(actorId: string, body: z.infer<typeof assistedQuoteDraftSchema>) {
+export async function startAssistedQuote(actorId: string, body: z.infer<typeof assistedQuoteDraftSchema>, selectedRole?: string | null) {
   const selected = body.customerId ? await storage.getUser(body.customerId) : undefined;
   if (body.customerId && (!selected || !eligibleAssistedCustomer(selected)))
     throw new AssistedStartError("ASSISTED_CUSTOMER_UNAVAILABLE", 404);
@@ -98,6 +102,14 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
   // Allocation, company association and all creation evidence commit together.
   // This reuses the authorized request writer, never the general/account pool.
   return inDatabaseTransaction(async () => {
+    // Recheck inside the write transaction, locking authority against concurrent
+    // revocation. A middleware result or a caller-supplied role is not a grant.
+    const [actor] = await db.select().from(users).where(eq(users.id, actorId)).for("share");
+    const { roles, access } = await resolvePlatformContext(actorId, selectedRole, db);
+    if (!actor?.isActive || quoteAuditContext.getStore()?.actorId !== actorId ||
+        !roles.some(role => role.isActive && ["admin", ...PLATFORM_ADMIN_ROLE_VALUES].includes(role.role as any)) ||
+        !hasPlatformPermission(access.effectivePermissions, "module:quotes"))
+      throw new AssistedStartError("PLATFORM_ROLE_DENIED", 403);
     await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
     const [prior] = await priorStart(actorId, key);
     if (prior) {
@@ -121,6 +133,12 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
       coalesce(has_sequence_privilege(to_regclass('public.quote_number_seq'), 'USAGE'), false)
       AND current_setting('transaction_read_only') = 'off' AS ready`);
     if (!readiness.rows[0]?.ready) throw new AssistedStartError("ASSISTED_SAVING_UNAVAILABLE", 503);
+    // Transaction-local, server-authored authority for initial ownership only.
+    // The installed guard also checks actor/provenance, active grants and draft
+    // state. It cannot authorize reassignment or any downstream command.
+    await db.execute(sql`SELECT
+      set_config('app.assisted_initial_owner', ${actorId}, true),
+      set_config('app.assisted_initial_role', ${access.activePlatformRole || ""}, true)`);
     const quote = await storage.createQuote({
       // Staff selection is a prospect association, not customer authorization.
       leadCustomerId: selected?.id,
@@ -131,14 +149,17 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
       ...(body.fromBranchId !== undefined ? { fromBranchId: body.fromBranchId } : {}),
       ...(body.toBranchId !== undefined ? { toBranchId: body.toBranchId } : {}),
     }, { deferEligibility: true });
+    await db.execute(sql`SELECT
+      set_config('app.assisted_initial_owner', '', true),
+      set_config('app.assisted_initial_role', '', true)`);
     const duplicateMatches = exact.map(user => duplicateMatch({ email, phone }, user));
     for (const [actionType, metadata] of [
       ["assisted_draft_created", { duplicateMatches, startKey: key, startFingerprint: fingerprint }],
       ["assisted_started", {}], [selected ? "identity_associated" : "identity_selected", { matched: !!selected }],
       ["draft_saved", {}],
-    ] as const) await storage.createQuoteActivityLog({
+    ] as const) await assistedWriteStage("assisted-start-audit", () => storage.createQuoteActivityLog({
       quoteId: quote.id, actorId, actorType: "admin", actionType, description: actionType, metadata,
-    });
+    }));
     return { quote, duplicateMatches, recovered: false };
   });
 }
