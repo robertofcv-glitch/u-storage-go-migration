@@ -18,12 +18,17 @@ type Lang = "es" | "en";
 type Commitment = {
   method?: string;
   id: string; quoteId: string; moverProfileId: string; status: string; version: number;
-  packet?: { partner?: { companyName?: string }; quote?: Record<string, any>; inventory?: Array<{ itemName: string; quantity: number }>; services?: unknown[]; addOns?: unknown[]; details?: Record<string, unknown>; ancillarySelections?: unknown[]; preliminaryRange?: { low?: string; high?: string; currency?: string; preliminary?: boolean } };
+  packet?: { partner?: { companyName?: string; isInternal?: boolean }; quote?: Record<string, any>; inventory?: Array<{ itemName: string; quantity: number }>; services?: unknown[]; addOns?: unknown[]; details?: Record<string, unknown>; ancillarySelections?: unknown[]; preliminaryRange?: { low?: string; high?: string; currency?: string; preliminary?: boolean } };
   terms?: string; compensation?: string; currency?: string; startsAt?: string; endsAt?: string; timezone?: string;
   validUntil?: string; validityEvidence?: string; responseNote?: string; respondedAt?: string; respondedBy?: string;
+  confirmation?: { confirmedAt?: string; actorId?: string; authorityBasis?: string; companyId?: string; note?: string } | null;
 };
 type Summary = {
   availability?: "setup_required";
+  route?: "direct" | "bidding" | null;
+  canConfirmInternal?: boolean;
+  customerPrice?: { amount: string; currency: string } | null;
+  readiness?: string[];
   activeRoundId?: string | null;
   enabled: boolean; required: boolean; version: number; reviewVersion: number; commercialVersion: number;
   editable: boolean; current: Commitment | null; issue: string | null; holdsEnabled: false;
@@ -58,10 +63,19 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   const [cancelReason, setCancelReason] = useState("");
   const [pendingSelection, setPendingSelection] = useState<Record<string, unknown> | null>(null);
   const [pendingCancel, setPendingCancel] = useState<Record<string, unknown> | null>(null);
+  const [confirmNote, setConfirmNote] = useState("");
+  const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
+  const [confirmKey, setConfirmKey] = useState("");
+  const [pendingConfirmation, setPendingConfirmation] = useState<Record<string, unknown> | null>(null);
+  const [routeReason, setRouteReason] = useState("");
+  const [routeKey, setRouteKey] = useState("");
+  const [pendingRoute, setPendingRoute] = useState<Record<string, unknown> | null>(null);
   const summaryKey = ["/api/admin/quotes", quoteId, "sourcing"];
   const summary = useQuery({
     queryKey: summaryKey,
     enabled: !!quoteId,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partner sourcing");
@@ -93,7 +107,21 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   useEffect(() => {
     if (selectedPartner?.operatingTimezone) setTimezone(selectedPartner.operatingTimezone);
   }, [selectedPartner?.id, selectedPartner?.operatingTimezone]);
-  const refresh = () => qc.invalidateQueries({ queryKey: summaryKey });
+  useEffect(() => {
+    // An acknowledgment belongs to one exact pending packet, never its replacement.
+    setConfirmNote(""); setConfirmAcknowledged(false); setConfirmKey(""); setPendingConfirmation(null);
+    setRouteKey(""); setPendingRoute(null);
+  }, [quoteId, editable, summary.data?.canConfirmInternal, summary.data?.current?.id, summary.data?.current?.version]);
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: summaryKey }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing/bidding`] }),
+    qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing", "bidding"] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+  ]);
   const request = async (url: string, body: Record<string, unknown>) => {
     const response = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => null))?.message || "Request failed"), { status: response.status });
@@ -119,6 +147,20 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
       }
     },
   });
+  const chooseRoute = useMutation({
+    mutationFn: (body: Record<string, unknown>) => request(`/api/admin/quotes/${quoteId}/sourcing/route`, body),
+    onSuccess: () => { setRouteKey(""); setPendingRoute(null); setRouteReason(""); void refresh(); },
+    onError: (error: Error & { status?: number }) => {
+      if (error.status && error.status < 500) { setRouteKey(""); setPendingRoute(null); void refresh(); }
+    },
+  });
+  const confirmInternal = useMutation({
+    mutationFn: (body: Record<string, unknown>) => request(`/api/admin/quotes/${quoteId}/sourcing/confirm-internal`, body),
+    onSuccess: () => { setConfirmKey(""); setPendingConfirmation(null); setConfirmNote(""); setConfirmAcknowledged(false); void refresh(); },
+    onError: (error: Error & { status?: number }) => {
+      if (error.status && error.status < 500) { setConfirmKey(""); setPendingConfirmation(null); setConfirmAcknowledged(false); void refresh(); }
+    },
+  });
   const canSelect = !summary.isError && editable && summary.data?.editable && summary.data.enabled && summary.data.holdsEnabled === false &&
     !summary.data.activeRoundId && summary.data.current?.status !== "accepted";
   const formReady = !!partnerId && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
@@ -127,8 +169,34 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     ? tr("Aceptación del socio seleccionado", "Selected partner acceptance")
     : tr("Asignación directa", "Direct partner allocation");
   const issueLabel = (issue?: string | null) => issue ? sourcingLabel(issue, lang) : "";
+  const legacyRoute = !!summary.data && summary.data.route === undefined;
+  const route = legacyRoute ? (summary.data?.current?.method === "bidding" ? "bidding" : "direct") : summary.data?.route;
   const packet = summary.data?.current?.packet;
   const history = summary.data?.history || [];
+  const routeCanChange = !legacyRoute && !!summary.data && editable && summary.data.editable &&
+    (!summary.data.current || ["declined", "cancelled"].includes(summary.data.current.status)) && !summary.data.activeRoundId;
+  const submitRoute = (route: "direct" | "bidding") => {
+    const data = summary.data;
+    if (!data) return;
+    if (pendingRoute) { chooseRoute.mutate(pendingRoute); return; }
+    const key = routeKey || initialsKey();
+    if (!routeKey) setRouteKey(key);
+    const body = { key, expectedVersion: data.version, expectedReviewVersion: data.reviewVersion,
+      expectedCommercialVersion: data.commercialVersion, route, reason: routeReason.trim() };
+    setPendingRoute(body);
+    chooseRoute.mutate(body);
+  };
+  const submitInternalConfirmation = () => {
+    const data = summary.data, current = data?.current;
+    if (!data || !current || !confirmNote.trim() || !confirmAcknowledged) return;
+    if (pendingConfirmation) { confirmInternal.mutate(pendingConfirmation); return; }
+    const key = confirmKey || initialsKey();
+    if (!confirmKey) setConfirmKey(key);
+    const body = { key, expectedVersion: data.version, expectedReviewVersion: data.reviewVersion,
+      expectedCommercialVersion: data.commercialVersion, commitmentId: current.id, note: confirmNote.trim() };
+    setPendingConfirmation(body);
+    confirmInternal.mutate(body);
+  };
   const submitSelection = () => {
     if (pendingSelection) { select.mutate(pendingSelection); return; }
     if (!summary.data || !selectedPartner || !formReady) return;
@@ -171,13 +239,12 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   if (summary.data?.availability === "setup_required") return <section aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
     <div role="status" className="space-y-3 rounded-xl border border-[#d9d0df] bg-[#fbf9fb] p-5 text-sm text-[#4e2069]">
       <h2 className="font-semibold">{tr("Configuración de socios pendiente", "Partner sourcing setup required")}</h2>
-      <p>{tr("No se puede verificar la selección de socio ni su historial hasta completar la configuración. Las acciones de asignación y licitación están deshabilitadas. No se modificó la cotización.",
-        "Partner selection and history cannot be verified until setup is complete. Allocation and bidding actions are disabled. No quote changes were made.")}</p>
+      <p>{tr("No se puede verificar la selección de socio ni su historial hasta completar la configuración. Pide al responsable de lanzamiento verificar las migraciones de sourcing y la participación del Mover en Operaciones → Movers; vuelve a intentar aquí. No se modificó la cotización.",
+        "Partner selection and history cannot be verified until setup is complete. Ask the release administrator to verify sourcing migrations and Mover participation in Operations → Movers, then retry here. No quote changes were made.")}</p>
       <Button variant="outline" size="sm" onClick={() => summary.refetch()}>{tr("Reintentar", "Retry")}</Button>
     </div>
   </section>;
-  return <section className="space-y-4" aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
-    <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
+  return <section className="min-w-0 space-y-4 break-words" aria-label={panelTitle} data-testid={`quote-sourcing-${quoteId}`}>
     <header className="flex flex-wrap items-start justify-between gap-3 border-l-4 border-[#ff6c00] pl-4">
       <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{tr("Despacho · selección de socio", "Dispatch · partner selection")}</p>
         <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{panelTitle}</h2>
@@ -197,6 +264,27 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     {summary.isLoading && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-5" aria-label={tr("Cargando asignación", "Loading sourcing")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /></div>}
     {summary.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(summary.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => summary.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tr("Reintentar", "Retry")}</Button></div>}
     {summary.data && !summary.isError && <>
+      {!legacyRoute && <div className="rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4" data-testid="sourcing-route-choice">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><p className="text-[11px] font-bold uppercase tracking-[.15em] text-[#6d6075]">{tr("Método comercial", "Commercial route")}</p>
+            <p className="mt-1 font-semibold text-[#24152e]">{route === "direct" ? tr("Asignación directa", "Direct allocation") : route === "bidding" ? tr("Licitación", "Bidding") : tr("Aún no elegido", "Not selected yet")}</p>
+            <p className="mt-1 text-xs text-[#6d6075]">{tr("Elige una ruta antes de preparar el sourcing. La elección queda registrada y no crea una oferta al cliente.", "Choose a route before sourcing. The choice is audited and does not create a customer offer.")}</p>
+          </div>
+          {route && <Badge variant="outline">{tr("Ruta registrada", "Route recorded")}</Badge>}
+        </div>
+        {routeCanChange && <div className="mt-3 space-y-3">
+          {summary.data.route && <Textarea value={routeReason} maxLength={2000} onChange={event => setRouteReason(event.target.value)} aria-label={tr("Motivo del cambio de ruta", "Route change reason")} placeholder={tr("Motivo del cambio (obligatorio)", "Reason for route change (required)")} />}
+          {!summary.data.route && <p className="text-xs text-[#6d6075]">{tr("La selección inicial no requiere motivo.", "The initial route choice does not require a reason.")}</p>}
+          <div className="flex flex-wrap gap-2">
+            {route !== "direct" && <Button variant="outline" disabled={(!!route && !routeReason.trim()) || chooseRoute.isPending} onClick={() => submitRoute("direct")}>{tr("Usar asignación directa", "Use direct allocation")}</Button>}
+            {route !== "bidding" && <Button variant="outline" disabled={(!!route && !routeReason.trim()) || chooseRoute.isPending} onClick={() => submitRoute("bidding")}>{tr("Usar licitación", "Use bidding")}</Button>}
+          </div>
+          {pendingRoute && chooseRoute.isError && <Button size="sm" variant="outline" onClick={() => chooseRoute.mutate(pendingRoute)}>{tr("Reintentar la misma elección", "Retry the same route command")}</Button>}
+          {chooseRoute.isError && <p role="alert" className="text-sm text-[#8e352c]">{(chooseRoute.error as Error).message}</p>}
+        </div>}
+      </div>}
+      {route === "bidding" && <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />}
+      {route === "direct" && <QuoteBiddingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} historyOnly />}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Estado", "State")}</p><p className="mt-1 font-semibold text-[#24152e]">{sourcingLabel(summary.data.state, lang)}</p></div>
         <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Versión de selección", "Selection version")}</p><p className="mt-1 font-mono text-sm">v{summary.data.version} · rev {summary.data.reviewVersion}</p></div>
@@ -207,14 +295,29 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
         <CardContent className="space-y-4 p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.15em] text-[#6d6075]">{tr("Selección vigente", "Current selection")}</p><h3 className="mt-1 text-lg font-semibold text-[#24152e]">{packet?.partner?.companyName} · {sourcingLabel(summary.data.current.status, lang)}</h3><p className="text-xs text-[#6d6075]">#{packet?.quote?.quoteNumber || summary.data.current.quoteId}</p></div><Badge variant="outline">v{summary.data.current.version}</Badge></div>
           <PacketView commitment={summary.data.current} lang={lang} locale={locale} />
-          {summary.data.current.respondedAt && <div className="rounded-lg border border-[#c8dfd1] bg-[#f1f8f3] p-3 text-sm text-[#355b43]"><p className="font-semibold">{tr("Evidencia de respuesta del socio", "Partner response evidence")}</p><p className="mt-1">{summary.data.current.status} · {localStamp(summary.data.current.respondedAt, summary.data.current.timezone, locale)}</p><p>{summary.data.current.responseNote || tr("Sin nota", "No note")} {summary.data.current.respondedBy ? `· ${summary.data.current.respondedBy}` : ""}</p></div>}
+          {summary.data.current.respondedAt && <div className="rounded-lg border border-[#c8dfd1] bg-[#f1f8f3] p-3 text-sm text-[#355b43]"><p className="font-semibold">{summary.data.current.confirmation ? tr("Evidencia de confirmación administrativa", "Administrator confirmation evidence") : tr("Evidencia de respuesta del socio", "Partner response evidence")}</p><p className="mt-1">{summary.data.current.status} · {localStamp(summary.data.current.respondedAt, summary.data.current.timezone, locale)}</p><p>{summary.data.current.responseNote || tr("Sin nota", "No note")} {summary.data.current.respondedBy ? `· ${summary.data.current.respondedBy}` : ""}</p></div>}
           {summary.data.current.status === "pending" && <div className="rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-3 text-sm text-[#745321]"><p className="font-semibold">{tr("Pendiente de respuesta del socio", "Awaiting partner response")}</p><p>{tr("Siguiente paso: el socio responde; después Comercial prepara el precio final para el cliente.", "Next: the partner responds; Commercial then prepares the final customer price.")}</p></div>}
           {summary.data.current.status === "accepted" && <div className="rounded-lg border border-[#c8dfd1] bg-[#f1f8f3] p-3 text-sm text-[#355b43]"><p className="font-semibold">{tr("Aceptada a nivel de socio", "Partner-level acceptance")}</p><p>{tr("Comercial prepara el precio final para el cliente. No es una reserva, pago ni asignación.", "Commercial prepares the final customer price. This is not a booking, payment, or assignment.")}</p><p className="mt-1">{tr("Estos términos aceptados no se pueden cancelar con la acción general, incluso si venció su vigencia; requiere resolución controlada de Operaciones.", "These accepted terms cannot be cancelled with the general action, even if their validity has expired; controlled Operations resolution is required.")}</p></div>}
+           {summary.data.current.confirmation && <div className="rounded-lg border border-[#c8dfd1] bg-[#f1f8f3] p-3 text-sm text-[#355b43]" data-testid="internal-confirmation-audit">
+             <p className="font-semibold">{tr("Confirmación interna auditada", "Audited internal confirmation")}</p>
+             <p className="mt-1">{summary.data.current.confirmation.note || tr("Nota no disponible", "Note unavailable")}</p>
+             <p className="mt-1 text-xs">{summary.data.current.confirmation.confirmedAt ? localStamp(summary.data.current.confirmation.confirmedAt, summary.data.current.timezone, locale) : ""} · {summary.data.current.confirmation.actorId} · {summary.data.current.confirmation.authorityBasis} · {summary.data.current.confirmation.companyId}</p>
+           </div>}
+           {route === "direct" && summary.data.current.status === "pending" &&
+             summary.data.current.packet?.partner?.isInternal === true && summary.data.canConfirmInternal === true && editable &&
+             summary.data.editable && !summary.data.issue && <div className="space-y-3 rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-4" data-testid="internal-confirmation-form">
+               <div><p className="font-semibold text-[#745321]">{tr("Confirmación administrativa de socio interno", "Administrator confirmation for internal partner")}</p><p className="mt-1 text-xs text-[#745321]">{tr("Confirma explícitamente los términos de esta propuesta directa. Esto no imita una respuesta de membresía ni crea pago o reserva.", "Explicitly confirm these direct proposal terms. This does not impersonate a membership response or create payment or a reservation.")}</p></div>
+               <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmAcknowledged} onChange={event => setConfirmAcknowledged(event.target.checked)} className="mt-1" /><span>{tr("Revisé y acepto explícitamente los términos y la compensación mostrados arriba.", "I explicitly reviewed and acknowledge the terms and compensation shown above.")}</span></label>
+               <Textarea value={confirmNote} maxLength={2000} onChange={event => setConfirmNote(event.target.value)} aria-label={tr("Nota de confirmación interna", "Internal confirmation note")} placeholder={tr("Nota obligatoria de auditoría", "Required audit note")} />
+               <Button onClick={submitInternalConfirmation} disabled={!confirmAcknowledged || confirmNote.trim().length < 10 || confirmInternal.isPending}>{confirmInternal.isPending ? tr("Confirmando…", "Confirming…") : tr("Confirmar términos internos", "Confirm internal terms")}</Button>
+               {pendingConfirmation && confirmInternal.isError && <Button variant="outline" size="sm" onClick={() => confirmInternal.mutate(pendingConfirmation)}>{tr("Reintentar el mismo comando", "Retry the same command")}</Button>}
+               {confirmInternal.isError && <p role="alert" className="text-sm text-[#8e352c]">{(confirmInternal.error as Error).message}</p>}
+             </div>}
           {proposalCanCancel && editable && <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Textarea value={cancelReason} maxLength={2000} onChange={event => setCancelReason(event.target.value)} placeholder={tr("Motivo obligatorio para cancelar esta propuesta", "Required reason to cancel this proposal")} aria-label={tr("Motivo de cancelación", "Cancellation reason")} /><Button variant="outline" disabled={!cancelReason.trim() || cancel.isPending || !summary.data.editable} onClick={submitCancel}>{cancel.isPending ? tr("Cancelando…", "Cancelling…") : tr("Cancelar propuesta", "Cancel proposal")}</Button></div>}
           {cancel.isError && <p role="alert" className="text-sm text-[#8e352c]">{(cancel.error as Error).message} {tr("La misma clave de comando se conserva para reintentos exactos.", "The same command key is retained for exact retries.")}</p>}
         </CardContent>
       </Card>}
-      {editable && <Card className="border-[#d9d0df] bg-[#fffdfa]">
+      {editable && route === "direct" && <Card className="border-[#d9d0df] bg-[#fffdfa]">
         <CardContent className="space-y-4 p-4 sm:p-5">
           <div><h3 className="font-semibold text-[#24152e]">{tr("Proponer términos al socio", "Propose terms to partner")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("Introduce vigencia y compensación explícitamente. No se inferirán plazos ni importes.", "Enter validity and compensation explicitly. No timeout or amount is inferred.")}</p></div>
           {!summary.data.enabled && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{tr("La asignación directa no está habilitada.", "Direct allocation is not enabled.")}</p>}

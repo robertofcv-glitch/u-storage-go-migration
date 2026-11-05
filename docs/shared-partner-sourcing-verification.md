@@ -96,7 +96,7 @@ tests are registered in `mover-workspace` for subsequent completion checks.
 
 | Case | Executable evidence | Required outcome |
 | --- | --- | --- |
-| Direct-only internal and external full journey | `sourcingBidding.integration.test.ts`, “direct-only internal and external review-to-paid journeys…” | Bidding disabled; same normal company acceptance model; one commitment under duplicate clicks; exact immutable final offer and one injected send; customer acknowledgment alone creates no service; one receipt under duplicate callbacks/verifications; one paid service; exactly one active staffed assignment and confirmed vehicle/person reservations |
+| Direct-only internal and external full journey | `sourcingBidding.integration.test.ts`, “direct-only internal and external review-to-paid journeys…” | Bidding disabled; explicit audited administrator confirmation for internal direct, company-scoped response for external; independently saved exact customer price; one commitment under duplicate clicks; exact immutable final offer and one injected send; customer acknowledgment alone creates no service; one receipt under duplicate callbacks/verifications; one paid service; exactly one active staffed assignment and confirmed vehicle/person reservations |
 | Reviewed city-local appointment | Same integrated fixture plus final-offer/finance suites | Active configured origin/destination cities are saved through review validation; local origin time matches the explicit instant; immutable offer retains origin-local time, independent destination timezone and no invented delivery appointment |
 | Same partner account handles both methods | Same file, “one dual-eligible company and membership…”; `sourcing.integration.test.ts` API scoping | Separate direct quote and bid round use one company, owner and membership; no account/profile copying; other company cannot respond or inspect private proposal data |
 | Operations setup and Commercial minimal access | `operationsPartners.integration.test.ts`; `companyAuthorization.test.ts` | Reviewed method participation; internal flag is not consent; Operations settings/resources denied to Commercial; minimal sourcing lists omit private profile details; revoked or incomplete memberships fail closed |
@@ -131,13 +131,15 @@ from the customer offer snapshot.
 
 No payout or automatic conversion is introduced. Current safe behavior requires
 manually reviewed exact terms, explicit per-proposal validity and a distinct
-authorized company acceptance. It does not invent a hold duration or allow
+authorized acceptance (company-scoped external response, or owner-approved
+explicit administrator confirmation for reviewed eligible internal direct terms).
+It does not invent a hold duration or allow
 internal auto-acceptance. The following remain owner decisions before the
 affected behavior can be released:
 
 - What bid amounts mean financially, and any payout/fee/tax/currency treatment.
-- Named internal-company acceptance authority/delegation and approval of the
-  conservative partner-acceptance-before-send release gate.
+- Exact-environment verification of the approved internal administrator authority,
+  reviewed company identity and independently enabled direct-allocation setup.
 - Any default proposal validity/response automation; no implicit duration is used.
 - Accepted/sent/paid replacement where existing protected Operations/finance
   actions cannot resolve it: blocked/manual resolution, not generic fallback.

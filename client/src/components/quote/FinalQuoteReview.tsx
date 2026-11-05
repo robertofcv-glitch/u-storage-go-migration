@@ -29,6 +29,7 @@ type FinalOffer = {
 type ReviewPayload = {
   availability?: "setup_required";
   readOnly?: boolean;
+  sourcingRequired?: boolean;
   appointmentSetup?: { pickup?: { city: string; timezone: string }; destination?: { city: string; timezone: string }; needsReview: boolean; message?: string };
   delivery?: DeliveryReadiness;
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
@@ -46,6 +47,16 @@ type ReviewPayload = {
   };
    ancillary?: { selected?: Array<{ id: string; identity: string; name: string; nameEs: string; pricingMode: "review" | "fixed" | "percentage" | "catalog"; currency: "MXN" | "USD"; fixedAmount: string | null; percentageRate?: string | null; items?: Array<{ id: string; name: string; nameEs: string; unitPrice: string | null; active: boolean }>; itemQuantities?: Record<string, number>; active?: boolean; unavailable?: boolean; reconfirmed?: boolean }>; fingerprint?: string };
 };
+type SourcingReadiness = {
+  availability?: "setup_required";
+  required?: boolean;
+  issue?: string | null;
+  route?: "direct" | "bidding" | null;
+  readiness?: string[];
+  customerPrice?: { amount: string; currency: string } | null;
+  current?: { id: string; status: string; method?: string; confirmation?: { note?: string; confirmedAt?: string } | null } | null;
+  canConfirmInternal?: boolean;
+};
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
@@ -59,6 +70,22 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
 const money = (amount?: string, currency = "MXN") => `${formatAmount(amount)} ${currency}`;
 const validDecimal = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
+const readinessText = (lang: Lang, value: string) => {
+  const labels: Record<string, [string, string]> = {
+    missing_customer_price: ["Falta guardar el precio al cliente.", "Customer price is not saved."],
+    missing_selection: ["Falta una selección de socio.", "Partner selection is missing."],
+    partner_acceptance_pending: ["La respuesta del socio sigue pendiente.", "Partner response is pending."],
+    direct_setup_disabled: ["La asignación directa no está configurada.", "Direct allocation setup is disabled."],
+    expired: ["La propuesta del socio venció.", "Partner proposal has expired."],
+    job_changed: ["El alcance del trabajo cambió; sourcing requiere revisión.", "The job scope changed; sourcing needs review."],
+    partner_ineligible: ["El socio ya no es elegible.", "Partner is no longer eligible."],
+    bid_changed: ["La propuesta de licitación cambió.", "The selected bid changed."],
+    declined: ["La propuesta fue rechazada.", "The proposal was declined."],
+    cancelled: ["La propuesta fue cancelada.", "The proposal was cancelled."],
+  };
+  const label = labels[value];
+  return label ? tx(lang, label[0], label[1]) : value.replaceAll("_", " ");
+};
 
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -81,6 +108,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const review = useQuery<ReviewPayload>({
     queryKey: reviewKey,
     queryFn: () => request(`/api/admin/quotes/${quoteId}/final-review`),
+    enabled: !!quoteId,
+  });
+  const sourcing = useQuery<SourcingReadiness>({
+    queryKey: [`/api/admin/quotes/${quoteId}/sourcing`],
+    queryFn: () => request(`/api/admin/quotes/${quoteId}/sourcing`),
     enabled: !!quoteId,
   });
   const [details, setDetails] = useState<ReviewDetails>(blankDetails);
@@ -200,6 +232,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: reviewKey }),
     queryClient.invalidateQueries({ queryKey: offersKey }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
@@ -319,7 +353,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const adjustmentValid = maneuverAdjustment === "" || /^-?\d{1,8}(\.\d{1,2})?$/.test(maneuverAdjustment);
   const agreementEvidenceValid = maneuverReason.trim().length >= 10 && maneuverEvidence.trim().length >= 10;
   const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
-  const canCreate = canPrepare && !linkedService && data?.calculated && allValidated && totalMatches && !preparationDirty && !reviewChangesDirty && !versionConflict &&
+  const sourcingRequired = data?.sourcingRequired === true || sourcing.data?.required === true;
+  const sourcingAccepted = !!sourcing.data?.current && sourcing.data.current.status === "accepted";
+  const sourcingBlocksOffer = sourcing.data?.availability === "setup_required" ||
+    sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue);
+  const canCreate = canPrepare && !linkedService && !sourcingBlocksOffer && data?.calculated && allValidated && totalMatches && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
     deadline && agreedServiceStart && serviceTimezoneValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && deadlineOverrideComplete && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
@@ -357,7 +395,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     </CardContent>
   </Card>;
 
-  return <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+  return <Card className="min-w-0 max-w-full overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm [&_label]:min-w-0">
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#ff6c00]">{tx(lang, "Oferta responsable", "Accountable offer")}</p><CardTitle className="mt-1 flex items-center gap-2 text-[#24152e]"><ClipboardCheck className="h-5 w-5 text-[#ff6c00]" />{tx(lang, "Revisión de cotización final", "Final quote review")}</CardTitle><p className="mt-1 text-sm text-[#6d6075]">{tx(lang, "Valida los datos acordados antes de congelar y enviar la propuesta.", "Validate the agreed customer details before freezing and sending the offer.")}</p></div>
@@ -365,10 +403,44 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
+      <section className="rounded-xl border border-[#d9d0df] bg-white p-4" aria-label={tx(lang, "Resumen de preparación comercial", "Commercial readiness summary")} data-testid="commercial-readiness-summary">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tx(lang, "Antes de preparar la oferta", "Before preparing an offer")}</p>
+            <h3 className="mt-1 font-semibold text-[#24152e]">{tx(lang, "Una revisión, una decisión", "One review, one decision")}</h3>
+          </div>
+          <Badge variant="outline">{sourcing.data?.route === "direct" ? tx(lang, "Directa", "Direct") : sourcing.data?.route === "bidding" ? tx(lang, "Licitación", "Bidding") : tx(lang, "Ruta sin elegir", "Route not chosen")}</Badge>
+        </div>
+        {sourcing.isLoading && <div className="mt-3 h-8 animate-pulse rounded bg-[#f3eef3]" aria-label={tx(lang, "Cargando sourcing", "Loading sourcing")} />}
+        {sourcing.isError && <p role="alert" className="mt-3 rounded-lg bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{tx(lang, "No se pudo verificar la ruta ni su respuesta.", "Could not verify route or partner response.")} {(sourcing.error as Error).message} <Button size="sm" variant="outline" onClick={() => sourcing.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
+        {sourcing.data?.availability === "setup_required" && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La configuración de sourcing está pendiente; no se puede verificar la selección o su historial.", "Sourcing setup is incomplete; selection and history cannot be verified.")}</p>}
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Sourcing", "Sourcing")}</p>
+            <p className="mt-1 font-medium">{sourcing.data?.current ? `${sourcing.data.current.status}${sourcing.data.current.method ? ` · ${sourcing.data.current.method}` : ""}` : tx(lang, "Sin compromiso vigente", "No current commitment")}</p>
+          </div>
+          <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Precio guardado en preparación", "Saved preparation price")}</p>
+            <p className="mt-1 font-medium">{sourcing.data?.customerPrice ? money(sourcing.data.customerPrice.amount, sourcing.data.customerPrice.currency) : tx(lang, "Aún no guardado", "Not saved yet")}</p>
+            <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Este borrador no es una oferta enviada ni un precio aceptado.", "This draft is not a sent offer or an accepted price.")}</p>
+          </div>
+          <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Confirmación", "Confirmation")}</p>
+            <p className="mt-1 font-medium">{sourcing.data?.current?.confirmation ? tx(lang, "Confirmación interna auditada", "Audited internal confirmation") : sourcing.data?.current?.status === "accepted" ? tx(lang, "Respuesta del socio registrada", "Partner response recorded") : tx(lang, "Pendiente", "Pending")}</p>
+          </div>
+          <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Revisión", "Review")}</p>
+            <p className="mt-1 font-medium">{data?.missing?.length ? tx(lang, `${data.missing.length} elementos pendientes`, `${data.missing.length} items outstanding`) : allValidated ? tx(lang, "Lista validada", "Checklist validated") : tx(lang, "Validación incompleta", "Validation incomplete")}</p>
+          </div>
+        </div>
+        {!!sourcing.data?.readiness?.length && <ul className="mt-3 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950" aria-label={tx(lang, "Motivos de preparación pendiente", "Readiness blockers")}>
+          {sourcing.data.readiness.map((reason, index) => <li key={`${reason}-${index}`}>• {readinessText(lang, reason)}</li>)}
+        </ul>}
+        {sourcingRequired && !sourcingAccepted && <p role="status" className="mt-3 text-xs font-medium text-amber-900">{tx(lang, "Para preparar una oferta, sourcing debe tener una selección vigente aceptada.", "A current accepted sourcing selection is required before preparing an offer.")}</p>}
+      </section>
       <section className="space-y-3 rounded-xl border p-4" aria-label={tx(lang, "Horario local de la ciudad", "City-local scheduling")}>
         <p className="text-sm">{tx(lang, "Recolección: hora local del origen. Entrega: hora local del destino; no hay una cita de entrega acordada en este formulario.", "Pickup uses the origin's local time. Delivery uses the destination's local time; this form does not agree a delivery appointment.")}</p>
         {cityQuery.isError && <p role="alert">{tx(lang, "No se pudo cargar la configuración de ciudades.", "City settings could not be loaded.")}<Button variant="outline" onClick={() => cityQuery.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <label>{tx(lang, "Ciudad de recolección", "Pickup city")}<PlatformSelect className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict} value={originCityId} onChange={event => {
             setOriginCityId(event.target.value);
             setServiceTimezone(cityQuery.data?.find(city => city.id === event.target.value)?.timezone || "");
@@ -378,7 +450,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         </div>
         {(!originCityId || !destinationCityId || !isValidTimezone(serviceTimezone) || !isValidTimezone(destinationZone)) && <p role="alert" className="text-sm text-amber-900">{tx(lang, "Revisa las ciudades y configura zonas IANA válidas en Configuración → Ciudades antes de preparar.", "Review both cities and configure valid IANA zones in Settings → Cities before preparing.")}</p>}
         <p className="text-sm">{tx(lang, "Recolección y vigencia", "Pickup and deadline")}: {originCity?.name || review.data?.appointmentSetup?.pickup?.city || "—"} · {serviceTimezone || "—"}{destinationZone && destinationZone !== serviceTimezone ? ` · ${tx(lang, "Entrega", "Delivery")}: ${destinationCity?.name || review.data?.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {([{ label: tx(lang, "Recolección: hora repetida", "Pickup: repeated hour"), value: serviceDisambiguation, change: setServiceDisambiguation },
             { label: tx(lang, "Vigencia: hora repetida", "Deadline: repeated hour"), value: deadlineDisambiguation, change: setDeadlineDisambiguation }]).map(field => <label key={field.label} className="text-sm">{field.label}<PlatformSelect className="mt-1 block w-full rounded border p-2" value={field.value} disabled={!canPrepare || versionConflict} onChange={event => field.change(event.target.value)}><option value="">{tx(lang, "Sin selección (se solicita si es necesario)", "No selection (required only for repeated hours)")}</option><option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option><option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option></PlatformSelect></label>)}
         </div>
@@ -395,7 +467,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           [tx(lang, "Estimación actual", "Current estimate"), data.estimateHistory.current],
         ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate?.low != null && estimate?.high != null ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : tx(lang, "Sin evidencia", "Unknown")}</p></div>)}
         {data.lastCalculation?.result && <p className="sm:col-span-3 text-sm">{tx(lang, "Último rango calculado", "Last calculated range")}: {money(String(data.lastCalculation.result.low), data.lastCalculation.result.currency)} – {money(String(data.lastCalculation.result.high), data.lastCalculation.result.currency)} · {data.lastCalculation.at ? new Date(data.lastCalculation.at).toLocaleString(lang) : "—"}</p>}
-        <p className="sm:col-span-3 text-sm font-semibold">{tx(lang, "Precio final acordado guardado", "Saved exact agreed price")}: {data.agreedPrice?.amount != null && data.agreedPrice.currency
+        <p className="sm:col-span-3 text-sm font-semibold">{tx(lang, "Precio de oferta enviada", "Exact sent-offer price")}: {data.agreedPrice?.amount != null && data.agreedPrice.currency
           ? money(data.agreedPrice.amount, data.agreedPrice.currency) : tx(lang, "No registrado", "Not recorded")}.{" "}
           <span className="font-normal">{tx(lang, "Recalcular no cambia este precio ni una oferta enviada.", "Recalculation changes neither this price nor a sent offer.")}</span></p>
         {!!data.calculationHistory?.length && <details className="sm:col-span-3"><summary>{tx(lang, "Evidencia de recálculo", "Recalculation evidence")}</summary><ul className="space-y-2 text-xs">{data.calculationHistory.map(entry => <li key={entry.id}>

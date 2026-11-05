@@ -2,13 +2,14 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
-import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users } from "@shared/schema";
+import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users, adminPermissions } from "@shared/schema";
 import { companyPermission } from "../companyAuthorization";
 import { canonical } from "@shared/finalOffer";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { lockPartnerParticipation, assertPartnerEligibility } from "./partnerParticipation";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
+import { resolvePlatformContext } from "../platformAccessPolicy";
 
 export class SourcingError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -37,6 +38,87 @@ export const sourcingResponseInput = z.object({
 export const sourcingCancelInput = z.object({
   ...commandFields, commitmentId: z.string().min(1), reason: z.string().trim().min(1).max(2000),
 }).strict();
+export const sourcingRouteInput = z.object({
+  ...commandFields, route: z.enum(["direct", "bidding"]), reason: z.string().trim().max(2000).optional().default(""),
+}).strict();
+export const internalConfirmationInput = z.object({
+  ...commandFields, commitmentId: z.string().min(1), note: z.string().trim().min(10).max(2000),
+}).strict();
+
+/** Existing commercial administration authority, not company impersonation. */
+export async function internalConfirmationAuthority(actorId: string, executor: any = db) {
+  const [user] = await executor.select({ active: users.isActive }).from(users).where(eq(users.id, actorId)).for("share");
+  const context = await resolvePlatformContext(actorId, undefined, executor);
+  const [permission] = await executor.select().from(adminPermissions).where(eq(adminPermissions.userId, actorId)).for("share");
+  return user?.active === true && (context.access.effectivePermissions.includes("*") ||
+    context.access.effectivePermissions.includes("module:quotes") && permission?.canManageQuotes === true);
+}
+function requireReview(q: any) {
+  if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
+    normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW)
+    fail("Submit and open this dispatch quote in Review first");
+}
+export async function chooseSourcingRoute(quoteId: string, input: unknown, actorId: string) {
+  const b = sourcingRouteInput.parse(input), payloadHash = hash({ b, actorId, kind: "route" });
+  return db.transaction(async tx => {
+    const q = await lockedQuote(tx, quoteId);
+    const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
+    versions(q, b); requireReview(q); await protect(tx, q);
+    const { currentRound, biddingLaunchEnabled } = await import("./sourcingBidding");
+    const c = await currentSourcing(tx, quoteId), r = await currentRound(tx, quoteId);
+    const previousRoute = r ? "bidding" : c?.method || q.finalReview?.sourcingRoute;
+    if (previousRoute && !b.reason)
+      throw new SourcingError("A reason is required when changing an existing sourcing route", 400);
+    if (r && b.route !== "bidding") fail("Use the reasoned bidding-to-direct fallback to retire invitations");
+    if (c && b.route !== c.method) {
+      if (!["declined", "cancelled"].includes(c.status))
+        fail("Resolve existing partner terms before changing route; accepted obligations require Operations");
+      await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, c.id));
+    }
+    if (b.route === "direct" ? !await directLaunchEnabled(tx) : !await biddingLaunchEnabled(tx))
+      fail("This sourcing route is disabled. Ask the release administrator to review its launch configuration.");
+    return record(tx, q, "route", b, actorId, payloadHash, { route: b.route });
+  });
+}
+
+export async function confirmInternalAllocation(quoteId: string, input: unknown, actorId: string) {
+  const b = internalConfirmationInput.parse(input);
+  const payloadHash = hash({ b, actorId, kind: "internal_confirm" });
+  return db.transaction(async tx => {
+    const q = await lockedQuote(tx, quoteId);
+    // A saved command never grants authority to an account which lost it.
+    if (!await internalConfirmationAuthority(actorId, tx)) throw new SourcingError("Active quote administration authority required", 403);
+    const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
+    versions(q, b); requireReview(q); await protect(tx, q);
+    if (!await directLaunchEnabled(tx)) fail("Direct allocation launch is disabled");
+    const c = await currentSourcing(tx, quoteId);
+    if (!c || c.id !== b.commitmentId || c.method !== "direct" || c.status !== "pending")
+      fail("Review the exact current pending direct allocation");
+    await lockPartnerParticipation(tx, c.moverProfileId);
+    await assertPartnerEligibility(c.moverProfileId, "directAllocation", tx);
+    const profile = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, c.moverProfileId) });
+    const company = await tx.query.companies.findFirst({ where: eq(companies.moverProfileId, c.moverProfileId) });
+    if (!profile?.isInternal || c.packet?.partner?.isInternal !== true || !company?.isActive ||
+      !["partner", "both"].includes(company.classification))
+      throw new SourcingError("Only a reviewed eligible internal company can be confirmed here; external Movers respond in their company workspace", 403);
+    if (await sourcingIssue(tx, q, c) || c.startsAt <= new Date())
+      fail("Allocation expired or job changed. Review a new proposal.");
+    const clock = await tx.execute(sql`select clock_timestamp() as now`);
+    if (c.validUntil <= new Date(String(clock.rows[0].now))) fail("Allocation expired while waiting; review new terms.");
+    const now = new Date();
+    const confirmation = { authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard", actorId, companyId: company.id,
+      moverProfileId: c.moverProfileId, commitmentId: c.id, commitmentVersion: c.version,
+      jobHash: c.jobHash, reviewVersion: q.quoteReviewVersion, termsHash: hash({
+        terms: c.terms, compensation: c.compensation, currency: c.currency, startsAt: c.startsAt,
+        endsAt: c.endsAt, timezone: c.timezone, validUntil: c.validUntil, validityEvidence: c.validityEvidence,
+      }), confirmedAt: now.toISOString(), note: b.note };
+    const [result] = await tx.update(sourcingCommitments).set({ status: "accepted", respondedBy: actorId,
+      membershipId: null, responseNote: b.note, respondedAt: now }).where(eq(sourcingCommitments.id, c.id)).returning();
+    // Append-only receipt and admin activity retain authority and exact reviewed identity/terms.
+    // companyId is deliberately not passed to record(): the actor is an administrator, not a Mover.
+    return record(tx, q, "internal_confirm", b, actorId, payloadHash, { ...result, confirmation });
+  });
+}
 
 export async function directLaunchEnabled(tx: any = db) {
   // Optional, separately approved launch. An absent launch record/table cannot
@@ -103,11 +185,15 @@ export async function protect(tx: any, q: any) {
 }
 export async function record(tx: any, q: any, kind: string, b: any, actorId: string, payloadHash: string, result: any, companyId?: string, membershipId?: string) {
   await setAuditActor(tx, actorId, "sourcing." + kind);
-  await tx.update(quotes).set({ sourcingRequired: true, sourcingVersion: q.sourcingVersion + 1 }).where(eq(quotes.id, q.id));
+  const route = kind === "route" ? b.route : ["select", "fallback"].includes(kind) ? "direct" :
+    ["open_round", "select_bid"].includes(kind) ? "bidding" : null;
+  await tx.update(quotes).set({ sourcingRequired: true, sourcingVersion: q.sourcingVersion + 1,
+    ...(route ? { finalReview: { ...q.finalReview, sourcingRoute: route } } : {}) }).where(eq(quotes.id, q.id));
   const serialized = JSON.parse(JSON.stringify(result));
   await tx.insert(sourcingCommands).values({ quoteId: q.id, key: b.key, payloadHash, actorId, kind, result: serialized, companyId, membershipId });
   await tx.insert(quoteActivityLog).values({ quoteId: q.id, actionType: "sourcing." + kind, actorType: companyId ? "mover" : "admin", actorId,
-    description: "Sourcing evidence recorded", metadata: { commitmentId: result.id, version: q.sourcingVersion + 1, companyId, membershipId, reason: b.reason || b.note || null } });
+    description: "Sourcing evidence recorded", metadata: { commitmentId: result.id, version: q.sourcingVersion + 1, companyId, membershipId, reason: b.reason || b.note || null,
+      ...(result.confirmation ? { confirmation: result.confirmation } : {}) } });
   return serialized;
 }
 export async function selectDirect(quoteId: string, input: unknown, actorId: string) {
@@ -137,6 +223,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     const job = await sourcingJob(tx, q);
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, b.moverProfileId) });
     const packet = { ...job, partner: { id: partner!.id, companyName: partner!.companyName, isInternal: partner!.isInternal } };
+    if (q.finalReview?.sourcingRoute === "bidding") fail("Choose the direct route before proposing direct terms");
     if (old) await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, old.id));
     const [result] = await tx.insert(sourcingCommitments).values({
       quoteId, moverProfileId: b.moverProfileId, version: q.sourcingVersion + 1, reviewVersion: q.quoteReviewVersion,
@@ -173,7 +260,7 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     if (!c.current || c.status !== "pending") fail("Proposal is no longer awaiting a response");
     if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
       normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW ||
-      c.validUntil <= new Date() || c.jobHash !== hash(await sourcingJob(tx, q)) || c.reviewVersion !== q.quoteReviewVersion)
+      c.validUntil <= new Date() || c.jobHash !== hash(await sourcingJob(tx, q)))
       fail("Proposal expired or job changed. Ask Commercial for a new proposal.");
     await protect(tx, q);
     if (b.response === "accepted") {
@@ -205,7 +292,9 @@ export async function sourcingIssue(tx: any, q: any, c: any) {
   if (!c) return "missing_selection";
   if (c.validUntil <= new Date()) return "expired";
   if (["declined", "cancelled"].includes(c.status)) return c.status;
-  if (c.reviewVersion !== q.quoteReviewVersion || c.jobHash !== hash(await sourcingJob(tx, q))) return "job_changed";
+  // Customer pricing/checklist saves advance reviewVersion, but cannot retire
+  // unchanged partner obligations. The whitelisted job hash is the scope authority.
+  if (c.jobHash !== hash(await sourcingJob(tx, q))) return "job_changed";
   try { await assertPartnerEligibility(c.moverProfileId, c.method === "bidding" ? "bidding" : "directAllocation", tx); } catch { return "partner_ineligible"; }
   if (c.method === "bidding") {
     const { selectedBidIssue } = await import("./sourcingBidding");
@@ -223,7 +312,7 @@ export async function requireSourcingForOffer(tx: any, q: any, expectedId?: stri
   if (expectedId && c.id !== expectedId) fail("Prepared offer references another selection. Prepare a new revision.");
   return c;
 }
-export async function sourcingSummary(quoteId: string) {
+export async function sourcingSummary(quoteId: string, actorId?: string) {
   const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!q) throw new SourcingError("Quote not found", 404);
   const current = await currentSourcing(db, quoteId);
@@ -234,11 +323,29 @@ export async function sourcingSummary(quoteId: string) {
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
   const secured = reservation?.status === "confirmed";
-  return { enabled: await directLaunchEnabled(), required: q.sourcingRequired, version: q.sourcingVersion,
+  const draft = q.finalReview?.preparationDraft;
+  const priceReady = (moneyMinor(draft?.amount) ?? 0n) > 0n && /^[A-Z]{3}$/.test(draft?.currency || "");
+  const confirmations = await db.select({ result: sourcingCommands.result }).from(sourcingCommands).where(
+    and(eq(sourcingCommands.quoteId, quoteId), eq(sourcingCommands.kind, "internal_confirm")));
+  const confirmationById = new Map(confirmations.map(({ result }) => [result.id, result.confirmation]));
+  const receipt = current && confirmationById.get(current.id);
+  const enabled = await directLaunchEnabled();
+  const readiness = [
+    ...(!priceReady ? ["missing_customer_price"] : []),
+    ...(issue ? [issue] : []),
+    ...(current && current.status !== "accepted" ? ["partner_acceptance_pending"] : []),
+    ...(!enabled && !round ? ["direct_setup_disabled"] : []),
+  ];
+  return { enabled, required: q.sourcingRequired, version: q.sourcingVersion,
+    route: round ? "bidding" : current?.method || q.finalReview?.sourcingRoute || null,
+    canConfirmInternal: !!actorId && await internalConfirmationAuthority(actorId),
+    customerPrice: priceReady ? { amount: draft.amount, currency: draft.currency } : null, readiness,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
     editable: q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,
-    current: current || null, activeRoundId: round?.id || null, issue: secured || (!current && round) ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
+    current: current ? { ...current, ...(receipt ? { confirmation: receipt } : {}) } : null, activeRoundId: round?.id || null, issue: secured || (!current && round) ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
     service: service ? { id: service.id, assignmentId: service.assignmentId, stage: service.stage } : null,
     state: secured ? "secured" : !current ? roundState || "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
-    history: await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, quoteId)).orderBy(desc(sourcingCommitments.version)) };
+    history: (await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, quoteId))
+      .orderBy(desc(sourcingCommitments.version))).map(item => ({ ...item,
+        ...(confirmationById.has(item.id) ? { confirmation: confirmationById.get(item.id) } : {}) })) };
 }

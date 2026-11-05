@@ -9,6 +9,8 @@ type QuoteLifecycleSummaryProps = {
   customer: string;
   owner: string;
   amount: string;
+  amountLabel?: string;
+  sourcing?: string;
   deadline: string;
   deadlineOverdue: boolean;
   nextAction: string;
@@ -32,6 +34,8 @@ export function QuoteLifecycleSummary({
   customer,
   owner,
   amount,
+  amountLabel,
+  sourcing,
   deadline,
   deadlineOverdue,
   nextAction,
@@ -66,6 +70,7 @@ export function QuoteLifecycleSummary({
       aria-label={isSpanish ? "Resumen permanente de cotización" : "Persistent quote summary"}
       className={`${canStick ? "sticky top-0 z-20" : ""} rounded-xl border border-[#4e2069]/20 bg-[#fffdfa] px-3 py-3 shadow-sm sm:px-4`}
     >
+      {sourcing && <p className="mb-2 text-xs font-medium text-[#6d6075]" data-testid="quote-commercial-summary">{sourcing}</p>}
       <div className="grid gap-x-6 gap-y-3 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="min-w-0">
           <p className="text-[10px] font-bold uppercase tracking-[.15em] text-[#6d6075]">{isSpanish ? "Referencia · cliente" : "Reference · customer"}</p>
@@ -80,7 +85,7 @@ export function QuoteLifecycleSummary({
             <dd className="break-words font-medium text-[#24152e]">{owner}</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-[10px] font-bold uppercase tracking-[.12em] text-[#6d6075]">{isSpanish ? "Importe" : "Amount"}</dt>
+            <dt className="text-[10px] font-bold uppercase tracking-[.12em] text-[#6d6075]">{amountLabel || (isSpanish ? "Importe" : "Amount")}</dt>
             <dd className="break-words font-semibold text-[#4e2069]">{amount}</dd>
           </div>
           <div className="min-w-0 col-span-2 md:col-span-1">

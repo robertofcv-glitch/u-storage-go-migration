@@ -208,7 +208,7 @@ No transition below changes sales stage unless its row explicitly says so.
 
 | Transition / actor | Preconditions | Visible result | Next action | Failure / recovery |
 | --- | --- | --- | --- | --- |
-| Choose internal direct / C | Review; normal eligible internal partner account; current job; no protected existing work | Direct proposal pending; internal designation only | O checks resources; authorized internal P responds | Missing eligible account/resources → needs action; no fabricated account or auto-acceptance |
+| Choose internal direct / C | Review; normal eligible internal partner account; current job; no protected existing work | Direct proposal pending; internal designation only | O checks resources; explicitly authorized administrator may separately confirm exact internal terms in Commercial | Missing eligible account/resources → needs action; no fabricated membership or auto-acceptance |
 | Choose external direct / C | Same, direct eligibility on existing external identity; documented proposed terms | Direct proposal pending | Send/record exact proposal through authorized channel; P responds | Delivery failure/unknown is distinct from decline; reconcile intent before resend |
 | Accept direct proposal / P | Current proposal/version/company, explicit terms, within approved validity | Selected if already selected by C, acceptance evidenced; no fleet claim | O checks/holds resources using authorized lifecycle; C completes final pricing review | Decline, expiry or changed terms → needs action; counterproposal requires C review/new version, not silent acceptance |
 | Open bidding / C | Review; bidding control enabled; immutable complete job + valid low–high range/currency; nonempty eligible invite set; finite future deadline | Awaiting bids; explicit invitation delivery states | P reviews packet and submits before deadline | Missing range/deadline/eligibility blocks; transport failure remains per-recipient retry/reconciliation, not a bid |
@@ -370,9 +370,15 @@ There are no new holds, durations, assignments or lifecycle activation writes.
 Internal fleet uses the normal partner account, membership, `isInternal`, stable
 vehicle/person IDs and direct/bidding eligibility configuration. It receives the
 same capacity, active-status, time, ownership, availability and overlap checks.
-Commercial selecting internal fleet never accepts on its behalf. Internal
-acceptance authority must be explicitly designated before using an acceptance
-path; a superadmin wildcard grants access, not consent or a fabricated response.
+Commercial selecting internal fleet never accepts automatically. The owner has
+now authorized an explicit, separate internal-direct confirmation by an active
+quote-management administrator, using the existing quotes-module/manage permission
+or superadmin wildcard. Confirmation checks the exact current pending commitment,
+reviewed internal designation and eligibility, job/terms/current versions and
+expiry; an append-only receipt records actual admin identity, company, authority
+basis, term/job hashes, timestamp and note. No membership is fabricated.
+External acceptance remains company-scoped. Neither route reserves resources or
+confirms a sale. See `allocation-final-pricing-walkthrough.md`.
 
 Use one effective availability resolver for sourcing preview, fleet calendar,
 operational calendar and final dispatch checks. Preliminary check records

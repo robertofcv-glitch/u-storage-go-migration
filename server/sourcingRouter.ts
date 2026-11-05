@@ -6,7 +6,8 @@ import { quotes, sourcingCommitments } from "@shared/schema";
 import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { requireCompanyPermission } from "./companyAuthorization";
 import { listOperationsPartners, PartnerParticipationError } from "./services/partnerParticipation";
-import { SourcingError, selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue } from "./services/quoteSourcing";
+import { SourcingError, selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue,
+  chooseSourcingRoute, confirmInternalAllocation } from "./services/quoteSourcing";
 import { biddingPreview, biddingSummary, openRound, closeRound, respondBid, selectBid, fallbackToDirect,
   partnerBidInvitations, sendBidInvitation, parkBidInvitation } from "./services/sourcingBidding";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
@@ -40,7 +41,7 @@ export function registerSourcingRouter() {
     res.set("Cache-Control", "no-store");
     try {
       const setup = await sourcingWorkspaceSetup(req.params.quoteId);
-      res.json(setup || await sourcingSummary(req.params.quoteId));
+      res.json(setup || await sourcingSummary(req.params.quoteId, getActiveUserId(req)!));
     } catch (e) {
       if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
       return quoteFeatureReadFailure(res, e, "quote-sourcing");
@@ -55,6 +56,12 @@ export function registerSourcingRouter() {
   });
   r.post("/admin/quotes/:quoteId/sourcing/select", ...admin, async (req, res) => {
     try { res.json(await selectDirect(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/sourcing/route", ...admin, async (req, res) => {
+    try { res.json(await chooseSourcingRoute(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/sourcing/confirm-internal", ...admin, async (req, res) => {
+    try { res.json(await confirmInternalAllocation(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/sourcing/cancel", ...admin, async (req, res) => {
     try { res.json(await cancelDirect(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }

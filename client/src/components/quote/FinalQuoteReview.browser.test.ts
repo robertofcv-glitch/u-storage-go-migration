@@ -33,20 +33,54 @@ test("final review saves and rehydrates the server preparation draft without loc
   let draft: Record<string, string | boolean> = {
     amount: "1835.00", currency: "MXN", terms: "Agreed scope and access confirmed",
     exclusions: "No storage reservation", subtotal: "1500.00", baseSubtotal: "1500.00",
-    taxes: "240.00", fees: "95.00", paymentInstructions: "Existing approved method",
-    paymentAuthorization: "Customer confirmed by phone", hostedUrl: "", linkVerification: "",
+    taxes: "240.00", fees: "95.00", paymentInstructions: "",
+    paymentAuthorization: "", hostedUrl: "", linkVerification: "",
     deadline: "2026-10-18T18:00", deadlineOverrideReason: "", deadlineOverrideEvidence: "",
     agreedServiceStart: "2026-10-18T09:00", serviceTimezone: "America/Mexico_City",
     policyVersion: "approved-commercial-v1", termsConfirmed: true, appliedAncillaryBase: "",
     baseAmount: "1500.00", maneuverAdjustment: "0", pricingReason: "",
   };
   const patchBodies: Array<Record<string, unknown>> = [];
+  const sourcingCommands: Array<{ path: string; body: Record<string, unknown> }> = [];
+  let selectedRoute: "direct" | "bidding" | null = null;
+  let commitmentStatus = "pending";
+  let internalConfirmation: { note: string; confirmedAt: string; actorId: string; companyId: string; authorityBasis: string } | null = null;
   await context.route("**/api/scheduling/cities", route => route.fulfill({ json: [
     { id: "origin", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
     { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
   ] }));
   await context.route("**/api/admin/quotes/review-draft-fixture/**", async route => {
-    const url = new URL(route.request().url());
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname.endsWith("/sourcing/route")) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      sourcingCommands.push({ path: "route", body });
+      selectedRoute = body.route as "direct" | "bidding";
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (url.pathname.endsWith("/sourcing/confirm-internal")) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      sourcingCommands.push({ path: "confirm-internal", body });
+      commitmentStatus = "accepted";
+      internalConfirmation = { note: String(body.note), confirmedAt: "2030-01-01T12:00:00Z",
+        actorId: "commercial-admin", companyId: "internal-fleet-company",
+        authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard" };
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (url.pathname.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [] } });
+    if (url.pathname.endsWith("/sourcing")) return route.fulfill({ json: {
+      route: selectedRoute, canConfirmInternal: true, required: true,
+      customerPrice: { amount: String(draft.amount || ""), currency: String(draft.currency || "MXN") }, readiness: ["partner_acceptance_pending"],
+      enabled: true, editable: true, version: 7, reviewVersion: 4, commercialVersion: 2, holdsEnabled: false,
+      activeRoundId: null, issue: null, state: selectedRoute ? "direct_pending" : "not_started",
+      resourceReadiness: "not_reserved",
+      current: selectedRoute === "direct" ? {
+        id: "internal-pending-1", quoteId: "review-draft-fixture", moverProfileId: "internal-fleet",
+        status: commitmentStatus, method: "direct", version: 1,
+        packet: { partner: { companyName: "Internal fleet", isInternal: true } },
+        terms: "Synthetic audited terms", compensation: "800.00", currency: "MXN", confirmation: internalConfirmation,
+      } : null,
+      history: [],
+    } });
     if (url.pathname.endsWith("/final-review") && route.request().method() === "PATCH") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       patchBodies.push(body);
@@ -72,6 +106,8 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-total") as HTMLInputElement | null)?.value === "1835.00");
     await page.getByText("Current estimate", { exact: true }).waitFor();
+    await page.getByText("Saved preparation price", { exact: true }).waitFor();
+    await page.getByText("6 items outstanding", { exact: true }).waitFor();
      assert.equal(await page.getByRole("button", { name: "Changes saved", exact: true }).isDisabled(), true,
        "hydrated preparation is clean regardless of object-key insertion order");
     await page.getByLabel("Explicitly reviewed terms").fill("Confirmed revised scope by phone");
@@ -82,6 +118,49 @@ test("final review saves and rehydrates the server preparation draft without loc
     assert.equal(patchBodies[0].contactOutcome, "");
     assert.deepEqual(patchBodies[0].validate, []);
     assert.equal((patchBodies[0].preparationDraft as Record<string, unknown>).terms, "Confirmed revised scope by phone");
+
+    for (const lang of ["en", "es"]) {
+      selectedRoute = null;
+      commitmentStatus = "pending";
+      internalConfirmation = null;
+      sourcingCommands.splice(0);
+      await page.goto(`${base}?sourcingContract=1&lang=${lang}`, { waitUntil: "domcontentloaded" });
+      await page.getByTestId("sourcing-route-choice").waitFor();
+      assert.equal(await page.getByTestId("internal-confirmation-form").count(), 0, "there is no internal confirmation before a direct pending selection");
+      assert.equal(await page.getByTestId("commercial-bidding").count(), 0, "unselected bidding is not shown as a second route editor");
+      const directButton = lang === "es" ? "Usar asignación directa" : "Use direct allocation";
+      await page.getByRole("button", { name: directButton, exact: true }).click();
+      await page.getByTestId("internal-confirmation-form").waitFor();
+      assert.equal(sourcingCommands[0].path, "route");
+      assert.equal(sourcingCommands[0].body.route, "direct");
+      assert.equal(sourcingCommands[0].body.expectedVersion, 7);
+      if (lang === "en") {
+        await page.locator("#final-offer-total").fill("1935.00");
+        await page.getByRole("button", { name: "Save review and preparation", exact: true }).click();
+        await page.getByText("Changes saved", { exact: true }).waitFor();
+        assert.equal(String(draft.paymentInstructions), "", "saving customer preparation does not require payment instructions");
+        assert.equal(String(draft.paymentAuthorization), "", "saving customer preparation does not require payment authorization");
+        assert.equal(commitmentStatus, "pending", "a price-only save does not invent a partner acceptance response");
+        await page.getByTestId("commercial-readiness-summary").getByText("1,935.00 MXN", { exact: true }).waitFor();
+      }
+      const noteLabel = lang === "es" ? "Nota de confirmación interna" : "Internal confirmation note";
+      const acknowledgement = lang === "es"
+        ? "Revisé y acepto explícitamente los términos y la compensación mostrados arriba."
+        : "I explicitly reviewed and acknowledge the terms and compensation shown above.";
+      const confirmButton = lang === "es" ? "Confirmar términos internos" : "Confirm internal terms";
+      await page.getByLabel(noteLabel).fill("123456789");
+      await page.getByLabel(acknowledgement).check();
+      assert.equal(await page.getByRole("button", { name: confirmButton, exact: true }).isDisabled(), true, "audit note must be at least ten characters");
+      await page.getByLabel(noteLabel).fill("Reviewed the internal terms with dispatch");
+      await page.getByRole("button", { name: confirmButton, exact: true }).click();
+      await page.getByTestId("internal-confirmation-audit").waitFor();
+      assert.match(await page.getByTestId("internal-confirmation-audit").innerText(), /commercial-admin/);
+      assert.match(await page.getByTestId("internal-confirmation-audit").innerText(), /internal-fleet-company/);
+      assert.doesNotMatch(await page.getByTestId("internal-confirmation-audit").innerText(), /undefined/);
+      assert.equal(sourcingCommands[1].path, "confirm-internal");
+      assert.equal(sourcingCommands[1].body.commitmentId, "internal-pending-1");
+      assert.equal(sourcingCommands[1].body.note, "Reviewed the internal terms with dispatch");
+    }
 
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");

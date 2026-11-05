@@ -11,8 +11,9 @@ import { users, userRoles, adminPermissions, companies, moverProfiles, partnerCo
   inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows } from "@shared/schema";
 import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles, partnerCrews, crewAvailabilityWindows, assignmentCrews } from "@shared/schema";
 import { registerSourcingRouter } from "./sourcingRouter";
-import { selectDirect, respondDirect, cancelDirect, sourcingSummary, requireSourcingForOffer } from "./services/quoteSourcing";
-import { prepareFinalOffer, assertFinalOfferCurrent, finalReviewContext } from "./services/finalOffers";
+import { selectDirect, respondDirect, cancelDirect, sourcingSummary, requireSourcingForOffer,
+  confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
+import { prepareFinalOffer, assertFinalOfferCurrent, finalReviewContext, saveFinalReview } from "./services/finalOffers";
 import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
 import { financeCommand } from "./services/quoteFinance";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
@@ -53,7 +54,8 @@ async function fixture(internal = false) {
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
     contactEmail: "private-customer@example.test", adminNotes: "secret staff note",
     commercialStage: "under_review", workflowStatus: "under_review", estimatedCost: "1000", estimatedCostHigh: "1500",
-    estimatedCurrency: "MXN", requiredCrewCount: 0, sourcingRequired: true }).returning();
+    estimatedCurrency: "MXN", requiredCrewCount: 0, sourcingRequired: true,
+    finalReview: { details: {} } }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, q.id)).returning();
   await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Synthetic sofa", quantity: 1 });
   await db.insert(sourcingLaunch).values({ id: "direct", directEnabled: true, reviewedBy: admin.id, evidenceReference: "synthetic release only" })
@@ -96,6 +98,175 @@ test("internal and external use exact authorized acceptance, with no bookings, h
     assert.equal((await requireSourcingForOffer(db, q))!.id, c.id);
     await assert.rejects(() => cancelDirect(q.id, { ...f.response(c), response: undefined }, f.admin.id));
     await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 2 }), /Accepted partner terms/);
+  }
+});
+
+async function liveFields(quoteId: string) {
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) }))!;
+  return { key: randomUUID(), expectedVersion: q.sourcingVersion,
+    expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion };
+}
+
+test("explicit internal administrator confirmation is audited, exact, idempotent and not company impersonation", async () => {
+  const f = await fixture(true), c = await f.select();
+  const input = { ...await liveFields(f.q.id), commitmentId: c.id, note: "Reviewed exact synthetic internal terms and job" };
+  await assert.rejects(() => confirmInternalAllocation(f.q.id, input, f.owner.id), /authority required/);
+  const results = await Promise.all([confirmInternalAllocation(f.q.id, input, f.admin.id),
+    confirmInternalAllocation(f.q.id, input, f.admin.id)]);
+  assert.deepEqual(results[0], results[1]);
+  const accepted = results[0];
+  assert.equal(accepted.status, "accepted");
+  assert.equal(accepted.respondedBy, f.admin.id);
+  assert.equal(accepted.membershipId, null);
+  assert.equal(accepted.confirmation.actorId, f.admin.id);
+  assert.equal(accepted.confirmation.companyId, f.partner.id);
+  assert.equal(accepted.confirmation.commitmentId, c.id);
+  assert.equal(accepted.confirmation.jobHash, c.jobHash);
+  assert.equal(accepted.confirmation.termsHash.length, 64);
+  assert.equal(accepted.confirmation.authorityBasis, "platform-quote-administration:module-and-manage-or-wildcard");
+  const receipts = await db.select().from(sourcingCommands).where(and(eq(sourcingCommands.quoteId, f.q.id),
+    eq(sourcingCommands.kind, "internal_confirm")));
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].companyId, null);
+  assert.equal(receipts[0].membershipId, null);
+  const summary = await sourcingSummary(f.q.id, f.admin.id);
+  assert.equal(summary.canConfirmInternal, true);
+  assert.equal(summary.current?.confirmation?.actorId, f.admin.id);
+  assert.equal(summary.resourceReadiness, "not_reserved");
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "under_review");
+  assert.equal(q.assignedMoverProfileId, null);
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
+  await assert.rejects(() => confirmInternalAllocation(q.id, { ...input, note: "Different reviewed terms" }, f.admin.id), /key already used/);
+  await assert.rejects(async () => chooseSourcingRoute(q.id, { ...await liveFields(q.id), route: "bidding", reason: "Cannot replace obligations" }, f.admin.id), /existing partner terms/);
+  await db.update(users).set({ isActive: false }).where(eq(users.id, f.admin.id));
+  await assert.rejects(() => confirmInternalAllocation(q.id, input, f.admin.id), /authority required/);
+});
+
+test("internal designation does not bypass external response, eligibility, stale job, expiry or concurrent selection", async () => {
+  const external = await fixture(), ext = await external.select();
+  await assert.rejects(async () => confirmInternalAllocation(external.q.id, {
+    ...await liveFields(external.q.id), commitmentId: ext.id, note: "No external impersonation allowed",
+  }, external.admin.id), /Only a reviewed eligible internal/);
+  const f = await fixture(true), c = await f.select();
+  const input = { ...await liveFields(f.q.id), commitmentId: c.id, note: "Reviewed internal exact commitment" };
+  await db.update(partnerParticipation).set({ enabled: false }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+  await assert.rejects(() => confirmInternalAllocation(f.q.id, input, f.admin.id), /not reviewed and active/);
+  await db.update(partnerParticipation).set({ enabled: true }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
+  await db.update(inventoryItems).set({ quantity: 99 }).where(eq(inventoryItems.quoteId, f.q.id));
+  await assert.rejects(() => confirmInternalAllocation(f.q.id, input, f.admin.id), /job changed/);
+  const expired = await fixture(true), ec = await expired.select({ validUntil: new Date(Date.now() + 100) });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await assert.rejects(async () => confirmInternalAllocation(expired.q.id, {
+    ...await liveFields(expired.q.id), commitmentId: ec.id, note: "Expired terms cannot be confirmed",
+  }, expired.admin.id), /expired/);
+  const race = await fixture(true), rc = await race.select();
+  const fields = await liveFields(race.q.id);
+  const outcomes = await Promise.allSettled([
+    confirmInternalAllocation(race.q.id, { ...fields, commitmentId: rc.id, note: "Reviewed exact race allocation" }, race.admin.id),
+    selectDirect(race.q.id, { ...race.body, ...fields, key: randomUUID() }, race.admin.id),
+  ]);
+  assert.equal(outcomes.filter(o => o.status === "fulfilled").length, 1);
+});
+
+test("route and pending customer price persist without payment; price-only review does not retire partner acceptance", async () => {
+  const f = await fixture(true);
+  const routeBody = { ...await liveFields(f.q.id), route: "direct", reason: "Reviewed direct route for internal fleet" };
+  const route = await chooseSourcingRoute(f.q.id, routeBody, f.admin.id);
+  assert.deepEqual(await chooseSourcingRoute(f.q.id, routeBody, f.admin.id), route);
+  assert.equal((await sourcingSummary(f.q.id)).route, "direct");
+  const c = await f.select(await liveFields(f.q.id));
+  const details = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
+  const price = { amount: "1725.00", currency: "MXN", subtotal: "1500.00", baseSubtotal: "1500.00",
+    taxes: "200.00", fees: "25.00", terms: "Precio revisado independiente", exclusions: "Ninguna" };
+  await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details, contactOutcome: "", validate: [], preparationDraft: price }, f.admin.id);
+  let summary = await sourcingSummary(f.q.id);
+  assert.equal(summary.current?.status, "pending");
+  assert.equal(summary.issue, null);
+  assert.deepEqual(summary.customerPrice, { amount: "1725.00", currency: "MXN" });
+  await confirmInternalAllocation(f.q.id, { ...await liveFields(f.q.id), commitmentId: c.id,
+    note: "Reviewed exact internal allocation after saving customer price" }, f.admin.id);
+  await saveFinalReview(f.q.id, { expectedReviewVersion: 1, details, contactOutcome: "", validate: [],
+    preparationDraft: { ...price, amount: "1825.00", subtotal: "1600.00", baseSubtotal: "1600.00" } }, f.admin.id);
+  summary = await sourcingSummary(f.q.id);
+  assert.equal(summary.issue, null);
+  assert.equal(summary.current?.status, "accepted");
+  assert.equal(summary.customerPrice?.amount, "1825.00");
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal((await requireSourcingForOffer(db, q))?.id, c.id);
+  assert.equal(q.priceProposalAmount, null);
+  assert.equal((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id))).length, 0);
+  await assert.rejects(() => prepareFinalOffer(q.id, {
+    expectedReviewVersion: q.quoteReviewVersion, amount: "999", currency: "MXN", subtotal: "999", taxes: "0", fees: "0",
+    terms: price.terms, exclusions: price.exclusions, policyVersion: "approved-commercial-v1",
+    agreedServiceStart: f.body.startsAt.toISOString(), serviceTimezone: f.body.timezone,
+    paymentInstructions: "Solo prueba", paymentAuthorization: "Synthetic authorization only", deadline: new Date(Date.now() + 86400_000),
+  }, f.admin.id), /Save the current final customer price/);
+});
+
+test("internal confirmation API requires an actual administrator and exact current pending selection", async () => {
+  const f = await fixture(true), c = await f.select();
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.clerkLocalUserId = req.header("x-actor") === "admin" ? f.admin.id : req.header("x-actor") === "mover" ? f.owner.id : undefined;
+    req.session = {}; next();
+  });
+  app.use("/api", registerSourcingRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const input = { ...await liveFields(f.q.id), commitmentId: c.id, note: "Reviewed the exact internal allocation and schedule" };
+  const request = (actor: string, body: any = input) => fetch(`${origin}/api/admin/quotes/${f.q.id}/sourcing/confirm-internal`, {
+    method: "POST", headers: { "content-type": "application/json", "x-actor": actor, origin }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await request("missing")).status, 401);
+    assert.equal((await request("mover")).status, 403);
+    assert.equal((await request("admin", { ...input, commitmentId: "another-allocation" })).status, 409);
+    const result = await request("admin");
+    assert.equal(result.status, 200, await result.clone().text());
+    const accepted = await result.json();
+    assert.equal(accepted.membershipId, null);
+    assert.equal(accepted.respondedBy, f.admin.id);
+    assert.deepEqual(await (await request("admin")).json(), accepted);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("actual initial UI route payload persists through the API; subsequent choices require a reason", async () => {
+  for (const initial of ["direct", "bidding"] as const) {
+    const f = await fixture(true);
+    await db.insert(sourcingLaunch).values({ id: "bidding", biddingEnabled: true,
+      reviewedBy: f.admin.id, evidenceReference: "Synthetic route API approval" }).onConflictDoUpdate({
+      target: sourcingLaunch.id, set: { biddingEnabled: true, reviewedBy: f.admin.id, evidenceReference: "Synthetic route API approval" },
+    });
+    const app = express(); app.use(express.json());
+    app.use((req: any, _res, next) => { req.clerkLocalUserId = f.admin.id; req.session = {}; next(); });
+    app.use("/api", registerSourcingRouter());
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const request = (body: any) => fetch(`${origin}/api/admin/quotes/${f.q.id}/sourcing/route`, {
+      method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(body),
+    });
+    try {
+      const input = { ...await liveFields(f.q.id), route: initial, reason: "" };
+      const response = await request(input);
+      assert.equal(response.status, 200, await response.clone().text());
+      const result = await response.json();
+      assert.equal((await sourcingSummary(f.q.id)).route, initial);
+      assert.deepEqual(await (await request(input)).json(), result, "an initial blank-reason retry remains exact");
+      const { reason: _reason, ...omittedReason } = input;
+      assert.deepEqual(await (await request(omittedReason)).json(), result, "omitted and empty initial reason normalize identically");
+      const next = { ...await liveFields(f.q.id), route: initial === "direct" ? "bidding" : "direct", reason: " " };
+      assert.equal((await request(next)).status, 400);
+      assert.equal((await sourcingSummary(f.q.id)).route, initial, "rejected empty transition never changes the route");
+      assert.equal((await request({ ...next, reason: "Reviewed reason to choose the other commercial route" })).status, 200);
+      assert.equal((await sourcingSummary(f.q.id)).route, next.route);
+      assert.equal((await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, f.q.id))).length, 0);
+      assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   }
 });
 

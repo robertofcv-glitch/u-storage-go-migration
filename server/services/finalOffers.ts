@@ -91,6 +91,24 @@ async function context(tx: any, q: any, frozen?: any) {
   return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
+/** A prepared revision must use the independently saved commercial price.
+ * Do not derive it from a bid, compensation, legacy finalPrice or an estimate. */
+function requireSavedCustomerPrice(q: any, price: any) {
+  if (!q.sourcingRequired) return;
+  const draft = q.finalReview?.preparationDraft;
+  if (!draft || (moneyMinor(draft.amount) ?? 0n) <= 0n ||
+    draft.currency !== price.currency || ["amount", "subtotal", "taxes", "fees"].some(key =>
+      moneyMinor(draft[key]) === null || moneyMinor(draft[key]) !== moneyMinor(price[key])) ||
+    ["terms", "exclusions"].some(key => (draft[key] || "") !== (price[key] || "")))
+    fail("Save the current final customer price, currency and exact breakdown before preparing/sending. Partner compensation is separate.");
+  const signedMinor = (value: string) => value.startsWith("-")
+    ? -(moneyMinor(value.slice(1)) ?? 0n) : moneyMinor(value);
+  if (draft.baseAmount && moneyMinor(draft.baseAmount) !== moneyMinor(price.pricingAgreement?.baseAmount) ||
+    draft.maneuverAdjustment !== undefined &&
+      signedMinor(draft.maneuverAdjustment || "0") !== signedMinor(price.pricingAgreement?.maneuverAdjustment || "0") ||
+    draft.pricingReason && draft.pricingReason !== price.pricingAgreement?.reason)
+    fail("Save and review the exact base price, adjustment and pricing evidence before preparing/sending.");
+}
 function editable(q: any, expected: number) {
   if (q.quoteReviewVersion !== expected) fail("Quote changed; reload before continuing");
   if (q.commercialStage !== "under_review" || q.workflowMode !== "dispatch") fail("Final review requires an In review dispatch quote");
@@ -126,9 +144,13 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
       fail("Existing commitments remain protected; review ownership does not authorize editing them");
     const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
-    const finalReview = { ...q.finalReview, fingerprintVersion: selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : Math.max(2, q.finalReview?.fingerprintVersion || 1), details: body.details, contactOutcome: body.contactOutcome,
+    const materialDetails = Object.keys(body.details).filter(key =>
+      body.details[key as keyof typeof body.details] !== (q.finalReview?.details?.[key] ?? ""));
+    // Do not turn an absent/empty review shape into job drift merely by saving price.
+    // Keep existing frozen job hashes compatible; real changed details still invalidate scope.
+    const details = materialDetails.length ? body.details : q.finalReview?.details;
+    const finalReview = { ...q.finalReview, fingerprintVersion: selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : Math.max(2, q.finalReview?.fingerprintVersion || 1), details, contactOutcome: body.contactOutcome,
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
-    const materialDetails = Object.keys(body.details).filter(key => body.details[key as keyof typeof body.details] !== q.finalReview?.details?.[key]);
     if (materialDetails.length) {
       const history = reviewEstimateHistory(q);
       finalReview.estimateHistory = { original: history.original, previous: q.estimatedCost != null ? estimateRange(q) : history.previous,
@@ -185,6 +207,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     let sourcing;
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
+    requireSavedCustomerPrice(q, b);
     const preparationHash = hash(b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
@@ -309,6 +332,7 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
       fail("This prepared offer predates partner selection. Prepare a new reviewed revision.");
     try { await requireSourcingForOffer(tx, q, (o?.snapshot as any)?.sourcingCommitmentId); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
+    requireSavedCustomerPrice(q, { ...o?.snapshot, amount: o?.amount, currency: o?.currency });
   }
   if (s?.acceptedAt && (!window || window.expiresAt <= new Date() ||
       !["application_only", "external_unverified"].includes(window.deactivationStatus) ||

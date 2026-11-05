@@ -16,7 +16,7 @@ export async function biddingRequest(url: string, body?: any) {
   if (!r.ok) throw Object.assign(new Error(data.message || "Request failed"), { status: r.status });
   return data;
 }
-export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string; lang: "es" | "en"; editable: boolean }) {
+export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false }: { quoteId: string; lang: "es" | "en"; editable: boolean; historyOnly?: boolean }) {
   const t = (es: string, en: string) => lang === "es" ? es : en;
   const qc = useQueryClient(), base = `/api/admin/quotes/${quoteId}/sourcing/bidding`;
   const [expanded, setExpanded] = useState(false), [ids, setIds] = useState<string[]>([]);
@@ -42,7 +42,9 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
     qc.invalidateQueries({ queryKey: [base] });
     qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] });
     qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] });
     qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
   };
   const command = useMutation({
     mutationFn: (v: { path: string; body: any }) => biddingRequest(`${base}/${v.path}`, v.body),
@@ -62,16 +64,17 @@ export function QuoteBiddingPanel({ quoteId, lang, editable }: { quoteId: string
       deadline: wallClockToUTC(deadline, timezone).toISOString(), timezone }); }
     catch { setLocalError(t("Verifica fecha y zona horaria.", "Check date and timezone.")); }
   };
+  if (historyOnly && !summary.isError && data?.availability !== "setup_required" && !data?.rounds?.length) return null;
   if (data?.availability === "setup_required") return <section className="space-y-3 rounded-xl border border-purple-200 bg-white p-4" data-testid="commercial-bidding">
     <p role="status">{t("La licitación requiere completar la configuración. No se puede verificar su historial y las acciones están deshabilitadas.",
       "Bidding setup is required. History cannot be verified and actions are disabled.")}</p>
     <Button variant="outline" size="sm" onClick={() => summary.refetch()}>{t("Reintentar", "Retry")}</Button>
   </section>;
   return <section className="space-y-3 rounded-xl border border-purple-200 bg-white p-4" data-testid="commercial-bidding">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{t("Licitación de Movers", "Mover bidding")}</h3>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{historyOnly ? t("Historial de licitación", "Bidding history") : t("Licitación de Movers", "Mover bidding")}</h3>
       <p className="text-sm text-muted-foreground">{current ? t("Revisa respuestas y cierre antes de seleccionar.", "Review responses and closure before selection.") :
         t("Método alternativo a asignación directa. No envía la oferta al cliente.", "Alternative to direct allocation. Does not send a customer offer.")}</p></div>
-      <Button variant="outline" onClick={() => setExpanded(!expanded)}>{expanded ? t("Ocultar", "Hide") : t("Elegir / revisar licitación", "Choose / review bidding")}</Button></div>
+      <Button variant="outline" onClick={() => setExpanded(!expanded)}>{expanded ? t("Ocultar", "Hide") : historyOnly ? t("Revisar historial", "Review history") : t("Elegir / revisar licitación", "Choose / review bidding")}</Button></div>
     {summary.isError && <p role="alert">{summary.error.message}</p>}
     {expanded && <>
       {!data?.enabled && <p role="status">{t("Nuevas licitaciones deshabilitadas para el lanzamiento directo. El historial sigue disponible.", "New bidding is disabled for direct-first launch. History remains available.")}</p>}

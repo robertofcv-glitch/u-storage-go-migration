@@ -26,8 +26,10 @@ and terms; there is no default duration. Expiry is enforced from server time on
 response, prepare, send and operational commitment, including at equality. Expiry
 is an evidence projection, not deletion of accepted terms.
 
-For this direct-only release, preparing/sending requires **explicit partner
-acceptance** of the selected exact job and terms. This conservative gate establishes
+Preparing/sending requires **explicit acceptance** of the selected exact job and
+terms: company-scoped response for an external Mover, or deliberately audited
+administrator confirmation for an eligible reviewed internal direct allocation.
+This gate establishes
 terms before sending; it is not a payment or sales-confirmation prerequisite.
 The final customer price remains independently reviewed by the existing offer
 pipeline. No compensation-to-price formula, commission or payout is inferred.
@@ -42,6 +44,22 @@ are immutable and command receipts append-only under the migration guards.
 The existing quote-read/edit authority governs Commercial actions; partner
 responses require an active scoped company membership with `dispatch:manage`.
 Internal designation does not confer response authority or auto-acceptance.
+The owner has explicitly approved in-place internal confirmation by an active
+administrator with existing quote management authority (quotes module plus
+`canManageQuotes`, or the existing superadmin wildcard). That separate action
+requires the exact current pending direct commitment and a confirmation note;
+it rechecks authorization, internal company identity, eligibility, versions,
+job hash, expiry and protected obligations under locks. It records the real
+administrator, not a fabricated company membership. See
+`allocation-final-pricing-walkthrough.md` for the runnable synthetic evidence and
+release prerequisites.
+
+Commercial chooses and persists the direct/bidding route separately from price.
+The saved preparation draft remains the only customer pricing editor. Price-only
+review saves do not invalidate an unchanged partner job; the whitelisted job hash,
+not an unrelated checklist/draft version increment, establishes job currentness.
+Changing the customer price blocks use of an affected unsent offer until a new
+matching revision is prepared. No sent offer or accepted partner terms is rewritten.
 
 Pending/declined/cancelled/expired unaccepted proposals can be replaced in Review.
 Accepted terms cannot be cancelled or replaced through these generic controls.

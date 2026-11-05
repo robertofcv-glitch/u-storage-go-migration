@@ -40,7 +40,9 @@ export function registerFinalOfferRouter() {
         quoteReviewVersion: q.quoteReviewVersion,
       });
       const c = await finalReviewContext(db, q);
-      res.json({ quoteReviewVersion: q.quoteReviewVersion, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
+      const offers = await finalOfferRows(db, q.id);
+      const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
+      res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         appointmentSetup: await (async () => {
           try {
             const draft = q.finalReview?.preparationDraft;
@@ -52,13 +54,14 @@ export function registerFinalOfferRouter() {
         preparationDraft: q.finalReview?.preparationDraft || {},
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
         lastCalculation: q.finalReview?.calculation || null,
-        agreedPrice: { amount: q.finalPrice ?? null, currency: q.priceProposalCurrency || q.estimatedCurrency || null },
+        // Legacy finalPrice is not evidence of an agreed exact offer.
+        agreedPrice: { amount: sentOffer?.amount ?? null, currency: sentOffer?.currency ?? null },
         calculationHistory: await db.select({ id: quoteActivityLog.id, metadata: quoteActivityLog.metadata,
           createdAt: quoteActivityLog.createdAt, actorId: quoteActivityLog.actorId })
           .from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id),
             inArray(quoteActivityLog.actionType, ["quote.estimate_recalculated", "quote.estimate_recalculation_failed"])))
           .orderBy(desc(quoteActivityLog.createdAt)).limit(50),
-        estimateHistory: reviewEstimateHistory(q), offers: await finalOfferRows(db, q.id),
+        estimateHistory: reviewEstimateHistory(q), offers,
         delivery: await (async () => {
           const m = await mailboxStatus();
           return { email: { ready: m.sendReady && m.transactionalPolicy === "allow" &&

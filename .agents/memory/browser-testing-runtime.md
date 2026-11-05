@@ -336,3 +336,12 @@ Distinguish completed, failed and unstarted groups in reported evidence.
 After the combined run exhausts its budget, run only unfinished groups in
 bounded batches and retain their per-command results. Do not repeatedly rerun
 already-passing groups or remove checks merely to escape the shared queue.
+
+Isolated browser modes need explicit boolean-only allowlisting and logged cases.
+
+**Why:** Isolation must exclude workspace credentials; an environment prefix alone
+does not establish which cases the isolated child actually executed.
+
+**How to apply:** Allowlist non-secret fixture modes narrowly, log selected cases,
+and retain full-suite assertions. Never inherit arbitrary workspace environment
+to pass through a test selector.

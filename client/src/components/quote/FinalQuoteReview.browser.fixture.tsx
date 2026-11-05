@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
+import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
 import { intervalLabel } from "@shared/quoteDateDisplay";
 import { resolveLocalTime, localInput } from "@shared/cityTime";
@@ -24,6 +25,7 @@ export function FinalQuoteReviewBrowserFixture() {
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
       <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare />
+      {new URLSearchParams(window.location.search).has("sourcingContract") && <QuoteSourcingPanel quoteId="review-draft-fixture" lang={lang} />}
       {new URLSearchParams(window.location.search).has("timezoneContract") && <section>
         {["customer", "admin"].map(role => <div data-testid={`${role}-appointment`} key={role}><AppointmentSummary snapshot={snapshot} lang={lang} /></div>)}
         <div data-testid="partner-interval">{intervalLabel(snapshot.agreedServiceStart, "2030-07-17T12:30:00.000Z", snapshot.serviceTimezone, lang)}</div>

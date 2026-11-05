@@ -34,11 +34,25 @@ engineering to choose between.
 **How to apply:** Bidding invitations include the builder's preliminary low–high
 range. After the window closes Commercial selects the partner and sends the final
 customer email with its payment link. Commercial can switch to direct allocation
-for zero bids or another reason. Do not reopen that sequence. Bid financial basis,
-internal acceptance authority and proposal/hold durations remain unapproved;
-never infer automatic acceptance or a price-conversion formula. Consult the
+for zero bids or another reason. Do not reopen that sequence. Bid financial basis
+and proposal/hold durations remain unapproved; never infer automatic acceptance
+or a price-conversion formula. Consult the
 reviewable sourcing contract and latest commercial outcome contract before
 implementation; documentation is not activation.
+
+The owner explicitly approved authorized administrators reviewing and confirming
+the exact pending internal allocation in the commercial screen. This is deliberate
+audited confirmation by the real administrator, not automatic acceptance or an
+impersonated company membership. External Movers retain company-scoped responses.
+Internal designation alone grants neither eligibility nor permission; compensation
+and customer pricing remain independent.
+
+**Why:** The owner wants the existing U-Storage Go internal fleet usable without
+a bid or a separate portal response, while preserving accepted and paid obligations.
+
+**How to apply:** Preserve explicit internal confirmation, exact job/terms evidence
+and administrator identity. Do not reinterpret this approval as permission to
+reserve resources, confirm a sale, enable launch flags or invent internal costs.
 
 Historical bidding must stay readable without inventing reviewed range or job
 evidence from mutable quote fields. Keep legacy mutation paths read-only rather

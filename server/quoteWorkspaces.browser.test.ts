@@ -228,11 +228,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      // editor/payment/accessibility journey below has passed.
      const intakeMatrixOnly = process.env.QUOTE_INTAKE_MATRIX_ONLY === "true";
      const startedMatrixOnly = process.env.QUOTE_STARTED_MATRIX_ONLY === "true";
-     const boundedMatrix = intakeMatrixOnly || startedMatrixOnly;
-     for (const width of boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
+     const commercialMatrixOnly = process.env.QUOTE_COMMERCIAL_MATRIX_ONLY === "true";
+     const boundedMatrix = intakeMatrixOnly || startedMatrixOnly || commercialMatrixOnly;
+     for (const width of commercialMatrixOnly ? [1440, 320] : boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
-         for (stage of startedMatrixOnly ? ["draft", "submitted_new"] as const : intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+         for (stage of commercialMatrixOnly ? ["under_review", "completed"] as const : startedMatrixOnly ? ["draft", "submitted_new"] as const : intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+          if (commercialMatrixOnly) console.info("Commercial header matrix", width, lang, stage);
           if (intakeMatrixOnly) console.info("Intake matrix case", width, lang, stage);
           if (intakeMatrixOnly) origin = { commercialStage: "submitted_new", workflowStatus: "submitted", commercialState: "submitted_new" };
           if (startedMatrixOnly) origin = { quoteOrigin: "public" };
@@ -336,11 +338,17 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              const box = element.getBoundingClientRect();
              return box.left >= 0 && box.right <= innerWidth + 1;
            }), "existing quote-header actions stay readable within the viewport");
-          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage} must fit viewport`);
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1
+            ? Array.from(document.querySelectorAll("button, input, textarea, select, pre, p, h3")).filter(element =>
+              element.getBoundingClientRect().right > innerWidth + 1).map(element => ({
+                tag: element.tagName, text: element.textContent?.slice(0, 100), classes: element.className,
+              })) : []);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+            `${width}/${lang}/${stage} must fit viewport: ${JSON.stringify(overflow)}`);
         }
      if (boundedMatrix) {
-       console.info(`${startedMatrixOnly ? "Iniciada/Nueva" : "Nueva/under-review"} matrix only: full editor/payment journey intentionally not run`);
-       if (width === 390 && lang === "es") return;
+       console.info(`${commercialMatrixOnly ? "Commercial header" : startedMatrixOnly ? "Iniciada/Nueva" : "Nueva/under-review"} matrix only: full editor/payment journey intentionally not run`);
+       if (width === (commercialMatrixOnly ? 320 : 390) && lang === "es") return;
        continue;
      }
      // Exercise the actual call editor, not just static tab navigation.

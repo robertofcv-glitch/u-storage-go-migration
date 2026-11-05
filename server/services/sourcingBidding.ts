@@ -84,7 +84,7 @@ async function matchingRound(tx: any, q: any, id: string) {
   return closeDueRound(tx, r);
 }
 async function roundCurrent(tx: any, q: any, r: any) {
-  if (r.reviewVersion !== q.quoteReviewVersion || r.jobHash !== hash(await sourcingJob(tx, q)))
+  if (r.jobHash !== hash(await sourcingJob(tx, q)))
     fail("Reviewed job or preliminary range changed; resolve the round");
 }
 function reviewStage(q: any) {
@@ -111,6 +111,7 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     versions(q, b); reviewStage(q); await protect(tx, q);
     if (!await biddingLaunchEnabled(tx)) fail("New bidding is independently disabled");
     if (await currentRound(tx, q.id) || await currentSourcing(tx, q.id)) fail("Resolve existing sourcing before opening a round");
+    if (q.finalReview?.sourcingRoute === "direct") fail("Choose bidding before opening a round");
     const now = await nowAtDatabase(tx);
     zone(b.timezone);
     if (b.deadline <= now) fail("An explicit future bidding deadline is required");
@@ -254,7 +255,7 @@ export async function selectedBidIssue(tx: any, q: any, c: any) {
     !bid.validUntil || bid.validUntil <= new Date() || bid.bidTerms?.jobHash !== c.jobHash ||
     hash(c.packet.bid) !== hash({ id: bid.id, amount: bid.amount, currency: bid.currency, ...bid.bidTerms }) ||
     +c.startsAt !== +bid.availabilityStart || +c.endsAt !== +bid.availabilityEnd || c.validUntil > bid.validUntil ||
-    r.reviewVersion !== q.quoteReviewVersion ? "bid_changed" : null;
+    r.jobHash !== c.jobHash ? "bid_changed" : null;
 }
 export async function selectBid(quoteId: string, input: unknown, actorId: string) {
   const b = bidSelectionInput.parse(input), payloadHash = hash({ b, actorId, kind: "select_bid" });
@@ -323,7 +324,7 @@ export async function biddingSummary(quoteId: string) {
       const bids = await tx.select().from(quoteBids).where(eq(quoteBids.roundId, r.id));
       const nonresponders = invitations.filter((x: any) => !x.invitation.respondedAt).length;
       rows.push({ ...r, invitations, bids, nonresponders, responses: invitations.length - nonresponders,
-        issue: r.jobHash !== hash(await sourcingJob(tx, q)) || r.reviewVersion !== q.quoteReviewVersion ? "job_changed" : null,
+        issue: r.jobHash !== hash(await sourcingJob(tx, q)) ? "job_changed" : null,
         state: r.status === "open" ? "awaiting_bids" : r.status === "closed" ? "needs_action" : r.status });
     }
     return { enabled: await biddingLaunchEnabled(tx), version: q.sourcingVersion, reviewVersion: q.quoteReviewVersion,

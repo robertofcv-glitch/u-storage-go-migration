@@ -433,6 +433,38 @@ function ManagedQuoteDetails() {
     .map((p) => ({ id: p.id, companyName: p.companyName || p.user?.fullName || 'Unknown' }));
 
   const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
+  const verifiedReview = useQuery<{
+    preparationDraft?: { amount?: string; currency?: string };
+    offers?: Array<{ amount: string; currency: string; version: number; acceptedAt?: string | null; supersededAt?: string | null; snapshot?: unknown }>;
+  }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
+    enabled: !!quoteId && quote?.workflowMode === "dispatch",
+  });
+  const verifiedSourcing = useQuery<{
+    availability?: string; route?: string | null; current?: { status: string; packet?: { partner?: { companyName?: string } } } | null;
+  }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/sourcing`],
+    enabled: !!quoteId && quote?.workflowMode === "dispatch",
+  });
+  const sentPrice = verifiedReview.data?.offers?.find(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt);
+  const savedPrice = verifiedReview.data?.preparationDraft;
+  const hasSavedPrice = savedPrice?.amount && Number.isFinite(Number(savedPrice.amount)) && Number(savedPrice.amount) > 0 && /^[A-Z]{3}$/.test(savedPrice.currency || "");
+  const verifiedPriceKind = verifiedReview.isError ? (lang === "es" ? "Precio sin verificar" : "Price unverified")
+    : sentPrice ? (lang === "es" ? `Oferta enviada v${sentPrice.version}` : `Sent offer v${sentPrice.version}`)
+      : hasSavedPrice ? (lang === "es" ? "Borrador guardado" : "Saved draft")
+        : quote?.estimatedCost ? (lang === "es" ? "Estimación" : "Estimate")
+          : (lang === "es" ? "Precio final" : "Final price");
+  const verifiedPriceAmount = verifiedReview.isError ? "—"
+    : sentPrice ? `${formatQuantity(sentPrice.amount, lang)} ${sentPrice.currency}`
+      : hasSavedPrice ? `${formatQuantity(savedPrice.amount, lang)} ${savedPrice.currency}`
+        : quote?.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "—"}`
+          : (lang === "es" ? "Pendiente" : "Pending");
+  const verifiedPriceLabel = `${verifiedPriceKind}: ${verifiedPriceAmount}`;
+  const sourcingHeader = verifiedSourcing.isError || verifiedSourcing.data?.availability === "setup_required"
+    ? (lang === "es" ? "Mover y método sin verificar" : "Mover and route unverified")
+    : verifiedSourcing.data?.route || verifiedSourcing.data?.current
+      ? `${verifiedSourcing.data.route === "direct" ? (lang === "es" ? "Asignación directa" : "Direct allocation") : verifiedSourcing.data.route === "bidding" ? (lang === "es" ? "Licitación" : "Bidding") : (lang === "es" ? "Método pendiente" : "Route pending")} · ${verifiedSourcing.data.current?.packet?.partner?.companyName || (lang === "es" ? "Mover pendiente" : "Mover pending")} · ${verifiedSourcing.data.current?.status === "accepted" ? (lang === "es" ? "Términos aceptados; recursos por separado" : "Terms accepted; resources separate") : (lang === "es" ? "Confirmación pendiente" : "Confirmation pending")}`
+      : undefined;
   const documents = documentsData?.documents || [];
   const history = historyData?.history || [];
 
@@ -930,11 +962,9 @@ function ManagedQuoteDetails() {
           reference={quote.quoteNumber || quote.id.slice(0, 8)}
           customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === "es" ? "Cliente sin nombre" : "Unnamed customer")}
           owner={quote.followUpOwner?.fullName || quote.followUpOwnerUser?.fullName || quote.followUpOwner?.email || quote.followUpOwnerUser?.email || (lang === "es" ? "Sin asignar" : "Unassigned")}
-          amount={commercialStage === "submitted_new"
-            ? `${lang === "es" ? "Estimación" : "Estimate"}: ${quote.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "MXN"}` : (lang === "es" ? "No registrada" : "Not recorded")}`
-            : quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost
-            ? `${formatQuantity(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost, lang)} ${quote.priceProposalCurrency || quote.estimatedCurrency || "MXN"}`
-            : "—"}
+          amount={verifiedPriceAmount}
+          amountLabel={verifiedPriceKind}
+          sourcing={commercialStage === "under_review" ? sourcingHeader : undefined}
           deadline={quote.paymentDeadline ? format(new Date(quote.paymentDeadline), "PP p", { locale }) : (lang === "es" ? "Sin fecha límite" : "No deadline set")}
           deadlineOverdue={commercialStateVerified && quoteDeadlineOverdue({ ...quote, commercialState: commercialStage })}
           nextAction={commercialStateQuery.isError
@@ -1007,7 +1037,7 @@ function ManagedQuoteDetails() {
             </div>
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6d6075]">{lang === 'es' ? 'Valor actual' : 'Current value'}</p>
-              <p className="mt-1 font-semibold text-[#4e2069]">{quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost ? `${formatQuantity(quote.finalPrice || quote.priceProposalAmount || quote.suggestedPrice || quote.estimatedCost, lang)} ${quote.priceProposalCurrency || quote.estimatedCurrency || 'MXN'}` : '—'}</p>
+              <p className="mt-1 font-semibold text-[#4e2069]">{verifiedPriceLabel}</p>
               <p className="text-xs text-muted-foreground">
                 {quote.inventoryItems.length} {lang === 'es'
                   ? quote.inventoryItems.length === 1 ? 'artículo en el inventario' : 'artículos en el inventario'
@@ -1133,9 +1163,9 @@ function ManagedQuoteDetails() {
               </div>
               <Separator />
               <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Precio Final' : 'Final Price'}</span>
+                <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Precio comercial verificado' : 'Verified commercial price'}</span>
                 <span className="font-semibold text-lg text-green-600">
-                  {quote.finalPrice ? `$${formatQuantity(quote.finalPrice, lang)} MXN` : '-'}
+                  {verifiedPriceLabel}
                 </span>
               </div>
             </CardContent>

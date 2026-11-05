@@ -125,7 +125,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   });
 
   if (capabilities.isError || capabilities.data?.reason === "unavailable") {
-    return <Button variant="outline" size="sm" onClick={() => capabilities.refetch()}>{es ? "Eliminación no disponible · Reintentar" : "Deletion unavailable · Retry"}</Button>;
+    return <Button className="max-w-full whitespace-normal" variant="outline" size="sm" onClick={() => capabilities.refetch()}>{es ? "Eliminación no disponible · Reintentar" : "Deletion unavailable · Retry"}</Button>;
   }
   if (capabilities.data?.canDelete !== true) {
     if (capabilities.data?.reason && /schema|table|not.?ready/i.test(capabilities.data.reason)) {

@@ -11,7 +11,7 @@ import { REVIEW_KEYS } from "@shared/finalOffer";
 import { finalReviewContext, prepareFinalOffer, sendFinalOffer, assertFinalOfferCurrent, saveFinalReview } from "./services/finalOffers";
 import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 import { localInput } from "@shared/cityTime";
-import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer } from "./services/quoteSourcing";
+import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer, confirmInternalAllocation } from "./services/quoteSourcing";
 import { openRound, closeRound, selectBid, respondBid, fallbackToDirect, biddingPreview, biddingSummary,
   partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation } from "./services/sourcingBidding";
 import { DefinitiveRejection } from "./services/durableDelivery";
@@ -34,6 +34,16 @@ before(async () => {
 after(() => pool.end());
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const dbError = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+async function saveCustomerPrice(f: any, offer: any) {
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: q.finalReview!.details,
+    contactOutcome: q.finalReview!.contactOutcome, validate: [], preparationDraft: {
+      ...q.finalReview?.preparationDraft, ...Object.fromEntries(
+        ["amount", "currency", "subtotal", "taxes", "fees", "terms", "exclusions"].map(key => [key, offer[key]])),
+    } }, f.admin.id);
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  return { ...offer, expectedReviewVersion: saved.quoteReviewVersion };
+}
 test("unified work separates invitations, bids, selection, acceptance and retained fallback history", async () => {
   const f = await fixture(1), r = await f.open(1600);
   let work = await moverWork(f.partners[0].id);
@@ -378,11 +388,20 @@ test("winner selection, offer preparation, payment-link readiness and exact-revi
   await assert.rejects(prepareFinalOffer(f.q.id, offerInput, f.admin.id), /acceptance_pending/);
   await respondDirect(f.q.id, { ...await f.versions(), commitmentId: c.id, response: "accepted", expectedCompanyId: f.partners[0].id },
     f.owner.id, f.partners[0].id, f.members[0].id);
+  Object.assign(offerInput, await saveCustomerPrice(f, offerInput));
   const linkless = await prepareFinalOffer(f.q.id, offerInput, f.admin.id);
   let calls = 0;
   const transport: any = async () => { calls++; return { id: "synthetic-customer-message", state: "accepted" }; };
   await assert.rejects(sendFinalOffer(f.q.id, linkless.id, f.admin.id, "es", transport), /payment link/);
   assert.equal(calls, 0);
+  const changedPrice = await saveCustomerPrice(f, { ...offerInput, amount: "1260", subtotal: "1100" });
+  const changedQuote = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal((await requireSourcingForOffer(db, changedQuote))?.id, c.id, "price edits retain the same accepted partner commitment");
+  await assert.rejects(assertFinalOfferCurrent(db, changedQuote, linkless.id), /Save the current final customer price/);
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...offerInput, expectedReviewVersion: changedPrice.expectedReviewVersion }, f.admin.id),
+    /Save the current final customer price/);
+  assert.equal((await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, linkless.id) }))!.amount, "1160.00");
+  Object.assign(offerInput, await saveCustomerPrice(f, offerInput));
   const o = await prepareFinalOffer(f.q.id, { ...offerInput, hostedUrl: "https://payments.example.com/synthetic-only",
     linkVerification: "Synthetic recipient amount currency and expiry reviewed" }, f.admin.id);
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!.commercialStage, "under_review");
@@ -411,7 +430,7 @@ test("winner selection, offer preparation, payment-link readiness and exact-revi
   const chosen = await selectBid(g.q.id, await g.selectBody(s, bid), g.admin.id);
   await respondDirect(g.q.id, { ...await g.versions(), commitmentId: chosen.id, response: "accepted", expectedCompanyId: g.partners[0].id },
     g.owner.id, g.partners[0].id, g.members[0].id);
-  const prepared = await prepareFinalOffer(g.q.id, { ...offerInput, agreedServiceStart: g.start.toISOString() }, g.admin.id);
+  const prepared = await prepareFinalOffer(g.q.id, await saveCustomerPrice(g, { ...offerInput, agreedServiceStart: g.start.toISOString() }), g.admin.id);
   await db.update(inventoryItems).set({ quantity: 2 }).where(eq(inventoryItems.quoteId, g.q.id));
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, g.q.id) }))!;
   await assert.rejects(assertFinalOfferCurrent(db, q, prepared.id), /job_changed/);
@@ -477,11 +496,19 @@ test("direct-only internal and external review-to-paid journeys retain one sourc
     const c = chosen[0];
     assert.equal(c.packet.partner.isInternal, internal);
     const acceptance = { ...await f.versions(), commitmentId: c.id, response: "accepted", expectedCompanyId: partner.id };
-    await Promise.all([1, 2].map(() => respondDirect(f.q.id, acceptance, f.owner.id, partner.id, f.members[0].id)));
+    if (internal) {
+      const confirmation = { ...await f.versions(), commitmentId: c.id, note: "Administrator reviewed the exact internal job, terms and compensation" };
+      const confirmed = await Promise.all([1, 2].map(() => confirmInternalAllocation(f.q.id, confirmation, f.admin.id)));
+      assert.equal(confirmed[0].respondedBy, f.admin.id);
+      assert.equal(confirmed[0].membershipId, null);
+      assert.equal(confirmed[0].id, confirmed[1].id);
+    } else {
+      await Promise.all([1, 2].map(() => respondDirect(f.q.id, acceptance, f.owner.id, partner.id, f.members[0].id)));
+    }
     assert.equal((await sourcingSummary(f.q.id)).resourceReadiness, "not_reserved");
     assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
 
-    const offer = await prepareFinalOffer(f.q.id, {
+    const offer = await prepareFinalOffer(f.q.id, await saveCustomerPrice(f, {
       ...cityAppointmentFixture, expectedReviewVersion: f.q.quoteReviewVersion, amount: "1160", subtotal: "1000", taxes: "160", fees: "0", currency: "MXN",
       pricingAgreement: { baseAmount: "1000", maneuverAdjustment: "0", reason: "Synthetic exact customer agreement" },
       terms: "Reviewed full-payment customer terms", exclusions: "No crane", policyVersion: "approved-commercial-v1",
@@ -489,7 +516,7 @@ test("direct-only internal and external review-to-paid journeys retain one sourc
       serviceTimezone: "America/Mexico_City",
       paymentInstructions: "Synthetic authorized transfer instructions", paymentAuthorization: "Synthetic fixture only",
       deadline: new Date(Date.now() + 86400_000),
-    }, f.admin.id);
+    }), f.admin.id);
     assert.equal(offer.snapshot!.sourcingCommitmentId, c.id);
     assert.equal(offer.snapshot!.appointmentContext!.pickup.cityId, cityAppointmentFixture.originCityId);
     assert.equal(offer.snapshot!.appointmentContext!.pickup.local, localInput(f.start, "America/Mexico_City"));
