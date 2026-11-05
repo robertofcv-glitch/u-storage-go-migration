@@ -6,6 +6,7 @@ import { accountSchemaLogIdentifiers } from "./accountSchemaContract";
 import { quotePersistenceIdentifiers } from "./quotePersistenceContract";
 import { budgetStages, budgetReasons } from "./services/quoteBudgetDiagnostics";
 import { fleetReadIdentifiers } from "./fleetReadContract";
+import { deletionGuardNames } from "./adminDeletion/policy";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -96,6 +97,7 @@ export function logEvent(event: Event, metadata: {
   result?: string; reason?: string; component?: string; missingCount?: number;
   accountMode?: string;
   failureClass?: string;
+  deletionGuard?: string;
   stageDurationMs?: number;
   resultCount?: number; catalogMode?: string;
   quoteStage?: string;
@@ -119,6 +121,7 @@ export function logEvent(event: Event, metadata: {
         || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
        || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage))
         || (event === "partner.document_operation_failed" && ["document-catalogue", "document-review-library", "document-operation"].includes(metadata.stage))
+        || (event === "admin.deletion_failed" && ["deletion-prepare", "deletion-unlink", "deletion-owned-records", "deletion-root"].includes(metadata.stage))
         || (event === "admin.invitation_phase" && ["invitation-readiness", "invitation-intent", "invitation-delivery",
           "invitation-outcome", "invitation-provider-verification", "invitation-provider-send"].includes(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
@@ -142,6 +145,8 @@ export function logEvent(event: Event, metadata: {
         "permission-denied", "connection-unavailable", "write-failed"].includes(metadata.reason)))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
+  if (event === "admin.deletion_failed" && metadata.deletionGuard && deletionGuardNames.has(metadata.deletionGuard))
+    record.deletionGuard = metadata.deletionGuard;
   if (event.startsWith("auth.") && metadata.failureClass && ["provider-timeout", "provider-transport",
     "provider-throttled", "provider-failure", "provider-rejected", "provider-unknown"].includes(metadata.failureClass)) record.failureClass = metadata.failureClass;
   if (event === "service.operation_failed" && metadata.failureClass &&

@@ -4,7 +4,8 @@ import { requireAuth, getCallerUserId, isAdminImpersonating } from "../authMiddl
 import { logEvent } from "../privateLogging";
 import { adminDeletionService, type AdminDeletionService, type DeletionActor } from "./service";
 import { deletionSchemaReady } from "./schema";
-import { DeletionError } from "./policy";
+import { DeletionError, classifyDeletionDatabaseError, deletionDatabaseGuardName } from "./policy";
+import type { DeletionKind } from "@shared/adminDeletion";
 
 const routeParams = z.object({
   kind: z.enum(["quotes", "users", "companies"]), id: z.string().min(1).max(128),
@@ -33,10 +34,13 @@ export function registerAdminDeletionRouter(service: AdminDeletionService = admi
       res.status(503).json({ canDelete: false, reason: "unavailable" });
     }
   });
-  const failure = (res: any, error: unknown) => {
-    logEvent("admin.deletion_failed", { error }, "warn");
-    res.status(error instanceof DeletionError ? error.status : 503).json({
-      code: error instanceof DeletionError ? error.code : "DELETION_UNAVAILABLE",
+  const failure = (res: any, error: unknown, kind: DeletionKind) => {
+    logEvent("admin.deletion_failed", { error, deletionGuard: deletionDatabaseGuardName(error) }, "warn");
+    // User deletion may have crossed an external identity boundary before a
+    // database failure. Keep its existing uncertain/recovery classification.
+    const databaseGuard = kind === "quotes" ? classifyDeletionDatabaseError(error) : undefined;
+    res.status(error instanceof DeletionError ? error.status : databaseGuard ? 409 : 503).json({
+      code: error instanceof DeletionError ? error.code : databaseGuard || "DELETION_UNAVAILABLE",
       message: "Deletion was not completed. Refresh the preview and review the current restrictions.",
     });
   };
@@ -45,14 +49,14 @@ export function registerAdminDeletionRouter(service: AdminDeletionService = admi
     const params = routeParams.safeParse(req.params);
     if (!params.success) return res.status(400).json({ code: "INVALID_DELETION_TARGET" });
     try { res.json(await service.preview(actor(req), params.data.kind, params.data.id)); }
-    catch (error) { failure(res, error); }
+    catch (error) { failure(res, error, params.data.kind); }
   });
   router.delete("/admin/deletions/:kind/:id", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const params = routeParams.safeParse(req.params), body = deleteBody.safeParse(req.body);
     if (!params.success || !body.success) return res.status(400).json({ code: "INVALID_DELETION_REQUEST" });
     try { res.json(await service.remove(actor(req), params.data.kind, params.data.id, body.data)); }
-    catch (error) { failure(res, error); }
+    catch (error) { failure(res, error, params.data.kind); }
   });
   return router;
 }

@@ -17,7 +17,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({ cacheDir: path.join(directory, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
-    server: { middlewareMode: true, hmr: false }, appType: "custom" });
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get("/__deletion-fixture", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/adminDeletionBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);

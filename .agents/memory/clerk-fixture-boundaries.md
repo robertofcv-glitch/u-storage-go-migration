@@ -98,3 +98,14 @@ Playwright's pageerror listener sees nothing.
 fixture may omit the visual runtime overlay while still failing on every real
 runtime error; allowlist only the exact known resize notification, not unknown
 exceptions or all console errors. Keep the production/development app unchanged.
+
+Impersonation fixtures must include the original operator's verified access,
+not only the viewed user and an impersonation boolean.
+
+**Why:** Quote viewing checks the original operator during impersonation. An
+incomplete fixture can stay at “Checking access…” without a JavaScript error,
+which looks like an authorization regression but is missing test identity data.
+
+**How to apply:** Model both identities and their separate access faithfully.
+Keep ordinary-role, impersonated-session and unavailable-schema cases distinct;
+never bypass the application's verification boundary to finish a browser test.

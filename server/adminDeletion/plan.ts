@@ -2,9 +2,11 @@ import { accountIdentityLabel } from "@shared/accountIdentity";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
-import { DeletionError, ident, tableSql, referenceAction, financialQuoteTables } from "./policy";
+import { DeletionError, ident, tableSql, referenceAction, financialQuoteTables, deletionDatabaseGuardName, type DeletionFailureStage } from "./policy";
+import { logEvent } from "../privateLogging";
 import { bilingual, describeRelationship, relationshipReason, quoteReference } from "./relationships";
 import { companyDeletionIdentity } from "./companyIdentity";
+import { deletionSnapshotReader } from "./snapshots";
 
 export type Edge = {
   child_schema: string; child_table: string; child_column: string;
@@ -77,10 +79,11 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
   };
   const roots = new Set([table, ...(kind === "companies" ? ["mover_profiles"] : [])]);
   const visited = new Set<string>();
+  const snapshotReader = deletionSnapshotReader(client, id);
   const stats = async (schema: string, name: string, scope: string) => {
-    const { rows: [row] } = await client.query(`SELECT count(*)::int AS count,
-      md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY md5(to_jsonb(t)::text)), '')) AS checksum
-      FROM ${tableSql(schema, name)} t WHERE ${scope}`, [id]);
+    const row = await snapshotReader.read({ schema, name, scope });
+    // Preserve the original traversal order (including repeated snapshots):
+    // the signed digest depends on it, not on the order SQL returns a batch.
     snapshots.push([schema, name, scope, row.count, row.checksum]);
     return Number(row.count);
   };
@@ -91,11 +94,14 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     visited.add(key);
     const count = await stats("public", name, scope);
     if (!count) return;
-    for (const edge of edges.filter(item => item.parent_schema === "public" && item.parent_table === name)) {
+    const children = edges.filter(item => item.parent_schema === "public" && item.parent_table === name)
       // A circular reference to the root is cleared explicitly on the root.
-      if (edge.child_schema === "public" && (roots.has(edge.child_table) || ancestors.has(edge.child_table))) continue;
-      const childScope = `${ident(edge.child_column)} IN (SELECT ${ident(edge.parent_column)}
-        FROM public.${ident(name)} WHERE ${scope})`;
+      .filter(edge => !(edge.child_schema === "public" && (roots.has(edge.child_table) || ancestors.has(edge.child_table))))
+      .map(edge => ({ edge, childScope: `${ident(edge.child_column)} IN (SELECT ${ident(edge.parent_column)}
+        FROM public.${ident(name)} WHERE ${scope})` }));
+    await snapshotReader.load(children.map(({ edge, childScope }) =>
+      ({ schema: edge.child_schema, name: edge.child_table, scope: childScope })));
+    for (const { edge, childScope } of children) {
       const n = await stats(edge.child_schema, edge.child_table, childScope);
       if (!n) continue;
       const quoteExpression = quoteReference(edge.child_table, columns);
@@ -221,8 +227,22 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       const n = await stats("public", "crm_outbox", "quote_id=$1");
       if (n) blockers.unshift({ code: "DELIVERY_REQUIRES_REVIEW", table: "crm_outbox", count: n });
     }
-    if (root.commercial_stage === "confirmed" || root.commercial_confirmed_at)
+    // Match the installed commercial DELETE guard, including cancellation
+    // without a receipt row. Completion is protected even on historical rows
+    // missing their normal service/financial links.
+    if (["confirmed", "cancelled", "completed"].includes(root.commercial_stage) || root.commercial_confirmed_at)
       blockers.unshift({ code: "FINANCIAL_OR_OPERATIONAL_HISTORY" });
+    if (root.commercial_stage === "sent") {
+      // These child-table guards reject even DELETE while sent. Do not offer a
+      // cleanup that would require rewriting the commercial stage to succeed.
+      for (const name of ["inventory_items", "quote_services", "quote_add_ons"]) {
+        if (!columns.has(`${name}.quote_id`)) continue;
+        const n = await stats("public", name, "quote_id=$1");
+        if (n) blockers.unshift({ code: "FINANCIAL_OR_OPERATIONAL_HISTORY", table: name, count: n });
+      }
+    }
+    await snapshotReader.load(financialQuoteTables.filter(name => columns.has(`${name}.quote_id`))
+      .map(name => ({ schema: "public", name, scope: "quote_id=$1" })));
     for (const name of financialQuoteTables) {
       if (!columns.has(`${name}.quote_id`)) continue;
       const n = await stats("public", name, "quote_id=$1");
@@ -289,16 +309,28 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
 export async function applyDeletionPlan(client: PoolClient, plan: DeletionPlan) {
   if (!plan.preview.canDelete) throw new DeletionError("DELETION_BLOCKED");
   const { kind, id } = plan.preview;
-  // Clear only internal circular references on the record being removed.
-  if (kind === "quotes" && "selected_bid_id" in plan.root)
-    await client.query("UPDATE quotes SET selected_bid_id=NULL WHERE id=$1", [id]);
-  for (const action of plan.unlinks)
-    await client.query(`UPDATE ${tableSql(action.schema, action.table)} SET ${ident(action.column!)}=NULL WHERE ${action.scope}`, [id]);
-  // Owned descendants precede roots. The companion mover profile must be
-  // removed before its canonical company, while the scope subquery exists.
-  const actions = kind === "companies"
-    ? [...plan.deletes.filter(action => action.table !== "companies"), ...plan.deletes.filter(action => action.table === "companies")]
-    : plan.deletes;
-  for (const action of actions)
-    await client.query(`DELETE FROM ${tableSql(action.schema, action.table)} WHERE ${action.scope}`, [id]);
+  let stage: DeletionFailureStage = "deletion-prepare";
+  try {
+    // Clear only a populated internal circular reference. An UPDATE with no
+    // actual change still fires guards, changes versions and may append audit.
+    if (kind === "quotes" && plan.root.selected_bid_id != null)
+      await client.query("UPDATE quotes SET selected_bid_id=NULL WHERE id=$1", [id]);
+    stage = "deletion-unlink";
+    for (const action of plan.unlinks)
+      await client.query(`UPDATE ${tableSql(action.schema, action.table)} SET ${ident(action.column!)}=NULL WHERE ${action.scope}`, [id]);
+    // Owned descendants precede roots. The companion mover profile must be
+    // removed before its canonical company, while the scope subquery exists.
+    const actions = kind === "companies"
+      ? [...plan.deletes.filter(action => action.table !== "companies"), ...plan.deletes.filter(action => action.table === "companies")]
+      : plan.deletes;
+    stage = "deletion-owned-records";
+    for (const action of actions) {
+      stage = action.table === kind ? "deletion-root" : "deletion-owned-records";
+      await client.query(`DELETE FROM ${tableSql(action.schema, action.table)} WHERE ${action.scope}`, [id]);
+    }
+  } catch (error) {
+    logEvent("admin.deletion_failed", { error, stage, deletionGuard: deletionDatabaseGuardName(error) }, "warn");
+    // Preserve the original error for the transaction to roll back first.
+    throw error;
+  }
 }

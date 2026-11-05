@@ -289,7 +289,10 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
         BEGIN RAISE EXCEPTION 'synthetic rollback'; END $$`);
       await db.execute(sql`CREATE TRIGGER synthetic_reject_quote_delete BEFORE DELETE ON quotes
         FOR EACH ROW WHEN (OLD.id='intake-stale') EXECUTE FUNCTION synthetic_reject_quote_delete()`);
-      assert.equal((await remove(current)).status, 503);
+      const rollback = await remove(current);
+      assert.equal(rollback.status, 409);
+      assert.equal(rollback.body.code, "DELETION_DATABASE_GUARD");
+      assert.ok(logs.some(line => JSON.parse(line).stage === "deletion-root"));
       assert.equal((await rows("quote_client_intakes", "intake-stale")).length, 1);
       assert.equal((await rows("quote_prospects", "intake-stale")).length, 1);
       assert.equal((await db.execute(sql`SELECT count(*) n FROM quotes WHERE id='intake-stale'`)).rows[0].n, "1");

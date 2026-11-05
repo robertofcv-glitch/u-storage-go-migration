@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { installPrivateConsole, logEvent, normalizedRoute, requestLogging, safeErrorMetadata } from "./privateLogging";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { measureInvitationPhase } from "./services/platformInvitationTiming";
+import { classifyDeletionDatabaseError, deletionDatabaseGuardName } from "./adminDeletion/policy";
 
 const privateValues = ["fixture-password", "fixture-reset-token", "fixture-auth-key",
   "fixture-person@example.invalid", "Fixture Customer", "Fixture Private Address",
@@ -16,6 +17,36 @@ const sensitive = {
   headers: { Authorization: `Bearer ${privateValues[2]}`, Cookie: privateValues[6] },
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
+
+test("deletion failures identify only authored guards and never expose SQL context or messages", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    const error = Object.assign(new Error(privateValues.join(" ")), {
+      code: "P0001", where: `PL/pgSQL function public.guard_quote_delete() line 4 at RAISE\nSQL statement: ${privateValues.join(" ")}`,
+    });
+    assert.equal(classifyDeletionDatabaseError(error), "DELETION_DATABASE_GUARD");
+    assert.equal(deletionDatabaseGuardName(error), "guard_quote_delete");
+    assert.equal(classifyDeletionDatabaseError(Object.assign(new Error(
+      "Paid or cancelled quote history and obligations cannot be deleted"), { code: "P0001" })), "DELETION_PROTECTED_HISTORY");
+    assert.equal(classifyDeletionDatabaseError(Object.assign(new Error("provider unavailable"), { code: "ECONNRESET" })), undefined);
+    assert.equal(deletionDatabaseGuardName(Object.assign(new Error("unknown"), {
+      where: "PL/pgSQL function unexpected_private_function() line 1 at RAISE",
+    })), undefined);
+    logEvent("admin.deletion_failed", { error, stage: "deletion-root", deletionGuard: deletionDatabaseGuardName(error) }, "warn");
+    logEvent("admin.deletion_failed", { stage: privateValues[0], deletionGuard: privateValues[3] }, "warn");
+    logEvent("http.error", { deletionGuard: "guard_quote_delete" }, "warn");
+    const events = lines.map(line => JSON.parse(line));
+    assert.equal(events[0].stage, "deletion-root");
+    assert.equal(events[0].deletionGuard, "guard_quote_delete");
+    assert.equal(events[0].code, "P0001");
+    assert.equal(events[1].stage, undefined);
+    assert.equal(events[1].deletionGuard, undefined);
+    assert.equal(events[2].deletionGuard, undefined);
+    for (const value of privateValues) assert.ok(!lines.join("\n").includes(value));
+    assert.doesNotMatch(lines.join("\n"), /SQL statement|where|message|unexpected_private_function/);
+  } finally { restore(); }
+});
 
 test("invitation phase timings preserve safe stages and classifications without payloads", async () => {
   const lines: string[] = [];

@@ -30,6 +30,16 @@ from writes.
 available. Describe source-confirmed optimizations separately from measured
 incident causes and aggregate improvement.
 
+Compare request counts alongside percentiles before interpreting a warning.
+
+**Why:** Sparse windows can be dominated by a few successful handlers. A
+route-local source inefficiency is actionable without proving that it explains
+the whole percentile change.
+
+**How to apply:** Validate the exact optimization with disposable-data evidence
+(for example, query counts and unchanged results). Do not turn that result into
+a measured latency reduction or a single-cause attribution.
+
 Confirm the active handler with an HTTP-level test before optimizing a route
 found by source search; an earlier authentication router can shadow a legacy
 compatibility handler with the same URL.

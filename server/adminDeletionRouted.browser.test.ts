@@ -32,7 +32,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({ cacheDir: path.join(dir, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
-    server: { middlewareMode: true, hmr: false }, appType: "custom" });
+    server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get(/^\/admin\/dashboard\/.*/, async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
     `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/adminDeletionBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
@@ -43,6 +43,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   const context = await browser.newContext();
   let removed = new Set<string>(), denied = false, impersonated = false, previewFailure = false;
   let conflict = false, unavailable = false, recovery = false, ambiguous = false, slowPreview = false;
+  let quoteFailureCode = "";
   let ownership = false, transferred = false, expandedEvidence = false;
   let prospectMode = false, prospectId = "";
   const writes: string[] = [], reads: string[] = [], errors: string[] = [];
@@ -72,13 +73,18 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       return send({ users: exists ? [{ ...user, id: prospectId, email: `${prospectId}@example.test` }] : [] });
     }
     if (p === "/api/impersonate/current") return send({ user: { id: "sa", fullName: "Synthetic Operator", roles: [],
-      platformRoles: [denied ? "operations" : "super_admin"], activePlatformRole: denied ? "operations" : "super_admin", effectivePermissions: ["*"] }, isImpersonated: impersonated });
+      platformRoles: [denied ? "operations" : "super_admin"], activePlatformRole: denied ? "operations" : "super_admin", effectivePermissions: ["*"] },
+      isImpersonated: impersonated,
+      ...(impersonated ? { operatorAccess: { id: "sa", activePlatformRole: "super_admin", effectivePermissions: ["*"] } } : {}) });
     if (p === "/api/admin/deletion-capabilities") return send({ canDelete: !denied && !unavailable, reason: unavailable ? "deletion_schema_not_ready" : denied ? "superadmin_required" : "ready" });
+    if (p === "/api/admin/quotes/viewing-access") return send({ canManage: !denied });
     if (p.startsWith("/api/admin/deletions/")) {
       const [, , , , kind, id] = p.split("/");
       if (method === "DELETE") {
         writes.push(`${kind}/${id}`);
         await new Promise(resolve => setTimeout(resolve, 150));
+        if (quoteFailureCode) return send({ code: quoteFailureCode },
+          quoteFailureCode === "DELETION_UNAVAILABLE" ? 503 : 409);
         if (conflict) return send({ code: "REFRESH_PREVIEW" }, 409);
         if (ambiguous) return send({ code: "PROVIDER_DELETE_REQUIRES_REVIEW" }, 503);
         removed.add(id);
@@ -153,6 +159,9 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  // Cold compilation of the complete routed app is slower than a UI action,
+  // especially alongside other isolated suites. Keep interaction checks bounded.
+  page.setDefaultNavigationTimeout(60_000);
   page.on("pageerror", e => errors.push(e.message));
   const base = `http://127.0.0.1:${address.port}`;
   const go = (p: string, lang = "en") => page.goto(`${base}${p}${p.includes("?") ? "&" : "?"}lang=${lang}`);
@@ -218,7 +227,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
         const before = writes.length;
         await confirm().evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
         await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
-        await page.getByText(lang === "en" ? "No submitted quotes yet" : "Aún no hay cotizaciones enviadas", { exact: true }).waitFor();
+        await page.getByText(lang === "en" ? "No requests yet" : "Aún no hay solicitudes", { exact: true }).waitFor();
         assert.equal(writes.length, before + 1, "double clicks send exactly one request");
         assert.equal(await page.getByTestId("quote-row-q").count(), 0);
       }
@@ -298,6 +307,35 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       }
     }
     expandedEvidence = false;
+    // Database safeguards are not identity-provider uncertainty. Neither known
+    // nor unknown quote failures may imply deleting the customer's sign-in.
+    for (const lang of ["en", "es"]) {
+      await page.setViewportSize({ width: lang === "es" ? 390 : 1280, height: 844 });
+      for (const code of ["DELETION_DATABASE_GUARD", "DELETION_PROTECTED_HISTORY", "DELETION_UNAVAILABLE"]) {
+        removed = new Set();
+        quoteFailureCode = code;
+        await go("/admin/dashboard/quotes/q", lang);
+        await action().click();
+        await fill("q");
+        const before = writes.length;
+        await confirm().click();
+        const alert = dialog().getByRole("alert");
+        await alert.waitFor();
+        const message = await alert.innerText();
+        assert.doesNotMatch(message, /sign-in account|cuenta de acceso/i);
+        if (code === "DELETION_DATABASE_GUARD")
+          assert.match(message, lang === "es" ? /protección de la base de datos/ : /database safeguard/);
+        if (code === "DELETION_PROTECTED_HISTORY")
+          assert.match(message, lang === "es" ? /protege el historial/ : /protects this quote's history/);
+        assert.equal(await confirm().isDisabled(), true);
+        assert.equal(removed.has("q"), false);
+        assert.equal(writes.length, before + 1, "failed deletion is never automatically retried");
+        if (lang === "es" && code === "DELETION_DATABASE_GUARD") {
+          await page.screenshot({ path: "generated-artifacts/quote-deletion-guard-es.jpg" });
+        }
+      }
+    }
+    quoteFailureCode = "";
     removed = new Set();
     await go("/admin/dashboard/quotes");
     await page.getByRole("button", { name: "Open", exact: true }).click();
@@ -329,7 +367,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await confirm().click();
     await pendingDelete;
     await page.goBack();
-    await page.getByText("No submitted quotes yet", { exact: true }).waitFor();
+    await page.getByText("No requests yet", { exact: true }).waitFor();
     assert.ok(new URL(page.url()).pathname === "/admin/dashboard/quotes", "late success must refresh without redirecting an unmounted detail");
     // An interrupted identity operation stays visible and never looks successful.
     removed = new Set(["q"]);
@@ -340,6 +378,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await fill("u");
     await confirm().click();
     await dialog().getByRole("alert").waitFor();
+    await dialog().getByText(/including the sign-in account/).waitFor();
     assert.equal(removed.has("u"), false);
     assert.equal(await dialog().isVisible(), true);
     recovery = false; ambiguous = false; removed = new Set();

@@ -160,6 +160,26 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     return known[code]?.[es ? 0 : 1] || (es ? "La eliminación está bloqueada por una relación o regla de seguridad." : "Deletion is blocked by a relationship or safety rule.");
   };
   const name = kind === "quotes" ? (es ? "cotización" : "quote") : kind === "users" ? (es ? "usuario" : "user") : (es ? "empresa" : "company");
+  const failureCode = deletion.error instanceof Error ? deletion.error.message : "";
+  const knownFailures: Record<string, [string, string]> = {
+    REFRESH_PREVIEW: ["El registro o sus relaciones cambiaron, o la vista previa venció. Actualiza la vista previa y revisa de nuevo antes de confirmar.",
+      "The record or its relationships changed, or the preview expired. Refresh and review the preview before confirming again."],
+    DELETION_BLOCKED: ["Este registro tiene restricciones que impiden eliminarlo. Actualiza la vista previa y revisa los bloqueos.",
+      "Restrictions prevent this record from being deleted. Refresh the preview and review its blockers."],
+    DELETION_PROTECTED_HISTORY: ["La base de datos protege el historial de esta cotización. No se completó la eliminación. Actualiza la vista previa y revisa sus restricciones.",
+      "The database protects this quote's history. Deletion was not completed. Refresh the preview and review its restrictions."],
+    DELETION_DATABASE_GUARD: ["Una protección de la base de datos bloqueó la operación. Requiere revisión; actualizar la vista previa no garantiza que se pueda eliminar.",
+      "A database safeguard blocked this operation. Review is required; refreshing the preview does not guarantee deletion is allowed."],
+    SUPERADMIN_REQUIRED: ["Tu sesión ya no tiene autorización de superadmin para esta operación. Revisa el perfil activo antes de continuar.",
+      "Your session no longer has superadmin authorization for this operation. Review your active profile before continuing."],
+    DELETION_IN_PROGRESS: ["Ya hay una eliminación en curso para este registro. Revisa el resultado antes de volver a confirmar.",
+      "Deletion is already in progress for this record. Review the outcome before confirming again."],
+  };
+  const failureMessage = (kind !== "users" && knownFailures[failureCode]?.[es ? 0 : 1]) || (kind === "users"
+    ? (es ? "No se confirmó la eliminación. El resultado puede requerir revisión, incluso de la cuenta de acceso. Actualiza la vista previa antes de volver a confirmar."
+      : "Deletion was not confirmed. The outcome may require review, including the sign-in account. Refresh the preview before confirming again.")
+    : (es ? "No se confirmó la eliminación de este registro. El resultado puede requerir revisión. Actualiza la vista previa antes de volver a confirmar."
+      : "Deletion of this record was not confirmed. The outcome may require review. Refresh the preview before confirming again."));
   const refreshPreview = async () => {
     setConfirmation("");
     setReason("");
@@ -222,9 +242,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
                 ? "Advertencia: se detectó una eliminación interrumpida anteriormente. Esta operación reanudará ese proceso pendiente."
                 : "Recovery warning: a previous deletion was interrupted. This operation will resume that pending deletion."}
             </div>}
-            {needsRefresh && <p role="alert" className="text-sm text-destructive">{es
-              ? "No se confirmó la eliminación. El resultado puede requerir revisión, incluso de la cuenta de acceso. Actualiza la vista previa antes de volver a confirmar."
-              : "Deletion was not confirmed. The outcome may require review, including the sign-in account. Refresh the preview before confirming again."}</p>}
+            {needsRefresh && <p role="alert" className="text-sm text-destructive">{failureMessage}</p>}
             <div className="rounded-md border bg-muted/30 p-3">
               {kind === "users" && preview.data.account ? <AccountIdentity account={preview.data.account} /> : <p className="font-medium break-words">{preview.data.label || id}</p>}
               <p className="mt-1 text-xs text-muted-foreground">{es ? "Identificador" : "Record ID"}: {preview.data.id}</p>

@@ -3,6 +3,33 @@ import type { DeletionKind } from "@shared/adminDeletion";
 export class DeletionError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
 }
+
+export type DeletionFailureStage = "deletion-prepare" | "deletion-unlink" | "deletion-owned-records" | "deletion-root";
+export const deletionGuardNames = new Set([
+  "guard_quote_delete", "guard_quote_commercial_write", "guard_quote_scope_write", "guard_quote_closure_action",
+  "guard_quote_successful_outcome", "guard_sourcing_quote", "guard_closed_assisted_quote",
+  "guard_closed_assisted_child", "guard_final_offer_state", "quote_history_immutable",
+]);
+export function deletionDatabaseGuardName(error: unknown): string | undefined {
+  const where = error instanceof Error ? (error as Error & { where?: unknown }).where : undefined;
+  if (typeof where !== "string" || where.length > 16_384) return undefined;
+  for (const match of where.matchAll(/\bfunction (?:public\.)?([a-z_][a-z0-9_]*)\(/g))
+    if (deletionGuardNames.has(match[1])) return match[1];
+  return undefined;
+}
+// Authored classifications only: SQL messages and PL/pgSQL context can contain
+// customer values and must never reach logs or responses.
+export function classifyDeletionDatabaseError(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const code = (error as Error & { code?: string }).code;
+  if (code !== "P0001" && code !== "23514") return undefined;
+  if ([
+    "Paid or cancelled quote history and obligations cannot be deleted",
+    "Commercial scope is locked; reopen unpaid offers or use a paid change order",
+    "Reopen unpaid offers before changing commercial terms; paid terms require a change order",
+  ].includes(error.message)) return "DELETION_PROTECTED_HISTORY";
+  return "DELETION_DATABASE_GUARD";
+}
 export const ident = (name: string) => {
   if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new DeletionError("UNSUPPORTED_SCHEMA", 503);
   return `"${name}"`;
