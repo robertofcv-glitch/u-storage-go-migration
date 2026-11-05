@@ -275,12 +275,36 @@ telemetryTarget.password = "";
 export const websiteTelemetryApprovalReference = createHash("sha256")
   .update(`website-pageviews:v1:${telemetryTarget.toString()}`).digest("hex");
 let telemetryPool: Pool | undefined;
-function telemetryWriter() {
-  if (process.env.WEBSITE_TELEMETRY_APPROVAL !== websiteTelemetryApprovalReference)
-    throw Object.assign(new Error("Telemetry approval required"), { code: "TELEMETRY_APPROVAL_REQUIRED" });
+function telemetryDatabase() {
   telemetryPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 2000,
     statement_timeout: 3000, idleTimeoutMillis: 1000, options: "-c default_transaction_read_only=on" });
   return drizzle({ client: telemetryPool, schema });
+}
+function telemetryWriter() {
+  if (!websiteTelemetryApprovalMatches())
+    throw Object.assign(new Error("Telemetry approval required"), { code: "TELEMETRY_APPROVAL_REQUIRED" });
+  return telemetryDatabase();
+}
+export function websiteTelemetryApprovalMatches() {
+  return process.env.WEBSITE_TELEMETRY_APPROVAL === websiteTelemetryApprovalReference;
+}
+/** Approval-independent, read-only inspection of the startup-selected telemetry
+ * target. No write scope, callback, SQL text, connection URL or rows escape. */
+export async function inspectWebsiteTelemetryStorage() {
+  await telemetryDatabase().transaction(async tx => {
+    await tx.execute(sql`set transaction read only`);
+    // Include id: first-touch ordering depends on it even though reports do not.
+    await tx.execute(sql`select id, page_path, locale, session_id, source_type, utm_source,
+      utm_medium, utm_campaign, referrer_url, created_at from marketing_page_views limit 0`);
+    const result = await tx.execute(sql`select
+      has_table_privilege(current_user, 'marketing_page_views', 'INSERT') as insert_allowed,
+      has_table_privilege(current_user, 'marketing_page_views', 'SELECT') as select_allowed,
+      pg_is_in_recovery() as replica`);
+    if (!result.rows[0]?.insert_allowed || !result.rows[0]?.select_allowed)
+      throw Object.assign(new Error("Telemetry permission unavailable"), { code: "42501" });
+    if (result.rows[0]?.replica)
+      throw Object.assign(new Error("Telemetry read only"), { code: "25006" });
+  });
 }
 export async function inspectWebsiteTelemetryWriter() {
   // READ WRITE is transaction-local, not a global or pooled-session release.

@@ -49,6 +49,19 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
   page.setDefaultNavigationTimeout(60000);
   const origin = `http://127.0.0.1:${(server.address() as any).port}`;
   let state = "data", permissions = ["module:marketing"], delay = false;
+  let serverEnvironment = "published";
+  const collectionFixture = () => ({
+    environment: serverEnvironment,
+    state: state === "empty" ? "unverified" : state === "blocked" ? "unavailable" : "recording",
+    reason: state === "blocked" ? "approval-required" : null,
+    checkedAt: new Date().toISOString(), processStartedAt: new Date().toISOString(),
+    lastCommittedAt: state === "data" ? new Date().toISOString() : null,
+    lastFailureAt: null, lastFailure: null, scope: "current-process", historicalCompleteness: "unknown",
+    diagnostics: { approvalReference: "a".repeat(64), approvalMatches: state !== "blocked",
+      databaseTargetReference: "synthetic-process-target", inspection: "read-only",
+      storage: state === "storage" ? "unavailable" : "checks-passed",
+      reason: state === "storage" ? "storage-unavailable" : null, writeVerification: "not-attempted" },
+  });
   let releaseReport: (() => void) | undefined;
   const reportRequests: URL[] = [], tracks: Record<string, unknown>[] = [], errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -58,6 +71,10 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith("/api/")) return route.continue();
     let data: unknown = {};
+    if (url.pathname === "/api/admin/website-analytics/collection") {
+      if (state === "denied") return route.fulfill({ status: 403, json: {} });
+      return route.fulfill({ json: collectionFixture() });
+    }
     if (url.pathname === "/api/admin/website-analytics") {
       reportRequests.push(url);
       if (delay) await new Promise<void>(resolve => { releaseReport = resolve; });
@@ -71,14 +88,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
           sessionId: "synthetic-two", sourceType: `website:v1:${range.environment === "legacy" ? "published" : range.environment}:organic_search`,
           utmSource: "google", utmMedium: "organic", utmCampaign: "launch", referrerUrl: "google.com" })),
       ], range, `${today}T00:00:00Z`);
-      Object.assign(data as object, { collection: {
-        environment: range.environment === "legacy" ? "preview" : range.environment,
-        state: state === "empty" ? "unverified" : state === "blocked" ? "unavailable" : "recording",
-        reason: state === "blocked" ? "approval-required" : null,
-        checkedAt: new Date().toISOString(), processStartedAt: new Date().toISOString(),
-        lastCommittedAt: state === "data" ? new Date().toISOString() : null,
-        lastFailureAt: null, lastFailure: null, scope: "current-process", historicalCompleteness: "unknown",
-      } });
+      Object.assign(data as object, { collection: collectionFixture() });
     } else if (url.pathname === "/api/impersonate/current") data = { user: { id: "synthetic-marketing", email: "synthetic@example.test", fullName: "Synthetic Marketing",
       roles: [{ role: "admin" }], platformRoles: ["fixture_marketing"], effectivePermissions: permissions, activePlatformRole: "fixture_marketing" }, isImpersonated: false };
     else if (url.pathname === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout([]) };
@@ -98,6 +108,15 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.getByText("/QR", { exact: true }).waitFor();
     await page.getByText("google.com", { exact: true }).waitFor();
     await page.getByText("Collection status: View committed by this server", { exact: true }).waitFor();
+    const diagnostics = page.getByTestId("website-target-diagnostics");
+    await diagnostics.locator("summary").click();
+    await diagnostics.getByText("Server environment: Published", { exact: true }).waitFor();
+    await diagnostics.getByText("a".repeat(64), { exact: true }).waitFor();
+    serverEnvironment = "preview";
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Collection status: Unverified for this environment", { exact: true }).waitFor();
+    await diagnostics.getByText("Server environment: Preview", { exact: true }).waitFor();
+    serverEnvironment = "published";
     assert.equal(reportRequests.at(-1)?.searchParams.get("environment"), "published");
     assert.equal(await page.getByText("Conversions", { exact: true }).count(), 0);
     const width = await page.locator(".dashboard-content > div").last().boundingBox();
@@ -120,6 +139,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.getByRole("button", { name: "Custom", exact: true }).click();
     await Promise.all([page.waitForResponse(r => r.url().includes("startDate="+today) && r.url().includes("/website-analytics")),
       page.getByLabel("From", { exact: true }).fill(today)]);
+    serverEnvironment = "preview";
     await selectPlatformOption(page.getByRole("combobox", { name: "Environment", exact: true }), "preview");
     await page.waitForFunction(() => !Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Refresh")?.disabled);
     assert.equal(reportRequests.at(-1)!.searchParams.get("environment"), "preview");
@@ -130,6 +150,8 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     assert.equal(await page.getByText("Recorded views", { exact: true }).count(), 0);
     state = "storage"; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("Analytics storage unavailable", { exact: true }).waitFor();
+    await page.getByTestId("website-target-diagnostics").locator("summary").click();
+    await page.getByTestId("website-target-diagnostics").getByText("Storage and permissions: Storage incompatible or unavailable", { exact: true }).waitFor();
     state = "empty"; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("No records for this selection.", { exact: true }).first().waitFor();
     await page.getByText("Collection status: Unverified · no confirmed commit yet", { exact: true }).waitFor();
@@ -142,6 +164,8 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin + target + "?lang=es");
     await page.getByText("Vistas registradas", { exact: true }).waitFor();
+    await page.getByTestId("website-target-diagnostics").locator("summary").click();
+    await page.getByText("Referencia de aprobación del destino", { exact: false }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: "generated-artifacts/website-analytics-mobile.jpg", fullPage: true });
     await page.reload(); await page.getByText("Vistas registradas", { exact: true }).waitFor();

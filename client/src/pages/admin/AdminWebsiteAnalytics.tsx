@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { WebsiteCollectionDiagnostics } from "@/components/admin/WebsiteCollectionDiagnostics";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -294,6 +295,8 @@ export default function AdminWebsiteAnalytics() {
         </header>
 
         {!valid && <div role="alert" className="rounded-xl border border-[#e9d3aa] bg-[#fff8e9] px-4 py-3 text-sm text-[#815f2c]">{text.dateError}</div>}
+        {!denied && <WebsiteCollectionDiagnostics collection={!error ? report?.collection : undefined}
+          loading={query.isLoading} es={es} reportAttempt={query.errorUpdatedAt} />}
 
         {query.isLoading && valid && (
           <div className="space-y-5" aria-label={text.loading} aria-busy="true">

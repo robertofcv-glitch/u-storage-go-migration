@@ -1,4 +1,4 @@
-import { collectWebsiteView, websiteAnalyticsReport, websiteTrackingLimit } from "./websiteAnalytics";
+import { collectWebsiteView, websiteAnalyticsReport, websiteAnalyticsCollection, websiteTrackingLimit } from "./websiteAnalytics";
 import { blogActionHandler } from "./blogActionHandlers";
 import { requireCommunicationAccess } from "./communicationAuthorization";
 import { communicationWorkspaceRouter } from "./communicationWorkspaceRouter";
@@ -440,6 +440,7 @@ export async function registerRoutes(
   guardAdminModule("module:database", ["db", "database"]);
   guardAdminModule("module:marketing", ["seo", "blog", "website-analytics"]);
   app.get("/api/admin/website-analytics", isAuthenticated, requireAdmin, websiteAnalyticsReport);
+  app.get("/api/admin/website-analytics/collection", isAuthenticated, requireAdmin, websiteAnalyticsCollection);
   guardAdminModule("module:settings", ["settings", "website-config", "quote-workflow-statuses", "cities", "countries", "services", "addons", "crm", "seed-config"]);
   registerCoverageRoutes(app,requireAdmin,requirePlatformPermission("module:settings"));
   guardAdminModule("module:role_management", ["platform-roles"]);

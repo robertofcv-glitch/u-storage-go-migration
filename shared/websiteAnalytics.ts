@@ -6,6 +6,15 @@ export type WebsiteEnvironment = "published" | "preview" | "legacy";
 export type WebsiteCollectionFailure = "approval-required" | "storage-unavailable" | "read-only" |
   "permission-denied" | "connection-unavailable" | "write-failed";
 export interface WebsiteCollectionStatus {
+  diagnostics?: {
+    approvalReference: string;
+    approvalMatches: boolean;
+    databaseTargetReference: string;
+    inspection: "read-only";
+    storage: "checks-passed" | "unavailable";
+    reason: WebsiteCollectionFailure | null;
+    writeVerification: "not-attempted";
+  };
   environment: "preview" | "published";
   state: "unverified" | "unavailable" | "recording";
   reason: WebsiteCollectionFailure | null;

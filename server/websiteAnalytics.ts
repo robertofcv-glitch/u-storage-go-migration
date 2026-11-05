@@ -36,6 +36,12 @@ function missingStorage(error: unknown): boolean {
   const e = error as { code?: string; cause?: { code?: string } };
   return [e?.code, e?.cause?.code].some(code => code === "42P01" || code === "42703");
 }
+// Mounted under the same Marketing module guard as the report. Kept separate
+// so missing report storage cannot hide the target reference or safe diagnosis.
+export async function websiteAnalyticsCollection(_req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
+  return res.json(await websiteCollectionStatus(websiteEnvironment()));
+}
 export async function websiteAnalyticsReport(req: Request, res: Response) {
   let range;
   try { range = websiteRange(req.query); }

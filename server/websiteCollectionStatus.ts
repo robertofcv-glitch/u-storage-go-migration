@@ -1,4 +1,5 @@
-import { inspectWebsiteTelemetryWriter } from "./db";
+import { inspectWebsiteTelemetryStorage, websiteTelemetryApprovalMatches,
+  websiteTelemetryApprovalReference, databaseTargetReference } from "./db";
 import { safeErrorMetadata, logEvent } from "./privateLogging";
 import type { WebsiteCollectionFailure, WebsiteCollectionStatus } from "@shared/websiteAnalytics";
 
@@ -34,10 +35,15 @@ export function recordWebsiteCollectionCommit() {
   // Retain the last failure as incident evidence, without claiming history complete.
 }
 export async function websiteCollectionStatus(environment: "preview" | "published"): Promise<WebsiteCollectionStatus> {
-  let failure: WebsiteCollectionFailure | null = null;
-  try { await inspectWebsiteTelemetryWriter(); }
-  catch (error) { failure = websiteCollectionFailure(error); }
+  let storageFailure: WebsiteCollectionFailure | null = null;
+  try { await inspectWebsiteTelemetryStorage(); }
+  catch (error) { storageFailure = websiteCollectionFailure(error); }
+  const approvalMatches = websiteTelemetryApprovalMatches();
+  const failure = !approvalMatches ? "approval-required" : storageFailure;
   return { environment, state: failure || lastAttemptFailed ? "unavailable" : lastCommittedAt ? "recording" : "unverified",
+    diagnostics: { approvalReference: websiteTelemetryApprovalReference, approvalMatches, databaseTargetReference,
+      inspection: "read-only", storage: storageFailure ? "unavailable" : "checks-passed",
+      reason: storageFailure, writeVerification: "not-attempted" },
     reason: failure || (lastAttemptFailed ? lastFailure : null), checkedAt: new Date().toISOString(),
     processStartedAt: startedAt, lastCommittedAt, lastFailureAt, lastFailure,
     scope: "current-process", historicalCompleteness: "unknown" };

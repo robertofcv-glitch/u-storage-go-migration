@@ -17,6 +17,29 @@ Keep unknown historical source/environment details explicit. Synthetic browser
 or preview traffic cannot establish that published-site collection works;
 production confirmation remains a separate approved post-publication check.
 
+The owner approved preparing protected, read-only target diagnostics, not
+telemetry activation or publication.
+
+**Why:** Published logs established missing approval, but safe deployment metadata
+did not expose the running server's computed target approval reference. A
+workspace or separately managed database inspection could not establish that
+reference for the serving process.
+
+**How to apply:** Obtain target evidence from the Published serving process
+before requesting target-specific activation approval. Preparing or merging
+diagnostics must not be treated as approval to enable collection.
+
+Tie fallback diagnostics to the latest report attempt, not merely to whether
+the report is currently failing.
+
+**Why:** Consecutive report failures can leave a separate diagnostic read enabled
+without re-running it, so an earlier passing storage check can appear beside a
+new storage failure.
+
+**How to apply:** Refresh independent evidence after each new failed report
+attempt and display its inspection timestamp; never interpret cached readiness
+as proof that the current failure has cleared.
+
 Treat repeated real-site zero results as a collection incident, not a reason to
 ask the owner to repeat the same visit check. Keep telemetry activation
 target-specific and separate from publication, fresh-launch activation and

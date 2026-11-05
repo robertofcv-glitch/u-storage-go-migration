@@ -89,6 +89,38 @@ printing connection URLs. Never put credentials in logs or approval requests.
 The same code/target must be reviewed before setting that environment value;
 do not copy approvals between targets. No value was set by this repair.
 
+### Protected read-only target diagnostics
+
+The report's expandable **Target diagnostics · read-only** section shows the
+serving process's Published/Preview environment independently of the selected
+report filter. It includes the application's computed non-secret approval
+reference, whether the current approval matches, a process-local opaque target
+reference, process start/check times, and safe storage/permission classifications.
+No connection URLs, credentials, database names/hosts, identities or SQL errors
+are returned. The reference is not itself authorization to activate collection.
+
+The same information is available at
+`GET /api/admin/website-analytics/collection`, under the existing authenticated
+admin and `module:marketing` guards, with `private, no-store` caching. This
+separate read remains available if missing storage prevents the report loading.
+It accepts no target or environment override.
+
+The inspection uses the **startup-selected telemetry target**, not the workspace
+database, a separate replica service, or another feature's writer. It can run
+without telemetry approval, but uses an explicitly READ ONLY transaction. It
+selects zero rows to check required columns (including first-touch ordering ID),
+checks SELECT/INSERT grants, and checks recovery status. It never attempts an
+insert, READ WRITE, DDL, permission change, or setting change. Passing checks
+does not prove full schema/default/trigger compatibility or successful writes;
+only a committed fresh visit and matching report totals can establish recovery.
+Storage problems retain their own diagnostic even while approval is missing.
+
+Use the reference from the **Published serving process** to prepare a bounded
+approval request. A preview reference is not evidence for the published target.
+If diagnostics are absent on the live build, the target has not been confirmed
+there. Preparing this diagnostic does not approve its publication, telemetry
+activation, database changes, or fresh test visits.
+
 The approval enables only the private page-view command; it cannot authorize
 quote writes, sending, schema installation, or a migration cutover. A target
 change invalidates it. Missing/incompatible schema or target permissions require
@@ -159,7 +191,7 @@ success and keeps only a document-local categorical outcome. Its five-second
 deadline never blocks navigation; it does not retry ambiguous failures and
 therefore cannot silently duplicate a possibly committed view.
 
-The Marketing-authorized report includes a read-only readiness inspection and
+The Marketing-authorized report includes a read-only storage inspection and
 current-process commit/failure metadata. It never includes database text,
 visitor payloads or identities. Safe structured `website.collection_failed`
 events contain only fixed reason classifications, limited to a repeated reason

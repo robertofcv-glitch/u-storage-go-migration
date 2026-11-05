@@ -57,6 +57,28 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
       assert.equal((await request("/api/admin/active-platform-role", actor, { role: role.slug })).status, 200);
     }
     const url = "/api/admin/website-analytics?environment=preview";
+    const diagnosticsUrl = "/api/admin/website-analytics/collection?environment=published";
+    delete process.env.WEBSITE_TELEMETRY_APPROVAL;
+    const diagnosticResponse = await request(diagnosticsUrl, "marketing");
+    assert.equal(diagnosticResponse.status, 200);
+    assert.equal((await request(diagnosticsUrl, "root")).status, 200);
+    assert.equal(diagnosticResponse.headers.get("cache-control"), "private, no-store");
+    const diagnostic = await diagnosticResponse.json();
+    assert.equal(diagnostic.environment, "preview", "Report filters cannot assert the serving environment");
+    assert.equal(diagnostic.reason, "approval-required");
+    assert.equal(diagnostic.diagnostics.approvalReference, websiteTelemetryApprovalReference);
+    assert.equal(diagnostic.diagnostics.approvalMatches, false);
+    assert.equal(diagnostic.diagnostics.storage, "checks-passed");
+    assert.equal(diagnostic.diagnostics.writeVerification, "not-attempted");
+    assert.match(diagnostic.diagnostics.databaseTargetReference, /^[a-f0-9-]{36}$/);
+    assert.equal(JSON.stringify(diagnostic).includes("postgresql://"), false);
+    assert.equal((await db.select().from(marketingPageViews)).length, 0);
+    for (const actor of ["analytics", "other", ""]) {
+      const denied = await request(diagnosticsUrl, actor);
+      assert.ok([401,403].includes(denied.status));
+      assert.equal((await denied.text()).includes(websiteTelemetryApprovalReference), false);
+    }
+    process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
     assert.equal((await request(url, "marketing")).status, 200);
     assert.equal((await request(url, "root")).status, 200);
     for (const actor of ["analytics", "other", ""]) assert.ok([401,403].includes((await request(url, actor)).status), actor);
@@ -111,6 +133,10 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     try {
       const unavailable = await request(url, "marketing");
       assert.equal(unavailable.status, 503); assert.equal((await unavailable.json()).code, "ANALYTICS_STORAGE_UNAVAILABLE");
+      const diagnostic = await (await request(diagnosticsUrl, "marketing")).json();
+      assert.equal(diagnostic.diagnostics.approvalReference, websiteTelemetryApprovalReference);
+      assert.equal(diagnostic.diagnostics.storage, "unavailable");
+      assert.equal(diagnostic.diagnostics.reason, "storage-unavailable");
       assert.equal((await (await request("/api/track/pageview", "", { pagePath: "/" })).json()).success, false);
       assert.equal((await request("/api/impersonate/current", "marketing")).status, 200);
     } finally { await db.execute(sql`alter table website_fixture_hidden rename to marketing_page_views`); }

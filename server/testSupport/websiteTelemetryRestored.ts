@@ -17,7 +17,8 @@ process.env.NODE_ENV = "development";
 process.env.FRESH_LAUNCH_MODE = "false";
 process.env.CLERK_ACCOUNT_MODE = "existing-platform";
 delete process.env.WEBSITE_TELEMETRY_APPROVAL;
-const { db, pool, closeWebsiteTelemetryDatabase, websiteTelemetryApprovalReference } = await import("../db");
+const { db, pool, closeWebsiteTelemetryDatabase, websiteTelemetryApprovalReference,
+  inspectWebsiteTelemetryStorage } = await import("../db");
 const { collectWebsiteView, websiteAnalyticsReport, websiteTrackingBodyParser } = await import("../websiteAnalytics");
 const { installPrivateConsole } = await import("../privateLogging");
 const lines: string[] = [];
@@ -52,6 +53,14 @@ try {
   assert.equal(r.totalViews, 0);
   assert.equal(r.collection.state, "unavailable");
   assert.equal(r.collection.reason, "approval-required");
+  assert.equal(r.collection.diagnostics.approvalReference, websiteTelemetryApprovalReference);
+  assert.equal(r.collection.diagnostics.approvalMatches, false);
+  assert.equal(r.collection.diagnostics.storage, "checks-passed");
+  assert.equal(r.collection.diagnostics.inspection, "read-only");
+  assert.equal(r.collection.diagnostics.writeVerification, "not-attempted");
+  await inspectWebsiteTelemetryStorage();
+  await denied();
+  assert.equal((await db.select().from(marketingPageViews)).length, 0);
   process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
   r = await report();
   assert.equal(r.collection.state, "unverified");
@@ -60,6 +69,9 @@ try {
   assert.equal((await send({ pagePath: "/" })).status, 503);
   process.env.WEBSITE_TELEMETRY_APPROVAL = "another-target";
   assert.equal((await send({ pagePath: "/" })).status, 503);
+  r = await report();
+  assert.equal(r.collection.diagnostics.approvalMatches, false);
+  assert.equal(r.collection.diagnostics.storage, "checks-passed");
   process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
   const id = "12345678-1234-4234-8234-123456789abc";
   const start = { pagePath: "/", sessionId: id, utmSource: "google", paidMarker: "google", utmCampaign: "fixture" };
