@@ -1,9 +1,11 @@
 import { renderPreQuoteReceiptPreview } from "./preQuoteNotifications";
 import { renderFinalOfferPreview, finalOfferSubject, finalOfferText } from "./finalOffers";
 import { renderConfirmationPreview } from "./paidServiceConfirmation";
+import type { Editorial, EditorialKey } from "./communicationEditorial";
 
 /** Fixed, visibly synthetic fixtures. Never read quotes/customers for previews. */
-export function communicationPreviews(language: "es" | "en" = "es", content: "full" | "minimal" = "full") {
+export function communicationPreviews(language: "es" | "en" = "es", content: "full" | "minimal" = "full",
+  editorial: Partial<Record<EditorialKey, Editorial>> = {}) {
   const full = content === "full";
   const quote: any = {
     id: "DEMO-2035", quoteNumber: "DEMO-2035", contactName: "Cliente de ejemplo",
@@ -17,10 +19,10 @@ export function communicationPreviews(language: "es" | "en" = "es", content: "fu
     inventory: [{ itemName: "Silla de ejemplo", quantity: 3 }],
     services: [{ name: "Packing", nameEs: "Empaque", items: [{ name: "Small box", nameEs: "Caja chica", quantity: 4 }] }],
   } : {};
-  const receipt = renderPreQuoteReceiptPreview(quote, "email", language, details);
+  const receipt = renderPreQuoteReceiptPreview(quote, "email", language, details, editorial["quote.pre_quote_received"]);
   const offer = {
     quoteId: quote.id, version: 2, amount: "1160.00", currency: "MXN", deadline: "2035-01-30T18:00:00Z",
-    snapshot: { quote, agreedServiceStart: "2035-02-01T15:00:00Z", serviceTimezone: "America/Mexico_City",
+    snapshot: { quote, editorial: editorial.reviewed_final_quote, agreedServiceStart: "2035-02-01T15:00:00Z", serviceTimezone: "America/Mexico_City",
       terms: language === "es" ? "Términos de ejemplo de esta revisión." : "Synthetic terms for this revision.",
       exclusions: language === "es" ? "No incluye renta de bodega." : "Storage rental is not included." },
     paymentRequest: { instructions: language === "es" ? "Sigue las instrucciones autorizadas e incluye el folio y la revisión." : "Follow the authorized instructions and include the reference and revision.",
@@ -28,6 +30,7 @@ export function communicationPreviews(language: "es" | "en" = "es", content: "fu
   };
   const final = renderFinalOfferPreview(offer, language);
   const paid = renderConfirmationPreview({
+    editorial: editorial.paid_service_confirmation,
     quoteNumber: quote.quoteNumber, serviceId: "DEMO-SERVICIO", offerRevisionId: "DEMO-REVISION", offerVersion: 2,
     amount: offer.amount, currency: offer.currency, origin: quote.fromAddress, destination: quote.toAddress,
     serviceStart: offer.snapshot.agreedServiceStart, timezone: offer.snapshot.serviceTimezone,

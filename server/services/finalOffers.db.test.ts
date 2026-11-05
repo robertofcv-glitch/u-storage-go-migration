@@ -15,6 +15,7 @@ import { deliverOperation } from "./toku/worker";
 import { TokuError } from "./toku/adapter";
 import { fingerprint } from "./durableDelivery";
 import { saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows } from "./finalOffers";
+import { defaultEditorial, saveEditorial } from "./communicationEditorial";
 import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, recordCustomerDecision, markQuoteOfferDelivered, recordOfferRevision } from "./serviceOperations";
 import { commercialEvidence } from "./quoteLifecycle";
 import { finalOfferInput, REVIEW_KEYS } from "@shared/finalOffer";
@@ -160,7 +161,13 @@ test("a final service instant cannot bypass blocked dates or the customer's save
 });
 test("prepared snapshots contain exact total, scope, timing, expiry and quote-scoped usable payment request", async () => {
   const f = await fixture(); const q = await ready(f);
+  await saveEditorial("reviewed_final_quote", { ...defaultEditorial, introEs: "Texto revisado antes de preparar" });
   const o = await prepareFinalOffer(q.id, input(q), f.actor);
+  assert.equal(o.snapshot!.editorial.introEs, "Texto revisado antes de preparar");
+  await saveEditorial("reviewed_final_quote", { ...defaultEditorial, introEs: "Texto para ofertas futuras" });
+  const frozen = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) });
+  assert.equal(frozen!.snapshot!.editorial.introEs, "Texto revisado antes de preparar");
+  await saveEditorial("reviewed_final_quote", defaultEditorial);
   assert.equal(o.snapshot!.inventory[0].quantity, 2);
   assert.equal(o.snapshot!.details.originAccess, details.originAccess);
   assert.equal(o.snapshot!.paymentRequirement, "full_payment");

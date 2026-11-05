@@ -14,6 +14,7 @@ import { logEvent } from "../privateLogging";
 import { trackWorker } from "./workerExecution";
 import { emailTextFrame } from "./emailPresentation";
 import { deliveryLanguage, assertFrozenSpanish, requireSpanish, SpanishContentError } from "./communicationLanguage";
+import { loadEditorial, editorialText, type Editorial } from "./communicationEditorial";
 
 type Quote = typeof quotes.$inferSelect;
 type ReceiptPayload = {
@@ -22,11 +23,11 @@ type ReceiptPayload = {
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 
-export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}): ReceiptPayload {
-  return renderPreQuoteReceiptPreview(quote, channel, deliveryLanguage(language), details);
+export function renderPreQuoteReceipt(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}, editorial?: Editorial): ReceiptPayload {
+  return renderPreQuoteReceiptPreview(quote, channel, deliveryLanguage(language), details, editorial);
 }
 /** Only synthetic fixtures may be used for future-language previews. */
-export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}): ReceiptPayload {
+export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "whatsapp", language: "es" | "en", details: PreQuoteReceiptDetails = {}, editorial?: Editorial): ReceiptPayload {
   const template = preQuoteTemplates.find(item => item.channel === channel)!;
   const es = language === "es";
   const line = (label: string, value?: string | null) => value?.trim() ? `${label}: ${value.trim()}\n` : "";
@@ -56,7 +57,8 @@ export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "w
     notes: quote.clientNotes?.trim() ? `\n${es ? "Notas del cliente" : "Customer notes"}:\n${quote.clientNotes.trim()}\n` : "",
   };
   const interpolate = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] || "");
-  const text = interpolate(language === "es" ? requireSpanish(template.bodyEs, "acuse de pre-cotización") : template.bodyEn);
+  const core = interpolate(language === "es" ? requireSpanish(template.bodyEs, "acuse de pre-cotización") : template.bodyEn);
+  const text = [editorialText(editorial, language, "intro"), core, editorialText(editorial, language, "closing")].filter(Boolean).join("\n\n");
   const subject = interpolate(language === "es" ? requireSpanish(template.subjectEs, "asunto de pre-cotización") : template.subjectEn).replace(/[\r\n]/g, " ");
   return {
     to: channel === "email" ? (email.success ? email.data : null) : quote.contactPhone?.trim() || null,
@@ -96,7 +98,8 @@ export async function enqueuePreQuoteReceipts(
     let payload: ReceiptPayload | Record<string, unknown>;
     let contentBlocked = false;
     try {
-      payload = renderPreQuoteReceipt(quote, channel, language, details);
+      payload = renderPreQuoteReceipt(quote, channel, language, details,
+        channel === "email" ? await loadEditorial("quote.pre_quote_received", tx as any) : undefined);
     } catch (error) {
       if (!(error instanceof SpanishContentError)) throw error;
       // A translation gap must block communications, not roll back a saved

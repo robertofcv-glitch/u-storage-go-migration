@@ -8,6 +8,7 @@ import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminP
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { SUPPORT_MAILBOX } from "@shared/emailInbox";
+import { applyUStorageGoEmailBrand } from "./emailService";
 
 test("real route guards isolate content, inbox and settings and reads preserve stored configuration", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -84,6 +85,48 @@ test("real route guards isolate content, inbox and settings and reads preserve s
     }
     assert.equal((await request("/api/admin/email-templates", "inbox")).status, 403);
     assert.equal((await request("/api/admin/email-templates", "content")).status, 200);
+    for (const actor of ["inbox", "settings", "general"]) {
+      assert.equal((await request("/api/admin/communication-workspace", actor)).status, 403);
+      assert.equal((await request("/api/admin/communication-editorial/reviewed_final_quote", actor, "PUT", {})).status, 403);
+    }
+    const editorial = { introEs: "Introducción revisada", closingEs: "Cierre revisado", introEn: "", closingEn: "" };
+    assert.equal((await request("/api/admin/communication-editorial/reviewed_final_quote", "content", "PUT", editorial)).status, 200);
+    assert.equal((await request("/api/admin/communication-editorial/made_up", "content", "PUT", editorial)).status, 400);
+    assert.equal((await request("/api/admin/communication-editorial/reviewed_final_quote", "content", "PUT", { ...editorial, amount: 1 })).status, 400);
+    const workspace = await (await request("/api/admin/communication-workspace", "content")).json();
+    assert.equal(workspace.editorial.reviewed_final_quote.introEs, editorial.introEs);
+    assert.equal(workspace.templates.some((t: any) => t.templateKey.startsWith("system_editorial.")), false);
+    assert.equal(workspace.availability.ready, false);
+    const previewResponse = await request("/api/admin/communication-previews", "content", "POST", {
+      language: "en", content: "minimal", editorial: { reviewed_final_quote: { ...editorial, introEn: "Unsaved preview" } },
+    });
+    assert.equal(previewResponse.status, 200);
+    const preview = await previewResponse.json();
+    assert.match(preview.previews[1].html, /Unsaved preview/);
+    assert.equal(preview.deliveryLanguage, "es");
+    assert.equal((await (await request("/api/admin/communication-workspace", "content")).json()).editorial.reviewed_final_quote.introEn, "");
+    for (const method of ["POST", "PUT"])
+      assert.equal((await request(`/api/admin/email-triggers${method === "PUT" ? "/fake" : ""}`, "content", method,
+        { eventKey: "payment.received", isEnabled: true })).status, 409);
+    const newTemplate = { templateKey: "custom.fixture", nameEs: "Ejemplo", subjectEs: "Hola {{userName}}",
+      bodyHtmlEs: applyUStorageGoEmailBrand("<p>Hola {{userName}}</p>"), subjectEn: "", bodyHtmlEn: "" };
+    const createdResponse = await request("/api/admin/email-templates", "content", "POST", newTemplate);
+    assert.equal(createdResponse.status, 201);
+    const created = await createdResponse.json();
+    assert.equal(created.sendMode, "manual");
+    assert.equal(created.isActive, false);
+    const brandedPreview = await request("/api/admin/email-templates/preview-content", "content", "POST", {
+      content: created, language: "es",
+    });
+    assert.equal(brandedPreview.status, 200);
+    assert.match((await brandedPreview.json()).body, /data:image\/png;base64,/);
+    assert.equal((await request(`/api/admin/email-templates/${created.id}`, "content", "PUT", { ...newTemplate, templateKey: "replacement" })).status, 400);
+    assert.equal((await request(`/api/admin/email-templates/${created.id}`, "content", "PUT", { ...newTemplate, subjectEs: "Revisión {{userName}}" })).status, 200);
+    assert.equal((await (await request(`/api/admin/email-templates/${created.id}`, "content")).json()).subjectEs, "Revisión {{userName}}");
+    assert.equal((await (await request(`/api/admin/email-templates/${created.id}`, "content")).json()).bodyHtmlEs, created.bodyHtmlEs);
+    const savedPreview = await (await request(`/api/admin/email-templates/${created.id}/preview`, "content", "POST", { language: "es" })).json();
+    assert.equal(savedPreview.subject, "Revisión Cliente de ejemplo");
+    assert.equal((await request("/api/admin/email-templates", "content", "POST", { ...newTemplate, templateKey: "unsafe", bodyHtmlEs: '<p onclick="bad()">Hola</p>' })).status, 400);
     assert.deepEqual(await db.select().from(emailConfig), before);
     assert.equal((await request("/api/admin/email-config", "settings", "PUT", { marketingEmailsEnabled: true })).status, 200);
     const [after] = await db.select().from(emailConfig);

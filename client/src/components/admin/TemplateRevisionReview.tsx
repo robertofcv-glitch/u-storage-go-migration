@@ -3,13 +3,13 @@ type TemplateContent = {
   bodyTextEs: string | null; bodyTextEn: string | null;
 };
 /** Source review is intentionally separate from the rendered synthetic preview. */
-export function TemplateRevisionReview({ before, after }: { before?: TemplateContent; after: TemplateContent }) {
+export function TemplateRevisionReview({ before, after, description }: { before?: TemplateContent; after: TemplateContent; description?: string }) {
   if (!before) return null;
   const fields = ["subjectEs", "bodyHtmlEs", "bodyTextEs", "subjectEn", "bodyHtmlEn", "bodyTextEn"] as const;
   const changed = fields.filter(field => (before[field] ?? "") !== (after[field] ?? ""));
   return <section aria-label="Revisión de cambios" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-semibold">Revisión antes de guardar</h3>
-    <p className="text-sm text-muted-foreground">Solo Guardar aplica esta revisión. No activa envíos ni modifica mensajes históricos. Las claves, enlaces de disparadores y remitentes no cambian al proponer la actualización de marca.</p>
+    <p className="text-sm text-muted-foreground">{description || "Esta comparación no aplica cambios. Guardar contenido es una acción separada; no activa envíos ni modifica mensajes históricos."}</p>
     {!changed.length && <p className="text-sm">Sin cambios de contenido.</p>}
     {changed.map(field => <details key={field} className="rounded border p-3">
       <summary className="cursor-pointer text-sm font-medium">{field} · contenido modificado</summary>

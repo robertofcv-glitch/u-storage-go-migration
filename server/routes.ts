@@ -1,6 +1,9 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteTrackingLimit } from "./websiteAnalytics";
 import { blogActionHandler } from "./blogActionHandlers";
 import { requireCommunicationAccess } from "./communicationAuthorization";
+import { communicationWorkspaceRouter } from "./communicationWorkspaceRouter";
+import { catalogWrite, validateCatalogContent } from "./services/catalogTemplateValidation";
+import { EDITORIAL_PREFIX } from "./services/communicationEditorial";
 import { emailConfig as emailConfiguration } from "@shared/schema";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
@@ -380,6 +383,7 @@ export async function registerRoutes(
   app.use("/api", registerInternalAccessRouter());
   app.use("/api", registerPlatformInvitationRouter());
   app.use("/api", registerSupportInboxRouter());
+  app.use("/api", communicationWorkspaceRouter());
   // New support mail has exactly one approved primary sender. Legacy sender
   // management cannot introduce aliases or bypass the inbox approval gates.
   app.use("/api/admin/email-senders", requireAdmin, (req, res, next) => requireCommunicationAccess(req.method === "GET" ? "content" : "settings")(req, res, next));
@@ -9514,15 +9518,10 @@ Return [] if no items found. Return ONLY the JSON array.`;
       res.status(503).json({ code: "EMAIL_INVENTORY_UNAVAILABLE", message: "No se pudo verificar el inventario de comunicaciones." });
     }
   });
-  app.get("/api/admin/communication-previews", requireAdmin, requireCommunicationAccess("content"), async (req, res) => {
-    const { communicationPreviews } = await import("./services/communicationPreviews");
-    res.json(communicationPreviews(req.query.language === "en" ? "en" : "es", req.query.content === "minimal" ? "minimal" : "full"));
-  });
-
   // Read-only old/new review: nothing is applied or activated by this endpoint.
   app.get("/api/admin/email-templates/:id/brand-review", requireAdmin, async (req, res) => {
     const template = await storage.getEmailTemplate(req.params.id);
-    if (!template) return res.status(404).json({ message: "Plantilla no encontrada" });
+    if (!template || template.templateKey.startsWith(EDITORIAL_PREFIX)) return res.status(404).json({ message: "Plantilla no encontrada" });
     const { applyUStorageGoEmailBrand } = await import("./emailService");
     res.json({ before: template, proposed: { ...template,
       bodyHtmlEs: applyUStorageGoEmailBrand(template.bodyHtmlEs),
@@ -9538,6 +9537,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
         bodyHtmlEs: z.string().max(200_000), bodyHtmlEn: z.string().max(200_000),
         bodyTextEs: z.string().max(100_000).nullable().optional(), bodyTextEn: z.string().max(100_000).nullable().optional(),
       }).parse(req.body.content);
+      validateCatalogContent(content);
       const { composeCatalogEmail, syntheticTemplateValues } = await import("./services/catalogEmail");
       res.json({ ...composeCatalogEmail(content, syntheticTemplateValues, req.body.language, true), synthetic: true, deliveryLanguage: "es" });
     } catch (error: any) { res.status(400).json({ message: error.message }); }
@@ -9545,7 +9545,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
   app.get("/api/admin/email-templates", requireAdmin, async (req: Request, res: Response) => {
     try {
       const templates = await storage.getAllEmailTemplates();
-      res.json(templates);
+      res.json(templates.filter(template => !template.templateKey.startsWith(EDITORIAL_PREFIX)));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -9555,7 +9555,7 @@ Return [] if no items found. Return ONLY the JSON array.`;
   app.get("/api/admin/email-templates/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
       const template = await storage.getEmailTemplate(req.params.id);
-      if (!template) {
+      if (!template || template.templateKey.startsWith(EDITORIAL_PREFIX)) {
         return res.status(404).json({ message: "Template not found" });
       }
       res.json(template);
@@ -9567,26 +9567,30 @@ Return [] if no items found. Return ONLY the JSON array.`;
   // Create email template
   app.post("/api/admin/email-templates", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const template = await storage.createEmailTemplate(req.body);
+      const template = await storage.createEmailTemplate(catalogWrite(req.body) as any);
       res.status(201).json(template);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(400).json({ message: error.message });
     }
   });
 
   // Update email template
   app.put("/api/admin/email-templates/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const template = await storage.updateEmailTemplate(req.params.id, req.body);
+      const before = await storage.getEmailTemplate(req.params.id);
+      if (!before) return res.status(404).json({ message: "Plantilla no encontrada." });
+      const template = await storage.updateEmailTemplate(req.params.id, catalogWrite(req.body, before));
       res.json(template);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      res.status(400).json({ message: error.message });
     }
   });
 
   // Delete email template
   app.delete("/api/admin/email-templates/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
+      const before = await storage.getEmailTemplate(req.params.id);
+      if (before?.templateKey.startsWith(EDITORIAL_PREFIX)) return res.status(409).json({ message: "El contenido del sistema no se elimina desde el catálogo." });
       await storage.deleteEmailTemplate(req.params.id);
       res.json({ message: "Template deleted" });
     } catch (error: any) {
@@ -9679,7 +9683,10 @@ Return the response as JSON with this exact format:
       const { composeCatalogEmail } = await import("./services/catalogEmail");
       // Validate before selecting recipients or attempting any provider call.
       if (template.channel !== "email") return res.status(409).json({ message: "Este envío solo admite correo electrónico; no activa WhatsApp." });
-      try { composeCatalogEmail(template, {}, req.body.language); }
+      try {
+        validateCatalogContent(template, template);
+        composeCatalogEmail(template, { userName: "Cliente", userEmail: "cliente@example.test" }, req.body.language);
+      }
       catch (error: any) { return res.status(409).json({ message: error.message }); }
       
       // Get recipients based on audience using role system
@@ -9797,7 +9804,7 @@ Return the response as JSON with this exact format:
   app.get("/api/admin/email-triggers", requireAdmin, async (req: Request, res: Response) => {
     try {
       const triggers = await storage.getAllEmailTriggers();
-      res.json(triggers);
+      res.json(triggers.map(trigger => ({ ...trigger, executable: false, dispatcher: null })));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -9810,7 +9817,7 @@ Return the response as JSON with this exact format:
       if (!trigger) {
         return res.status(404).json({ message: "Trigger not found" });
       }
-      res.json(trigger);
+      res.json({ ...trigger, executable: false, dispatcher: null });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

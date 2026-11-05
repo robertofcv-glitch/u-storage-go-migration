@@ -12,6 +12,7 @@ import { InboxError } from "./supportGmailProvider";
 import type { ReservationOutcome } from "./paidServiceReservations";
 import { currentPaidReservation } from "./paidServiceReservations";
 import { emailTextFrame } from "./emailPresentation";
+import { loadEditorial, editorialText } from "./communicationEditorial";
 
 type Release = { ready: boolean; generation?: number | null; cutoff?: string | null; environment?: string };
 export async function confirmationRelease(): Promise<Release> {
@@ -36,6 +37,7 @@ export async function queueServiceConfirmation(tx: any, q: any, service: any, of
   const to = contact.email || snapshot?.quote?.contactEmail;
   const payload = {
     language: "es", renderingVersion: 2,
+    editorial: await loadEditorial("paid_service_confirmation", tx),
     to: typeof to === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) ? to : null,
     quoteNumber: q.quoteNumber || q.id, serviceId: service.id,
     offerRevisionId: offer.id, offerVersion: offer.version, amount: offer.amount, currency: offer.currency,
@@ -65,6 +67,7 @@ export function renderConfirmationPreview(payload: any, reservation: Reservation
   const label = (spanish: string, english: string) => es ? spanish : english;
   const localTime = formatAppointment(payload.serviceStart, payload.appointmentContext?.pickup || { timezone: payload.timezone }, language);
   const text = [
+    editorialText(payload.editorial, language, "intro"),
     `${label("Confirmación de servicio", "Service confirmation")} — ${payload.quoteNumber}`,
     `${label("Servicio", "Service")}: ${payload.serviceId}`,
     `${label("Oferta", "Offer")}: ${payload.offerRevisionId} · v${payload.offerVersion}`,
@@ -91,6 +94,7 @@ export function renderConfirmationPreview(payload: any, reservation: Reservation
     ...(!payload.ancillaryBreakdown?.lines?.length ? payload.addOns || [] : []).map((item: any) => `${label("Adicional", "Add-on")}: ${es ? requireSpanish(item.nameEs, "nombre del adicional") : item.name || item.nameEs || item.id}`),
     payload.clientNotes && `${label("Notas", "Notes")}: ${payload.clientNotes}`,
     `${label("Atención", "Support")}: 800 966 0000`,
+    editorialText(payload.editorial, language, "closing"),
   ].filter(Boolean).join("\n");
   return { subject: `U-Storage Go — ${label("Servicio confirmado", "Service confirmed")} ${String(payload.quoteNumber).replace(/[\r\n]/g, " ")}`,
     text, html: emailTextFrame(text, language) };

@@ -1,5 +1,61 @@
 # Communications branding and Spanish delivery review
 
+## Operational workspace and editorial revisions
+
+The current workspace defaults to Plantillas and Disparadores. Campaigns,
+aggregate statistics and technical logs are not fetched by this workspace.
+Stored campaign, catalog and trigger rows are not deleted. The inbox remains a
+separate, permission-scoped destination; technical readiness stays in Sistema.
+The verified inventory distinguishes current delivery paths, provider-managed
+authentication and secondary legacy paths. Catalog trigger writes are rejected:
+no implemented dispatcher consumes these bindings, including rows whose saved
+`isEnabled` value is true. No generic event builder or reminder cadence exists.
+
+For the intake receipt, reviewed offer and paid confirmation, Spanish
+introductions and closings can be edited as bounded plain text (1,200 characters
+per field). English fields remain optional future previews, never a send switch.
+No HTML, template variables or links are accepted in these editorial fragments;
+amounts, currency, policy, lifecycle notices, payment instructions, links,
+recipient selection and attachments remain workflow-controlled. Stored
+editorial records are reserved content, excluded from manual catalog dispatch.
+They reuse existing template storage; no new table or historical-data migration
+is required.
+
+Editorial content is read inside the existing composition transaction and
+captured in the new receipt payload, prepared offer snapshot or paid-confirmation
+payload. Dispatch never reloads current editorial settings. A prepared offer,
+including an unsent offer, keeps the copy that was reviewed with that revision;
+changing the workspace does not regenerate its PDF or resend it. Older payloads
+without editorial fields retain their previous rendering. Held, suppressed,
+accepted and ambiguous operations are not released, rewritten or replayed.
+
+The editor shows previous versus proposed fragments, and synthetic full/minimal
+previews call the actual production renderers with the unsaved proposal.
+Changing fields, preview language or example detail retires the displayed
+preview; late responses cannot present superseded proposals as current.
+Catalog editing retains stable keys, provider/channel settings and custom
+content; new entries are inactive manual-email drafts. Missing Spanish, unsafe
+HTML, malformed/unsupported variables and removal of existing required
+variables are rejected. The exact official inline PNG and inert document metadata
+emitted by the platform remain valid and unchanged; arbitrary data URLs, modified
+inline artwork and active metadata directives remain rejected. Actual catalog dispatch additionally refuses unresolved
+values. Only `userName` and `userEmail` are supplied by the existing manual-send
+path; other workflow placeholders do not invent data. Stored branding review is
+still target-specific, read-only and separate from explicit saving.
+
+### Controlled-rendering cases for the existing live-verification work
+
+After separate owner approval, use newly composed, synthetic Spanish examples:
+intake full/minimal with unchanged non-booking notice; reviewed offer with exact
+amount/currency, expiry and the matching frozen PDF; paid confirmation with the
+assignment caveat. Compare the rendered introduction/closing with its saved
+revision, and check inline official logo, mobile width and plain text in the
+approved recipient's real mail client. Repeat with a later editorial revision
+to confirm only new compositions change. Do not send the English preview or
+replay historical queues. Local Chromium and isolated-provider checks establish
+composition and interaction behavior, not published authentication, external
+delivery or real Gmail/Outlook rendering.
+
 ## Scope and evidence
 
 Current reachability and production-evidence corrections are maintained in
@@ -55,7 +111,8 @@ stored language metadata as permission to send English.
 | Cotización final revisada | `finalOffers`, `finalOfferPdf`; authorized review/preparation and explicit send | Exact version, amount/currency, expiry, terms/exclusions, authorized payment instructions, acknowledgment instructions and the matching **stored** Spanish PDF. New commercial/coverage/payment gates remain unchanged. |
 | Confirmación de servicio pagado | `paidServiceConfirmation`; verified-payment commercial handoff and approved outbound release | Verified amount/currency, revision/service, local agreed time and service details; pending operational coordination never promises an assigned vehicle/crew. |
 
-These previews are read-only and do not fetch customer quotes. Editing a similarly
+The rendered previews do not fetch customer quotes. Bounded editorial authoring
+is described above; the protected commercial sections remain read-only. Editing a similarly
 named database template does not alter them. Final offer transport uses the same
 subject and HTML renderer as its preview; paid and intake previews likewise share
 outgoing rendering logic. Full/minimal and desktop/mobile controls use fixed
@@ -153,8 +210,8 @@ single-pass placeholders, known-logo inline MIME and unchanged PDF bytes,
 existing final-offer/payment regressions, verified-payment caveats, frozen
 English receipt/paid-confirmation handling, and seed preservation.
 The browser fixture mounts the actual Plantillas page with synthetic staff/API
-fixtures, checking Spanish preview defaults under English UI, read-only system
-messages, legacy labels, safe rendered previews, source review, and narrow
+fixtures, checking Spanish preview defaults under English UI, bounded editorial
+save/reload and unsaved previews, protected system sections, legacy labels, safe rendered previews, source review, and narrow
 viewport email overflow. It is not a real authenticated-provider session.
 The running application started cleanly; an unauthenticated screenshot of the
 protected communications URL redirected to the public landing page. The actual

@@ -1,3 +1,4 @@
+import { loadEditorial, editorialText } from "./communicationEditorial";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
@@ -295,6 +296,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
+      editorial: await loadEditorial("reviewed_final_quote", tx),
       communicationVersion: 2, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
@@ -365,7 +367,9 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
   const pickup = o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone };
   const reference = quote.quoteNumber || o.quoteId;
   const nl = (value: unknown) => escape(value).replace(/\n/g, "<br>");
-  return emailFrame(`<h1 style="margin:0 0 8px;color:#4E2069;font-size:26px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
+  const intro = editorialText(o.snapshot.editorial, language, "intro");
+  const closing = editorialText(o.snapshot.editorial, language, "closing");
+  return emailFrame(`${intro ? `<p>${nl(intro)}</p>` : ""}<h1 style="margin:0 0 8px;color:#4E2069;font-size:26px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
     <p style="margin:0 0 22px;color:#62576A">${es ? "Revisa los datos acordados antes de responder." : "Review the agreed details before replying."}</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px;background:#F4EFF7;border-left:4px solid #FF6C00">
       <tr><td style="padding:18px 20px">
@@ -398,7 +402,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     <p style="margin:0 0 12px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
     <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px">${es
       ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, términos y exclusiones. Consulta ese PDF y verifica la vigencia antes de proceder.`
-      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>`, language);
+      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>${closing ? `<p>${nl(closing)}</p>` : ""}`, language);
 }
 export function finalOfferSubject(o: any, language: "es" | "en" = "es") {
   return `${language === "es" ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version} — ${o.amount} ${o.currency}`.replace(/[\r\n]/g, " ");

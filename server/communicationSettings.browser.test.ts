@@ -8,6 +8,8 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { chromium } from "playwright";
 import { emailDeliveryReadiness } from "@shared/emailDeliveryReadiness";
+import { EMAIL_DELIVERY_PATHS } from "@shared/emailDeliveryInventory";
+import { defaultEditorial, editorialKeys } from "./services/communicationEditorial";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, type MailboxStatus } from "@shared/emailInbox";
 
 test("desktop, mobile and enlarged-text routes expose only authorized communication surfaces without mutations", { timeout: 180000 }, async () => {
@@ -54,6 +56,11 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
             email: "fixture@example.test", roles: [{ role: "admin" }], activePlatformRole: actor, platformRoles: [actor], effectivePermissions: permissions } } });
           if (p === "/api/admin/email-inbox/status") return route.fulfill({ json: { ...status, ownerCanConfigure: actor === "root" } });
           if (p === "/api/admin/communication-readiness") return route.fulfill({ json: readiness });
+          if (p === "/api/admin/communication-workspace") return route.fulfill({ json: {
+            paths: EMAIL_DELIVERY_PATHS, templates: [], triggers: [],
+            editorial: Object.fromEntries(editorialKeys.map(key => [key, defaultEditorial])),
+            availability: { ready: false, reason: "migration_safeguards" },
+          } });
           if (p === "/api/admin/email-config") return route.fulfill({ json: { functionalEmailsEnabled: true, transactionalEmailsEnabled: false, marketingEmailsEnabled: false } });
           if (p === "/api/admin/service-readiness") return route.fulfill({ json: { migrationBlocked: true, services: {} } });
           if (p === "/api/features") return route.fulfill({ json: { migrationBlocked: true, features: {} } });
@@ -64,7 +71,7 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
         });
         const settings = actor === "settings";
         await page.goto(base + (settings ? "/admin/dashboard/communication-settings" : "/admin/dashboard/communications"));
-        await page.getByRole("heading", { name: settings ? "Communications settings" : "Communications", exact: true }).waitFor();
+        await page.getByRole("heading", { name: settings ? "Communications settings" : actor === "inbox" ? "Communications inbox" : "Messages, under control", exact: true }).waitFor();
         await page.evaluate(() => { document.documentElement.style.fontSize = "24px"; });
         if (settings) {
           await page.getByRole("status").filter({ hasText: "Preview does not access tickets" }).waitFor();

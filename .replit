@@ -278,7 +278,7 @@ isValidation = true
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "node scripts/run-isolated-tests.mjs server/services/communicationsBranding.test.ts server/communicationsBranding.browser.test.ts server/services/preQuoteNotifications.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts server/services/supportInbox.db.test.ts server/platformInvitationsExisting.integration.test.ts server/platformInvitationOnly.integration.test.ts server/platformInvitations.integration.test.ts server/sourcingBidding.integration.test.ts"
+args = "node scripts/run-isolated-tests.mjs server/services/communicationsBranding.test.ts server/communicationsBranding.browser.test.ts server/services/preQuoteNotifications.integration.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts server/services/supportInbox.db.test.ts server/platformInvitationsExisting.integration.test.ts server/platformInvitationOnly.integration.test.ts server/platformInvitations.integration.test.ts server/sourcingBidding.integration.test.ts server/services/communicationWorkspace.test.ts"
 
 [[workflows.workflow]]
 name = "city-pricing"
