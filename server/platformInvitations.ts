@@ -17,6 +17,7 @@ import type { GmailProvider } from "./services/supportGmailProvider";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import { invitationOnlyEnabled, invitationOnlyReadiness, sendInvitationOnlyEmail } from "./services/platformInvitationEmail";
 import { PLATFORM_INVITATION_COMMUNICATION_VERSION, platformInvitationMessage } from "./services/platformInvitationMessage";
+import { measureInvitationPhase } from "./services/platformInvitationTiming";
 
 type Invitation = typeof platformInvitations.$inferSelect;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -91,12 +92,17 @@ export const invitationDelivery = {
   },
 };
 export async function sendPlatformInvitation(who: StaffActor, id: string, version: number, resend = false) {
-  if (!await canReviewStaff(who)) return fail("SUPERADMIN_REQUIRED", 403);
+  if (!await measureInvitationPhase("invitation-authorization", () => canReviewStaff(who))) return fail("SUPERADMIN_REQUIRED", 403);
   // Preflight cannot authorize dispatch; the existing durable transport rechecks safeguards.
   let ready = false;
-  try { invitationOrigin(); ready = await invitationDelivery.ready(); } catch { /* Explicit blocked status below. */ }
+  try {
+    ready = await measureInvitationPhase("invitation-readiness", async () => {
+      invitationOrigin();
+      return invitationDelivery.ready();
+    });
+  } catch { /* Explicit blocked status below. */ }
   const token = randomBytes(32).toString("base64url");
-  const row = await getAccountDatabase().transaction(async tx => {
+  const row = await measureInvitationPhase("invitation-intent", () => getAccountDatabase().transaction(async tx => {
     await lockReviewer(tx, who);
     const current = await editable(tx, id, version);
     if (["queued", "uncertain"].includes(current.deliveryStatus)) return fail("DELIVERY_REVIEW_REQUIRED");
@@ -112,21 +118,21 @@ export async function sendPlatformInvitation(who: StaffActor, id: string, versio
     await audit(tx, who.id, id, ready ? resend ? "resent_intent" : "send_intent" : "send_blocked",
       { version: updated.version, communicationVersion: PLATFORM_INVITATION_COMMUNICATION_VERSION, language: "es" });
     return updated;
-  });
+  }));
   if (!ready) return dto(row);
   let deliveryStatus = "provider_accepted";
-  try { await invitationDelivery.send(row, token); }
+  try { await measureInvitationPhase("invitation-delivery", () => invitationDelivery.send(row, token)); }
   catch (error: any) {
     deliveryStatus = error instanceof DefinitiveRejection ? "failed" :
       error?.status === 423 ? "blocked" : "uncertain";
   }
   // A crash before this write deliberately leaves queued: no automatic resend.
-  return getAccountDatabase().transaction(async tx => {
+  return measureInvitationPhase("invitation-outcome", () => getAccountDatabase().transaction(async tx => {
     const [updated] = await tx.update(platformInvitations).set({ deliveryStatus, updatedAt: new Date() })
       .where(and(eq(platformInvitations.id, id), eq(platformInvitations.version, row.version))).returning();
     if (updated) await audit(tx, who.id, id, "send_outcome", { deliveryStatus, version: row.version });
     return dto(updated || row);
-  });
+  }));
 }
 export async function revokePlatformInvitation(who: StaffActor, id: string, version: number) {
   return getAccountDatabase().transaction(async tx => {

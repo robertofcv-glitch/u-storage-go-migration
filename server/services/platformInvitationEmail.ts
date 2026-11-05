@@ -9,6 +9,7 @@ import { classifyProviderCall, durableDelivery, fingerprint } from "./durableDel
 import { buildMime } from "./supportInboxMime";
 import { gmailProvider, InboxError, type GmailProvider } from "./supportGmailProvider";
 import { platformInvitationMessage } from "./platformInvitationMessage";
+import { measureInvitationPhase } from "./platformInvitationTiming";
 
 // Independent, owner-approved production capability. This never changes
 // MIGRATION_MODE, shared mailbox activation, workers or general email policy.
@@ -27,14 +28,22 @@ function settings() {
   return { connectionId, origin: origin.origin };
 }
 
-async function verifySender(provider: GmailProvider) {
+export async function verifyInvitationSender(provider: GmailProvider) {
   const { connectionId } = settings();
-  const connections = await provider.connections();
-  if (connections.length !== 1 || connections[0].id !== connectionId)
-    throw new InboxError("CONNECTION_CHANGED", "The approved Gmail binding changed.", 423);
-  const profile = await provider.profile();
-  if (profile.emailAddress.toLowerCase() !== SUPPORT_MAILBOX)
-    throw new InboxError("WRONG_MAILBOX", "Gmail is not the approved platform sender.", 423);
+  return measureInvitationPhase("invitation-provider-verification", async () => {
+    // Independent read-only metadata requests can overlap. Do not share/cache
+    // either result between callers or across the final dispatch boundary.
+    // Settling both preserves binding-error precedence and consumes rejections.
+    const [connections, profile] = await Promise.allSettled([
+      provider.connections(), provider.profile(),
+    ]);
+    if (connections.status === "rejected") throw connections.reason;
+    if (connections.value.length !== 1 || connections.value[0].id !== connectionId)
+      throw new InboxError("CONNECTION_CHANGED", "The approved Gmail binding changed.", 423);
+    if (profile.status === "rejected") throw profile.reason;
+    if (profile.value.emailAddress.toLowerCase() !== SUPPORT_MAILBOX)
+      throw new InboxError("WRONG_MAILBOX", "Gmail is not the approved platform sender.", 423);
+  });
 }
 
 export async function invitationOnlyReadiness(provider: GmailProvider = gmailProvider()) {
@@ -47,7 +56,7 @@ export async function invitationOnlyReadiness(provider: GmailProvider = gmailPro
       to_regclass('public.support_tickets') IS NOT NULL AND
       to_regclass('public.support_email_messages') IS NOT NULL AS ready`);
     if (!result.rows[0]?.ready) return { ready: false, reason: "INVITATION_SETUP_REQUIRED" };
-    await verifySender(provider);
+    await verifyInvitationSender(provider);
     return { ready: true, reason: null };
   } catch (error) {
     return { ready: false, reason: error instanceof InboxError ? error.code : "INVITATION_EMAIL_UNAVAILABLE" };
@@ -68,7 +77,7 @@ export async function sendInvitationOnlyEmail(
         !row.issuerId || !isStaffEmail(row.email) || !row.expiresAt || row.expiresAt <= new Date() ||
         row.tokenHash !== createHash("sha256").update(token).digest("hex"))
       throw new InboxError("INVITATION_INTENT_REQUIRED", "A current explicitly approved invitation is required.", 409);
-    await verifySender(provider);
+    await verifyInvitationSender(provider);
     const operation = `platform-invitation:${id}:${version}`;
     const key = `platform-admin-invitation:production:${fingerprint(operation)}`;
     const messageId = `<admin-invitation.${id}.${version}@u-storagelogistics.com>`;
@@ -102,8 +111,8 @@ export async function sendInvitationOnlyEmail(
     try {
       const accepted = await durableDelivery("gmail", key, { hash: payloadHash }, () => classifyProviderCall(async () => {
         // Binding is rechecked immediately before the irreversible provider call.
-        await verifySender(provider);
-        const result = await provider.send(raw);
+        await verifyInvitationSender(provider);
+        const result = await measureInvitationPhase("invitation-provider-send", () => provider.send(raw));
         if (!result?.id || !result.threadId) throw new Error("Gmail acceptance evidence is missing");
         return JSON.stringify(result);
       }));

@@ -21,7 +21,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" | "dispatch.schema_unavailable" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" | "service.operation_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
-   "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" |
+   "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();
@@ -118,7 +118,9 @@ export function logEvent(event: Event, metadata: {
         || (event === "lead_report.failed" && /^lead-report-(transaction|clock|attribution|finance|outcomes|offers|receipts|decisions|events|services|collections|completions|physical)$/.test(metadata.stage))
         || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
        || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage))
-       || (event === "partner.document_operation_failed" && ["document-catalogue", "document-review-library", "document-operation"].includes(metadata.stage)))) record.stage = metadata.stage;
+        || (event === "partner.document_operation_failed" && ["document-catalogue", "document-review-library", "document-operation"].includes(metadata.stage))
+        || (event === "admin.invitation_phase" && ["invitation-readiness", "invitation-intent", "invitation-delivery",
+          "invitation-outcome", "invitation-provider-verification", "invitation-provider-send"].includes(metadata.stage)))) record.stage = metadata.stage;
   if (metadata.missingIdentifiers) {
     const allowed = event === "dispatch.schema_unavailable" ? fleetReadIdentifiers : event.startsWith("auth.") || event === "partner.team_schema"
       ? accountSchemaLogIdentifiers

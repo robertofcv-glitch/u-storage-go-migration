@@ -6,6 +6,7 @@ import ts from "typescript";
 import { spawnSync } from "node:child_process";
 import { installPrivateConsole, logEvent, normalizedRoute, requestLogging, safeErrorMetadata } from "./privateLogging";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
+import { measureInvitationPhase } from "./services/platformInvitationTiming";
 
 const privateValues = ["fixture-password", "fixture-reset-token", "fixture-auth-key",
   "fixture-person@example.invalid", "Fixture Customer", "Fixture Private Address",
@@ -15,6 +16,33 @@ const sensitive = {
   headers: { Authorization: `Bearer ${privateValues[2]}`, Cookie: privateValues[6] },
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
+
+test("invitation phase timings preserve safe stages and classifications without payloads", async () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    for (const stage of ["invitation-authorization", "invitation-readiness", "invitation-intent",
+      "invitation-delivery", "invitation-outcome", "invitation-provider-verification", "invitation-provider-send"] as const) {
+      assert.equal(await measureInvitationPhase(stage, async () => sensitive), sensitive);
+    }
+    const failure = Object.assign(new Error(privateValues.join(" ")), { code: "ECONNRESET", ...sensitive });
+    await assert.rejects(measureInvitationPhase("invitation-provider-send", async () => { throw failure; }),
+      error => error === failure);
+    logEvent("admin.invitation_phase", { stage: privateValues[3], durationMs: 1, result: "completed" });
+    const events = lines.map(line => JSON.parse(line));
+    assert.equal(events.length, 9);
+    for (const event of events) {
+      assert.equal(event.event, "admin.invitation_phase");
+      assert.ok(Number.isFinite(event.durationMs) && event.durationMs >= 0);
+    }
+    assert.deepEqual(events.slice(0, 7).map(event => event.stage), ["invitation-authorization", "invitation-readiness",
+      "invitation-intent", "invitation-delivery", "invitation-outcome", "invitation-provider-verification", "invitation-provider-send"]);
+    assert.equal(events[7].result, "failed");
+    assert.equal(events[7].code, "ECONNRESET");
+    assert.equal(events[8].stage, undefined, "untrusted stages are not emitted");
+    for (const value of privateValues) assert.ok(!lines.join("\n").includes(value));
+  } finally { restore(); }
+});
 
 test("quote diagnostics expose authored missing prerequisites, not arbitrary database identifiers", () => {
   const lines: string[] = [];

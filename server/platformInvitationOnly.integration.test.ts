@@ -17,7 +17,7 @@ process.env.ADMIN_INVITATION_EMAIL_ENABLED = "true";
 process.env.ADMIN_INVITATION_GMAIL_CONNECTION_ID = "controlled-invitation-gmail";
 pool.options.options = "-c default_transaction_read_only=on";
 const { savePlatformInvitation, sendPlatformInvitation, invitationDelivery } = await import("./platformInvitations");
-const { invitationOnlyReadiness, sendInvitationOnlyEmail } = await import("./services/platformInvitationEmail");
+const { invitationOnlyReadiness, sendInvitationOnlyEmail, verifyInvitationSender } = await import("./services/platformInvitationEmail");
 const { sendAutomatedSupportEmail } = await import("./services/supportInboxSend");
 const { assertOutboundAllowed } = await import("./migrationSafety");
 
@@ -57,6 +57,42 @@ test("approved production invitation delivery works while every general outbound
     fullName: "Controlled invitation", email: "controlled-invitee@u-storage.com.mx", roleSlug: selected.slug,
   });
   try {
+    await t.test("sender metadata reads overlap, settle safely and are never cached", async () => {
+      const started: string[] = [];
+      let releaseConnections!: (value: Array<{ id: string; name: string }>) => void;
+      let releaseProfile!: (value: { emailAddress: string; historyId: string }) => void;
+      const concurrent = {
+        ...provider,
+        connections: () => { started.push("connections"); return new Promise<Array<{ id: string; name: string }>>(resolve => { releaseConnections = resolve; }); },
+        profile: () => { started.push("profile"); return new Promise<{ emailAddress: string; historyId: string }>(resolve => { releaseProfile = resolve; }); },
+      };
+      const pending = verifyInvitationSender(concurrent);
+      try {
+        assert.deepEqual(started, ["connections", "profile"], "neither independent lookup waits for the other");
+      } finally {
+        releaseConnections([{ id: "controlled-invitation-gmail", name: "synthetic" }]);
+        releaseProfile({ emailAddress: SUPPORT_MAILBOX, historyId: "fixture" });
+        await pending;
+      }
+      const repeated: string[] = [];
+      const fresh = { ...provider,
+        connections: async () => { repeated.push("connections"); return provider.connections(); },
+        profile: async () => { repeated.push("profile"); return provider.profile(); },
+      };
+      await verifyInvitationSender(fresh);
+      await verifyInvitationSender(fresh);
+      assert.deepEqual(repeated, ["connections", "profile", "connections", "profile"]);
+      const connectionError = new Error("Synthetic connection failure");
+      await assert.rejects(verifyInvitationSender({ ...provider,
+        connections: async () => { throw connectionError; },
+        profile: async () => { throw new Error("Synthetic profile failure"); },
+      }), error => error === connectionError, "both rejected reads are consumed; binding error keeps precedence");
+      await assert.rejects(verifyInvitationSender({ ...provider,
+        connections: async () => [{ id: "changed-binding", name: "synthetic" }],
+        profile: async () => { throw new Error("Synthetic profile failure"); },
+      }), { code: "CONNECTION_CHANGED" });
+      assert.equal(sends, 0);
+    });
     await t.test("missing setup, wrong bindings, wrong sender and disabled feature fail closed", async () => {
       assert.equal((await invitationOnlyReadiness(provider)).ready, true);
       const wrong = { ...provider, profile: async () => ({ emailAddress: "other@example.test", historyId: "fixture" }) };
@@ -109,6 +145,21 @@ test("approved production invitation delivery works while every general outbound
       assert.equal(sends, 2);
       assert.equal((await pool.query("SELECT count(*)::int AS count FROM delivery_operations WHERE state='review'")).rows[0].count, 1);
       assert.equal((await db.select().from(platformInvitations).where(eq(platformInvitations.id, uncertain.id)))[0].deliveryStatus, "uncertain");
+    });
+    await t.test("binding changes at the final dispatch boundary still prevent every provider send", async () => {
+      const before = sends;
+      let checks = 0;
+      const changingProvider = { ...provider, connections: async () => [
+        { id: ++checks === 1 ? "controlled-invitation-gmail" : "changed-binding", name: "synthetic" },
+      ] };
+      mock.method(invitationDelivery, "send", (row: any, token: string) => actualSend(row, token, changingProvider));
+      const guarded = await savePlatformInvitation(actor, {
+        fullName: "Guarded invitation", email: "guarded-invitee@u-storage.com.mx", roleSlug: selected.slug,
+      });
+      const result = await sendPlatformInvitation(actor, guarded.id, guarded.version);
+      assert.equal(checks, 2, "metadata is fetched again immediately before irreversible dispatch");
+      assert.notEqual(result.deliveryStatus, "provider_accepted");
+      assert.equal(sends, before, "no write is attempted after binding changes");
     });
   } finally {
     mock.restoreAll();
