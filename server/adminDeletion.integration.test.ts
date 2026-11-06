@@ -65,6 +65,7 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
   const count = async (table: string) => Number((await db.execute(sql.raw(`SELECT count(*) AS n FROM "${table}"`))).rows[0].n);
   try {
     await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+    await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
     for (const id of ["sa", "other-sa", "ordinary-admin", "client", "inactive-sa", "target"]) await newUser(id);
     await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('sa','admin'),('other-sa','super_admin'),('ordinary-admin','admin'),('client','client'),('inactive-sa','admin'),('target','client')`);
     await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin,can_manage_admins)
@@ -204,11 +205,21 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
     });
     await t.test("deleting a quote removes its owned data, retains immutable audit, and unlocks company deletion", async () => {
       await db.execute(sql`INSERT INTO quote_audit_events(quote_id,event_type,actor_type) VALUES('linked','synthetic.audit','system')`);
+      await db.execute(sql`INSERT INTO quote_activity_log(id,quote_id,action_type,description,actor_id,created_at)
+        VALUES('routed-history-activity','linked','quote_submitted','Synthetic submission','sa','2026-11-01 12:34:56.123456')`);
+      await db.execute(sql`INSERT INTO quote_status_history(id,quote_id,to_status,actor_id,created_at)
+        VALUES('routed-history-status','linked','pending','sa','2026-11-01 12:34:56.654321')`);
+      const history = async () => (await db.execute(sql`SELECT to_jsonb(h)::text evidence FROM quote_activity_log h WHERE quote_id='linked'
+        UNION ALL SELECT to_jsonb(h)::text FROM quote_status_history h WHERE quote_id='linked' ORDER BY evidence`)).rows;
+      const originalHistory = await history();
       const beforeAudit = await count("quote_audit_events");
       const p = await preview("quotes", "linked");
       assert.ok(p.affected.some(row => row.table === "inventory_items" && row.count === 1));
+      assert.ok(!p.affected.some(row => ["quote_activity_log", "quote_status_history"].includes(row.table)));
+      assert.equal((await remove(p, "ordinary-admin")).status, 403);
       const deleted = await remove(p);
       assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+      assert.deepEqual(await history(), originalHistory);
       assert.equal(await count("quotes"), 0);
       assert.equal(await count("inventory_items"), 0);
       assert.ok(await count("quote_audit_events") >= beforeAudit);

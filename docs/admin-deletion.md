@@ -1,5 +1,11 @@
 # Superadmin cleanup controls
 
+**Retained-history transition:** see
+[`retained-quote-reference-rollout.md`](retained-quote-reference-rollout.md).
+Ordinary quote activity/status is retained in place, not a deletable child.
+The reviewed reference/guard transition is a precise schema prerequisite;
+source completion does not establish managed-development or published readiness.
+
 The owner requested permanent deletion of production test quotes, users and
 companies. No production record is deleted as part of implementing this feature.
 
@@ -286,7 +292,8 @@ effects; every other populated foreign key remains blocked.
 | Business → participation review, document events, vehicle schedule events or assignment/reservation history | Keep blocked unless an existing approved policy explicitly allows the reference | No new cascade | Protected/review-required evidence; use canonical business/quote detail when known |
 | User/mover → ratings, rating requests, document-requirement events or payment configuration | Existing retention/review blockers remain; known quote-linked evaluations lead to their folio | None | Evaluations, requirement history and payment configuration |
 | Both-classified business + compatibility mover profile | One canonical target, same ownership prerequisites | Existing company deletion applies to both client and partner capabilities and linked profile | Member accounts; protected history |
-| Eligible quote → inventory, quote services/add-ons, invitations/bids, status/activity, intake attachments, guest capture, calculations/documents | Any financial/operational or unknown descendants block first | Existing owned-record deletion | Immutable audit/idempotency history |
+| Eligible quote → inventory, quote services/add-ons, invitations/bids, intake attachments, guest capture, calculations/documents | Any financial/operational, installed bid-history guard or unknown descendants block first | Existing owned-record deletion | Immutable audit/idempotency history |
+| Eligible quote → status/activity | Verified retained-reference schema required, not a generic ordinary-history hold | None; history rows are never deleted, nulled or rewritten | Original rows, IDs, timestamps, attribution, quote IDs and stable original identity |
 | Quote → pending notifications / unattempted pending or held CRM | In-flight, attempted, ambiguous or review states block | Remove only eligible pending work with the quote | Uncertain deliveries require review, not retry/erasure |
 | Quote → receipts, finance events, payment windows, offers, charges, cancellation/refund or operational services; confirmed commercial commitment | Always blocks deletion | None | Financial, sent-offer and operational history |
 | Allowlisted nullable conversations, WhatsApp/support links or user-attribution configuration/history | Other blockers still apply | Unlink only the approved nullable column | Historical record/content |
@@ -337,7 +344,7 @@ is safe to reconcile as absent. No real Clerk account was removed during tests.
 
 ## Schema and publishing
 
-The only new table is `admin_deletion_operations`, with soft references and a
+The original cleanup table is `admin_deletion_operations`, with soft references and a
 unique `(kind, target_id)` index for audit/recovery. It is excluded from reusable
 launch exports. The additive migration is
 `migrations/admin_deletion_operations.sql`.

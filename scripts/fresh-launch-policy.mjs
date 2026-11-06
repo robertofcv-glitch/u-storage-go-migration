@@ -33,7 +33,7 @@ export const excludeTables = [
   "partner_crews", "partner_documents", "partner_operating_schedules", "partner_status_history",
   "mover_lifecycle_events", "mover_document_waiver_events", "mover_document_policies", "mover_incident_events",
   "partner_vehicles", "password_reset_tokens", "quote_activity_log",
-  "quote_audit_events", "quote_business_actions", "quote_cancellation_authorizations", "quote_service_completions", "assisted_draft_closures",
+  "quote_audit_events", "quote_business_actions", "quote_cancellation_authorizations", "quote_service_completions", "assisted_draft_closures", "quote_history_references",
   "quote_payment_receipts", "quote_finance_events", "quote_offer_payment_windows",
   "quote_followup_attempts", "quote_reminder_intents", "quote_cancellations", "quote_refunds",
   "quote_additional_charges", "quote_additional_charge_receipts",

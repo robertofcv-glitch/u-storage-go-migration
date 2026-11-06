@@ -144,6 +144,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   };
   const translatedBlocker = (code: string) => {
     const known: Record<string, [string, string]> = {
+      QUOTE_HISTORY_RETENTION_NOT_READY: ["Falta instalar y verificar la transición de referencias retenidas de cotización. No confirmes la eliminación; publicar solo el código no instala todas las protecciones.",
+        "The retained quote-reference transition must be installed and verified. Do not confirm deletion; publishing code alone does not install all safeguards."],
       LINKED_QUOTES: ["Revisa las cotizaciones vinculadas; elimina por separado solo las elegibles. Conserva el historial protegido.", "Review linked quotes; separately delete only eligible ones. Retain protected history."],
       OWNED_COMPANIES: ["Primero elimina o reasigna las empresas de este usuario.", "Delete or reassign this user's companies first."],
       SELF_DELETION_DENIED: ["No puedes eliminar tu propia cuenta.", "You cannot delete your own account."],

@@ -48,6 +48,7 @@
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
 - [Public quote allowances](public-quote-limit-policy.md) — internal assisted work is separate from public quotas; customer sign-in policy and global safety remain independent.
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.
+- [Quote history retention](quote-history-retention.md) — ordinary activity stays intact; reserve original identities and stage custom guards before managed FK changes.
 - [Runtime brand assets](runtime-brand-assets.md) — generated build output can hide absent source assets; verify tracked files and final deletions.
 - [Dashboard navigation boundaries](dashboard-shell-boundaries.md) — persistent shells are not stale authorization; context changes retire data and reset forms deliberately.
 - [Opportunity attribution](opportunity-attribution-policy.md) — use event-time actor evidence; missing identity is not automation, and verifying an earlier send is not sending it.

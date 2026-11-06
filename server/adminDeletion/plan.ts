@@ -7,11 +7,12 @@ import { logEvent } from "../privateLogging";
 import { bilingual, describeRelationship, relationshipReason, quoteReference } from "./relationships";
 import { companyDeletionIdentity } from "./companyIdentity";
 import { deletionSnapshotReader } from "./snapshots";
+import { quoteHistoryRetentionReady, retainedQuoteHistory } from "./historyRetention";
 
 export type Edge = {
   child_schema: string; child_table: string; child_column: string;
   parent_schema: string; parent_table: string; parent_column: string;
-  nullable: boolean; key_count: number;
+  nullable: boolean; key_count: number; delete_action: string;
 };
 type Action = { schema: string; table: string; scope: string; column?: string };
 export type DeletionPlan = {
@@ -23,7 +24,7 @@ export async function deletionMetadata(client: PoolClient) {
   const { rows: edges } = await client.query<Edge>(`SELECT
     cn.nspname AS child_schema, c.relname AS child_table, ca.attname AS child_column,
     pn.nspname AS parent_schema, p.relname AS parent_table, pa.attname AS parent_column,
-    NOT ca.attnotnull AS nullable, cardinality(f.conkey) AS key_count
+    NOT ca.attnotnull AS nullable, cardinality(f.conkey) AS key_count, f.confdeltype AS delete_action
     FROM pg_constraint f JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace cn ON cn.oid=c.relnamespace
     JOIN pg_class p ON p.oid=f.confrelid JOIN pg_namespace pn ON pn.oid=p.relnamespace
     JOIN pg_attribute ca ON ca.attrelid=c.oid AND ca.attnum=f.conkey[1]
@@ -59,6 +60,11 @@ export async function lockDeletionTables(client: PoolClient, kind: DeletionKind,
   }
   for (const table of financialQuoteTables)
     if (columns.has(`${table}.quote_id`)) locks.add(tableSql("public", table));
+  if (kind === "quotes") {
+    for (const table of retainedQuoteHistory)
+      if (columns.has(`${table}.quote_id`)) locks.add(tableSql("public", table));
+    if (columns.has("quote_history_references.id")) locks.add(tableSql("public", "quote_history_references"));
+  }
   await client.query(`LOCK TABLE ${[...locks].sort().join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
 }
 
@@ -73,8 +79,11 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
   const deletes: Action[] = [], unlinks: Action[] = [];
   const snapshots: unknown[] = [];
   const dependencies: NonNullable<DeletionPreview["dependencies"]> = [];
+  const { rows: [bidGuard] } = kind === "quotes" ? await client.query(`SELECT EXISTS(SELECT 1 FROM pg_trigger
+    WHERE tgrelid=to_regclass('public.quote_bids') AND tgname='sourcing_bid_guard'
+      AND tgenabled <> 'D') AS installed`) : { rows: [{ installed: false }] };
   const describe = async (schema: string, name: string, scope: string, column: string,
-    action: "block" | "delete" | "unlink", count: number) => {
+    action: "block" | "delete" | "unlink" | "retain", count: number) => {
     dependencies.push(await describeRelationship(client, schema, name, scope, id, column, action, count, columns));
   };
   const roots = new Set([table, ...(kind === "companies" ? ["mover_profiles"] : [])]);
@@ -104,11 +113,18 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     for (const { edge, childScope } of children) {
       const n = await stats(edge.child_schema, edge.child_table, childScope);
       if (!n) continue;
+      // On the old schema these are still root children. Report the precise
+      // transition prerequisite below, never a DELETE or generic history hold.
+      if (kind === "quotes" && edge.child_schema === "public" &&
+          retainedQuoteHistory.some(t => t === edge.child_table) &&
+          edge.child_column === "quote_id" && edge.parent_table === "quotes" &&
+          edge.parent_column === "id" && edge.key_count === 1) continue;
       const quoteExpression = quoteReference(edge.child_table, columns);
       if (edge.child_schema === "public" && edge.child_table !== "quotes" && quoteExpression)
         quoteScopes.push(`q.id IN (SELECT ${quoteExpression} FROM ${ident(edge.child_table)} WHERE ${childScope})`);
-      const action = referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable,
-        edge.parent_schema, edge.parent_table, edge.parent_column);
+      const action = kind === "quotes" && bidGuard.installed && edge.child_schema === "public" && edge.child_table === "quote_bids"
+        ? "block" : referenceAction(kind, edge.child_schema, edge.child_table, edge.child_column, edge.nullable,
+          edge.parent_schema, edge.parent_table, edge.parent_column);
       if (edge.key_count !== 1 || action === "block") {
         blockers.push({ code: edge.child_table === "initial_admin_claims" ? "INITIAL_ADMIN_PROTECTED" : "RELATED_RECORDS",
           table: edge.child_table, count: n });
@@ -215,6 +231,24 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     if (privileged.protected) blockers.unshift({ code: "SUPERADMIN_PROTECTED" });
   }
   if (kind === "quotes") {
+    const retentionReady = await quoteHistoryRetentionReady(client);
+    snapshots.push(["history-retention-ready", retentionReady]);
+    if (!retentionReady) blockers.unshift({ code: "QUOTE_HISTORY_RETENTION_NOT_READY" });
+    if (retentionReady) {
+      const n = await stats("public", "quote_history_references", "id=$1");
+      if (n !== 1) blockers.unshift({ code: "QUOTE_HISTORY_RETENTION_NOT_READY" });
+    }
+    for (const name of retainedQuoteHistory) {
+      if (!columns.has(`${name}.quote_id`)) {
+        blockers.unshift({ code: "QUOTE_HISTORY_RETENTION_NOT_READY", table: name });
+        continue;
+      }
+      const n = await stats("public", name, "quote_id=$1");
+      if (n) await describe("public", name, "quote_id=$1", "quote_id", "retain", n);
+    }
+    // Bidding's installed trigger rejects every bid DELETE, even without a
+    // declared round FK. Do not advertise such children as disposable.
+    snapshots.push(["sourcing-bid-delete-guard", bidGuard.installed]);
     if (columns.has("pre_quote_notifications.state")) {
       const n = await stats("public", "pre_quote_notifications", "quote_id=$1 AND state IN ('sending','review','ambiguous')");
       if (n) blockers.unshift({ code: "DELIVERY_REQUIRES_REVIEW", table: "pre_quote_notifications", count: n });
@@ -238,7 +272,8 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       for (const name of ["inventory_items", "quote_services", "quote_add_ons"]) {
         if (!columns.has(`${name}.quote_id`)) continue;
         const n = await stats("public", name, "quote_id=$1");
-        if (n) blockers.unshift({ code: "FINANCIAL_OR_OPERATIONAL_HISTORY", table: name, count: n });
+       if (n && !blockers.some(b => b.table === name))
+         blockers.unshift({ code: "FINANCIAL_OR_OPERATIONAL_HISTORY", table: name, count: n });
       }
     }
     await snapshotReader.load(financialQuoteTables.filter(name => columns.has(`${name}.quote_id`))

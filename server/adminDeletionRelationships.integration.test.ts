@@ -13,6 +13,8 @@ test("dependency warnings follow actual reviewed ownership transfer, memberships
   // This suite exercises the pre-existing account-management writer, not the
   // global read-only launch. The original deletion suite separately checks that boundary.
   const migration = await readFile("migrations/0003_generalized_companies.sql", "utf8");
+  await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
   await db.execute(sql.raw(migration.slice(migration.indexOf("CREATE OR REPLACE FUNCTION sync_legacy_partner_membership_to_generalized"))));
   await db.execute(sql`INSERT INTO users(id,email,full_name) VALUES
     ('operator','operator@example.test','Synthetic Operator'),

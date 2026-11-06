@@ -139,7 +139,10 @@ export class AdminDeletionService {
           const operationId = randomUUID();
           await client.query(`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)
             VALUES($1,$2,$3,$4,'completed',$5,$6)`, [operationId, kind, id, actor.id, input.reason.trim(),
-            JSON.stringify({ affected: plan.preview.affected })]);
+            JSON.stringify({ affected: plan.preview.affected, evidenceDigest: plan.digest,
+              retained: plan.preview.dependencies?.filter(entry => entry.disposition === "retain")
+                .map(entry => ({ key: entry.key, count: entry.count })),
+              ...(kind === "quotes" ? { originalQuoteReference: plan.root.quote_number || id } : {}) })]);
           await applyDeletionPlan(client, plan);
           return { completed: true as const };
         }

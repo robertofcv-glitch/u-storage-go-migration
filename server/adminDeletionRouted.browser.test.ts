@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
@@ -46,6 +46,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   let quoteFailureCode = "";
   let ownership = false, transferred = false, expandedEvidence = false;
   let prospectMode = false, prospectId = "";
+  let historyMode = false;
   const writes: string[] = [], reads: string[] = [], errors: string[] = [];
   const user = { id: "u", fullName: "Synthetic User", email: "user@example.test", userType: "client", isActive: true, roles: [], memberships: [], createdAt: "2026-01-01" };
   const company = { id: "c", name: "Synthetic Company", classification: "client", isActive: true, memberships: [], createdAt: "2026-01-01" };
@@ -63,6 +64,11 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (p === "/__fixture/provider-session") return send({ isLoaded: true, isSignedIn: true, sessionId: "cleanup-session" });
     if (!p.startsWith("/api/")) return route.continue();
     reads.push(p);
+    if (historyMode && (p === "/api/admin/deletion-capabilities" || p.startsWith("/api/admin/deletions/"))) {
+      const response = await route.fetch();
+      if (method === "DELETE" && response.ok()) removed.add("q");
+      return route.fulfill({ response });
+    }
     // Use the real router/service/database for this journey, not a canned preview.
     if (prospectMode && (p === "/api/admin/deletion-capabilities" || p.startsWith("/api/admin/deletions/")))
       return route.continue();
@@ -204,6 +210,48 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE target_id=${prospectId}`)).rows[0].state, "completed");
     }
     prospectMode = false;
+    // Actual quote page + dialog + router/service + real installed guards.
+    // Auth/provider state is synthetic; the history preview/delete is not.
+    for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql",
+      "0020_quote_finance.sql", "0022_assisted_draft_closure.sql", "0063_commercial_outcomes.sql",
+      "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"]) {
+      await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
+    }
+    await db.execute(sql`INSERT INTO quotes(id,quote_number,from_address,to_address,home_size,service_mode)
+      VALUES('q','CLEAN-001','Synthetic origin','Synthetic destination','studio','general_move')`);
+    await db.execute(sql`INSERT INTO quote_activity_log(id,quote_id,action_type,description,actor_id,created_at)
+      VALUES('browser-retained-activity','q','quote_submitted','Synthetic submission','sa','2026-11-01 12:34:56.123456')`);
+    await db.execute(sql`INSERT INTO quote_status_history(id,quote_id,to_status,actor_id,created_at)
+      VALUES('browser-retained-status','q','pending','sa','2026-11-01 12:34:56.654321')`);
+    const historyRows = async () => (await db.execute(sql`SELECT to_jsonb(h)::text evidence FROM quote_activity_log h WHERE quote_id='q'
+      UNION ALL SELECT to_jsonb(h)::text FROM quote_status_history h WHERE quote_id='q' ORDER BY evidence`)).rows;
+    const originalHistory = await historyRows();
+    historyMode = true;
+    removed = new Set();
+    await go("/admin/dashboard/quotes/q", "es");
+    await action().click();
+    await dialog().getByText(/Falta instalar y verificar la transición/).waitFor();
+    assert.equal(await confirm().isDisabled(), true);
+    await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
+    const refreshedResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/admin/deletions/quotes/q" && response.request().method() === "GET");
+    await dialog().getByRole("button", { name: "Actualizar vista previa" }).click();
+    assert.equal((await (await refreshedResponse).json()).canDelete, true);
+    await dialog().getByText("La eliminación está bloqueada. Revisa primero las relaciones indicadas.", { exact: true }).waitFor({ state: "hidden" });
+    const retainedSection = dialog().getByRole("heading", { name: "Se conservará", exact: true }).locator("..");
+    await retainedSection.getByText("Actividad de cotización · 1", { exact: true }).waitFor();
+    await retainedSection.getByText("Estados de cotización · 1", { exact: true }).waitFor();
+    await retainedSection.scrollIntoViewIfNeeded();
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/retained-quote-history-es.jpg" });
+    await fill("CLEAN-001");
+    await confirm().click();
+    await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
+    assert.equal((await db.execute(sql`SELECT id FROM quotes WHERE id='q'`)).rows.length, 0);
+    assert.deepEqual(await historyRows(), originalHistory);
+    assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE kind='quotes' AND target_id='q'`)).rows[0].state, "completed");
+    historyMode = false;
+    removed = new Set();
     // Both actual quote entry points, both languages, desktop and phone.
     for (const lang of ["en", "es"]) {
       await page.setViewportSize({ width: lang === "en" ? 1280 : 390, height: 844 });

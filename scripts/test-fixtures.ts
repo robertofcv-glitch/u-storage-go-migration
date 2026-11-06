@@ -1,9 +1,25 @@
 import { db, pool } from "../server/db";
 import { truckTypes, ustorageBranches, ustorageSettings, platformRoles, platformRoleModules, cityServiceCoverage } from "../shared/schema";
 import { PLATFORM_ROLE_PERMISSIONS } from "../shared/platformAdmin";
+import { readFile } from "node:fs/promises";
+import { sql } from "drizzle-orm";
 
 // Synthetic fixtures only. Never import customer backups or run application seeds.
 try {
+  // ORM-created fixtures need the same ID reservation on new quotes as the
+  // reviewed transition. Full immutable/history guards remain explicit in
+  // guard suites; this does not pretend ORM export installs business guards.
+  const retention = await readFile("migrations/0076_retained_quote_references.sql", "utf8");
+  const identityFunction = retention.match(/CREATE OR REPLACE FUNCTION guard_quote_history_reference\(\)[\s\S]*?END \$\$;/)?.[0];
+  if (!identityFunction) throw new Error("Missing retained identity fixture definition");
+  const hasIdentityTable = (await db.execute(sql`SELECT to_regclass('public.quote_history_references') IS NOT NULL AS present`)).rows[0].present;
+  // A long-running runner may have exported the explicitly old schema before
+  // this source transition. Old root-FK fixtures need no identity trigger.
+  if (hasIdentityTable) {
+    await db.execute(sql.raw(identityFunction));
+    await db.execute(sql`CREATE TRIGGER retained_quote_identity BEFORE INSERT OR UPDATE OF id ON quotes
+      FOR EACH ROW EXECUTE FUNCTION guard_quote_history_reference()`);
+  }
   if (process.env.ISOLATED_FIXTURE_PROFILE !== "missing-platform-roles") {
     const roles = await db.insert(platformRoles).values(
       Object.keys(PLATFORM_ROLE_PERMISSIONS).map(slug => ({

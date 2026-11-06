@@ -126,7 +126,9 @@ export async function describeRelationship(client: PoolClient, schema: string, t
       `Populated reference without an approved policy (${schema}.${table}.${column}). No known destination; request schema review.`)
       : disposition === "block" ? bilingual("Debe resolverse antes. Si es historial protegido, consérvalo; no lo borres para desbloquear.",
         "Must be resolved first. If this is protected history, retain it; do not erase it to unblock deletion.")
-      : disposition === "unlink" ? bilingual("Se conserva el registro y se quita únicamente este vínculo.",
+       : disposition === "retain" ? bilingual("Se conserva íntegro, con su identificador, fecha, autor y referencia original de cotización. No se elimina ni se desvincula.",
+         "Retained unchanged, including its ID, timestamp, author and original quote reference. Not deleted or unlinked.")
+       : disposition === "unlink" ? bilingual("Se conserva el registro y se quita únicamente este vínculo.",
         "The record remains; only this association is removed.")
       : bilingual("Se elimina únicamente este registro dependiente; las cuentas de miembros y sus empresas no se eliminan.",
         "Only this dependent record is deleted; member accounts and their businesses are not deleted."),

@@ -1061,9 +1061,18 @@ export const quoteBids = pgTable("quote_bids", {
 }, t => [uniqueIndex("sourcing_round_bid").on(t.roundId, t.moverProfileId).where(sql`${t.roundId} IS NOT NULL`)]);
 
 // Quote status history - audit trail
+// Stable identities survive eligible quote cleanup. Inserts still require a
+// live quote via the reviewed retained-reference migration's database guards.
+export const quoteHistoryReferences = pgTable("quote_history_references", {
+  id: varchar("id").primaryKey(),
+  quoteNumber: text("quote_number"),
+  quoteCreatedAt: timestamp("quote_created_at"),
+  retainedAt: timestamp("retained_at").notNull().defaultNow(),
+});
+
 export const quoteStatusHistory = pgTable("quote_status_history", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  quoteId: varchar("quote_id").notNull().references(() => quotes.id),
+  quoteId: varchar("quote_id").notNull().references(() => quoteHistoryReferences.id, { onDelete: "restrict" }),
   fromStatus: text("from_status"),
   toStatus: text("to_status").notNull(),
   actorType: text("actor_type"), // 'admin', 'mover', 'client', 'system'
@@ -1075,7 +1084,7 @@ export const quoteStatusHistory = pgTable("quote_status_history", {
 // Quote activity log - comprehensive tracking of all quote changes
 export const quoteActivityLog = pgTable("quote_activity_log", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: 'cascade' }),
+  quoteId: varchar("quote_id").notNull().references(() => quoteHistoryReferences.id, { onDelete: "restrict" }),
   actionType: text("action_type").notNull(), // Stable event key; legacy action keys remain supported.
   actorType: text("actor_type"), // 'admin', 'mover', 'client', 'system'
   actorId: varchar("actor_id"),
@@ -1915,6 +1924,10 @@ export const quoteBidsRelations = relations(quoteBids, ({ one }) => ({
 }));
 
 export const quoteStatusHistoryRelations = relations(quoteStatusHistory, ({ one }) => ({
+  retainedQuote: one(quoteHistoryReferences, {
+    fields: [quoteStatusHistory.quoteId],
+    references: [quoteHistoryReferences.id],
+  }),
   quote: one(quotes, {
     fields: [quoteStatusHistory.quoteId],
     references: [quotes.id],
@@ -1922,6 +1935,10 @@ export const quoteStatusHistoryRelations = relations(quoteStatusHistory, ({ one 
 }));
 
 export const quoteActivityLogRelations = relations(quoteActivityLog, ({ one }) => ({
+  retainedQuote: one(quoteHistoryReferences, {
+    fields: [quoteActivityLog.quoteId],
+    references: [quoteHistoryReferences.id],
+  }),
   quote: one(quotes, {
     fields: [quoteActivityLog.quoteId],
     references: [quotes.id],
