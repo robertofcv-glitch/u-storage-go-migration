@@ -1,5 +1,11 @@
--- Reviewed transition; disposable rehearsal / separately approved installation only.
--- Never run at application startup or in a deployment hook.
+-- Retained quote-history transition. Owner-approved (2026-11-05) for automatic
+-- installation at application startup, only when the readiness check fails
+-- (server/adminDeletion/historyRetentionInstall.ts). Idempotent and atomic.
+-- History keeps a soft quote_id: the old FK to quotes is removed and NOT
+-- replaced by a managed FK. Publish diffs the development schema against
+-- production before the new app starts, so a managed FK to a not-yet-populated
+-- identity table would fail validation and block publishing. Identity is
+-- enforced by the guard triggers below (live quote on insert, immutable rows).
 BEGIN;
 LOCK TABLE quotes, quote_activity_log, quote_status_history IN SHARE ROW EXCLUSIVE MODE;
 CREATE TABLE IF NOT EXISTS quote_history_references (
@@ -59,17 +65,14 @@ CREATE TRIGGER retained_quote_identity BEFORE INSERT OR UPDATE OF id ON quotes
  FOR EACH ROW EXECUTE FUNCTION guard_quote_history_reference();
 DO $$ DECLARE t text; f record; BEGIN
   FOREACH t IN ARRAY ARRAY['quote_activity_log','quote_status_history'] LOOP
-    -- Replace only the reviewed single-column quote_id -> quotes.id edge.
+    -- Remove only the reviewed single-column quote_id -> quotes.id (or the
+    -- earlier retained-reference) edge; identity is trigger-enforced.
     FOR f IN SELECT c.conname FROM pg_constraint c
       WHERE c.contype='f' AND c.conrelid=to_regclass('public.'||t)
       AND c.confrelid IN ('public.quotes'::regclass,'public.quote_history_references'::regclass)
       AND c.conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=c.conrelid AND attname='quote_id')]::smallint[]
       AND c.confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=c.confrelid AND attname='id')]::smallint[]
     LOOP EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I',t,f.conname); END LOOP;
-    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.'||t)
-      AND conname=t||'_retained_quote_fk') THEN
-      EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY(quote_id) REFERENCES public.quote_history_references(id) ON DELETE RESTRICT',t,t||'_retained_quote_fk');
-    END IF;
     EXECUTE format('DROP TRIGGER IF EXISTS retained_history_live_quote ON public.%I',t);
     EXECUTE format('CREATE TRIGGER retained_history_live_quote BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION guard_quote_history_reference()',t);
     -- Preserve the existing commercial append-only trigger, not a bypass.

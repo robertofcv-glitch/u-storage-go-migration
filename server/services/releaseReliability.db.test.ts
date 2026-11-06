@@ -175,6 +175,60 @@ test("CRM release is payload-bound, default-deny and credential-independent", as
   assert.ok(!(await storage.getDeliverableCrmOutboxEntries(100, true)).some(r => r.id === entry.id));
 });
 
+test("CRM worker claims a row before the provider call; revocation or deletion cannot unclaim or resend it", async () => {
+  const { createCrmOutboxProcessor } = await import("./salesforceService");
+  const schema = await import("@shared/schema");
+  const newEntry = async () => {
+    const [quote] = await db.insert(schema.quotes).values({
+      fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", serviceMode: "general_point_to_point",
+    }).returning();
+    const [entry] = await db.insert(crmOutbox).values({ quoteId: quote.id, partner: "u-storage", payload: { race: quote.id }, status: "dry_run" }).returning();
+    await db.insert(crmReleaseApprovals).values({ outboxId: entry.id, approvedBy: "fixture-owner", evidenceReference: "synthetic-race",
+      approvedPayload: { race: quote.id } });
+    return entry;
+  };
+  // Only this test's rows are deliverable.
+  await db.update(crmReleaseApprovals).set({ revoked: true });
+  const entry = await newEntry();
+  let release!: () => void, entered!: () => void;
+  const reached = new Promise<void>(resolve => { entered = resolve; });
+  let deliveries = 0;
+  const worker = createCrmOutboxProcessor({
+    repository: storage, blocked: () => false,
+    credentials: async () => ({ instanceUrl: "https://synthetic.invalid", accessToken: "synthetic" }) as any,
+    deliver: async () => {
+      deliveries++; entered();
+      await new Promise<void>(resolve => { release = resolve; });
+      return { success: true, retryable: false, externalId: "synthetic-lead" };
+    },
+    update: async () => { throw new Error("unexpected update"); },
+  });
+  const running = worker();
+  await reached;
+  // Paused mid-delivery: the claim is already durable and survives revocation,
+  // which is exactly the attempted dry_run state quote deletion blocks.
+  await db.update(crmReleaseApprovals).set({ revoked: true }).where(eq(crmReleaseApprovals.outboxId, entry.id));
+  const [inFlight] = await db.select().from(crmOutbox).where(eq(crmOutbox.id, entry.id));
+  assert.equal(inFlight.status, "dry_run");
+  assert.equal(inFlight.attempts, 1);
+  release();
+  assert.equal((await running).sent, 1);
+  const [settled] = await db.select().from(crmOutbox).where(eq(crmOutbox.id, entry.id));
+  assert.equal(settled.status, "sent");
+  // Selected, then deleted (or revoked) before the claim: never delivered.
+  const gone = await newEntry();
+  const [selected] = await storage.getDeliverableCrmOutboxEntries(1, true);
+  assert.equal(selected.id, gone.id);
+  await db.delete(crmOutbox).where(eq(crmOutbox.id, gone.id));
+  assert.equal(await storage.claimCrmOutboxEntry(selected), null);
+  const revoked = await newEntry();
+  const [selectedAgain] = await storage.getDeliverableCrmOutboxEntries(1, true);
+  assert.equal(selectedAgain.id, revoked.id);
+  await db.update(crmReleaseApprovals).set({ revoked: true }).where(eq(crmReleaseApprovals.outboxId, revoked.id));
+  assert.equal(await storage.claimCrmOutboxEntry(selectedAgain), null);
+  assert.equal(deliveries, 1);
+});
+
 test("membership partial indexes enforce every intended identity while permitting null identities", async () => {
   const schema = await import("@shared/schema");
   const [user] = await db.insert(schema.users).values({ email: `${randomUUID()}@example.test` }).returning();

@@ -1,5 +1,34 @@
 # Retained quote references: bounded rollout
 
+## Current approach (owner decision, 2026-11-05)
+
+The owner chose automatic installation that keeps all history, instead of a
+separately approved manual rollout. This supersedes the manual-approval and
+`quote_history_references` foreign-key steps described further below, which
+are kept as historical context.
+
+- At startup, `ensureQuoteHistoryRetention()` (server/adminDeletion/historyRetentionInstall.ts)
+  runs the readiness check. If it fails, the app runs
+  `migrations/0076_retained_quote_references.sql` once, under an advisory lock
+  (autoscale instances serialize), with `lock_timeout` 5s and
+  `statement_timeout` 120s. The migration is a single transaction. Any error
+  rolls back and logs `admin.history_retention_install` `failed`, and quote
+  deletion stays blocked with its explicit message. It is retried on the next start.
+- History rows (`quote_activity_log`, `quote_status_history`) are never deleted
+  or rewritten. Their `quote_id` becomes a **trigger-guarded soft reference**:
+  the old FK to `quotes` is dropped and **no** managed FK to
+  `quote_history_references` is added. Publish compares the development schema
+  with production before the new app starts, so an FK to a still-empty identity
+  table would fail validation and block publishing. Identity is enforced by the
+  live-quote insert guard and the immutable identity/history triggers.
+- Expected Publish schema diff: create `quote_history_references` and drop the
+  two old history → quotes foreign keys. Nothing else in this area.
+- Verified: disposable old-layout fixtures (concurrent installers → one
+  `installed`, one `ready`; later start `ready`; history unchanged after an
+  eligible deletion) and the local launch preview database after a restart.
+  Production is **not** verified until the owner republishes and an eligible
+  quote deletion succeeds.
+
 ## Status and incident evidence
 
 Source/test work is not production recovery. No real quote was deleted, no

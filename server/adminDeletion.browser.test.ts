@@ -183,7 +183,29 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
     await page.locator('[data-delete-kind="companies"] button').click();
     await page.getByRole("dialog").getByText(companyDeletionIdentity("synthetic-companies", null).label, { exact: true }).waitFor();
     assert.equal(await confirmButton.isDisabled(), true);
-    assert.equal(await page.getByRole("dialog").locator("input").isDisabled(), true);
+    {
+      // Blocked previews still accept drafting; only submission is withheld.
+      const blockedDialog = page.getByRole("dialog");
+      const notice = blockedDialog.getByTestId("deletion-blocked-reason");
+      await notice.locator('[data-blocker-kind="record-restrictions"]').waitFor();
+      assert.equal(await notice.locator('[data-blocker-kind="schema-prerequisite"]').count(), 0);
+      const blockedPhrase = companyDeletionIdentity("synthetic-companies", null).confirmationText;
+      for (const [field, text] of [["input", blockedPhrase], ["textarea", "Synthetic blocked cleanup"]] as const) {
+        const control = blockedDialog.locator(field);
+        assert.equal(await control.isEnabled(), true);
+        assert.notEqual(await control.evaluate(el => getComputedStyle(el).cursor), "not-allowed");
+        await control.click();
+        assert.equal(await control.evaluate(el => el === document.activeElement), true);
+        await page.keyboard.type(text);
+        assert.equal(await control.inputValue(), text);
+        assert.equal(await control.getAttribute("aria-describedby"), await notice.getAttribute("id"));
+      }
+      const deletesBefore = deletes.length;
+      assert.equal(await confirmButton.isDisabled(), true);
+      await confirmButton.evaluate((button: HTMLButtonElement) => button.click());
+      await page.waitForTimeout(200);
+      assert.equal(deletes.length, deletesBefore, "a blocked preview never submits DELETE");
+    }
     companyCase = undefined;
     authorized = false;
     const ordinaryResponse = page.waitForResponse(response => response.url().includes("/api/admin/deletion-capabilities"));

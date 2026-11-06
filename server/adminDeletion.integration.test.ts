@@ -400,6 +400,53 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       const blocked = await preview("quotes", "uncertain-email");
       assert.equal(blocked.canDelete, false);
       assert.ok(blocked.blockers.some(b => b.code === "DELIVERY_REQUIRES_REVIEW"));
+      // Settled CRM logs (never sent, delivered, or terminally failed) are not
+      // a reason to keep a test quote; a retry in flight still is.
+      await newQuote("settled-crm");
+      await db.execute(sql`INSERT INTO crm_outbox(partner,quote_id,payload,status,attempts) VALUES
+        ('synthetic','settled-crm','{}','dry_run',0),('synthetic','settled-crm','{}','sent',1),('synthetic','settled-crm','{}','failed',5)`);
+      const settled = await preview("quotes", "settled-crm");
+      assert.equal(settled.canDelete, true, JSON.stringify(settled.blockers));
+      assert.equal((await remove(settled)).status, 200);
+      assert.equal(await count("crm_outbox"), 0);
+      await newQuote("retrying-crm");
+      await db.execute(sql`INSERT INTO crm_outbox(partner,quote_id,payload,status,attempts) VALUES('synthetic','retrying-crm','{}','pending',1)`);
+      const retrying = await preview("quotes", "retrying-crm");
+      assert.equal(retrying.canDelete, false);
+      assert.ok(retrying.blockers.some(b => b.code === "DELIVERY_REQUIRES_REVIEW" && b.table === "crm_outbox"));
+      // A release-approved row is selectable by the CRM worker (in flight), so
+      // deleting its quote could still send the lead afterward: blocked.
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS crm_release_approvals(outbox_id text PRIMARY KEY,approved_by text NOT NULL,
+        evidence_reference text NOT NULL,approved_payload jsonb NOT NULL,approved_at timestamptz NOT NULL DEFAULT now(),revoked boolean NOT NULL DEFAULT false)`);
+      for (const status of ["dry_run", "pending"]) {
+        const quote = `approved-crm-${status}`;
+        await newQuote(quote);
+        await db.execute(sql`INSERT INTO crm_outbox(id,partner,quote_id,payload,status,attempts) VALUES(${quote},'synthetic',${quote},'{}',${status},0)`);
+        await db.execute(sql`INSERT INTO crm_release_approvals(outbox_id,approved_by,evidence_reference,approved_payload) VALUES(${quote},'owner','synthetic','{}')`);
+        const approved = await preview("quotes", quote);
+        assert.equal(approved.canDelete, false, status);
+        assert.ok(approved.blockers.some(b => b.code === "DELIVERY_REQUIRES_REVIEW" && b.table === "crm_outbox"), status);
+        assert.equal((await remove(approved)).body.code, "DELETION_BLOCKED");
+      }
+      // Tie the rule to the worker's actual selection: every row it could pick
+      // up (live or dry-run mode) belongs to a quote whose deletion is blocked.
+      const { storage } = await import("./storage");
+      const selectable = await storage.getDeliverableCrmOutboxEntries(50, true);
+      assert.deepEqual(selectable.map(e => e.quoteId).sort(), ["approved-crm-dry_run", "approved-crm-pending"]);
+      // A revoked approval makes the row unselectable again.
+      await db.execute(sql`UPDATE crm_release_approvals SET revoked=true WHERE outbox_id='approved-crm-dry_run'`);
+      const revoked = await preview("quotes", "approved-crm-dry_run");
+      assert.equal(revoked.canDelete, true, JSON.stringify(revoked.blockers));
+      // An attempted delivery later parked as dry_run (unapproved) is still uncertain.
+      await newQuote("attempted-dry-run");
+      await db.execute(sql`INSERT INTO crm_outbox(partner,quote_id,payload,status,attempts) VALUES('synthetic','attempted-dry-run','{}','dry_run',2)`);
+      const attempted = await preview("quotes", "attempted-dry-run");
+      assert.equal(attempted.canDelete, false);
+      assert.ok(attempted.blockers.some(b => b.code === "DELIVERY_REQUIRES_REVIEW" && b.table === "crm_outbox"));
+
+      // The worker persists attempts>0 (a claim) before any provider call, so an
+      // in-flight row is the attempted state above even if approval is later
+      // revoked; releaseReliability.db.test.ts pauses the real worker to prove it.
     });
     await t.test("financial history blocks deletion even when its reference is deliberately soft", async () => {
       await newQuote("financial");

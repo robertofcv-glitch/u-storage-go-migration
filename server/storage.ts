@@ -677,6 +677,7 @@ export interface IStorage {
   getUnsentCrmOutboxByQuote(quoteId: string): Promise<CrmOutbox | undefined>;
   getDeliverableCrmOutboxEntries(limit: number, includeDryRun: boolean): Promise<CrmOutbox[]>;
   updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>, expectedPayload?: unknown): Promise<CrmOutbox>;
+  claimCrmOutboxEntry(entry: Pick<CrmOutbox, "id" | "payload" | "attempts">): Promise<CrmOutbox | null>;
   getCrmOutboxStats(): Promise<{ pending: number; dryRun: number; sent: number; failed: number }>;
 
   // U-Storage branches
@@ -4866,6 +4867,22 @@ export class DatabaseStorage implements IStorage {
         where a.outbox_id=${crmOutbox.id} and a.approved_payload=${crmOutbox.payload} and not a.revoked)`))
       .orderBy(asc(crmOutbox.createdAt))
       .limit(limit);
+  }
+
+  /** Persist an in-flight attempt before any provider call. The row must still
+   * exist unchanged with an active exact-payload approval; quote deletion
+   * blocks attempted pending/dry_run rows and holds a conflicting table lock,
+   * so a lead is never sent after its quote is deleted. Null means skip. */
+  async claimCrmOutboxEntry(entry: Pick<CrmOutbox, "id" | "payload" | "attempts">): Promise<CrmOutbox | null> {
+    const [claimed] = await db.update(crmOutbox)
+      .set({ attempts: sql`${crmOutbox.attempts} + 1`, updatedAt: new Date() })
+      .where(and(eq(crmOutbox.id, entry.id), eq(crmOutbox.payload, entry.payload),
+        sql`coalesce(${crmOutbox.attempts},0) = ${entry.attempts || 0}`,
+        sql`${crmOutbox.status} in ('pending','dry_run')`,
+        sql`exists(select 1 from crm_release_approvals a
+          where a.outbox_id=${crmOutbox.id} and a.approved_payload=${crmOutbox.payload} and not a.revoked)`))
+      .returning();
+    return claimed ?? null;
   }
 
   async updateCrmOutboxEntry(id: string, data: Partial<CrmOutbox>, expectedPayload?: unknown): Promise<CrmOutbox> {

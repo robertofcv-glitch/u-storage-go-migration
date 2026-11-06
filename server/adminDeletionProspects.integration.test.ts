@@ -5,6 +5,8 @@ import { db, pool } from "./db";
 import { AdminDeletionService } from "./adminDeletion/service";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { referenceAction } from "./adminDeletion/policy";
+import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
+import { readFile } from "node:fs/promises";
 
 test("user-owned prospects use guarded cleanup without widening other deletion policies", async t => {
   process.env.SESSION_SECRET = "synthetic_prospect_cleanup_secret";
@@ -13,6 +15,9 @@ test("user-owned prospects use guarded cleanup without widening other deletion p
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('operator',true)`);
   await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin'),('ordinary','client')`);
   await initializeAdminDeletion();
+  // Same installed history guards as a started application (automatic install).
+  await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
+  assert.equal(await ensureQuoteHistoryRetention(), "installed");
   const calls: string[] = [];
   let providerFailure = false, duringProvider: (() => Promise<void>) | undefined;
   const service = new AdminDeletionService(async subject => {

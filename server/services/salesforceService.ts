@@ -476,7 +476,7 @@ function backoffDelayMs(attempts: number): number {
  * Credentials alone never authorize pending or historical dry-run delivery.
  */
 export function createCrmOutboxProcessor(deps: {
-  repository: Pick<typeof storage, "getDeliverableCrmOutboxEntries" | "updateCrmOutboxEntry" | "getCrmOutboxByQuote">;
+  repository: Pick<typeof storage, "getDeliverableCrmOutboxEntries" | "updateCrmOutboxEntry" | "getCrmOutboxByQuote" | "claimCrmOutboxEntry">;
   credentials: () => Promise<SalesforceCredentials | null>;
   deliver: typeof deliverLead;
   update: typeof deliverLeadUpdate;
@@ -515,9 +515,13 @@ export function createCrmOutboxProcessor(deps: {
         continue;
       }
 
+      // Claim before the provider call: a deleted, changed or revoked row is
+      // skipped, and a claimed row blocks quote deletion until it settles.
+      const claimed = await deps.repository.claimCrmOutboxEntry(entry);
+      if (!claimed) continue;
+      const attempts = claimed.attempts || (entry.attempts || 0) + 1;
       let delivery: DeliveryResult;
       delivery = await deps.deliver(entry.payload as SalesforceLeadPayload, creds!, undefined, entry.quoteId);
-      const attempts = (entry.attempts || 0) + 1;
 
       if (delivery.success) {
         await deps.repository.updateCrmOutboxEntry(entry.id, {

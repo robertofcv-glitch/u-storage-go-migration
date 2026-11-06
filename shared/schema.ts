@@ -1072,7 +1072,8 @@ export const quoteHistoryReferences = pgTable("quote_history_references", {
 
 export const quoteStatusHistory = pgTable("quote_status_history", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  quoteId: varchar("quote_id").notNull().references(() => quoteHistoryReferences.id, { onDelete: "restrict" }),
+  // Trigger-guarded soft reference to quote_history_references (see 0076).
+  quoteId: varchar("quote_id").notNull(),
   fromStatus: text("from_status"),
   toStatus: text("to_status").notNull(),
   actorType: text("actor_type"), // 'admin', 'mover', 'client', 'system'
@@ -1084,7 +1085,8 @@ export const quoteStatusHistory = pgTable("quote_status_history", {
 // Quote activity log - comprehensive tracking of all quote changes
 export const quoteActivityLog = pgTable("quote_activity_log", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  quoteId: varchar("quote_id").notNull().references(() => quoteHistoryReferences.id, { onDelete: "restrict" }),
+  // Trigger-guarded soft reference to quote_history_references (see 0076).
+  quoteId: varchar("quote_id").notNull(),
   actionType: text("action_type").notNull(), // Stable event key; legacy action keys remain supported.
   actorType: text("actor_type"), // 'admin', 'mover', 'client', 'system'
   actorId: varchar("actor_id"),

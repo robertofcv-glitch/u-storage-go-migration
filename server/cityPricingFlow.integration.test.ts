@@ -90,10 +90,13 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     const ok = async (response: Response) => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
     const admin = (await ok(await request("/api/impersonate/current"))).user;
     // Mark this controlled quote as an actual assisted draft before its route save.
+    // Quote IDs are never reused (retained-history identity guard), so the
+    // replacement draft gets a new ID rather than reinserting the deleted one.
     await db.delete(quotes).where(eq(quotes.id, assisted.id));
-    await db.insert(quotes).values({ id: assisted.id, isPartial: true, quoteSessionId: assisted.quoteSessionId,
+    const [draft] = await db.insert(quotes).values({ isPartial: true, quoteSessionId: assisted.quoteSessionId,
       fromAddress: origin, toAddress: assisted.toAddress, homeSize: "medium", serviceMode: "general_point_to_point",
-      createdByAdminId: admin.id, quoteOrigin: "assisted", userId: admin.id });
+      createdByAdminId: admin.id, quoteOrigin: "assisted", userId: admin.id }).returning();
+    Object.assign(assisted, draft);
     const estimateInput = (quote: typeof guest) => ({ items, quoteId: quote.id, quoteSessionId: quote.quoteSessionId,
       fromAddress: origin, toAddress: quote.toAddress, originCity: origin, originCountry: "MX" });
     const before = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(guest), false));

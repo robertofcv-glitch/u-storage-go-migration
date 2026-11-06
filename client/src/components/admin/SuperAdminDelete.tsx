@@ -22,6 +22,9 @@ type SuperAdminDeleteProps = {
 };
 
 type Capabilities = { canDelete: boolean; reason: string };
+// Captured once at the explicit confirmation click: later field edits (which
+// the dialog also prevents while pending) can never change the submitted payload.
+type DeletionPayload = { previewToken: string; confirmation: string; reason: string };
 
 const previewKey = (kind: DeletionKind, id: string, scope: string) => ["admin-deletion-preview", kind, id, scope];
 const identityScope = (sessionId: string | null, data?: CurrentIdentity) => JSON.stringify([
@@ -89,15 +92,15 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     setReason("");
   }, [preview.dataUpdatedAt]);
   const deletion = useMutation({
-    mutationFn: async () => {
-      if (!preview.data?.canDelete || !preview.data.previewToken || !confirmation.trim() || !reason.trim()) {
+    mutationFn: async (payload: DeletionPayload) => {
+      if (!payload.previewToken || !payload.confirmation.trim() || !payload.reason.trim()) {
         throw new Error("invalid-confirmation");
       }
       const response = await fetch(`/api/admin/deletions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ previewToken: preview.data.previewToken, confirmation, reason: reason.trim() }),
+        body: JSON.stringify(payload),
       });
       const result = await readJson<{ deleted: boolean; kind: DeletionKind; id: string }>(response);
       if (result.deleted !== true || result.kind !== kind || result.id !== id) throw new Error("invalid-delete-result");
@@ -144,8 +147,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   };
   const translatedBlocker = (code: string) => {
     const known: Record<string, [string, string]> = {
-      QUOTE_HISTORY_RETENTION_NOT_READY: ["Falta instalar y verificar la transición de referencias retenidas de cotización. No confirmes la eliminación; publicar solo el código no instala todas las protecciones.",
-        "The retained quote-reference transition must be installed and verified. Do not confirm deletion; publishing code alone does not install all safeguards."],
+      QUOTE_HISTORY_RETENTION_NOT_READY: ["La protección que conserva el historial de la cotización todavía no está instalada en la base de datos.",
+        "The safeguard that keeps this quote's history is not installed in the database yet."],
       LINKED_QUOTES: ["Revisa las cotizaciones vinculadas; elimina por separado solo las elegibles. Conserva el historial protegido.", "Review linked quotes; separately delete only eligible ones. Retain protected history."],
       OWNED_COMPANIES: ["Primero elimina o reasigna las empresas de este usuario.", "Delete or reassign this user's companies first."],
       SELF_DELETION_DENIED: ["No puedes eliminar tu propia cuenta.", "You cannot delete your own account."],
@@ -195,6 +198,18 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   const canConfirm = !preview.isError && capabilities.isSuccess && !capabilities.isFetching && !!preview.data?.canDelete && !!preview.data.previewToken && !needsRefresh &&
     confirmation === preview.data.confirmationText && reason.trim().length >= 3 &&
     reason.length <= 240 && !deletion.isPending && !preview.isFetching;
+  // Drafting the confirmation is independent of eligibility; only submission
+  // depends on it. Fields lock solely while a confirmed request is in flight.
+  const fieldsLocked = deletion.isPending;
+  const blockerCodes = preview.data?.blockers.map(blocker => blocker.code) ?? [];
+  const schemaPrerequisite = blockerCodes.includes("QUOTE_HISTORY_RETENTION_NOT_READY");
+  const recordRestrictions = blockerCodes.some(code => code !== "QUOTE_HISTORY_RETENTION_NOT_READY");
+  const blockedNoticeId = `delete-blocked-${kind}-${id}`;
+  const submit = () => {
+    if (!canConfirm || submitting.current || !preview.data) return;
+    submitting.current = true;
+    deletion.mutate({ previewToken: preview.data.previewToken, confirmation, reason: reason.trim() });
+  };
 
   return <>
     <Button
@@ -310,19 +325,30 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
                 : "The sign-in account will be removed; the person can register again afterward."}</p>}
             </div>
 
-            {!preview.data.canDelete && <p className="text-sm font-medium text-destructive">
-              {es ? "La eliminación está bloqueada. Revisa primero las relaciones indicadas." : "Deletion is blocked. Review the linked records above first."}
-            </p>}
+            {!preview.data.canDelete && <div id={blockedNoticeId} data-testid="deletion-blocked-reason"
+              className="space-y-2 rounded-md border border-destructive/40 p-3 text-sm text-destructive">
+              <p className="font-semibold">{es
+                ? "La eliminación está bloqueada en esta vista previa. Puedes escribir la confirmación y el motivo, pero no se podrá eliminar mientras exista el bloqueo."
+                : "Deletion is blocked in this preview. You can type the confirmation and reason, but deletion stays unavailable while the restriction remains."}</p>
+              {schemaPrerequisite && <p data-blocker-kind="schema-prerequisite">{es
+                ? "Requisito de base de datos: la app instala esta protección automáticamente al iniciar. Si este aviso sigue apareciendo después de publicar, la instalación no se completó (revisa los registros del servidor); escribir aquí o actualizar la vista previa no lo resuelve."
+                : "Database prerequisite: the app installs this safeguard automatically when it starts. If this notice remains after publishing, the installation did not complete (check the server logs); typing here or refreshing the preview does not resolve it."}</p>}
+              {recordRestrictions && <p data-blocker-kind="record-restrictions">{es
+                ? "Registros relacionados o protegidos: revisa los bloqueos indicados arriba. Después de resolverlos por separado, actualiza la vista previa y confirma de nuevo."
+                : "Related or protected records: review the restrictions listed above. After resolving them separately, refresh the preview and confirm again."}</p>}
+            </div>}
 
             <div className="space-y-2">
               <Label htmlFor={`delete-confirm-${kind}-${id}`}>{es
                 ? <>Escribe <span className="font-mono break-words">{preview.data.confirmationText}</span> para confirmar</>
                 : <>Type <span className="font-mono break-words">{preview.data.confirmationText}</span> to confirm</>}</Label>
-              <Input id={`delete-confirm-${kind}-${id}`} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" disabled={!preview.data.canDelete} />
+              <Input id={`delete-confirm-${kind}-${id}`} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off"
+                disabled={fieldsLocked} aria-describedby={preview.data.canDelete ? undefined : blockedNoticeId} />
             </div>
             <div className="space-y-2">
               <Label htmlFor={`delete-reason-${kind}-${id}`}>{es ? "Motivo obligatorio para auditoría" : "Reason required for the audit record"}</Label>
-              <Textarea id={`delete-reason-${kind}-${id}`} value={reason} onChange={event => setReason(event.target.value)} rows={3} disabled={!preview.data.canDelete} placeholder={es ? "Describe por qué se elimina este registro…" : "Explain why this record is being deleted…"} />
+              <Textarea id={`delete-reason-${kind}-${id}`} value={reason} onChange={event => setReason(event.target.value)} rows={3}
+                disabled={fieldsLocked} aria-describedby={preview.data.canDelete ? undefined : blockedNoticeId} placeholder={es ? "Describe por qué se elimina este registro…" : "Explain why this record is being deleted…"} />
             </div>
           </div>
         )}
@@ -336,7 +362,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
             type="button"
             variant="destructive"
             disabled={!canConfirm}
-            onClick={() => { if (canConfirm && !submitting.current) { submitting.current = true; deletion.mutate(); } }}
+            aria-describedby={preview.data && !preview.data.canDelete ? blockedNoticeId : undefined}
+            onClick={submit}
           >
             <Trash2 className="mr-2 h-4 w-4" /><span className="min-w-0 [overflow-wrap:anywhere]">{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : (es ? "Eliminar definitivamente" : "Delete permanently")}</span>
           </Button>

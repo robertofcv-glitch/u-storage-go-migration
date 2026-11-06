@@ -65,6 +65,11 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     if (!p.startsWith("/api/")) return route.continue();
     reads.push(p);
     if (historyMode && (p === "/api/admin/deletion-capabilities" || p.startsWith("/api/admin/deletions/"))) {
+      if (method === "DELETE") {
+        writes.push(p);
+        // Hold the real request briefly so the pending state is observable.
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
       const response = await route.fetch();
       if (method === "DELETE" && response.ok()) removed.add("q");
       return route.fulfill({ response });
@@ -230,23 +235,95 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     removed = new Set();
     await go("/admin/dashboard/quotes/q", "es");
     await action().click();
-    await dialog().getByText(/Falta instalar y verificar la transición/).waitFor();
+    await dialog().getByText(/todavía no está instalada en la base de datos/).waitFor();
     assert.equal(await confirm().isDisabled(), true);
+    // Reported journey: the real blocked preview (uninstalled history-retention
+    // prerequisite) must still accept actual mouse/keyboard/clipboard entry.
+    const blockedNotice = dialog().getByTestId("deletion-blocked-reason");
+    await blockedNotice.locator('[data-blocker-kind="schema-prerequisite"]').getByText(/Requisito de base de datos/).waitFor();
+    assert.match(await blockedNotice.innerText(), /actualizar la vista previa no lo resuelve/);
+    assert.equal(await blockedNotice.locator('[data-blocker-kind="record-restrictions"]').count(), 0,
+      "schema prerequisite is not presented as a related-record review");
+    const confirmField = dialog().locator("input"), reasonField = dialog().locator("textarea");
+    for (const control of [confirmField, reasonField]) {
+      assert.equal(await control.isEnabled(), true);
+      assert.notEqual(await control.evaluate(el => getComputedStyle(el).cursor), "not-allowed");
+    }
+    await confirmField.click();
+    assert.equal(await confirmField.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.type("DELETE CLEAN-00");
+    await page.keyboard.type("X");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("1");
+    assert.equal(await confirmField.inputValue(), "DELETE CLEAN-001");
+    await page.keyboard.press("Tab");
+    assert.equal(await reasonField.evaluate(el => el === document.activeElement), true, "keyboard focus reaches the reason");
+    await page.keyboard.type("Synthetic ");
+    await reasonField.click();
+    await page.keyboard.press("End");
+    // Paste: copy from the confirmation field through the real clipboard shortcut.
+    await confirmField.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("ControlOrMeta+C");
+    await reasonField.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("ControlOrMeta+V");
+    assert.equal(await reasonField.inputValue(), "Synthetic DELETE CLEAN-001");
+    assert.equal(await confirmField.inputValue(), "DELETE CLEAN-001");
+    await mkdir("generated-artifacts", { recursive: true });
+    await blockedNotice.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "generated-artifacts/blocked-deletion-field-entry-es.jpg" });
+    const writesWhileBlocked = writes.length;
+    assert.equal(await confirm().isDisabled(), true, "valid text cannot enable a blocked preview");
+    await confirm().evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await page.waitForTimeout(600);
+    assert.equal(writes.length, writesWhileBlocked, "a blocked preview never sends DELETE");
+    assert.equal((await db.execute(sql`SELECT id FROM quotes WHERE id='q'`)).rows.length, 1);
     await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
     const refreshedResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === "/api/admin/deletions/quotes/q" && response.request().method() === "GET");
     await dialog().getByRole("button", { name: "Actualizar vista previa" }).click();
     assert.equal((await (await refreshedResponse).json()).canDelete, true);
-    await dialog().getByText("La eliminación está bloqueada. Revisa primero las relaciones indicadas.", { exact: true }).waitFor({ state: "hidden" });
+    await blockedNotice.waitFor({ state: "hidden" });
+    // Eligibility arrives as a new snapshot: earlier drafts require reconfirmation.
+    assert.equal(await confirmField.inputValue(), "");
+    assert.equal(await reasonField.inputValue(), "");
+    assert.equal(await confirm().isDisabled(), true);
+    // A real stale snapshot (record changed after preview) is rejected by the
+    // service; the dialog requires a refresh and a new confirmation.
+    await confirmField.click();
+    await page.keyboard.type("DELETE CLEAN-001");
+    await reasonField.click();
+    await page.keyboard.type("Synthetic authorized cleanup");
+    await db.execute(sql`UPDATE quotes SET to_address='Synthetic changed destination' WHERE id='q'`);
+    const staleWrites = writes.length;
+    await confirm().click();
+    await dialog().getByRole("alert").getByText(/vista previa venció|cambiaron/).waitFor();
+    assert.equal(writes.length, staleWrites + 1);
+    assert.equal(await confirm().isDisabled(), true, "stale preview cannot be resubmitted");
+    assert.equal((await db.execute(sql`SELECT id FROM quotes WHERE id='q'`)).rows.length, 1);
+    await dialog().getByRole("button", { name: "Actualizar vista previa" }).click();
+    await dialog().getByRole("alert").waitFor({ state: "hidden" });
+    assert.equal(await confirmField.inputValue(), "");
+    assert.equal(await reasonField.inputValue(), "");
     const retainedSection = dialog().getByRole("heading", { name: "Se conservará", exact: true }).locator("..");
     await retainedSection.getByText("Actividad de cotización · 1", { exact: true }).waitFor();
     await retainedSection.getByText("Estados de cotización · 1", { exact: true }).waitFor();
     await retainedSection.scrollIntoViewIfNeeded();
     await mkdir("generated-artifacts", { recursive: true });
     await page.screenshot({ path: "generated-artifacts/retained-quote-history-es.jpg" });
-    await fill("CLEAN-001");
-    await confirm().click();
+    await confirmField.click();
+    await page.keyboard.type("DELETE CLEAN-001");
+    await reasonField.click();
+    await page.keyboard.type("Synthetic authorized cleanup");
+    const eligibleWrites = writes.length;
+    await confirm().evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    // Pending: the submitted payload cannot be edited mid-request.
+    await dialog().getByRole("button", { name: "Eliminando…" }).waitFor();
+    assert.equal(await confirmField.isDisabled(), true);
+    assert.equal(await reasonField.isDisabled(), true);
     await page.waitForURL(url => url.pathname === "/admin/dashboard/quotes");
+    assert.equal(writes.length, eligibleWrites + 1, "exactly one confirmed deletion");
     assert.equal((await db.execute(sql`SELECT id FROM quotes WHERE id='q'`)).rows.length, 0);
     assert.deepEqual(await historyRows(), originalHistory);
     assert.equal((await db.execute(sql`SELECT state FROM admin_deletion_operations WHERE kind='quotes' AND target_id='q'`)).rows[0].state, "completed");
@@ -293,7 +370,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       await fill("q");
       await confirm().click();
       await page.waitForURL(url => url.pathname === `/admin/dashboard/${kind}/${id}`);
-      await dialog().locator("input:enabled").waitFor();
+      await dialog().locator("input").waitFor();
+      await dialog().getByTestId("deletion-blocked-reason").waitFor({ state: "hidden" });
       assert.equal(removed.has(id), false, "quote deletion never cascades");
       await fill(id);
       await confirm().click();
@@ -315,7 +393,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     assert.equal(await page.getByRole("option", { name: /Transfer ownership/i }).count(), 0);
     const readsBeforeReturn = reads.filter(p => p === "/api/admin/deletions/users/u").length;
     await page.getByRole("button", { name: "Return to record and refresh preview" }).click();
-    await dialog().locator("input:disabled").waitFor();
+    await dialog().getByTestId("deletion-blocked-reason").locator('[data-blocker-kind="record-restrictions"]').waitFor();
+    assert.equal(await dialog().locator("input").isEnabled(), true, "blocked previews still accept drafting");
     assert.equal(await dialog().locator("input").inputValue(), "");
     assert.equal(await dialog().locator("textarea").inputValue(), "");
     assert.ok(reads.filter(p => p === "/api/admin/deletions/users/u").length > readsBeforeReturn);
@@ -330,7 +409,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await fill("c");
     await confirm().click();
     await page.waitForURL(url => url.pathname === "/admin/dashboard/users/u");
-    await dialog().locator("input:enabled").waitFor();
+    await dialog().locator("input").waitFor();
+    await dialog().getByTestId("deletion-blocked-reason").waitFor({ state: "hidden" });
     assert.equal(removed.has("u"), false);
     assert.equal(removed.has("c"), true);
     ownership = false;

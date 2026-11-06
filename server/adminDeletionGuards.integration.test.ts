@@ -7,6 +7,7 @@ import { AdminDeletionService } from "./adminDeletion/service";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { classifyDeletionDatabaseError } from "./adminDeletion/policy";
 import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
+import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 
 test("permanent quote deletion agrees with real commercial guards without needless updates", async t => {
   assertIsolatedTestTarget(process.env);
@@ -77,15 +78,15 @@ test("permanent quote deletion agrees with real commercial guards without needle
       assert.ok(!old.affected.some(a => a.table === "quote_activity_log" || a.table === "quote_status_history"));
       const before = await pool.query(`SELECT 'activity' kind,to_jsonb(t)::text evidence FROM quote_activity_log t WHERE quote_id='ordinary-history'
         UNION ALL SELECT 'status',to_jsonb(t)::text FROM quote_status_history t WHERE quote_id='ordinary-history' ORDER BY kind`);
-      // Rehearse the supported managed rollout: additive table, then custom
-      // objects/identity population while OLD FKs remain, then FK transition.
-      await pool.query(`CREATE TABLE quote_history_references(id varchar PRIMARY KEY,quote_number text,
-        quote_created_at timestamp,retained_at timestamp NOT NULL DEFAULT now())`);
-      await pool.query(await readFile("docs/sql/retained-quote-reference-custom-objects.sql", "utf8"));
-      assert.equal((await preview("ordinary-history")).canDelete, false);
-      await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
-      // Retry is harmless and never rewrites history.
-      await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
+      // Owner-approved automatic startup install from the genuinely old
+      // layout (no identity table, root FKs present), exactly as on production.
+      const [first, concurrent] = await Promise.all([ensureQuoteHistoryRetention(), ensureQuoteHistoryRetention()]);
+      assert.deepEqual([first, concurrent].sort(), ["installed", "ready"], "advisory lock serializes concurrent instances");
+      // A later start is a read-only no-op and never rewrites history.
+      assert.equal(await ensureQuoteHistoryRetention(), "ready");
+      assert.equal((await pool.query(`SELECT count(*) n FROM pg_constraint WHERE contype='f'
+        AND conrelid IN ('quote_activity_log'::regclass,'quote_status_history'::regclass)`)).rows[0].n, "0",
+        "history keeps a trigger-guarded soft reference, so Publish never adds an unvalidatable FK");
       const p = await preview("ordinary-history");
       assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
       assert.equal(p.dependencies?.filter(d => d.disposition === "retain" && d.count === 1).length, 2);

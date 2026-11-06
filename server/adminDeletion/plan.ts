@@ -254,8 +254,19 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       if (n) blockers.unshift({ code: "DELIVERY_REQUIRES_REVIEW", table: "pre_quote_notifications", count: n });
     }
     if (columns.has("crm_outbox.status")) {
-      const attempted = columns.has("crm_outbox.attempts") ? " OR attempts>0" : " OR true";
-      const n = await stats("public", "crm_outbox", `quote_id=$1 AND (status IS NULL OR status NOT IN ('pending','held')${attempted})`);
+      // Settled CRM outcomes are local delivery logs: sent/failed are terminal
+      // and never reselected. Pending/dry_run rows are only selected by the
+      // worker once they carry an active exact-payload release approval, so an
+      // unapproved row cannot be in flight. Block anything the worker may be
+      // delivering: approved pending/dry_run, a retry after an attempt, or an
+      // unknown status.
+      // An attempted row stays uncertain even after the worker moves it to
+      // dry_run (credentials removed) without resetting attempts.
+      const retrying = columns.has("crm_outbox.attempts") ? "(t.status IN ('pending','dry_run') AND t.attempts>0)" : "false";
+      const approved = columns.has("crm_release_approvals.outbox_id")
+        ? "(t.status IN ('pending','dry_run') AND EXISTS(SELECT 1 FROM public.crm_release_approvals a WHERE a.outbox_id=t.id AND NOT a.revoked))"
+        : "false";
+      const n = await stats("public", "crm_outbox", `quote_id=$1 AND (t.status IS NULL OR t.status NOT IN ('pending','held','dry_run','sent','failed') OR ${retrying} OR ${approved})`);
       if (n) blockers.unshift({ code: "DELIVERY_REQUIRES_REVIEW", table: "crm_outbox", count: n });
     } else if (columns.has("crm_outbox.quote_id")) {
       const n = await stats("public", "crm_outbox", "quote_id=$1");

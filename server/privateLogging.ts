@@ -23,7 +23,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "catalog.branches_loaded" | "catalog.branches_failed" | "catalog.branch_update_blocked" | "catalog.branch_update_failed" | "dispatch.operation_failed" | "dispatch.schema_unavailable" |
   "quote.schema_checked" | "quote.schema_repair" | "quote.persistence_failed" | "service.operation_failed" |
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
-   "admin.deletion_schema" | "admin.deletion_failed" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
+   "admin.deletion_schema" | "admin.deletion_failed" | "admin.history_retention_install" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
   "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
 const context = new AsyncLocalStorage<{ requestId: string }>();

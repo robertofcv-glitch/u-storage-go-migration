@@ -20,11 +20,8 @@ export async function quoteHistoryRetentionReady(client: PoolClient) {
     AND NOT EXISTS(SELECT 1 FROM pg_constraint WHERE contype='f'
       AND conrelid IN (to_regclass('public.quote_activity_log'),to_regclass('public.quote_status_history'))
       AND confrelid='public.quotes'::regclass)
-    AND (SELECT count(*)=2 FROM pg_constraint c WHERE contype='f' AND convalidated
-      AND conrelid IN (to_regclass('public.quote_activity_log'),to_regclass('public.quote_status_history'))
-      AND confrelid=to_regclass('public.quote_history_references') AND confdeltype='r'
-      AND conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=c.conrelid AND attname='quote_id')]::smallint[]
-      AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=c.confrelid AND attname='id')]::smallint[])
+    -- History quote_id is a trigger-guarded soft reference (no managed FK is
+    -- required): see migrations/0076_retained_quote_references.sql.
     AND (SELECT count(*)=6 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
       JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND t.tgenabled='O'
       AND t.tgqual IS NULL AND NOT t.tgisinternal AND (

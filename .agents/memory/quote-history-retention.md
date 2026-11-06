@@ -1,22 +1,24 @@
 ---
 name: Quote history retention
-description: Eligible permanent cleanup retains ordinary activity/status in place; schema rollout must preserve original identities and precede published recovery claims.
+description: Eligible quote cleanup keeps activity/status history; owner-approved automatic startup install; no managed FK to the identity table; dev/prod schema parity for Publish.
 ---
 
-Ordinary creation/submission/activity/status evidence is not itself a financial
-commitment and must not become a blanket permanent-cleanup hold. Preserve those
-history rows and their original quote identity; deleting a root must never make
-its ID reusable or allow new events to attach to the retained deleted identity.
+Ordinary creation/submission/activity/status evidence is not a financial
+commitment and must not become a blanket cleanup hold. Keep those history rows
+and their original quote identity; a deleted root's ID must never be reusable
+and new events must not attach to it.
 
-**Why:** The cleanup planner's owned-history deletes contradicted commercial
-append-only triggers. Merely skipping child DELETEs still conflicts with the
-old root foreign keys/cascade. The owner explicitly requires preservation, not
-trigger bypasses or another generic hold.
+**Why:** The owner requires preservation, not trigger bypasses, and chose
+automatic installation that keeps history over manual approved rollouts.
 
-**How to apply:** Keep root eligibility separate from ordinary history. Stage
-identity coverage and custom insert/immutability guards before retargeting
-managed foreign keys. Publish does not populate identity rows or propagate
-custom guard objects. Rehearse old, intermediate and final schemas; obtain
-separate target-specific installation approval and actual owner-confirmed
-published cleanup before saying the live issue is fixed. Do not use the
-incident quote as a diagnostic deletion.
+**How to apply:**
+- The safeguard installs itself at startup when missing. Do not reintroduce a
+  manual-approval gate for it.
+- History quote_id is a trigger-guarded soft reference. Never add a managed FK
+  from history to the identity table: Publish validates dev→prod schema diffs
+  before the new app runs, and an FK to a not-yet-populated table blocks Publish.
+- Publish copies schema from the managed development database, not from the
+  local launch preview the workflow uses. Any startup-installed table must also
+  exist in managed development, or a later Publish proposes dropping it.
+- Still: claim live recovery only after the owner republishes and an eligible
+  deletion succeeds. Never use the incident quote as a diagnostic deletion.

@@ -294,7 +294,7 @@ effects; every other populated foreign key remains blocked.
 | Both-classified business + compatibility mover profile | One canonical target, same ownership prerequisites | Existing company deletion applies to both client and partner capabilities and linked profile | Member accounts; protected history |
 | Eligible quote → inventory, quote services/add-ons, invitations/bids, intake attachments, guest capture, calculations/documents | Any financial/operational, installed bid-history guard or unknown descendants block first | Existing owned-record deletion | Immutable audit/idempotency history |
 | Eligible quote → status/activity | Verified retained-reference schema required, not a generic ordinary-history hold | None; history rows are never deleted, nulled or rewritten | Original rows, IDs, timestamps, attribution, quote IDs and stable original identity |
-| Quote → pending notifications / unattempted pending or held CRM | In-flight, attempted, ambiguous or review states block | Remove only eligible pending work with the quote | Uncertain deliveries require review, not retry/erasure |
+| Quote → pending notifications / unapproved pending, held or dry_run CRM, settled CRM (sent, failed) | In-flight/ambiguous email; CRM rows the worker can select (active release approval on pending/dry_run), any attempted pending/dry_run row, or an unknown status block | Remove eligible pending work and settled CRM logs with the quote | Uncertain deliveries require review, not retry/erasure |
 | Quote → receipts, finance events, payment windows, offers, charges, cancellation/refund or operational services; confirmed commercial commitment | Always blocks deletion | None | Financial, sent-offer and operational history |
 | Allowlisted nullable conversations, WhatsApp/support links or user-attribution configuration/history | Other blockers still apply | Unlink only the approved nullable column | Historical record/content |
 | Unknown schema/table/column or unsupported composite reference | Honest count and schema-review explanation, no fabricated destination | None, even if database FK says CASCADE | All such records |
@@ -319,8 +319,15 @@ associations for explicit recovery review rather than silently deleting them.
   deletion. Unknown populated reference tables also block rather than silently
   following PostgreSQL cascades.
 - Unattempted pending CRM work and pending pre-quote notifications are removed
-  with their quote, so they cannot be delivered later. Attempted/uncertain CRM
-  delivery and in-flight/uncertain email are blockers.
+  with their quote, so they cannot be delivered later. Terminal CRM outcomes
+  (`sent`/`failed`, never reselected) and unapproved `dry_run` rows are local
+  delivery logs and are removed with the quote. The CRM worker only selects
+  pending/dry_run rows with an active release approval, so those rows, a retry
+  after an attempt, an unknown CRM status and in-flight/uncertain email remain
+  blockers: deleting them could still send the deleted quote's lead. Before any
+  provider call the worker durably claims the row (increments `attempts` only if
+  it is unchanged and still approved), so an in-flight delivery stays blocked
+  even if its approval is revoked, and a row deleted first is never sent.
 - Quote audit/idempotency history, deletion audit, and existing conversation/
   message history are retained. Eligible conversation foreign keys are unlinked;
   deleting accounts is not a historical-message or file-blob privacy erasure.
@@ -351,8 +358,14 @@ launch exports. The additive migration is
 The isolated local launch rehearsal initializes the same empty table.
 
 Startup performs a read-only readiness check. Missing storage disables deletion,
-not authentication or quote reads. There is **no** production startup DDL or new
-approval environment variable.
+not authentication or quote reads. The one exception, owner-approved on
+2026-11-05, is the retained quote-history safeguard
+(`migrations/0076_retained_quote_references.sql`): when its readiness check
+fails, startup installs it once under an advisory lock with short lock/statement
+timeouts, keeping every history row (see
+[`retained-quote-reference-rollout.md`](retained-quote-reference-rollout.md)).
+A failed install rolls back, logs `admin.history_retention_install` and leaves
+quote deletion blocked with its explicit message.
 
 **Production rollout is still unverified and requires separate approval.**
 Before enabling cleanup, an authorized operator must read-only check the

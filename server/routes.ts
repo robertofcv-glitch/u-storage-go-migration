@@ -142,6 +142,7 @@ import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRou
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
+import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
 import { registerInternalAccessRouter } from "./internalAccess";
@@ -325,6 +326,8 @@ export async function registerRoutes(
   await initializeQuotePersistence();
   await initializePreQuoteNotifications();
   await initializeAdminDeletion();
+  // Owner-approved automatic install; failure only keeps quote deletion blocked.
+  if (process.env.NODE_ENV !== "test") await ensureQuoteHistoryRetention();
   startPreQuoteNotificationWorker();
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);

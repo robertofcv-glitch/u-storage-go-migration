@@ -33,6 +33,7 @@ function fixture(options: { blocked?: boolean; configured?: boolean; failure?: b
     repository: {
       getDeliverableCrmOutboxEntries: async () => { reads++; return entries.filter(e => e.status === "pending" && !e.nextAttemptAt); },
       getCrmOutboxByQuote: async () => entries,
+      claimCrmOutboxEntry: async ({ id }) => { const entry = entries.find(e => e.id === id); entry.attempts++; return entry; },
       updateCrmOutboxEntry: async (id, changes) => { updates++; const entry = entries.find(e => e.id === id); Object.assign(entry, changes); return entry; },
     },
     deliver: async () => {
