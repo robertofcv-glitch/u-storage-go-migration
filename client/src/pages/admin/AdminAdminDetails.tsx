@@ -281,7 +281,7 @@ export default function AdminAdminDetails() {
                     <div>
                       <h3 className="font-semibold text-lg">{admin.fullName || 'N/A'}</h3>
                       <p className="text-sm text-muted-foreground">{admin.email}</p>
-                      {admin.permissions?.isSuperAdmin && (
+                      {admin.platformRoles?.includes("super_admin") && (
                         <Badge className="mt-1 bg-purple-600">
                           {lang === 'es' ? 'Super Admin' : 'Super Admin'}
                         </Badge>

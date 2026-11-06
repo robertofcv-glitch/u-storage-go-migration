@@ -60,7 +60,7 @@ export function NewConversationDialog({ open, pending, status, releaseConfirmed,
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Paperclip className="h-4 w-4" />{es ? "Adjuntar" : "Attach"}<input className="sr-only" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain" onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = ""; }} /></label>
             <Button variant="ghost" onClick={onClose}>{es ? "Cancelar" : "Cancel"}</Button>
           </div>
-          <Button disabled={!recipients.length || !subject.trim() || !body.trim() || pending || !allowedToSend || !recipientScopeAllowed} onClick={() => onSend({
+          <Button platformAction="action:communications_inbox:manage" disabled={!recipients.length || !subject.trim() || !body.trim() || pending || !allowedToSend || !recipientScopeAllowed} onClick={() => onSend({
             to: recipients, subject: subject.trim(), body: body.trim(),
             attachments: attachments.map(({ filename, mimeType, data }) => ({ filename, mimeType, data })),
           })}><Send className="mr-2 h-4 w-4" />{pending ? (es ? "Procesando..." : "Processing...") : (es ? "Crear y enviar" : "Create & send")}</Button>

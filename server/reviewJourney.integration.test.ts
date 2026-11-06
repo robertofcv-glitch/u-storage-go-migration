@@ -26,7 +26,9 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     VALUES ('review-guadalajara','city-time-country','Guadalajara','America/Mexico_City');
     INSERT INTO city_truck_pricing (city_id,truck_type_id,base_rate,hourly_rate,per_km_rate)
     VALUES ('review-guadalajara','review-fixture-truck',1700,300,10)`);
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
+    "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql",
+    "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await pool.query(await readFile(`migrations/${f}`, "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));

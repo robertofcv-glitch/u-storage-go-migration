@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 
 // Synthetic fixtures only. Never import customer backups or run application seeds.
 try {
+  await pool.query(await readFile("migrations/0076_current_platform_role_authority.sql", "utf8"));
   // ORM-created fixtures need the same ID reservation on new quotes as the
   // reviewed transition. Full immutable/history guards remain explicit in
   // guard suites; this does not pretend ORM export installs business guards.

@@ -37,10 +37,9 @@ export const financeInput = z.discriminatedUnion("action", [
   if (input.action === "receipt" && moneyMinor(input.transactionFee)! > 0n && !input.feeEvidence)
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["feeEvidence"], message: "Positive transaction fees require evidence" });
 });
-export async function requireFinanceAuthority(actorId: string, kind: "verify" | "supervisor" | "approve") {
-  const user = await db.query.users.findFirst({ where: eq(users.id, actorId) });
-  if (user?.isActive !== true) fail("Active authorized staff account required", 403);
-  const a = await getPlatformAdminAccess(actorId);
+export async function requireFinanceAuthority(actorId: string, kind: "verify" | "supervisor" | "approve", tx?: any) {
+  const { resolvePlatformContext } = await import("../platformAccessPolicy");
+  const { access: a } = await resolvePlatformContext(actorId, undefined, tx);
   const superAdmin = a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*");
   const permission = kind === "verify" ? "capability:quotes:finance" : "capability:quotes:supervise";
   if (!superAdmin && (kind === "approve" || !a.effectivePermissions.includes(permission)))
@@ -184,10 +183,10 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
     // Waiting for an outcome/payment lock is not a permission lease.
-    if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
-    if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
-    if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
-    if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
+    if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
+    if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify", tx);
+    if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor", tx);
+    if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
     const now = new Date();
     await setAuditActor(tx, actorId, b.action);
     if (b.action === "receipt") {

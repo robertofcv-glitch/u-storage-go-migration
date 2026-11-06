@@ -12,6 +12,8 @@ test("replaying actual role bootstrap SQL preserves edits, revocations and retir
   await db.insert(userRoles).values([{ userId: "seed-root", role: "admin" }, { userId: "seed-member", role: "operations" },
     { userId: "seed-compat", role: "admin" }]);
   await db.insert(adminPermissions).values({ userId: "seed-root", isSuperAdmin: true });
+  await db.insert(userRoles).values({ userId: "seed-root", role: "super_admin" });
+  await db.update(adminPermissions).set({ isSuperAdmin: false }).where(eq(adminPermissions.userId, "seed-root"));
   const original = await readFile("migrations/0003_platform_roles.sql", "utf8");
   const ventasMigration = await readFile("migrations/0011_assisted_sales_quotes.sql", "utf8");
   const ventas = ventasMigration.slice(ventasMigration.indexOf("WITH created AS"), ventasMigration.indexOf("UPDATE admin_workspace_sections"));

@@ -591,7 +591,7 @@ export default function AdminDatabase() {
                     {metadata.permissions.create && (
                       <Button
                         size="sm"
-                        onClick={handleCreate}
+                        platformAction="action:database:manage" onClick={handleCreate}
                         className="bg-primary hover:bg-primary/90"
                         data-testid="btn-create-row"
                       >
@@ -683,7 +683,7 @@ export default function AdminDatabase() {
                                         variant="ghost"
                                         size="sm"
                                         className="text-red-600 hover:text-red-700"
-                                        onClick={() => handleDelete(row[metadata.primaryKey])}
+                                        platformAction="action:database:manage" onClick={() => handleDelete(row[metadata.primaryKey])}
                                         data-testid={`btn-delete-${row[metadata.primaryKey]}`}
                                       >
                                         <Trash2 className="h-4 w-4" />
@@ -767,7 +767,7 @@ export default function AdminDatabase() {
               {lang === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button
-              onClick={() => {
+              platformAction="action:database:manage" onClick={() => {
                 if (editingRow && metadata) {
                   updateMutation.mutate({ id: editingRow[metadata.primaryKey], data: formData });
                 }
@@ -806,7 +806,7 @@ export default function AdminDatabase() {
               {lang === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button
-              onClick={() => createMutation.mutate(formData)}
+              platformAction="action:database:manage" onClick={() => createMutation.mutate(formData)}
               disabled={createMutation.isPending}
               className="bg-primary hover:bg-primary/90"
               data-testid="btn-save-create"

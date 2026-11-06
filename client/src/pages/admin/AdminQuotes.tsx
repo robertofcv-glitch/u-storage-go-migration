@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { canContinueAssistedQuote } from "@shared/platformAdmin";
 import { useLocation, useSearch } from "wouter";
 import { Download, FileText, LayoutGrid, List, Search } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -93,7 +94,9 @@ export default function AdminQuotes() {
   const searchInput = useRef<HTMLInputElement>(null);
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
-  const assistedAccess = canAccessAdminPage("/admin/dashboard/quotes/assisted", permissions);
+  const assistedAccess = canAccessAdminPage("/admin/dashboard/assisted-sales", permissions);
+  const continuationAllowed = (quote: { quoteOrigin?: string | null; createdByAdminId?: string | null }) =>
+    canContinueAssistedQuote(permissions, sessionData?.isImpersonated ? undefined : user?.id, quote);
 
   const quotesQuery = useQuery<{ quotes?: Quote[] } | Quote[]>({
     queryKey: ["/api/admin/quotes"],
@@ -324,10 +327,10 @@ export default function AdminQuotes() {
                   <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
                 </div>}
                 <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />
-                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={view === "list" ? pageRows : displayed} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }} onOpen={(id, quote) => {
+                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={(view === "list" ? pageRows : displayed).map(quote => ({ ...quote, continuation: { allowed: continuationAllowed(quote) } }))} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }} onOpen={(id, quote) => {
                   const origin = (quote?.quoteOrigin || "").toLowerCase();
                   const isDraft = quote ? salesStage(quote) === "draft" : false;
-                  const route = isDraft && (origin === "public" || origin === "assisted")
+                  const route = isDraft && quote && continuationAllowed(quote) && (origin === "public" || origin === "assisted")
                     ? `/admin/dashboard/quotes/assisted/${encodeURIComponent(id)}`
                     : `/admin/dashboard/quotes/${id}`;
                   setLocation(route);

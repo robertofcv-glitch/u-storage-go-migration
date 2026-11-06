@@ -73,7 +73,7 @@ test("role management changes produce attributable audit records", () => {
   });
 });
 
-test("assisted capability is preservation-only for stored Ventas and Commercial roles", () => {
+test("capture is an explicit editable action on any stored role, not a role-name default", () => {
   const modules = ["module:quotes", "capability:quotes:assisted"];
   for (const slug of ["ventas", "commercial"]) {
     assert.deepEqual(validatePlatformRoleModules(modules, {
@@ -81,15 +81,15 @@ test("assisted capability is preservation-only for stored Ventas and Commercial 
     }), { valid: true, modules });
     assert.equal(validatePlatformRoleModules(modules, {
       existingRole: { slug, modules: ["module:quotes"] },
-    }).valid, false);
+    }).valid, true);
   }
   for (const slug of ["operations", "accounting", "customer_service", "custom", "legacy_admin"]) {
-    assert.equal(validatePlatformRoleModules(modules, { existingRole: { slug, modules } }).valid, false);
+    assert.equal(validatePlatformRoleModules(modules, { existingRole: { slug, modules } }).valid, true);
   }
-  assert.equal(validatePlatformRoleModules(modules).valid, false);
+  assert.equal(validatePlatformRoleModules(modules).valid, true);
   assert.equal(validatePlatformRoleModules(modules, {
     existingRole: { slug: "ventas", modules: ["module:quotes"] },
-  }).valid, false);
+  }).valid, true);
   assert.deepEqual(validatePlatformRoleModules(["module:quotes"], {
     existingRole: { slug: "ventas", modules },
   }), { valid: true, modules: ["module:quotes"] });
@@ -225,7 +225,7 @@ test("canonical super admins retain unrestricted access without a legacy flag", 
   }
 });
 
-test("legacy super admins are normalized into the platform access contract", async () => {
+test("legacy root flags alone cannot create platform authority", async () => {
   const userId = randomUUID();
   try {
     await db.insert(users).values({
@@ -238,10 +238,10 @@ test("legacy super admins are normalized into the platform access contract", asy
     await db.insert(adminPermissions).values({ userId, isSuperAdmin: true });
 
     const access = await getPlatformAdminAccess(userId);
-    assert.deepEqual(access.platformRoles, ["super_admin"]);
-    assert.deepEqual(access.availablePlatformRoles, [{ slug: "super_admin", name: "Super Admin" }]);
-    assert.equal(access.activePlatformRole, "super_admin");
-    assert.deepEqual(access.effectivePermissions, ["*"]);
+    assert.deepEqual(access.platformRoles, []);
+    assert.deepEqual(access.availablePlatformRoles, []);
+    assert.equal(access.activePlatformRole, null);
+    assert.deepEqual(access.effectivePermissions, []);
   } finally {
     await db.delete(users).where(eq(users.id, userId));
   }
@@ -269,7 +269,7 @@ test("owning super admin does not bypass a different active workspace role", asy
     ]);
 
     const access = await getPlatformAdminAccess(userId, slug);
-    assert.equal(access.platformRoles.includes("super_admin"), true);
+    assert.equal(access.platformRoles.includes("super_admin"), false, "historical flag is not an assignment");
     assert.equal(access.activePlatformRole, slug);
     assert.deepEqual(access.effectivePermissions, [ADMIN_MODULE_PERMISSIONS.QUOTES]);
     const server = await startPermissionServer(userId, slug);
@@ -295,6 +295,7 @@ test("admin guards authorize the real operator while impersonating a non-admin",
     ]);
     await db.insert(userRoles).values([
       { userId: operatorId, role: "admin" },
+      { userId: operatorId, role: "super_admin" },
       { userId: impersonatedUserId, role: "client" },
     ]);
     await db.insert(adminPermissions).values({ userId: operatorId, isSuperAdmin: true });
@@ -323,6 +324,7 @@ test("active role switching uses the real operator while impersonating", async (
     await db.insert(platformRoles).values({ slug: scopedSlug, name: "Scoped impersonation role" });
     await db.insert(userRoles).values([
       { userId: operatorId, role: "admin" },
+      { userId: operatorId, role: "super_admin" },
       { userId: operatorId, role: scopedSlug },
       { userId: impersonatedUserId, role: "client" },
     ]);
@@ -364,6 +366,7 @@ test("platform role assignment replaces disabled roles and records the actor and
     ]);
     await db.insert(userRoles).values([
       { userId: actorId, role: "admin" },
+      { userId: actorId, role: "super_admin" },
       { userId: targetUserId, role: previousSlug },
     ]);
 
@@ -528,9 +531,11 @@ test("empty page permissions deny access including direct company and service UR
   for (const page of ["", "/users", "/companies/id", "/services/id", "/unknown", "/quotes/assisted"]) {
     assert.equal(canAccessAdminPage(`/admin/dashboard${page}`, []), false);
   }
-  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes", "action:quotes:manage"]), false);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted/existing", ["module:quotes", "action:quotes:manage"]), true);
   assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:quotes", "capability:quotes:assisted"]), true);
-  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted/saved", ["module:quotes"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted/saved", ["module:quotes"]), false);
   assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["capability:quotes:assisted"]), false);
   assert.equal(canAccessAdminPage("/admin/dashboard/quotes/assisted", ["module:payments"]), false);
   assert.equal(canAccessAdminPage("/admin/dashboard/usuarios", ["module:companies"]), true);

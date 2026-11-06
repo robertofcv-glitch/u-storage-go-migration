@@ -1,9 +1,13 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { PlatformActionAuthorization } from "@/components/PlatformActionAuthorization"
 
-const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
-  ({ className, type, ...props }, ref) => {
+const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input"> & { platformAction?: string }>(
+  ({ className, type, platformAction, ...props }, ref) => {
+    if (platformAction) return <PlatformActionAuthorization action={platformAction} render={allowed =>
+      <Input {...props} ref={ref} className={className} type={type} disabled={props.disabled || !allowed} />
+    } />;
     return (
       <input
         type={type}

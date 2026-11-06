@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { formatQuantity } from "@shared/numberPresentation";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
@@ -24,7 +26,9 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
   process.env.SESSION_SECRET = "synthetic_pricing_session";
   process.env.GOOGLE_PLACES_API_KEY = "synthetic_pricing_route";
   process.env.ANTHROPIC_API_KEY = "synthetic_pricing_provider";
-  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+  for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
+    "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql",
+    "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   mock.method(clerkClient.sessions, "getSession", async () => ({ status: "active", userId: "fixture-pricing-staff" }));
@@ -41,9 +45,8 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
   await db.insert(aiAgentConfig).values({ active: true, greeting: "Hello", greetingEs: "Hola",
     systemPrompt: "Synthetic pricing test", systemPromptEs: "Prueba de precios" });
   const origin = "Calle de prueba 10, Colonia de prueba, Ciudad de México, México";
-  const [guest, assisted, protectedQuote] = await db.insert(quotes).values([
+  const [guest, protectedQuote] = await db.insert(quotes).values([
     { isPartial: true, quoteSessionId: "qs_pricing_public", fromAddress: origin, toAddress: "Destino de prueba", homeSize: "medium", serviceMode: "general_point_to_point" },
-    { isPartial: true, quoteSessionId: "qs_pricing_assisted", fromAddress: origin, toAddress: "Destino de prueba", homeSize: "medium", serviceMode: "general_point_to_point" },
     { isPartial: false, quoteSessionId: "qs_pricing_protected", fromAddress: origin, toAddress: "Destino de prueba", homeSize: "medium",
       serviceMode: "general_point_to_point", estimatedCost: "1234.50", estimatedCostHigh: "2345.60", workflowStatus: "confirmed" },
   ]).returning().catch(error => { throw error.cause || error; });
@@ -89,14 +92,11 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     };
     const ok = async (response: Response) => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
     const admin = (await ok(await request("/api/impersonate/current"))).user;
-    // Mark this controlled quote as an actual assisted draft before its route save.
-    // Quote IDs are never reused (retained-history identity guard), so the
-    // replacement draft gets a new ID rather than reinserting the deleted one.
-    await db.delete(quotes).where(eq(quotes.id, assisted.id));
-    const [draft] = await db.insert(quotes).values({ isPartial: true, quoteSessionId: assisted.quoteSessionId,
-      fromAddress: origin, toAddress: assisted.toAddress, homeSize: "medium", serviceMode: "general_point_to_point",
+    // Allocate a new assisted identity with its real creator from the outset;
+    // never recycle a retained ID or rewrite a public draft's origin.
+    const [assisted] = await db.insert(quotes).values({ isPartial: true, quoteSessionId: "qs_pricing_assisted",
+      fromAddress: origin, toAddress: "Destino de prueba", homeSize: "medium", serviceMode: "general_point_to_point",
       createdByAdminId: admin.id, quoteOrigin: "assisted", userId: admin.id }).returning();
-    Object.assign(assisted, draft);
     const estimateInput = (quote: typeof guest) => ({ items, quoteId: quote.id, quoteSessionId: quote.quoteSessionId,
       fromAddress: origin, toAddress: quote.toAddress, originCity: origin, originCountry: "MX" });
     const before = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(guest), false));
@@ -141,7 +141,21 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     // persisted public and assisted records, not hardcoded UI amounts.
     const directory = await mkdtemp(path.join(tmpdir(), "pricing-quote-ui-"));
     const { createServer: createVite } = await import("vite");
-    const vite = await createVite({ cacheDir: path.join(directory, "vite"),
+    const vite = await createVite({ configFile: false, root: path.resolve("client"),
+      cacheDir: path.join(directory, "vite"),
+      resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets") } },
+      css: { postcss: { plugins: [] } },
+      plugins: [{ name: "pricing-current-policy-fixture", enforce: "pre",
+        resolveId(source) { if (source === "@/hooks/useAuth" || source.endsWith("/hooks/useAuth")) return "\0pricing-policy.ts"; },
+        load(id) {
+          if (id !== "\0pricing-policy.ts") return;
+          return `const user={id:"pricing-fixture",activePlatformRole:"pricing-reader",
+            effectivePermissions:["module:quotes","action:quotes:manage"]};
+            const sessionData={user,isImpersonated:false};
+            export const useAuth=()=>({user,sessionData,identityError:null});
+            export const useCurrentIdentity=()=>({data:sessionData,error:null,sessionId:"pricing-session"});`;
+        },
+      }, react(), tailwindcss()],
       server: { middlewareMode: true, hmr: false }, appType: "custom" });
     app.get("/__fixture/pricing-quotes", async (_req, res) =>
       res.json(await Promise.all([guest, assisted].map(quote => storage.getQuoteWithDetails(quote.id)))));
@@ -152,7 +166,7 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     try {
       const page = await browser.newPage({ extraHTTPHeaders: { "x-fixture-staff": "true" } });
       const errors: string[] = [];
-      page.on("pageerror", error => errors.push(error.message));
+      page.on("pageerror", error => { errors.push(error.message); console.error("Synthetic pricing UI:", error.message); });
       await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
       await page.goto(base + "/__pricing-quotes");
       const amount = formatQuantity(after.estimatedCost.low, "es");

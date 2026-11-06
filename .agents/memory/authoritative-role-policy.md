@@ -1,0 +1,50 @@
+---
+name: Authoritative role policy
+description: Owner's ruling policy and thorough legacy-authority audit scope.
+---
+
+The owner requires the current stored definition of the user's explicitly
+selected, active assigned platform role to be the ruling staff authority.
+Historical per-user flags may neither grant privileges nor block current
+role-owned grants. Do not union assignments or silently choose a different,
+more privileged role after revocation.
+Legacy flags are to be scrapped as authority, including permission editing,
+defaults, eligibility and self-service privilege recovery. A historical root
+flag cannot authorize its holder to allocate themselves a current root role.
+
+**Why:** The owner explicitly superseded the previous dual requirement and
+repeated that the pass must cover any legacy permissions or roles that fail
+to obey the authoritative definition, not just visible navigation. The owner
+repeated that legacy flags were causing misbehavior and that only authoritative
+roles should give or limit users' abilities.
+
+**How to apply:** Trace navigation, page and action controls, supporting reads,
+route aliases, direct APIs, service commands and replays, eligibility checks,
+database guards and alternate maintenance/recovery paths. Keep historical
+evidence as evidence, not live authority. Separate customer/company ownership
+and operational safeguards from staff role grants. Production corrections,
+schema installation and publication retain their separate approval boundaries.
+
+The canonical role's explicitly stored wildcard must remain effective when
+redundant section rows accompany it. This is not permission inferred from a
+role name or historical root flag.
+
+**Why:** The existing production canonical policy contains a wildcard alongside
+individual section rows. Requiring a singleton row would unnecessarily lock out
+the valid reviewer before separately approved reconciliation.
+
+**How to apply:** Preserve existing explicit wildcard authority without startup
+cleanup; keep new canonical-role saves normalized and ordinary roles non-wildcard.
+Apply the same compatibility rule during bootstrap and recovery, not just runtime
+authorization, so a valid existing definition cannot lock out its reviewer.
+
+An explicit retained revocation outranks missing first-claim bookkeeping.
+Initial sign-in must not automatically undo that earlier access decision.
+
+**Why:** Authentication/bootstrap history and an administrator's role-allocation
+decision are independent evidence; an absent bootstrap record is not permission
+to resurrect a revoked assignment.
+
+**How to apply:** Preserve inactive retained allocations during first-time
+bootstrap as well as repeat sign-ins; recovery must remain an explicit,
+authorized operation rather than an inferred grant.

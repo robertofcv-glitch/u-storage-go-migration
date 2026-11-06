@@ -28,7 +28,7 @@ test("assisted starts allocate real numbers through the scoped writer, never the
   pool.options.options = "-c default_transaction_read_only=on";
   const setup = getAccountDatabase();
   const identities: Record<string, any> = {};
-  for (const [subject, userType] of [["sales", "admin"], ["other", "admin"], ["denied", "admin"], ["reviewer", "admin"], ["client", "client"]] as const) {
+  for (const [subject, userType] of [["sales", "admin"], ["other", "admin"], ["denied", "admin"], ["reviewer", "admin"], ["manager", "admin"], ["client", "client"]] as const) {
     const [user] = await setup.insert(users).values({
       email: `${subject}@u-storagelogistics.com`, fullName: `Synthetic ${subject}`, userType,
       phone: "5512345678", isActive: true,
@@ -39,12 +39,21 @@ test("assisted starts allocate real numbers through the scoped writer, never the
   }
   const [role] = await setup.insert(platformRoles).values({ slug: "start_denied", name: "No Sales" }).returning();
   await setup.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:payments" });
+  const [manualManager] = await setup.insert(platformRoles).values({ slug: "manual_quote_manager", name: "Manual quote management" }).returning();
+  await setup.insert(platformRoleModules).values(["module:quotes", "action:quotes:manage"].map(moduleKey =>
+    ({ roleId: manualManager.id, moduleKey })));
   await setup.insert(userRoles).values([
     { userId: identities.sales.id, role: "commercial" },
     { userId: identities.other.id, role: "commercial" },
     { userId: identities.denied.id, role: role.slug },
     { userId: identities.reviewer.id, role: "super_admin" },
+    { userId: identities.manager.id, role: manualManager.slug },
   ]);
+  // This fixture explicitly approves Capture requests; Sales viewing alone
+  // must no longer create or continue an intake.
+  await setup.execute(sql`INSERT INTO platform_role_modules(role_id,module_key)
+    SELECT id,'capability:quotes:assisted' FROM platform_roles WHERE slug='commercial'
+    ON CONFLICT DO NOTHING`);
   await setup.insert(adminPermissions).values({ userId: identities.reviewer.id, isSuperAdmin: true });
   await setup.execute(sql`UPDATE ustorage_settings SET general_moves_enabled=true`);
   const [inactive] = await setup.insert(users).values({
@@ -195,17 +204,21 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       assert.equal(dto.quoteSessionId, undefined);
       assert.equal((await call(`${prefixes[0]}/drafts/${quote.id}/resume`, "POST", {}, "returnclient")).status, 403);
     });
-    await t.test("manual administration preserves supplied contacts and Usuarios exposes prospect status and associations", async () => {
+    await t.test("management-only manual creation preserves contacts without granting assisted capture; Usuarios exposes associations", async () => {
       const input = { customerName: "Manual contact", customerEmail: "manual@example.test", customerPhone: "5588887777",
         fromAddress: "Manual origin", toAddress: "Manual destination", homeSize: "small" };
       assert.equal((await call("/api/admin/quotes", "POST", input, "client")).status, 403);
-      const saved = await call("/api/admin/quotes", "POST", input, "reviewer");
+      const saved = await call("/api/admin/quotes", "POST", input, "manager");
       assert.equal(saved.status, 200, await saved.clone().text());
       const { quote } = await saved.json();
       assert.equal(quote.contactEmail, input.customerEmail);
       assert.equal(quote.contactPhone, input.customerPhone);
       assert.equal(quote.contactName, input.customerName);
       assert.equal(quote.userId, null);
+      assert.equal(quote.quoteOrigin, "manual_admin");
+      assert.equal(quote.createdByAdminId, identities.manager.id);
+      assert.equal((await call(`${prefixes[0]}/drafts`, "POST", {}, "manager")).status, 403,
+        "manual quote management is not permission to start assisted capture");
       const [link] = await setup.select().from(quoteProspects).where(eq(quoteProspects.quoteId, quote.id));
       const detail = await call(`/api/admin/users/${link.userId}`, "GET", undefined, "reviewer");
       assert.equal(detail.status, 200, await detail.clone().text());
@@ -343,9 +356,9 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       assert.equal(process.env.MIGRATION_MODE, "true");
       assert.ok((await setup.select().from(quoteActivityLog).where(eq(quoteActivityLog.actionType, "assisted_draft_created"))).length);
     });
-    await t.test("new Ventas grants reproduce owner rejection with the reviewed commercial guards installed", async () => {
-      // The normal ORM fixture does not install triggers. Keep this last: the
-      // failure is an approval boundary, not permission to alter owner policy.
+    await t.test("partial guard installation fails before consulting legacy owner permissions", async () => {
+      // The current command contract must reject an incomplete rollout, rather
+      // than allowing the old owner flags to decide a role-authorized command.
       for (const file of ["0017_quote_commercial_foundation.sql", "0020_quote_finance.sql",
         "0063_commercial_outcomes.sql", "0064_direct_sourcing.sql", "0064_unresolved_quote_intake.sql",
         "0072_review_entry_ownership.sql"]) {
@@ -354,6 +367,9 @@ test("assisted starts allocate real numbers through the scoped writer, never the
       await assignPlatformAdminRole({
         targetUserId: identities.sales.id, newRole: "ventas", actorId: identities.reviewer.id,
       });
+      await setup.execute(sql`INSERT INTO platform_role_modules(role_id,module_key)
+        SELECT id,'capability:quotes:assisted' FROM platform_roles WHERE slug='ventas'
+        ON CONFLICT DO NOTHING`);
       const [permissions] = await setup.select().from(adminPermissions)
         .where(eq(adminPermissions.userId, identities.sales.id));
       for (const key of ["canManageQuotes", "canManageUsers", "canManageMovers",
@@ -405,8 +421,10 @@ test("assisted starts allocate real numbers through the scoped writer, never the
             }
           }
         }
-        assert.equal(verifiedOwnerRejections, 8,
-          "each real insert failed at the commercial owner check, not allocation, intake or audit");
+        assert.equal(verifiedOwnerRejections, 0,
+          "an incomplete installation cannot delegate authorization to old owner flags");
+        assert.equal(observed.mock.callCount(), 0,
+          "schema readiness rejects before entering quote creation");
       } finally { observed.mock.restore(); }
     });
     await t.test("approved initial ownership supports guarded capture through submission, including the real browser", async () => {

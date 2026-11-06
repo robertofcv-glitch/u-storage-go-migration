@@ -16,4 +16,7 @@ export const commercialCompatibilityMigrations = [
   "0063_commercial_outcomes.sql",
   "0064_unresolved_quote_intake.sql",
   "0072_review_entry_ownership.sql",
+  "0075_assisted_initial_owner.sql",
+  "0076_current_platform_role_authority.sql",
+  "0077_current_platform_role_guards.sql",
 ] as const;

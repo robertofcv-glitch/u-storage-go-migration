@@ -226,8 +226,9 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
     }
     if (id === actorId) blockers.unshift({ code: "SELF_DELETION_DENIED" });
     const { rows: [privileged] } = await client.query(`SELECT
-      EXISTS(SELECT 1 FROM admin_permissions WHERE user_id=$1 AND is_super_admin=true)
-      OR EXISTS(SELECT 1 FROM user_roles WHERE user_id=$1 AND role='super_admin' AND is_active=true) AS protected`, [id]);
+      EXISTS(SELECT 1 FROM user_roles ur JOIN platform_roles r ON r.slug=ur.role
+        JOIN platform_role_modules m ON m.role_id=r.id WHERE ur.user_id=$1 AND ur.role='super_admin'
+        AND ur.is_active=true AND r.is_active=true AND m.module_key='*') AS protected`, [id]);
     if (privileged.protected) blockers.unshift({ code: "SUPERADMIN_PROTECTED" });
   }
   if (kind === "quotes") {

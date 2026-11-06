@@ -356,14 +356,14 @@ export default function AdminPayments() {
                             
                             <div className="flex items-center gap-1">
                               {!profile.isActive && (
-                                <Button variant="outline" size="sm" onClick={() => activateProfileMutation.mutate(profile.id)} disabled={activateProfileMutation.isPending || !featureMetadataReady}>
+                                <Button variant="outline" size="sm" platformAction="action:payments:manage" onClick={() => activateProfileMutation.mutate(profile.id)} disabled={activateProfileMutation.isPending || !featureMetadataReady}>
                                   {activateProfileMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                                 </Button>
                               )}
                               <Button variant="ghost" size="sm" onClick={() => openEditDialog(profile)} disabled={!featureMetadataReady}>
                                 <Pencil className="h-4 w-4" />
                               </Button>
-                              <Button variant="ghost" size="sm" onClick={() => deleteProfileMutation.mutate(profile.id)} disabled={profile.isActive || deleteProfileMutation.isPending || !featureMetadataReady} className="text-red-600 hover:text-red-700 hover:bg-red-50">
+                              <Button variant="ghost" size="sm" platformAction="action:payments:manage" onClick={() => deleteProfileMutation.mutate(profile.id)} disabled={profile.isActive || deleteProfileMutation.isPending || !featureMetadataReady} className="text-red-600 hover:text-red-700 hover:bg-red-50">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -648,7 +648,7 @@ export default function AdminPayments() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddDialog(false)}>{lang === 'es' ? 'Cancelar' : 'Cancel'}</Button>
-            <Button onClick={() => createProfileMutation.mutate(formData)} disabled={!featureMetadataReady || createProfileMutation.isPending || !formData.name || ((!formData.sandboxSecretKey || !formData.sandboxPublishableKey) && (!formData.liveSecretKey || !formData.livePublishableKey))} data-testid="button-save-account">
+            <Button platformAction="action:payments:manage" onClick={() => createProfileMutation.mutate(formData)} disabled={!featureMetadataReady || createProfileMutation.isPending || !formData.name || ((!formData.sandboxSecretKey || !formData.sandboxPublishableKey) && (!formData.liveSecretKey || !formData.livePublishableKey))} data-testid="button-save-account">
               {createProfileMutation.isPending && <RefreshCw className="h-4 w-4 mr-2 animate-spin" />}
               {lang === 'es' ? 'Guardar' : 'Save'}
             </Button>
@@ -704,7 +704,7 @@ export default function AdminPayments() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowEditDialog(false)}>{lang === 'es' ? 'Cancelar' : 'Cancel'}</Button>
-            <Button onClick={() => {
+            <Button platformAction="action:payments:manage" onClick={() => {
               if (editingProfile) {
                 const data: any = { name: formData.name };
                 if (formData.sandboxSecretKey) data.sandboxSecretKey = formData.sandboxSecretKey;

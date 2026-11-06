@@ -103,7 +103,7 @@ test("administrative Mover creation: eligibility, atomicity, schema compatibilit
       const operator = randomUUID();
       await db.insert(users).values({ id: operator, email: `${operator}@example.test` });
       const [role] = await db.insert(platformRoles).values({ slug: "mover-creator", name: "Companies only" }).returning();
-      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:companies" });
+      await db.insert(platformRoleModules).values(["module:companies", "action:companies:manage"].map(moduleKey => ({ roleId: role.id, moduleKey })));
       await db.insert(userRoles).values([{ userId: operator, role: "admin" }, { userId: operator, role: role.slug }]);
       assert.equal((await request("/admin/organization/mover-owners", undefined, operator)).status, 200);
       assert.equal((await request("/admin/organization/users", undefined, operator)).status, 403);

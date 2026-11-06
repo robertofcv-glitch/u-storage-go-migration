@@ -11,7 +11,8 @@ test("separate sales pages and unchanged capture URLs require selected-role quot
     "/admin/dashboard/quotes/assisted/saved?lang=es", "/admin/dashboard/quotes/saved"]) {
     for (const permissions of [[], ["module:settings"], ["capability:quotes:assisted"]])
       assert.equal(canAccessAdminPage(path, permissions), false, path);
-    for (const permissions of [["module:quotes"], ["*"]])
+    assert.equal(canAccessAdminPage(path, ["module:quotes"]), !path.startsWith("/admin/dashboard/quotes/assisted"), path);
+    for (const permissions of [["module:quotes", "capability:quotes:assisted"], ["*"]])
       assert.equal(canAccessAdminPage(path, permissions), true, path);
   }
 });

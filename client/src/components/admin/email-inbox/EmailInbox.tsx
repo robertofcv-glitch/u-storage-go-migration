@@ -112,7 +112,7 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
         </div>
         <div className="flex flex-wrap gap-2">
           {canManageCommunicationSettings(effectivePermissions) && <Link href="/admin/dashboard/communication-settings" className="inline-flex min-h-10 items-center rounded-md border border-white/25 px-3 text-sm text-white">{es ? "Sistema · Comunicaciones" : "System · Communications"}</Link>}
-          <Button disabled={scoped || !status?.sendReady} title={scoped ? (es ? "Inicia un correo nuevo desde la bandeja general." : "Start a new email from the full inbox.") : undefined} className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
+          <Button platformAction="action:communications_inbox:manage" disabled={scoped || !status?.sendReady} title={scoped ? (es ? "Inicia un correo nuevo desde la bandeja general." : "Start a new email from the full inbox.") : undefined} className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
         </div>
       </div>
     </div>

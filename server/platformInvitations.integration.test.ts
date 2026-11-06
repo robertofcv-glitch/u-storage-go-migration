@@ -32,7 +32,8 @@ test("application-owned invitation save/send/verified activation, replay and del
     root: { email: INITIAL_ADMIN_EMAIL }, client: { email: "invitee@u-storage.com.mx" },
     other: { email: "other@u-storage.com.mx" }, newuser: { email: "new@u-storage.com.mx" },
     expired: { email: "expired@u-storage.com.mx" }, changed: { email: "changed@u-storage.com.mx" },
-    staff: { email: "staff@u-storage.com.mx" }, unverified: { email: "unverified@u-storage.com.mx", verified: false },
+    staff: { email: "staff@u-storage.com.mx" }, issuer: { email: "issuer-revoked@u-storage.com.mx" },
+    unverified: { email: "unverified@u-storage.com.mx", verified: false },
   };
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
   mock.method(clerkClient.users, "getUser", async (id: string) => ({
@@ -158,14 +159,14 @@ test("application-owned invitation save/send/verified activation, replay and del
       assert.equal((await db.select().from(userRoles).where(and(eq(userRoles.userId, client.id),
         eq(userRoles.role, definition.slug))))[0].isActive, false);
     });
-    await t.test("existing permission edits restore client access without broadening the selected modules", async () => {
+    await t.test("legacy permission maintenance is retired; profile maintenance preserves client access", async () => {
       await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, client.id), eq(userRoles.role, "client")));
       const before = await getPlatformAdminAccess(client.id);
-      await updateExistingAdminPermissions(client.id, { canManageQuotes: false }, root.id);
+      await assert.rejects(updateExistingAdminPermissions(client.id, { canManageQuotes: false }, root.id), /role policy/);
       const after = await getPlatformAdminAccess(client.id);
       assert.deepEqual(after.effectivePermissions, before.effectivePermissions);
       assert.equal((await db.select().from(userRoles).where(and(eq(userRoles.userId, client.id),
-        eq(userRoles.role, "client"))))[0].isActive, true);
+        eq(userRoles.role, "client"))))[0].isActive, false);
       await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, client.id), eq(userRoles.role, "client")));
       await syncAccountProfiles(client.id, ["admin"], root.id);
       assert.equal((await db.select().from(userRoles).where(and(eq(userRoles.userId, client.id),
@@ -208,7 +209,7 @@ test("application-owned invitation save/send/verified activation, replay and del
       invitation = await action(invitation, "revoke");
       assert.equal(invitation.status, "revoked");
     });
-    await t.test("expired, edited, revoked and changed-policy links cannot activate", async () => {
+    await t.test("expired, replaced and revoked links deny; stale-policy links follow the current retained role", async () => {
       let [pendingRow] = await db.select().from(platformInvitations).where(eq(platformInvitations.email, identities.expired.email));
       let invitation = await action(pendingRow, "send");
       await context("expired", links.get(invitation.id)!);
@@ -225,7 +226,9 @@ test("application-owned invitation save/send/verified activation, replay and del
       changed = await action((await edited.json()).invitation, "send");
       await context("changed", links.get(changed.id)!);
       await db.insert(platformRoleModules).values({ roleId: definition.id, moduleKey: "module:users" });
-      assert.equal((await request("changed", "/platform-invitation/accept", "POST", {})).status, 409);
+      assert.equal((await request("changed", "/platform-invitation/accept", "POST", {})).status, 200);
+      const changedUser = await user("changed");
+      assert.ok(changedUser.effectivePermissions.includes("module:users"));
       await db.delete(platformRoleModules).where(and(eq(platformRoleModules.roleId, definition.id),
         eq(platformRoleModules.moduleKey, "module:users")));
     });
@@ -251,12 +254,12 @@ test("application-owned invitation save/send/verified activation, replay and del
       await assert.rejects(acceptPlatformInvitation({ id: staff.id }, ctx), /EXISTING_STAFF_REVIEW_REQUIRED/);
       await assert.rejects(acceptPlatformInvitation({ id: staff.id, impersonating: true }, ctx), /IMPERSONATION_NOT_ALLOWED/);
       invite = await action(await save("issuer-revoked@u-storage.com.mx"), "send");
-      // Exercise issuer check before any target mutation using the unconsumed changed invite.
-      const [changed] = await db.select().from(platformInvitations).where(eq(platformInvitations.email, identities.changed.email));
+      await user("issuer");
+      await context("issuer", links.get(invite.id)!);
       await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, root.id), eq(userRoles.role, "super_admin")));
       await db.update(adminPermissions).set({ isSuperAdmin: false }).where(eq(adminPermissions.userId, root.id));
-      assert.equal((await request("changed", "/platform-invitation/accept", "POST", {})).status, 403);
-      assert.equal((await db.select().from(platformInvitations).where(eq(platformInvitations.id, changed.id)))[0].status, "pending");
+      assert.equal((await request("issuer", "/platform-invitation/accept", "POST", {})).status, 403);
+      assert.equal((await db.select().from(platformInvitations).where(eq(platformInvitations.id, invite.id)))[0].status, "pending");
     });
     await t.test("audit metadata never contains invitation secrets", async () => {
       const rows = await db.select().from(activityLogs);

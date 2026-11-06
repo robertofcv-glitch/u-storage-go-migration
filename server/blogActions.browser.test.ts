@@ -35,8 +35,8 @@ test("real blog controls protect pending/cancelled operations, show retryable bi
       },
       transform(code, id) {
         if (id.endsWith("/components/SessionQueries.tsx")) return code.replace(
-          "const client = useMemo(() => createQueryClient(), [scope]);",
-          "const client = useMemo(() => createQueryClient(), [scope]); window.blogFixtureQueries = client;");
+          "const [{ client, generation }, setCache] = useState(() => ({ client: createQueryClient(), generation: 0 }));",
+          "const [{ client, generation }, setCache] = useState(() => ({ client: createQueryClient(), generation: 0 })); window.blogFixtureQueries = client;");
       },
     }],
   });
@@ -62,7 +62,7 @@ test("real blog controls protect pending/cancelled operations, show retryable bi
     const pathname = url.pathname;
     let data: unknown = {};
     if (pathname === "/api/impersonate/current") data = { user: { id: "local-marketing", email: "synthetic@example.test", fullName: "Synthetic Marketing",
-      roles: [{ role: "admin" }], platformRoles: ["fixture_marketing"], effectivePermissions: ["module:marketing"], activePlatformRole: "fixture_marketing" }, isImpersonated: false };
+      roles: [{ role: "admin" }], platformRoles: ["fixture_marketing"], effectivePermissions: ["module:marketing", "action:marketing:manage"], activePlatformRole: "fixture_marketing" }, isImpersonated: false };
     else if (pathname === "/api/admin/workspace-layout") data = { layout: reconcileAdminWorkspaceLayout([]) };
     else if (pathname === "/api/admin/blog/posts" && method === "GET") data = { posts };
     else if (pathname.startsWith("/api/admin/blog/posts/")) {

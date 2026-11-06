@@ -23,21 +23,24 @@ import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConf
 import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./serviceOperations";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
 let serial = 0;
 async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number } = {}) {
+  await db.execute(sql`insert into platform_role_modules(role_id,module_key)
+    select id,'action:quotes:manage' from platform_roles where slug='ventas' on conflict do nothing`);
   const suffix = ++serial;
   const [admin, customer, operator] = await db.insert(users).values([
     { email: `finance-admin-${suffix}@example.test`, userType: "admin" },
     { email: `finance-client-${suffix}@example.test`, userType: "client" },
     { email: `finance-operator-${suffix}@example.test`, userType: "admin" },
   ]).returning();
-  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: customer.id, role: "client" },
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" }, { userId: customer.id, role: "client" },
     { userId: operator.id, role: "ventas" }]);
-  await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: true }]);
+  await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: false, canManageQuotes: false },
+    { userId: operator.id, isSuperAdmin: false, canManageQuotes: false }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
      contactName: "Synthetic client", contactEmail: customer.email, requiredVehicleWeightKg: options.weight,
@@ -205,6 +208,7 @@ test("finish racing cancellation cannot produce two outcomes or unsupported cred
 });
 test("additive outcome guards are retryable and financial reversals preserve actual performance", async () => {
   await db.execute(sql.raw(await readFile("migrations/0063_commercial_outcomes.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0077_current_platform_role_guards.sql", "utf8")));
   const f = await paidOutcomeFixture();
   const perform = await startService(f);
   await perform();

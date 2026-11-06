@@ -33,11 +33,16 @@ export async function guardedAssistedJourney({ setup, app, server, call, identit
     END IF;`;
   assert.equal(after.replace(patchedOwnerCheck, originalOwnerCheck), before,
     "all other installed commercial guard code is byte-for-byte unchanged");
+  await setup.execute(sql.raw(await readFile("migrations/0077_current_platform_role_guards.sql", "utf8")));
+  assert.equal((await setup.execute(sql`SELECT platform_role_guard_contract() AS ready`)).rows[0].ready, true);
   // Match the affected production role: a custom Vendedor U-Storage role
-  // with module:quotes only, not the historical separate assisted capability.
+  // with explicit creator-only capture and no full quote-management power.
   const roleSlug = "ventas_us";
   const [salesRole] = await setup.insert(platformRoles).values({ slug: roleSlug, name: "Vendedor U-Storage" }).returning();
-  await setup.insert(platformRoleModules).values({ roleId: salesRole.id, moduleKey: "module:quotes" });
+  await setup.insert(platformRoleModules).values([
+    { roleId: salesRole.id, moduleKey: "module:quotes" },
+    { roleId: salesRole.id, moduleKey: "capability:quotes:assisted" },
+  ]);
   await assignPlatformAdminRole({ targetUserId: identities.sales.id, newRole: roleSlug, actorId: identities.reviewer.id });
   await call("/api/admin/active-platform-role", "POST", { role: roleSlug });
   const adapter = { query: (text: string) => setup.execute(sql.raw(text)) };

@@ -42,6 +42,9 @@ export const commercialGuardTriggers = [
 ] as const;
 
 export const commercialGuardFunctions = [
+  "platform_role_permissions(text,text)", "platform_lock_authority(text,text,text[])",
+  "platform_actor_has_permission(text,text)", "platform_quote_owner_eligible(text)",
+  "platform_role_guard_contract()",
   "guard_quote_commercial_write()", "quote_unresolved_initialization_allowed(quotes)",
   "quote_has_funds(character varying)", "quote_has_full_payment(quotes)",
   "quote_has_current_send(quotes)", "guard_quote_receipt()", "guard_quote_successful_outcome()",

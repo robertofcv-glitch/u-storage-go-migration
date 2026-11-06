@@ -14,6 +14,7 @@ import { es, enUS } from "date-fns/locale";
 import { useState } from "react";
 import { StarRating } from "@/components/ratings/RatingComponents";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
+import { useAuth } from "@/hooks/useAuth";
 
 interface RatingWithDetails {
   id: string;
@@ -92,16 +93,8 @@ export default function AdminRatings() {
     },
   });
 
-  const { data: permissionsData } = useQuery({
-    queryKey: ['/api/admin/permissions'],
-    queryFn: async () => {
-      const response = await fetch('/api/admin/permissions', { credentials: 'include' });
-      if (!response.ok) return null;
-      return response.json();
-    },
-  });
-
-  const isSuperAdmin = permissionsData?.isSuperAdmin || false;
+  const { user } = useAuth();
+  const isSuperAdmin = user?.effectivePermissions?.includes("*") === true;
 
   const updateRatingMutation = useMutation({
     mutationFn: async (data: { ratingId: string; starRating?: number; publicComment?: string; privateComment?: string }) => {

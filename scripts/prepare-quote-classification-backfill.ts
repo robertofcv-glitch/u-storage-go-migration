@@ -13,7 +13,8 @@ try {
   await writeFile(`${directory}/review.json`, JSON.stringify({ prepared: false, applied: false }), { mode: 0o600 });
   await writeFile(`${directory}/review.sql`, "-- Preparation not complete. No update is authorized.\n", { mode: 0o600 });
   if (!actorId || !quoteIds.length) throw new Error("Actor and selected quote IDs are required");
-  const result = await db.transaction(tx => prepareClassificationBackfill(tx, actorId, quoteIds));
+  const result = await db.transaction(tx => prepareClassificationBackfill(tx, actorId, quoteIds),
+    { isolationLevel: "repeatable read", accessMode: "read only" });
   await writeFile(`${directory}/review.json`, JSON.stringify(result, null, 2), { mode: 0o600 });
   // A zero-eligible preview overwrites any stale artifact with a non-executable
   // notice; it must never leave an earlier batch looking like current approval.

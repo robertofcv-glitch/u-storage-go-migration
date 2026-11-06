@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, pool, closeAccountDatabase } from "./db";
-import { freshLaunchState } from "@shared/schema";
+import { freshLaunchState, userRoles } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
-import { storage } from "./storage";
 
 test("current account reuses only its own request's access calculation and rechecks later requests", { timeout: 90_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -41,30 +41,41 @@ test("current account reuses only its own request's access calculation and reche
     const root = (await initial.json()).user;
     assert.deepEqual(root.effectivePermissions, ["*"]);
 
-    const originalGetRoles = storage.getUserRoles.bind(storage);
-    const roleReads: string[] = [];
-    let revokeRoot = false;
-    mock.method(storage, "getUserRoles", async (id: string) => {
-      roleReads.push(id);
-      return revokeRoot && id === root.id ? [] : originalGetRoles(id);
+    const assignments = await db.select().from(userRoles).where(eq(userRoles.userId, root.id));
+    const originalQuery = pool.query.bind(pool);
+    const roleReads: unknown[][] = [];
+    mock.method(pool, "query", (...args: any[]) => {
+      const query = typeof args[0] === "string" ? { text: args[0], values: args[1] } : args[0];
+      // Transactional audit initialization must independently lock/recheck
+      // policy. Count only the non-locking authorization/read-model lookup.
+      if (/\bfrom\s+"user_roles"(?:\s|$)/i.test(query.text || "") &&
+          !/\bfor\s+(?:share|update)\b/i.test(query.text || "")) {
+        roleReads.push(Array.isArray(query.values) ? query.values : Array.isArray(args[1]) ? args[1] : []);
+      }
+      return (originalQuery as any)(...args);
     });
     const read = async () => {
       roleReads.length = 0;
       const response = await request();
       assert.equal(response.status, 200);
       const body = await response.json();
-      assert.equal(roleReads.length, 1, "one assignment read supplies both selected-role authorization and the displayed role list");
-      assert.ok(roleReads.every(id => id === body.user.id), "role lookups belong to the current identity");
+      assert.equal(roleReads.length, 3,
+        "one staff authorization/read-model lookup plus two independent partner-profile revocation checks");
+      assert.ok(roleReads.every(values => values.includes(body.user.id)), "role lookups belong to the current identity");
       return body;
     };
     assert.deepEqual((await read()).user.effectivePermissions, ["*"]);
-    revokeRoot = true;
+    await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, root.id),
+      inArray(userRoles.role, ["admin", "super_admin"])));
     const revoked = await read();
     assert.equal(revoked.user.activePlatformRole, null);
     assert.deepEqual(revoked.user.effectivePermissions, []);
-    assert.deepEqual(revoked.user.roles, root.roles.filter((role: any) => role.source === "membership"),
+    assert.deepEqual(revoked.user.roles.filter((role: any) => role.source === "membership"),
+      root.roles.filter((role: any) => role.source === "membership"),
       "revoked staff assignments do not remove independently derived company membership");
-    revokeRoot = false;
+    assert.ok(!revoked.user.roles.some((role: any) => ["admin", "super_admin"].includes(role.role)));
+    for (const assignment of assignments)
+      await db.update(userRoles).set({ isActive: assignment.isActive }).where(eq(userRoles.id, assignment.id));
     assert.deepEqual((await read()).user.effectivePermissions, ["*"]);
 
     identity = "current-access-client";

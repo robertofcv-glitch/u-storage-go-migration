@@ -187,7 +187,7 @@ export default function AdminCommunicationSettings() {
                 </label>
               </div>
               <div className="flex justify-end">
-                <Button disabled={savePolicy.isPending} onClick={() => savePolicy.mutate(policy)}>{savePolicy.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar política" : "Save policy")}</Button>
+                <Button disabled={savePolicy.isPending} platformAction="action:communication_settings:manage" onClick={() => savePolicy.mutate(policy)}>{savePolicy.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar política" : "Save policy")}</Button>
               </div>
             </>}
         </CardContent>

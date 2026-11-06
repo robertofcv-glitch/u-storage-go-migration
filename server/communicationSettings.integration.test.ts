@@ -44,6 +44,8 @@ test("real route guards isolate content, inbox and settings and reads preserve s
       if (actor === "root") continue;
       const [role] = await db.insert(platformRoles).values({ slug: `communication_${actor}`, name: actor }).returning();
       await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: `module:${grants[actor]}` });
+      if (actor === "content") await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "action:communications_content:manage" });
+      if (actor === "settings") await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "action:communication_settings:manage" });
       await db.insert(userRoles).values(["admin", role.slug].map(role => ({ userId: identity.user.id, role })));
       await db.insert(adminPermissions).values({ userId: identity.user.id, canManageUsers: false, canManageMovers: false,
         canManageQuotes: false, canManageSettings: false, canAccessDatabase: false, canManageAdmins: false, isSuperAdmin: false });

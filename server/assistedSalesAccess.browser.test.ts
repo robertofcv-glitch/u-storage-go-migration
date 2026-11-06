@@ -35,7 +35,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
   });
   const context = await browser.newContext();
   const salesPermissions = ["module:quotes", "capability:quotes:assisted"];
-  let permissions = ["module:quotes"], activeRole = "ventas", resumes = 0, identityReads = 0;
+  let permissions = [...salesPermissions], activeRole = "ventas", resumes = 0, identityReads = 0;
   let saved: any;
   let storedRole = { id: "sales-role", slug: "ventas", name: "Ventas", description: "", isSystem: true, isActive: true, modules: [...salesPermissions], assignedUsers: 1 };
   await context.route("**/*", async route => {
@@ -52,7 +52,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
         effectivePermissions: permissions }, isImpersonated: false };
     } else if (p === "/api/admin/active-platform-role") {
       activeRole = route.request().postDataJSON().role;
-      permissions = ["ventas", "commercial"].includes(activeRole) ? ["module:quotes"] : ["module:payments"];
+      permissions = ["ventas", "commercial"].includes(activeRole) ? [...salesPermissions] : ["module:payments"];
       data = { effectivePermissions: permissions };
     } else if (p === "/api/admin/platform-roles") {
       data = { roles: [storedRole], availableModules: Object.values(ADMIN_MODULE_PERMISSIONS).filter(key => key !== "module:role_management") };
@@ -95,10 +95,10 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
     // Refreshing the authoritative identity removes the mounted assisted page.
     permissions = ["module:payments"];
     await page.evaluate(() => (window as any).refreshFixtureIdentity());
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
     assert.equal(await page.getByRole("heading", { name: "Synthetic saved draft" }).count(), 0);
     await page.reload();
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
     assert.equal(resumes, 2, "denied saved URL must not call resume");
 
     // Exercise the actual active-role switch UI and its identity invalidation.
@@ -109,9 +109,9 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
     await page.waitForFunction(() => !document.body.textContent?.includes("New assisted sale"));
     assert.equal(activeRole, "accounting");
     await page.goto(`${origin}/admin/dashboard/quotes/assisted`);
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
 
-    activeRole = "commercial"; permissions = ["module:quotes"];
+    activeRole = "commercial"; permissions = [...salesPermissions];
     await page.goto(`${origin}/admin/dashboard/quotes/assisted`);
     await page.getByRole("heading", { name: "Create assisted quote" }).waitFor();
     await page.reload();

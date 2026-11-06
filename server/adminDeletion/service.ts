@@ -75,6 +75,7 @@ export class AdminDeletionService {
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL lock_timeout='3s'");
+      await client.query("SELECT platform_lock_authority($1,$2,$3)", [actor.id, actor.activeRole || null, ["*"]]);
       await client.query("SELECT id FROM users WHERE id=$1 FOR SHARE", [actor.id]);
       await client.query("SELECT id FROM admin_permissions WHERE user_id=$1 FOR SHARE", [actor.id]);
       await client.query("SELECT id FROM user_roles WHERE user_id=$1 FOR SHARE", [actor.id]);

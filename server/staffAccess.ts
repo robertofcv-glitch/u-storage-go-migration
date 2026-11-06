@@ -10,6 +10,7 @@ import { hasStaffSignInCredential, type StaffSignInEvidence } from "./staffSignu
 import { getCallerUserId, getPlatformAdminAccess, isAdminImpersonating, requireAuth } from "./authMiddleware";
 import { logEvent } from "./privateLogging";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
+import { resolvePlatformContext } from "./platformAccessPolicy";
 
 export class StaffAccessError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
@@ -32,16 +33,15 @@ export async function applicant(userId: string, supplied?: StaffSignInEvidence) 
   if (!sameEmail(user.email, email)) throw new StaffAccessError("ACCOUNT_LINK_REVIEW_REQUIRED");
   return { user, identity, email, credentialReady: hasStaffSignInCredential(provider) };
 }
-export async function canReviewStaff(actor: Actor) {
+export async function canReviewStaff(actor: Actor, tx?: any) {
   if (!actor.id || actor.impersonating) return false;
-  const [user] = await db.select({ active: users.isActive }).from(users).where(eq(users.id, actor.id));
-  if (!user?.active) return false;
-  const access = await getPlatformAdminAccess(actor.id, actor.activeRole);
+  const { access } = await resolvePlatformContext(actor.id, actor.activeRole, tx);
   return access.activePlatformRole === "super_admin" && access.effectivePermissions.includes("*");
 }
-export async function assignableRoles(database: any = db) {
-  const definitions = await database.select().from(platformRoles)
+export async function assignableRoles(database: any = db, lock = false) {
+  const query = database.select().from(platformRoles)
     .where(and(eq(platformRoles.isActive, true), notInArray(platformRoles.slug, ["super_admin", "legacy_admin", "admin", "client", "mover"])));
+  const definitions = await (lock ? query.for("share") : query);
   const modules = await database.select().from(platformRoleModules);
   const current = [];
   for (const role of definitions) {
@@ -49,8 +49,9 @@ export async function assignableRoles(database: any = db) {
   }
   return current.filter((role: any) => {
     const selected = modules.filter((item: any) => item.roleId === role.id).map((item: any) => item.moduleKey);
-    const permitted = role.slug === "ventas" ? selected.filter((key: string) => key !== PLATFORM_CAPABILITIES.ASSISTED_QUOTES) : selected;
-    return selected.length > 0 && validatePlatformRoleModules(permitted).valid;
+    return selected.length > 0 && validatePlatformRoleModules(selected, {
+      existingRole: { slug: role.slug, modules: selected },
+    }).valid;
   });
 }
 export async function staffAccessStatus(userId: string, evidence?: StaffSignInEvidence) {
@@ -89,12 +90,14 @@ export async function submitStaffApplication(userId: string, fields: {
 }
 
 export async function lockReviewer(tx: any, actor: Actor) {
+  await tx.execute(sql`lock table users, user_roles, admin_permissions, platform_roles,
+    platform_role_modules, platform_invitations, sessions, activity_logs in row exclusive mode`);
   await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("share");
   await tx.select({ id: userRoles.id }).from(userRoles).where(eq(userRoles.userId, actor.id)).for("share");
   await tx.select({ id: adminPermissions.id }).from(adminPermissions).where(eq(adminPermissions.userId, actor.id)).for("share");
   await tx.select({ id: platformRoles.id }).from(platformRoles).for("share");
   await tx.select({ id: platformRoleModules.roleId }).from(platformRoleModules).for("share");
-  if (!await canReviewStaff(actor)) throw new StaffAccessError("SUPERADMIN_REQUIRED", 403);
+  if (!await canReviewStaff(actor, tx)) throw new StaffAccessError("SUPERADMIN_REQUIRED", 403);
 }
 export async function reviewStaffApplication(actor: Actor, requestId: string,
   decision: { roleSlug: string } | { reason: string }) {

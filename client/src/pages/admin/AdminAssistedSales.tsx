@@ -23,7 +23,7 @@ export default function AdminAssistedSales() {
         <h2 className="mt-1 text-2xl text-white">{spanish ? "Deja lista la siguiente oportunidad." : "Get the next opportunity ready."}</h2>
         <p className="mt-1 text-sm text-white/75">{spanish ? "Identifica al cliente y completa su solicitud de mudanza." : "Identify the customer and complete their moving request."}</p>
       </div>
-      <Button onClick={() => navigate("/admin/dashboard/quotes/assisted")} className="relative z-10 shrink-0 border-0 bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
+      <Button platformAction="capability:quotes:assisted" onClick={() => navigate("/admin/dashboard/quotes/assisted")} className="relative z-10 shrink-0 border-0 bg-[#ff6c00] text-[#24152e] hover:bg-[#e85f00]">
         <Plus className="mr-2 h-4 w-4" />{spanish ? "Nueva venta asistida" : "New assisted sale"}
       </Button>
     </section>

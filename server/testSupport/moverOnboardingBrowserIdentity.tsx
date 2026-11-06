@@ -11,7 +11,7 @@ export function useCurrentIdentity() {
     id: "synthetic-operations",
     activePlatformRole: "operations",
     platformRoles: ["operations"],
-    effectivePermissions: ["module:movers"],
+    effectivePermissions: ["module:companies", "action:companies:manage", "capability:movers:lifecycle_manage"],
   };
   const user = identity === "operations" ? operationsAccess : superAccess;
   return {
@@ -25,4 +25,7 @@ export function useCurrentIdentity() {
     isSignedIn: true,
     sessionId: `synthetic-${identity}`,
   };
+}
+export function useAuth() {
+  return { sessionData: useCurrentIdentity().data, identityError: null };
 }

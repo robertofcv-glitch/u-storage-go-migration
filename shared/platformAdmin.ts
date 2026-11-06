@@ -42,7 +42,7 @@ export const ADMIN_MODULE_PERMISSIONS = {
   ROLE_MANAGEMENT: "module:role_management",
 } as const;
 export const PLATFORM_CAPABILITIES = {
-  // Legacy stored grant, preserved for compatibility; sales access now uses QUOTES.
+  // Explicit bounded intake action; never inferred from Sales viewing or a name.
   ASSISTED_QUOTES: "capability:quotes:assisted",
   SERVICE_READ: "capability:services:read",
   SERVICE_OPERATIONS_PREPARE: "capability:services:operations_prepare",
@@ -50,6 +50,8 @@ export const PLATFORM_CAPABILITIES = {
   SERVICE_CX_PREPARE: "capability:services:cx_prepare",
   SERVICE_CX_CLOSE: "capability:services:cx_close",
   MOVER_LIFECYCLE_MANAGE: "capability:movers:lifecycle_manage",
+  QUOTE_FINANCE: "capability:quotes:finance",
+  QUOTE_SUPERVISE: "capability:quotes:supervise",
 } as const;
 export const SERVICE_CAPABILITIES = Object.values(PLATFORM_CAPABILITIES).filter(key => key.startsWith("capability:services:"));
 
@@ -64,7 +66,39 @@ export function isAssistedQuotesRole(slug: string | null): boolean {
 }
 
 const ALL_MODULES = Object.values(ADMIN_MODULE_PERMISSIONS);
-export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE];
+/** Independent role-owned commands. A module grants viewing, not management.
+ * These keys are persisted alongside modules, never inferred from a role name. */
+export const PLATFORM_MANAGEMENT_PERMISSIONS = {
+  canManageUsers: "action:users:manage",
+  canManageMovers: "action:companies:manage",
+  canManageQuotes: "action:quotes:manage",
+  canManageSettings: "action:settings:manage",
+  canAccessDatabase: "action:database:manage",
+  canManagePayments: "action:payments:manage",
+  canManageCommunications: "action:communications:manage",
+  canManageAdmins: "action:staff:manage",
+} as const;
+export const PLATFORM_MANAGEMENT_MODULES: Record<string, string> = {
+  ...Object.fromEntries(ALL_MODULES.filter(module => module !== "module:role_management")
+    .map(module => [`action:${module.slice("module:".length)}:manage`, module])),
+  "action:users:manage": "module:users",
+  "action:companies:manage": "module:companies",
+  "action:quotes:manage": "module:quotes",
+  "action:settings:manage": "module:settings",
+  "action:database:manage": "module:database",
+  "action:payments:manage": "module:payments",
+  "action:communications:manage": "module:communications",
+};
+export function hasPlatformManagement(permissions: readonly string[], action: string): boolean {
+  if (permissions.includes("*")) return true;
+  const module = PLATFORM_MANAGEMENT_MODULES[action];
+  // Staff allocation remains protected canonical Super Admin administration.
+  return !!module && permissions.includes(module) && permissions.includes(action);
+}
+export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES,
+  PLATFORM_CAPABILITIES.ASSISTED_QUOTES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE, PLATFORM_CAPABILITIES.QUOTE_FINANCE,
+  PLATFORM_CAPABILITIES.QUOTE_SUPERVISE, ...new Set([
+    ...Object.keys(PLATFORM_MANAGEMENT_MODULES), ...Object.values(PLATFORM_MANAGEMENT_PERMISSIONS)])];
 
 export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformAdminRole, string[]> = {
   super_admin: ["*"],
@@ -113,6 +147,17 @@ export function permissionsForPlatformRoles(roles: string[]): string[] {
 export function hasPlatformPermission(permissions: string[], permission: string) {
   return permissions.includes("*") || permissions.includes(permission);
 }
+export function canCaptureAssistedQuotes(permissions: readonly string[]): boolean {
+  return permissions.includes("*") || permissions.includes(ADMIN_MODULE_PERMISSIONS.QUOTES)
+    && permissions.includes(PLATFORM_CAPABILITIES.ASSISTED_QUOTES);
+}
+/** Current role grants plus immutable creator evidence, never follow-up owner. */
+export function canContinueAssistedQuote(permissions: string[], actorId: string | undefined,
+  quote: { quoteOrigin?: string | null; createdByAdminId?: string | null }): boolean {
+  return !!actorId && (hasPlatformManagement(permissions, "action:quotes:manage") ||
+    canCaptureAssistedQuotes(permissions) && quote.quoteOrigin === "assisted" &&
+    quote.createdByAdminId === actorId);
+}
 
 export const PLATFORM_ADMIN_ALL_MODULES = ALL_MODULES;
 
@@ -146,17 +191,15 @@ export function validatePlatformRoleModules(
   if (modules.includes("*")) {
     return { valid: false, message: "Unrestricted access is reserved for Super Admin" };
   }
+  if (modules.includes(PLATFORM_MANAGEMENT_PERMISSIONS.canManageAdmins)) {
+    return { valid: false, message: "Staff allocation is reserved for canonical Super Admin" };
+  }
   if (modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT) &&
       !(options.existingRole?.slug === "legacy_admin" &&
         options.existingRole.modules.includes(ADMIN_MODULE_PERMISSIONS.ROLE_MANAGEMENT))) {
     return { valid: false, message: "Role management access is reserved for Super Admin" };
   }
-  if (modules.some((module) =>
-    !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) &&
-    !(module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES &&
-      options.existingRole && isAssistedQuotesRole(options.existingRole.slug) &&
-      options.existingRole.modules.includes(module))
-  )) {
+  if (modules.some(module => !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module))) {
     return { valid: false, message: "Invalid module selection" };
   }
   return { valid: true, modules };

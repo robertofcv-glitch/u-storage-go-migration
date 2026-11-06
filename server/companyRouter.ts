@@ -44,8 +44,10 @@ const actor = (req: any) => getActiveUserId(req)!;
 async function hasAdminPermission(req: any, permission: string) {
   const callerId = getCallerUserId(req);
   if (!callerId) return false;
-  const grants = await storage.getAdminPermissions(callerId);
-  return Boolean(grants?.isSuperAdmin || (grants as any)?.[permission]);
+  const { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } = await import("@shared/platformAdmin");
+  const access = await getPlatformAdminAccess(callerId, req.session?.activePlatformRole);
+  const action = PLATFORM_MANAGEMENT_PERMISSIONS[permission as keyof typeof PLATFORM_MANAGEMENT_PERMISSIONS];
+  return !!action && hasPlatformManagement(access.effectivePermissions, action);
 }
 async function log(req: any, action: string, companyId: string, details: any = {}) {
   await db.execute(sql`INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details, company_id, membership_id)
@@ -637,7 +639,8 @@ export function registerCompanyRouter() {
     const [target] = await db.select().from(companyMemberships).where(and(eq(companyMemberships.id, req.params.membershipId), eq(companyMemberships.userId, req.params.userId)));
     if (!target) return res.status(404).json({ message: "Membership not found" });
     const access = await getPlatformAdminAccess(getCallerUserId(req)!, req.session?.activePlatformRole);
-    const canManageMovers = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:companies");
+    const canManageMovers = access.effectivePermissions.includes("*") ||
+      access.effectivePermissions.includes("module:companies") && access.effectivePermissions.includes("action:companies:manage");
     const role = req.body?.role || target.role, status = req.body?.status || target.status;
     if (!["owner", "admin", "operative", "member", "viewer", "dispatcher", "fleet_manager", "accountant"].includes(role) || !["invited", "active", "suspended"].includes(status)) return res.status(400).json({ message: "Invalid membership" });
     if (role === "owner" && target.role !== "owner") return res.status(403).json({ message: "Owner role may only be granted by a current company owner" });

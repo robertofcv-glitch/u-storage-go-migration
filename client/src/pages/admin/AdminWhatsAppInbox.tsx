@@ -453,7 +453,7 @@ export default function AdminWhatsAppInbox() {
                 <div className="flex items-center gap-2 shrink-0">
                   <Select
                     value={convDetail?.status || "open"}
-                    onValueChange={(v) => updateStatusMutation.mutate({ id: selectedConvId, status: v })}
+                    platformAction="action:whatsapp:manage" onValueChange={(v) => updateStatusMutation.mutate({ id: selectedConvId, status: v })}
                   >
                     <SelectTrigger data-testid="select-status" className="w-32 h-8 text-xs">
                       <SelectValue />
@@ -467,7 +467,7 @@ export default function AdminWhatsAppInbox() {
                   </Select>
                   <Select
                     value={convDetail?.assignedAgentId || "unassigned"}
-                    onValueChange={(v) => assignMutation.mutate({ id: selectedConvId, agentId: v === "unassigned" ? null : v })}
+                    platformAction="action:whatsapp:manage" onValueChange={(v) => assignMutation.mutate({ id: selectedConvId, agentId: v === "unassigned" ? null : v })}
                   >
                     <SelectTrigger data-testid="select-agent" className="w-40 h-8 text-xs">
                       <SelectValue placeholder={isEs ? "Asignar agente" : "Assign agent"} />
@@ -550,7 +550,7 @@ export default function AdminWhatsAppInbox() {
                       />
                       <Button
                         data-testid="button-send"
-                        onClick={handleSendReply}
+                        platformAction="action:whatsapp:manage" onClick={handleSendReply}
                         disabled={!replyText.trim() || replyMutation.isPending || !whatsappReady}
                         size="icon"
                       >
@@ -796,7 +796,7 @@ export default function AdminWhatsAppInbox() {
             </Button>
             <Button
               data-testid="button-create-conversation"
-              onClick={() => createConvMutation.mutate({ contactPhone: newConvPhone, contactName: newConvName })}
+              platformAction="action:whatsapp:manage" onClick={() => createConvMutation.mutate({ contactPhone: newConvPhone, contactName: newConvName })}
               disabled={!newConvPhone.trim() || createConvMutation.isPending}
             >
               {isEs ? "Crear" : "Create"}

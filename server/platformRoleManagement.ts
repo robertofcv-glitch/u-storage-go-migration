@@ -55,6 +55,15 @@ export async function createManagedRole(actor: StaffActor, input: any) {
     const validation = validatePlatformRoleModules(input.modules ?? []);
     if (!validation.valid) throw new RoleManagementError(validation.message, 400);
     if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new RoleManagementError("Active status must be boolean", 400);
+    const [historicalAssignment] = await tx.select({ id: userRoles.id }).from(userRoles).where(eq(userRoles.role, slug)).limit(1);
+    const [historicalInvitation] = await tx.select({ id: platformInvitations.id }).from(platformInvitations)
+      .where(eq(platformInvitations.roleSlug, slug)).limit(1);
+    const [historicalIdentity] = await tx.select({ id: activityLogs.id }).from(activityLogs).where(and(
+      eq(activityLogs.entityType, "platform_role"),
+      sql`jsonb_path_exists(${activityLogs.details}::jsonb, '$.**.slug ? (@ == $slug)',
+        jsonb_build_object('slug', ${slug}::text))`)).limit(1);
+    if (historicalAssignment || historicalInvitation || historicalIdentity)
+      throw new RoleManagementError("This identity has retained allocations or history. Choose a new stable slug; review missing definitions separately.");
     const [role] = await tx.insert(platformRoles).values({ slug, name, description: String(input.description || "").trim() || null,
       isActive: input.isActive ?? true, createdBy: actor.id, updatedBy: actor.id }).returning();
     if (validation.modules.length) await tx.insert(platformRoleModules).values(validation.modules.map(moduleKey => ({ roleId: role.id, moduleKey })));
@@ -140,7 +149,8 @@ export function platformRoleManagementRouter() {
       if (!role.retired) roles.push({ ...role, assignedUsers: (await tx.select().from(userRoles)
         .where(and(eq(userRoles.role, role.slug), eq(userRoles.isActive, true)))).length });
     }
-    return { roles, availableModules: PLATFORM_ADMIN_ALL_PERMISSIONS.filter(key => key !== "module:role_management") };
+    return { roles, availableModules: PLATFORM_ADMIN_ALL_PERMISSIONS.filter(key =>
+      !["module:role_management", "action:staff:manage"].includes(key)) };
   }, { isolationLevel: "repeatable read", accessMode: "read only" })));
   router.get("/operations-review", handle(req => previewOperationsConsolidation(req.query.sourceId)));
   router.post("/operations-review", handle(async req => {

@@ -29,7 +29,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   const base = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
   const context = await browser.newContext({ reducedMotion: "reduce" });
-  let permission = ["module:quotes"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
+  let permission = ["module:quotes", "action:quotes:manage", "capability:quotes:assisted"], role = "commercial", failQuotes = false, failAttribution = false, failDrafts = false;
   let zero = false, discarded = false, submittedDraft = false, listReads = 0, attributionReads = 0, outcomeReads = 0, metricsReads = 0, draftReads = 0, capabilityReads = 0;
   let failResults = false, denyReport = false;
   let holdAttribution = false, holdQuotes = false, evidenceRecovered = false;
@@ -148,6 +148,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
      if (p === "/api/admin/assisted-quotes/drafts") { draftReads++; return route.fulfill({ status: failDrafts ? 503 : 200, json: {
       drafts: zero || contactsOnly ? [] : [...Array.from({ length: 7 }, (_, i) => ({
         id: `draft-${i}`, contactName: `Synthetic draft ${i}`, quoteOrigin: "assisted", discard: { allowed: i === 0 },
+        continuation: { allowed: true },
       })).filter(d => !(discarded && d.id === "draft-0") && !(submittedDraft && d.id === "draft-6")),
       { id: "draft-1", contactName: "Duplicated draft" }, { id: "sent", contactName: "Stale submitted cache" }],
       discard: { allowed: true, available: true },
@@ -173,7 +174,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     for (const width of [1440, 1280, 1024, 768, 390, 320]) for (const lang of ["es", "en"] as const) {
       const es = lang === "es";
       role = width === 1440 ? "commercial" : "ventas";
-      permission = width === 320 ? ["*"] : ["module:quotes"];
+      permission = width === 320 ? ["*"] : ["module:quotes", "action:quotes:manage", "capability:quotes:assisted"];
        const reportingReadsBeforeWork = [attributionReads, outcomeReads, metricsReads];
       await page.setViewportSize({ width, height: 900 }); await visit(lang);
       await page.getByTestId("quote-row-team").waitFor();
@@ -419,6 +420,10 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     assert.equal(mutations.length, 0, "Started uses the same deletion preview, never an immediate deletion");
     await page.keyboard.press("Escape");
     role = "commercial"; permission = ["module:quotes"]; await visit(); await navigateSalesSection(page, "assisted-sales");
+    assert.equal(await page.getByRole("button", { name: "New assisted sale", exact: true }).isDisabled(), true,
+      "view-only Quotes never implies capture");
+    permission = ["module:quotes", "action:quotes:manage", "capability:quotes:assisted"];
+    await visit(); await navigateSalesSection(page, "assisted-sales");
     await page.getByRole("button", { name: "New assisted sale", exact: true }).click();
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted", "creation keeps the established capture URL");
     await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -516,7 +521,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     const beforeDenied = [listReads, attributionReads];
     for (const path of ["commercial-overview", "quotes", "assisted-sales", "quote-stages"]) {
       await page.goto(`${base}/admin/dashboard/${path}`);
-      await page.getByRole("alert").getByText(/Access denied/).waitFor();
+      await page.getByRole("alert").getByText(/Access (?:denied|changed)/).waitFor();
       assert.equal(await page.locator("nav a").count(), 0);
     }
     assert.deepEqual([listReads, attributionReads], beforeDenied, "denied direct routes never mount data queries");

@@ -33,6 +33,7 @@ export type SalesQuoteRow = {
   followUpOwnerId?: string | null;
   creator?: { id?: string; fullName?: string | null; email?: string | null } | null;
   createdByAdminId?: string | null;
+  continuation?: { allowed: boolean };
   requiredVehicleVolumeM3?: string | number | null;
   acquisitionAvailable?: boolean;
   user?: { fullName?: string | null; email?: string | null; phone?: string | null } | null;

@@ -143,6 +143,9 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal((await response.json()).personal.leads, 0);
+    assert.equal((await (await request("/api/admin/assisted-quotes/create-access")).json()).canCreate, false,
+      "report viewing does not imply assisted capture");
+    await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "capability:quotes:assisted" });
     assert.equal((await (await request("/api/admin/assisted-quotes/create-access")).json()).canCreate, true);
     for (const query of ["?owner=generator", "?period=custom&from=2026-02-30&to=2026-03-02", "?period=custom"])
       assert.equal((await request(path + query)).status, 400);

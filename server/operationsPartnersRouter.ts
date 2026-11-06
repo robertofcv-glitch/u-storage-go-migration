@@ -115,8 +115,8 @@ export function registerOperationsPartnersRouter() {
   router.get("/admin/operations/partners/:id", async (req, res) => {
     const partner = (await listOperationsPartners()).find(row => row.id === req.params.id);
     if (!partner) return res.status(404).json({ message: "Mover not found" });
-    const legacy = await storage.getAdminPermissions(getCallerUserId(req)!);
-    const legacyProfileAccess = (req as any).platformAdminAccess?.effectivePermissions?.includes("*") === true || legacy?.canManageMovers === true;
+    const { hasPlatformManagement } = await import("@shared/platformAdmin");
+    const legacyProfileAccess = hasPlatformManagement((req as any).platformAdminAccess?.effectivePermissions || [], "action:companies:manage");
     res.json({ partner, legacyProfileAccess });
   });
   router.get("/admin/operations/partners/:id/work", async (req, res) => {

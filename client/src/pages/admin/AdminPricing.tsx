@@ -213,7 +213,7 @@ function PricingTemplatesTab() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => { setIsAddOpen(false); resetForm(); }}>Cancelar</Button>
-              <Button onClick={() => addMutation.mutate(formData)} disabled={!formData.name || !formData.nameEs}>Crear Plantilla</Button>
+              <Button platformAction="action:pricing:manage" onClick={() => addMutation.mutate(formData)} disabled={!formData.name || !formData.nameEs}>Crear Plantilla</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -235,7 +235,7 @@ function PricingTemplatesTab() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Switch checked={t.isActive ?? false} onCheckedChange={v => updateMutation.mutate({ id: t.id, data: { isActive: v } })} />
-                  <Button variant="ghost" size="icon" onClick={() => deleteMutation.mutate(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                  <Button variant="ghost" size="icon" platformAction="action:pricing:manage" onClick={() => deleteMutation.mutate(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                 </div>
               </div>
             ))}
@@ -365,7 +365,7 @@ function CountriesTab() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setIsAddOpen(false)}>Cancelar</Button>
-              <Button onClick={() => addMutation.mutate(formData)} disabled={!formData.code || !formData.name}>Agregar</Button>
+              <Button platformAction="action:pricing:manage" onClick={() => addMutation.mutate(formData)} disabled={!formData.code || !formData.name}>Agregar</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -389,7 +389,7 @@ function CountriesTab() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Switch checked={c.isActive ?? false} onCheckedChange={v => updateMutation.mutate({ id: c.id, data: { isActive: v } })} />
-                  <Button variant="ghost" size="icon" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                  <Button variant="ghost" size="icon" platformAction="action:pricing:manage" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                 </div>
               </div>
             ))}
@@ -645,7 +645,7 @@ function CitiesTab() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setIsAddOpen(false)}>Cancelar</Button>
-                <Button onClick={() => addMutation.mutate(formData)} disabled={!formData.countryId || !formData.name}>Agregar</Button>
+                <Button platformAction="action:pricing:manage" onClick={() => addMutation.mutate(formData)} disabled={!formData.countryId || !formData.name}>Agregar</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -687,7 +687,7 @@ function CitiesTab() {
                       Precios
                     </Button>
                     <Switch checked={c.isActive ?? false} onCheckedChange={v => updateMutation.mutate({ id: c.id, data: { isActive: v } })} />
-                    <Button variant="ghost" size="icon" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                    <Button variant="ghost" size="icon" platformAction="action:pricing:manage" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                   </div>
                 </div>
                 {coverageCityId === c.id && <div className="px-4 pb-4"><AdminCityCoverage cityId={c.id} cityName={c.name} /></div>}
@@ -979,7 +979,7 @@ function TruckTypesTab() {
                   <Button variant="outline" onClick={() => setEditTruck(null)}>
                     {isSpanish ? "Cancelar" : "Cancel"}
                   </Button>
-                  <Button onClick={() => updateMutation.mutate({ 
+                  <Button platformAction="action:inventory:manage" onClick={() => updateMutation.mutate({
                     id: editTruck.id, 
                     data: {
                       name: editTruck.name,
@@ -1626,7 +1626,7 @@ function PricingDefaultsTab() {
 
           <div className="flex justify-end">
             <Button 
-              onClick={() => updateMutation.mutate(formData)}
+              platformAction="action:pricing:manage" onClick={() => updateMutation.mutate(formData)}
               disabled={updateMutation.isPending}
               data-testid="button-save-defaults"
             >

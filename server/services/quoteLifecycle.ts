@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, operationalServices, serviceCollections, adminPermissions,
-   quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, quoteAdditionalChargeReceipts, quoteServiceCompletions, quoteCancellations, servicePhysicalCompletions } from "@shared/schema";
+   quoteAuditEvents, quoteBusinessActions, quoteStatusHistory, quoteCancellationAuthorizations, quoteActivityLog, users, userRoles, quoteAdditionalChargeReceipts, quoteServiceCompletions, quoteCancellations, servicePhysicalCompletions } from "@shared/schema";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
@@ -172,10 +172,16 @@ export async function eligibleQuoteOwners() {
       and ur.is_active = true and ur.role not in ('client', 'mover'))`,
   ));
   const eligible = await Promise.all(candidates.map(async user => {
-    const access = await getPlatformAdminAccess(user.id);
-    const permissions = await db.query.adminPermissions.findFirst({ where: eq(adminPermissions.userId, user.id) });
-    return access.activePlatformRole && (access.effectivePermissions.includes("*") ||
-      (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true)) ? user : null;
+    const roles = await db.select({ role: userRoles.role }).from(userRoles).where(and(
+      eq(userRoles.userId, user.id), eq(userRoles.isActive, true)));
+    // Eligibility may use any one complete policy. This is not actor authority
+    // and never unions modules/actions from separate assigned roles.
+    for (const { role } of roles) {
+      const access = await getPlatformAdminAccess(user.id, role);
+      if (access.activePlatformRole && (access.effectivePermissions.includes("*") ||
+        access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage"))) return user;
+    }
+    return null;
   }));
   return eligible.filter((u): u is NonNullable<typeof u> => !!u);
 }
@@ -192,10 +198,10 @@ export async function quoteCommand(input: {
     // Replay is not a permission grant to an inactive or demoted operator.
     {
       const actor = await tx.query.users.findFirst({ where: eq(users.id, input.actorId) });
-      const access = await getPlatformAdminAccess(input.actorId, activeRole);
-      const permissions = await tx.query.adminPermissions.findFirst({ where: eq(adminPermissions.userId, input.actorId) });
+      const { resolvePlatformContext } = await import("../platformAccessPolicy");
+      const { access } = await resolvePlatformContext(input.actorId, activeRole, tx);
       if (!actor?.isActive || !access.activePlatformRole || !(access.effectivePermissions.includes("*") ||
-        (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true)))
+        (access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage"))))
         throw new QuoteLifecycleError("Active quote-management capability is required", 403);
       const setup = await tx.execute(sql`SELECT
         to_regclass('public.quote_business_actions') IS NOT NULL

@@ -67,11 +67,7 @@ export function AdminUsersContent() {
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
 
-  const { data: adminPermissionsData } = useQuery<{ admins: Array<{ id: string; permissions?: { isSuperAdmin?: boolean } }> }>({
-    queryKey: ['/api/admin/admins'],
-  });
-  const currentUserAdmin = adminPermissionsData?.admins?.find(a => a.id === (currentUser as any)?.id);
-  const isSuperAdmin = currentUserAdmin?.permissions?.isSuperAdmin || false;
+  const isSuperAdmin = currentUser?.effectivePermissions?.includes("*") === true;
 
   const impersonateMutation = useMutation({
     mutationFn: async (userId: string) => {
@@ -358,7 +354,7 @@ export function AdminUsersContent() {
                         <Button 
                           variant="outline" 
                           size="sm"
-                          onClick={() => impersonateMutation.mutate(user.id)}
+                          platformAction="action:users:manage" onClick={() => impersonateMutation.mutate(user.id)}
                           disabled={impersonateMutation.isPending}
                           title={i18n.language === 'es' ? 'Impersonar cliente' : 'Impersonate client'}
                           data-testid={`button-impersonate-${user.id}`}
@@ -498,7 +494,7 @@ export function AdminUsersContent() {
               {i18n.language === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button
-              onClick={handleSaveUser}
+              platformAction="action:users:manage" onClick={handleSaveUser}
               disabled={updateUserMutation.isPending || syncRolesMutation.isPending}
               className="bg-primary hover:bg-primary/90"
               data-testid="button-save-user"

@@ -4,3 +4,8 @@ export function useCurrentIdentity() {
     isLoading: false,
   };
 }
+export function useAuth() {
+  return { identityError: null, sessionData: { user: { effectivePermissions: [
+    "module:users", "module:quotes", "module:communications_inbox", "action:communications_inbox:manage",
+  ] } } };
+}

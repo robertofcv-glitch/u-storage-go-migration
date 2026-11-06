@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { activityLogs, adminPermissions, companies, dispatchAssignments, moverProfiles, partnerParticipation, partnerVehicles, platformRoles, platformRoleModules, quoteBids, quoteInvitations, quotes, users, userRoles, operationalServices, partnerCompanyMemberships } from "@shared/schema";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerCompanyRouter } from "./companyRouter";
 import { configurePartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
@@ -28,8 +29,7 @@ test("isolated partner configuration, authorization, migration, sourcing and com
     await db.insert(userRoles).values(roles.map(role => ({ userId: user.id, role, isActive: true })));
   }
   const [customRole] = await db.insert(platformRoles).values({ slug: "partner-fixture-custom", name: "Private custom policy" }).returning();
-  // Legacy dispatch commands require the recorded legacy grant as well as the
-  // platform module. Partner management does not invent that historical grant.
+  // Historical flags deliberately contradict management; current policy rules.
   await db.insert(adminPermissions).values({ userId: actors.operator, canManageQuotes: true, canManageMovers: false });
   await db.insert(platformRoleModules).values({ roleId: customRole.id, moduleKey: "module:quotes" });
   const [partner, other] = await db.insert(moverProfiles).values([
@@ -60,8 +60,9 @@ test("isolated partner configuration, authorization, migration, sourcing and com
   const settings = { enabled: true, directAllocation: true, bidding: false, isInternal: true, version: 0 };
   try {
     assert.equal((await request(base, "missing")).status, 401);
-    assert.equal((await ok(await request(`${base}/${partner.id}`))).legacyProfileAccess, false, "Operations module alone is not a legacy profile grant");
-    assert.equal((await ok(await request(`${base}/${partner.id}`, "root"))).legacyProfileAccess, true, "superadmin wildcard retains legacy links");
+    assert.equal((await ok(await request(`${base}/${partner.id}`))).legacyProfileAccess, false, "A view-only policy cannot manage profiles despite old flags");
+    assert.equal((await ok(await request(`${base}/${partner.id}`, "root"))).legacyProfileAccess, true, "explicit Super Admin wildcard permits management");
+    await grantFixtureRolePermissions("operations", ["action:companies:manage", "action:quotes:manage"]);
     const first = await ok(await request(base));
     assert.equal(first.partners.find((p: any) => p.id === partner.id).participation.reviewed, false);
     assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);

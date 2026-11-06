@@ -215,7 +215,8 @@ export function QuoteTable<T extends SalesQuoteRow>({
               const amount = amountLabel(quote, spanish);
               const volume = numericValue(quote.requiredVehicleVolumeM3);
               const origin = captureOrigin(quote);
-              const isContinuableDraft = stage === "draft" && (origin === "public" || origin === "assisted");
+              const isContinuableDraft = stage === "draft" && quote.continuation?.allowed === true &&
+                (origin === "public" || origin === "assisted");
               const identifier = quote.quoteNumber || quote.id;
               return (
                   <tr key={quote.id} data-testid={`quote-row-${quote.id}`} className="group bg-card transition-colors hover:bg-[#faf8fb]">

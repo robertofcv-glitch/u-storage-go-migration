@@ -11,6 +11,7 @@ import { decimalMoney } from "@shared/quoteFinance";
 import { financeQuoteLock, requireFinanceAuthority } from "./quoteFinance";
 import { QuoteLifecycleError, setAuditActor } from "./quoteLifecycle";
 import { getPlatformAdminAccess } from "../authMiddleware";
+import { resolvePlatformContext } from "../platformAccessPolicy";
 
 const text = z.string().trim().min(1).max(2000);
 const key = z.string().min(8).max(150);
@@ -27,14 +28,10 @@ export const additionalChargeInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sent"), key, chargeId, reference: text, evidenceReference: text }).strict(),
 ]);
 function fail(message: string, status = 409): never { throw new QuoteLifecycleError(message, status); }
-export async function additionalChargeAuthority(actorId: string) {
-  const [user, permission, access] = await Promise.all([
-    db.query.users.findFirst({ where: eq(users.id, actorId) }),
-    db.query.adminPermissions.findFirst({ where: eq(adminPermissions.userId, actorId) }),
-    getPlatformAdminAccess(actorId),
-  ]);
-  return user?.isActive === true && (access.effectivePermissions.includes("*") ||
-    (access.effectivePermissions.includes("module:quotes") && permission?.canManageQuotes === true));
+export async function additionalChargeAuthority(actorId: string, tx?: any) {
+  const { access } = await resolvePlatformContext(actorId, undefined, tx);
+  return access.effectivePermissions.includes("*") ||
+    (access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage"));
 }
 export function authorizedManualUrl(value: string) {
   const url = new URL(value);
@@ -69,6 +66,8 @@ export async function additionalChargeCommand(quoteId: string, input: unknown, a
   if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
+    if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
+    if (b.action === "verify") await requireFinanceAuthority(actorId, "verify", tx);
     await setAuditActor(tx, actorId, "additional_charge." + b.action);
     const fingerprint = createHash("sha256").update(canonical(b)).digest("hex");
     const operationKey = "key" in b ? `additional:${b.key}` : null;

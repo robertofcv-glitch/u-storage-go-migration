@@ -10,14 +10,15 @@ import { prepareClassificationBackfill, renderClassificationBackfill, classifica
 import { projectSalesAttribution } from "./quoteSalesAttribution";
 
 test("owner-reviewed backfill persists only eligible history atomically without new submission credit", { timeout: 90000 }, async () => {
-  const preview = (actor: string, ids: string[]) => db.transaction(tx => prepareClassificationBackfill(tx, actor, ids));
+  const preview = (actor: string, ids: string[]) => db.transaction(tx => prepareClassificationBackfill(tx, actor, ids),
+    { isolationLevel: "repeatable read", accessMode: "read only" });
   const approved = (plan: ClassificationBackfillPlan) =>
     renderClassificationBackfill(plan).replace("'NOT_APPROVED'", `'${classificationBackfillDigest(plan)}'`);
   const stages = async () => (await pool.query("SELECT id,commercial_stage FROM quotes ORDER BY id")).rows;
   try {
     const [actor] = await db.insert(users).values({ fullName: "Synthetic owner", isActive: true }).returning();
     const [denied] = await db.insert(users).values({ fullName: "Synthetic denied", isActive: true }).returning();
-    await db.insert(userRoles).values({ userId: actor.id, role: "admin", isActive: true });
+    await db.insert(userRoles).values({ userId: actor.id, role: "super_admin", isActive: true });
     await db.insert(adminPermissions).values({ userId: actor.id, isSuperAdmin: true, canManageQuotes: true });
     for (const [id, stage, partial] of [
       ["a", null, false], ["b", "unknown", false], ["c", null, false],
@@ -58,8 +59,11 @@ test("owner-reviewed backfill persists only eligible history atomically without 
     const changedGuards = { ...initial.plan!, guardFingerprint: "0".repeat(32) };
     await assert.rejects(db.execute(sql.raw(approved(changedGuards))));
     await db.execute(sql`UPDATE admin_permissions SET is_super_admin=false WHERE user_id=${actor.id}`);
+    await db.execute(sql`UPDATE user_roles SET is_active=false WHERE user_id=${actor.id} AND role='super_admin'`);
     await assert.rejects(db.execute(sql.raw(approved(initial.plan!))), "Authority must be rechecked on execution");
-    await db.execute(sql`UPDATE admin_permissions SET is_super_admin=true WHERE user_id=${actor.id}`);
+    await db.execute(sql`UPDATE user_roles SET is_active=true WHERE user_id=${actor.id} AND role='super_admin'`);
+    // The current canonical assignment, not the now-false historical flag,
+    // authorizes the reviewed execution below.
     // Late obligations on the SECOND row roll back the first row's stage AND
     // its audit/activity. No trigger or payment history is disabled/deleted.
     await db.execute(sql`INSERT INTO quote_payment_receipts(quote_id,offer_revision_id,key,fingerprint,amount,currency,

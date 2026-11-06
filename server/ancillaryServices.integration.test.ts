@@ -16,7 +16,9 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_ancillary";
   process.env.SESSION_SECRET = "synthetic_ancillary_session";
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
+    "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql",
+    "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await pool.query(await readFile(`migrations/${f}`, "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, viewer: "ancillary-viewer@u-storage.com.mx", customer: "ancillary-customer@example.test",
@@ -38,9 +40,15 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
   await registerRoutes(server, app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const request = (url: string, method = "GET", body?: unknown, actor = "root") =>
-    fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json", ...(actor ? { "x-fixture-actor": actor } : {}) },
+  const actorCookies: Record<string, string> = {};
+  const request = async (url: string, method = "GET", body?: unknown, actor = "root") => {
+    const response = await fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json",
+      ...(actor ? { "x-fixture-actor": actor } : {}), ...(actorCookies[actor] ? { cookie: actorCookies[actor] } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const cookie = response.headers.get("set-cookie")?.split(";")[0];
+    if (cookie) actorCookies[actor] = cookie;
+    return response;
+  };
   const ok = async (r: Response) => { assert.ok(r.ok, await r.clone().text()); return r.json(); };
   try {
     const root = (await ok(await request("/api/impersonate/current"))).user;
@@ -135,6 +143,10 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
         name: current.nameEs, description: current.descriptionEs,
         items: (current.items || []).map((item: any) => ({ id: item.id, name: item.nameEs })),
       } };
+      assert.equal((await request("/api/admin/addons/translate", "POST", body, "catalog")).status, 403,
+        "catalog viewing alone cannot translate authored content");
+      const catalogRole = await db.query.platformRoles.findFirst({ where: eq(platformRoles.slug, "ancillary-catalog") });
+      await db.insert(platformRoleModules).values({ roleId: catalogRole!.id, moduleKey: "action:settings:manage" });
       const english = await ok(await request("/api/admin/addons/translate", "POST", body, "catalog"));
       assert.equal(english.name, current.name, "Unchanged content reuses English without contacting a provider");
       assert.equal((await request("/api/admin/addons/translate", "POST", { ...body, expectedVersion: current.version + 1 })).status, 409);
@@ -188,6 +200,9 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
     assert.equal((refreshed.quote || refreshed).finalReview.ancillarySelections[0].id, id);
     const staffCatalog = await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`));
     assert.equal(staffCatalog.canManageCatalog, true);
+    assert.equal((await request(`/api/admin/quotes/${q.id}/addon-catalog`, "GET", undefined, "viewer")).status, 403,
+      "a historical quote-management flag cannot grant review configuration access");
+    await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "action:quotes:manage" });
     assert.equal((await ok(await request(`/api/admin/quotes/${q.id}/addon-catalog`, "GET", undefined, "viewer"))).canManageCatalog, false);
     assert.ok(staffCatalog.addOns.some((s: any) => s.id === id));
     assert.ok(staffCatalog.addOns.every((s: any) => s.active && !s.retired));

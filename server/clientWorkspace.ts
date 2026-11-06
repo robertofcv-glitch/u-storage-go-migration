@@ -70,9 +70,11 @@ export const clientWorkspaceGuard: RequestHandler = async (req, res, next) => {
   if (!getActiveUserId(req)) return next(); // Existing guest/session authorization remains authoritative.
   try {
     if (!clientResource && !addressResource && !req.get("X-Client-Workspace")) {
-      const [staff] = await db.select({ id: userRoles.id }).from(userRoles).where(and(
-        eq(userRoles.userId, getActiveUserId(req)!), eq(userRoles.role, "admin"), eq(userRoles.isActive, true)));
-      if (staff) return next(); // Existing staff authorization is enforced by the original handlers.
+      const { getPlatformAdminAccess } = await import("./authMiddleware");
+      const access = await getPlatformAdminAccess(getActiveUserId(req)!, (req as any).session?.activePlatformRole);
+      const permission = ratingResource ? "module:ratings" : "module:quotes";
+      if (access.effectivePermissions.includes("*") || access.effectivePermissions.includes(permission))
+        return next(); // Original handlers still enforce action, private-draft and ownership boundaries.
     }
     const write = !["GET", "HEAD", "OPTIONS"].includes(req.method);
     const context = await clientWorkspace(req, write);

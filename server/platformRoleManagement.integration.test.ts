@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { activityLogs, adminPermissions, platformInvitations, platformRoles, platformRoleModules, sessions, userRoles, users } from "@shared/schema";
-import { platformRoleManagementRouter } from "./platformRoleManagement";
+import { createManagedRole, platformRoleManagementRouter } from "./platformRoleManagement";
 import { getPlatformAdminAccess, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
 import { previewPlatformRoleReconciliation } from "./platformRoleReconciliation";
@@ -21,7 +21,7 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
   await db.insert(users).values([{ id: root }, { id: reader }]);
   await db.insert(userRoles).values([{ userId: root, role: "admin" }, { userId: root, role: "super_admin" },
     { userId: reader, role: "admin" }]);
-  await db.insert(adminPermissions).values([{ userId: root, isSuperAdmin: true }, { userId: reader, canManageQuotes: true }]);
+  await db.insert(adminPermissions).values([{ userId: root, isSuperAdmin: false }, { userId: reader, canManageQuotes: true }]);
   const app = express(); app.use(express.json());
   app.use((req: any, _res, next) => {
     req.clerkLocalUserId = req.get("x-reader") ? reader : root;
@@ -79,9 +79,13 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
         assert.equal(canAccessAdminPage(`/admin/dashboard/${key}`, ["module:quotes"]), allowed);
         assert.equal(canSeeAdminLink({ permission: `module:${key}` }, ["module:quotes"]), allowed);
       }
+      assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 403, "module access alone is read-only");
+      assert.equal((await patch(await get(builtin.id), { modules: ["module:quotes", "action:quotes:manage"] })).status, 200);
       assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 204);
       await db.update(adminPermissions).set({ canManageQuotes: false }).where(eq(adminPermissions.userId, reader));
-      assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 403, "read grant is not mutation authority");
+      assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 204, "historical flags cannot veto role-owned actions");
+      assert.equal((await patch(await get(builtin.id), { modules: ["module:quotes"] })).status, 200);
+      assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 403, "revoked role action is denied");
       assert.equal((await request("/api/admin/payments", "GET", undefined, { "x-reader": "1", "x-role": custom.slug })).status, 204);
       for (const headers of [{ "x-role": custom.slug }, { "x-reader": "1", "x-role": "operations" }, { "x-impersonate": "1" }]) {
         for (const [path, method, data] of [
@@ -123,10 +127,13 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
       assert.equal((await patch(role, { modules: [] })).status, 400);
       assert.equal((await request(`/api/admin/platform-roles/${role.id}`, "DELETE", {})).status, 400);
       assert.equal((await patch(role, { name: "Recovery owner" })).status, 200);
-      assert.deepEqual((await getPlatformAdminAccess(root)).effectivePermissions, ["*"]);
+      assert.deepEqual((await getPlatformAdminAccess(root, "super_admin")).effectivePermissions, ["*"]);
       await assert.rejects(assignPlatformAdminRole({ targetUserId: root, actorId: root, newRole: custom.slug }),
+        /SUPERADMIN_REQUIRED/, "multiple retained identities cannot silently select Root for a direct command");
+      await assert.rejects(assignPlatformAdminRole({ targetUserId: root, actorId: root, newRole: custom.slug,
+        reviewer: { id: root, activeRole: "super_admin" } }),
         /last active Super Admin/);
-      assert.deepEqual((await getPlatformAdminAccess(root)).effectivePermissions, ["*"]);
+      assert.deepEqual((await getPlatformAdminAccess(root, "super_admin")).effectivePermissions, ["*"]);
     });
     await t.test("target-specific duplicate preview does not consolidate or expand either policy", async () => {
       const preview = await (await request(`/api/admin/platform-roles/operations-review?sourceId=${custom.id}`)).json();
@@ -174,4 +181,24 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
       assert.equal((await db.select().from(activityLogs).where(and(eq(activityLogs.entityId, custom.id), eq(activityLogs.action, "platform_role.retired")))).length, 1);
     });
   } finally { await new Promise<void>((r, reject) => server.close(e => e ? reject(e) : r())); }
+});
+
+test("missing definitions and retained audit history cannot be reused as new role identities", async () => {
+  const root = randomUUID(), target = randomUUID(), suffix = root.slice(0, 8);
+  const retained = `retained_${suffix}`, fresh = `fresh_${suffix}`;
+  await db.insert(users).values([{ id: root }, { id: target }]);
+  await db.insert(userRoles).values([{ userId: root, role: "super_admin" },
+    { userId: target, role: retained }]);
+  await db.insert(adminPermissions).values([{ userId: root, isSuperAdmin: false },
+    { userId: target, isSuperAdmin: true }]);
+  const actor = { id: root, activeRole: "super_admin" }, policy = { name: "Same display name", modules: ["module:quotes"] };
+  await assert.rejects(createManagedRole(actor, { ...policy, slug: retained }), /retained allocations/);
+  assert.deepEqual((await getPlatformAdminAccess(target)).effectivePermissions, []);
+  await createManagedRole(actor, { ...policy, slug: fresh });
+  // Simulate already-missing historical data, never an application deletion path.
+  await db.delete(platformRoles).where(eq(platformRoles.slug, fresh));
+  await assert.rejects(createManagedRole(actor, { ...policy, slug: fresh }), /retained allocations/);
+  await createManagedRole(actor, { ...policy, slug: `distinct_${suffix}` });
+  assert.equal((await db.select().from(platformRoles).where(eq(platformRoles.slug, `distinct_${suffix}`))).length, 1,
+    "display names neither merge nor reserve unrelated stable identities");
 });

@@ -6,11 +6,11 @@ import { clerkClient } from "@clerk/express";
 import { and, eq } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
 import { db, pool } from "./db";
-import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, userRoles, ustorageBranches } from "@shared/schema";
+import { activityLogs, freshLaunchState, platformRoleModules, platformRoles, userRoles, ustorageBranches, quotes } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
-test("assisted sales follows active-role quotes access without a separate capability grant", { timeout: 120_000 }, async () => {
+test("assisted capture requires its role-owned action independently of Sales viewing", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_access_test_secret";
@@ -82,7 +82,7 @@ test("assisted sales follows active-role quotes access without a separate capabi
         }
       }
     };
-    const createAndResume = async (actor = "sales") => {
+    const createAndResume = async (actor = "sales", continuationActor = actor) => {
       for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
         const created = await request(`${prefix}/drafts`, "POST", {
           customerName: "Synthetic sales lead", customerPhone: "+525555555555", confirmNewLead: true,
@@ -112,9 +112,9 @@ test("assisted sales follows active-role quotes access without a separate capabi
           storageExistingHeightM: 2.75, clientNotes: "Synthetic access matrix",
           needsPacking: false, needsUnpacking: false, needsInsurance: false, needsBox: false,
           inventoryItems: [{ name: "Synthetic chair", quantity: 2, room: "living", category: "chairs" }],
-        }, actor);
+        }, continuationActor);
         assert.equal(updated.status, 200, await updated.clone().text());
-        const resumed = await request(`${prefix}/drafts/${quote.id}/resume`, "POST", undefined, actor);
+        const resumed = await request(`${prefix}/drafts/${quote.id}/resume`, "POST", undefined, continuationActor);
         assert.equal(resumed.status, 200, await resumed.clone().text());
         const saved = (await resumed.json()).quote;
         assert.equal(Number(saved.storageExistingAreaM2), 7.123);
@@ -130,7 +130,7 @@ test("assisted sales follows active-role quotes access without a separate capabi
         for (const key of ["needsPacking", "needsUnpacking", "needsInsurance", "needsBox"])
           assert.equal(saved[key], false, key);
         assert.equal(saved.inventoryItems[0].quantity, 2);
-        const finalized = await request(`${prefix}/drafts/${quote.id}/finalize`, "POST", undefined, actor);
+        const finalized = await request(`${prefix}/drafts/${quote.id}/finalize`, "POST", undefined, continuationActor);
         assert.equal(finalized.status, 200, await finalized.clone().text());
         const submitted = (await finalized.json()).quote;
         assert.equal(submitted.isPartial, false);
@@ -146,6 +146,20 @@ test("assisted sales follows active-role quotes access without a separate capabi
     await reads(200);
     await createAndResume();
     await createAndResume("root");
+    const otherStart = await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Another creator's lead", customerPhone: "+525555555556", confirmNewLead: true,
+    }, "root");
+    assert.equal(otherStart.status, 201, await otherStart.clone().text());
+    const otherQuote = (await otherStart.json()).quote;
+    // Retained historical assignment is deliberately not creator evidence.
+    await db.update(quotes).set({ followUpOwnerId: identities.sales }).where(eq(quotes.id, otherQuote.id));
+    for (const prefix of ["/api/admin/assisted-quotes", "/api/admin/quotes/assisted"]) {
+      for (const [suffix, method, body] of [["", "GET", undefined], ["", "PATCH", { homeSize: "large" }],
+        ["/resume", "POST", {}], ["/finalize", "POST", {}]] as const) {
+        const denied = await request(`${prefix}/drafts/${otherQuote.id}${suffix}`, method, body, "sales");
+        assert.equal(denied.status, 403, `${method} ${prefix}${suffix}: ${await denied.text()}`);
+      }
+    }
     const save = await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Ventas edited", modules: full });
     assert.equal(save.status, 200, await save.clone().text());
     assert.deepEqual((await save.json()).modules.sort(), [...full].sort());
@@ -155,18 +169,27 @@ test("assisted sales follows active-role quotes access without a separate capabi
 
     // Editable request slug cannot impersonate the trusted role definition.
     assert.equal((await request(`/api/admin/platform-roles/${viewer.id}`, "PATCH", { slug: "ventas", modules: full })).status, 400);
-    assert.equal((await request("/api/admin/platform-roles", "POST", { slug: "crafted_sales", name: "Crafted", modules: full })).status, 400);
+    assert.equal((await request("/api/admin/platform-roles", "POST", { slug: "crafted_sales", name: "Crafted", modules: full })).status, 201,
+      "custom identities can explicitly own capture without inheriting a built-in role name");
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full }, "sales")).status, 403);
     assert.equal((await activate(viewer.slug)).status, 200);
     assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
-    await reads(200); // Custom Sales workspace roles have the same assisted access.
+    await reads(200);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Read-only viewer", customerPhone: "+525555555555",
+    }, "sales")).status, 403);
+    assert.equal((await request(`/api/admin/platform-roles/${viewer.id}`, "PATCH", { modules: full })).status, 200);
     await createAndResume();
     assert.equal((await activate("ventas")).status, 200);
 
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: ["module:quotes"] })).status, 200);
     await reads(200);
     assert.deepEqual((await identity()).effectivePermissions, ["module:quotes"]);
-    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full })).status, 400, "stale editor cannot restore revoked capability");
+    assert.equal((await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Revoked capture", customerPhone: "+525555555555",
+    }, "sales")).status, 403);
+    assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: full })).status, 200,
+      "an explicitly reviewed current revision may restore the capture action");
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { name: "Sales without legacy grant" })).status, 200);
     await reads(200);
     assert.equal((await request(`/api/admin/platform-roles/${sales.id}`, "PATCH", { modules: [] })).status, 200);
@@ -197,15 +220,25 @@ test("assisted sales follows active-role quotes access without a separate capabi
       }
     }
 
-    // Existing Commercial policy works without seeding a new capability grant.
+    // A role name alone never grants capture. Review and grant its actions.
     const [commercial] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "commercial"));
     assert.ok(commercial);
     await db.delete(platformRoleModules).where(and(eq(platformRoleModules.roleId, commercial.id), eq(platformRoleModules.moduleKey, cap)));
     await db.insert(userRoles).values({ userId: identities.sales, role: "commercial" });
     assert.equal((await activate("commercial")).status, 200);
     await reads(200);
+    assert.equal((await request("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Commercial viewing only", customerPhone: "+525555555555",
+    }, "sales")).status, 403);
+    const reviewedCommercial = [...new Set([...(await identity()).effectivePermissions, cap, "action:quotes:manage"])];
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { modules: reviewedCommercial })).status, 200);
     await createAndResume();
     const commercialModules = (await identity()).effectivePermissions;
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH",
+      { modules: commercialModules.filter((key: string) => key !== cap) })).status, 200);
+    await createAndResume("root", "sales");
+    assert.equal((await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH",
+      { modules: commercialModules })).status, 200);
     const savedCommercial = await request(`/api/admin/platform-roles/${commercial.id}`, "PATCH", { name: "Commercial saved", modules: commercialModules });
     assert.equal(savedCommercial.status, 200, await savedCommercial.clone().text());
     await reads(200);

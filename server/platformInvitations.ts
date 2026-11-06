@@ -33,10 +33,23 @@ function dto(row: Invitation) {
   return { ...safe, roleName: row.roleSlug };
 }
 async function policy(tx: any, slug: string) {
-  const role = (await assignableRoles(tx)).find((r: any) => r.slug === slug);
+  const role = (await assignableRoles(tx, true)).find((r: any) => r.slug === slug);
   if (!role) return fail("ROLE_NOT_ASSIGNABLE", 400);
   const modules = await tx.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, role.id));
   return { role, fingerprint: platformInvitationPolicyFingerprint(role, modules) };
+}
+/** Old fingerprints remain audit evidence, not frozen grants. Stable slugs are
+ * immutable and retired definitions are retained. Refuse a newer replacement
+ * definition even for a pre-change invitation lacking explicit ID evidence. */
+async function invitationPolicy(tx: any, row: Invitation) {
+  const selected = await policy(tx, row.roleSlug);
+  const evidence = await tx.select({ details: activityLogs.details }).from(activityLogs).where(and(
+    eq(activityLogs.entityId, row.id), eq(activityLogs.entityType, "platform_invitation"),
+    sql`${activityLogs.details} ? 'roleDefinitionId'`)).orderBy(desc(activityLogs.createdAt));
+  const boundId = (evidence[0]?.details as any)?.roleDefinitionId;
+  if (boundId ? boundId !== selected.role.id : selected.role.createdAt > row.createdAt)
+    return fail("ROLE_IDENTITY_REVIEW_REQUIRED");
+  return selected;
 }
 async function audit(tx: any, actorId: string, id: string, action: string, details: object = {}) {
   await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: `admin.invitation.${action}`,
@@ -65,7 +78,8 @@ export async function savePlatformInvitation(who: StaffActor, input: z.infer<typ
       status: "draft", deliveryStatus: "not_sent", tokenHash: null, expiresAt: null, updatedAt: new Date() };
     const [row] = prior ? await tx.update(platformInvitations).set({ ...values, version: prior.version + 1 })
       .where(eq(platformInvitations.id, prior.id)).returning() : await tx.insert(platformInvitations).values(values).returning();
-    await audit(tx, who.id, row.id, prior ? "edited" : "saved", { roleSlug: input.roleSlug, version: row.version });
+    await audit(tx, who.id, row.id, prior ? "edited" : "saved", {
+      roleSlug: input.roleSlug, roleDefinitionId: selected.role.id, version: row.version });
     return dto(row);
   });
 }
@@ -108,15 +122,16 @@ export async function sendPlatformInvitation(who: StaffActor, id: string, versio
     if (["queued", "uncertain"].includes(current.deliveryStatus)) return fail("DELIVERY_REVIEW_REQUIRED");
     if (!resend && current.status !== "draft" && current.deliveryStatus !== "blocked") return fail("EXPLICIT_RESEND_REQUIRED");
     if (resend && current.status !== "pending") return fail("INVITATION_NOT_SENT");
-    const selected = await policy(tx, current.roleSlug);
-    if (selected.fingerprint !== current.roleFingerprint) return fail("ROLE_CHANGED_REVIEW_REQUIRED");
+    const selected = await invitationPolicy(tx, current);
     const [updated] = await tx.update(platformInvitations).set({
       issuerId: who.id, status: ready ? "pending" : current.status, deliveryStatus: ready ? "queued" : "blocked",
       version: current.version + 1, tokenHash: ready ? hash(token) : current.tokenHash,
       expiresAt: ready ? new Date(Date.now() + 7 * 86400_000) : current.expiresAt, updatedAt: new Date(),
     }).where(eq(platformInvitations.id, id)).returning();
     await audit(tx, who.id, id, ready ? resend ? "resent_intent" : "send_intent" : "send_blocked",
-      { version: updated.version, communicationVersion: PLATFORM_INVITATION_COMMUNICATION_VERSION, language: "es" });
+      { version: updated.version, roleDefinitionId: selected.role.id,
+        currentPolicyFingerprint: selected.fingerprint,
+        communicationVersion: PLATFORM_INVITATION_COMMUNICATION_VERSION, language: "es" });
     return updated;
   }));
   if (!ready) return dto(row);
@@ -176,8 +191,7 @@ export async function acceptPlatformInvitation(who: StaffActor, context?: Invita
     const [row] = await tx.select().from(platformInvitations).where(eq(platformInvitations.id, initial.id)).for("update");
     if (!row || row.tokenHash !== context?.tokenHash || row.version !== initial.version) return fail("INVITATION_CHANGED");
     pending(row);
-    const selected = await policy(tx, row.roleSlug);
-    if (selected.fingerprint !== row.roleFingerprint) return fail("ROLE_CHANGED_REVIEW_REQUIRED");
+    const selected = await invitationPolicy(tx, row);
     const [target] = await tx.select().from(users).where(eq(users.id, who.id)).for("update");
     const identities = await tx.select().from(authIdentities).where(eq(authIdentities.userId, who.id)).for("share");
     if (!target?.isActive || target.email?.toLowerCase() !== row.email || identities.length !== 1 ||
@@ -210,7 +224,8 @@ export async function acceptPlatformInvitation(who: StaffActor, context?: Invita
       .where(and(eq(adminAccessRequests.userId, who.id), eq(adminAccessRequests.status, "pending")));
     const [accepted] = await tx.update(platformInvitations).set({ status: "accepted", acceptedAt: new Date(),
       acceptedUserId: who.id, updatedAt: new Date() }).where(eq(platformInvitations.id, row.id)).returning();
-    await audit(tx, who.id, row.id, "accepted", { roleSlug: row.roleSlug, issuerId: row.issuerId });
+    await audit(tx, who.id, row.id, "accepted", { roleSlug: row.roleSlug, roleDefinitionId: selected.role.id,
+      currentPolicyFingerprint: selected.fingerprint, issuerId: row.issuerId });
     return dto(accepted);
   });
 }

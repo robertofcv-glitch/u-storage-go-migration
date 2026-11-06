@@ -11,14 +11,17 @@ import { users, userRoles, adminPermissions, moverProfiles, partnerVehicles, par
 import { registerMoverQualityRouter } from "./moverQualityRouter";
 import { readMoverActivity } from "./services/moverQuality";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test.after(() => pool.end());
 test("internal Mover quality: evidence denominators, scoped source history, issue lifecycle and concurrent authorization", async t => {
+  await grantFixtureRolePermissions("quality_manager", ["module:companies", "action:companies:manage"]);
+  await db.execute(sql.raw(await readFile("migrations/0076_current_platform_role_authority.sql", "utf8")));
   const [root, operator, reader, owner, inactive] = await db.insert(users).values(
     ["root", "operator", "reader", "owner", "inactive"].map(n => ({ email: `quality-${n}@example.test`, fullName: n, isActive: n !== "inactive" })),
   ).returning();
   await db.insert(userRoles).values([
-    { userId: root.id, role: "super_admin" }, { userId: operator.id, role: "operations" },
+    { userId: root.id, role: "super_admin" }, { userId: operator.id, role: "quality_manager" },
     { userId: reader.id, role: "operations" }, { userId: owner.id, role: "mover" },
     { userId: inactive.id, role: "operations" },
     { userId: operator.id, role: "client" },
@@ -77,7 +80,7 @@ test("internal Mover quality: evidence denominators, scoped source history, issu
   const app = express(); app.use(express.json());
   app.use((req: any, _res, next) => {
     req.clerkLocalUserId = req.header("x-user") || operator.id;
-    req.session = { activePlatformRole: req.header("x-role") || "operations",
+    req.session = { activePlatformRole: req.header("x-role") || (req.clerkLocalUserId === operator.id ? "quality_manager" : "operations"),
       ...(req.header("x-impersonate") ? { impersonatedUser: { id: owner.id }, originalAdminUser: { id: root.id } } : {}) };
     quoteAuditContext.run({ actorId: req.clerkLocalUserId }, next);
   });

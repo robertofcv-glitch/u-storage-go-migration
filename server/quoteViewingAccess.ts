@@ -3,6 +3,7 @@ import { getCallerUserId, getPlatformAdminAccess } from "./authMiddleware";
 import { storage } from "./storage";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { assertDraftOpen, AssistedDraftError, canAccessQuoteDraft } from "./services/assistedDraftClosure";
+import { quoteAuditContext } from "./quoteAuditContext";
 
 /** Preserve customer-owner reads; staff reads still require their active workspace. */
 export async function requireQuoteOwnerOrViewing(req: Request, res: Response, next: NextFunction) {
@@ -33,11 +34,10 @@ export async function requireQuoteOwnerOrManagement(req: Request, res: Response,
     const access = await getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole);
     if (!hasPlatformPermission(access.effectivePermissions, "module:quotes"))
       return res.status(403).json({ message: "This workspace role cannot manage quotes" });
-    const flags = await storage.getAdminPermissions(actorId);
-    const roles = await storage.getUserRoles(actorId);
-    if (!roles.some(role => role.isActive && role.role === "admin") ||
-      !(access.effectivePermissions.includes("*") || flags?.canManageQuotes === true))
+    if (!(access.effectivePermissions.includes("*") || access.effectivePermissions.includes("action:quotes:manage")))
       return res.status(403).json({ message: "Quote management authority required" });
+    quoteAuditContext.getStore()?.platformRequirements?.add("module:quotes");
+    quoteAuditContext.getStore()?.platformRequirements?.add("action:quotes:manage");
     return next();
   } catch {
     res.status(503).json({ message: "Quote management authority could not be verified" });

@@ -36,10 +36,16 @@ test("real document API: authentication, company roles, private compatibility de
   await registerRoutes(server, app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const request = (url: string, method = "GET", body?: unknown, actor = "root", cookie?: string, companyScope?: string) =>
-    fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json",
-      ...(actor ? { "x-fixture-actor": actor } : {}), ...(cookie ? { cookie } : {}),
+  const actorCookies: Record<string, string> = {};
+  const request = async (url: string, method = "GET", body?: unknown, actor = "root", cookie?: string, companyScope?: string) => {
+    const selectedCookie = cookie || actorCookies[actor];
+    const response = await fetch(`http://127.0.0.1:${address.port}${url}`, { method, headers: { "Content-Type": "application/json",
+      ...(actor ? { "x-fixture-actor": actor } : {}), ...(selectedCookie ? { cookie: selectedCookie } : {}),
       ...(companyScope ? { "X-Partner-Company": companyScope } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const issued = response.headers.get("set-cookie")?.split(";")[0];
+    if (issued && !cookie) actorCookies[actor] = issued;
+    return response;
+  };
   const ok = async (response: Response) => { assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`); return response.json(); };
   try {
     const identities: Record<string, any> = {};
@@ -48,7 +54,8 @@ test("real document API: authentication, company roles, private compatibility de
     await db.insert(userRoles).values(["owner", "other", "fleet", "viewer"].map(actor => ({ userId: identities[actor].id, role: "mover" })));
     for (const [actor, module] of [["operations", "module:companies"], ["sales", "module:quotes"]]) {
       const [role] = await db.insert(platformRoles).values({ slug: `document-${actor}`, name: actor }).returning();
-      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: module });
+      await db.insert(platformRoleModules).values((actor === "operations"
+        ? [module, "action:companies:manage"] : [module]).map(moduleKey => ({ roleId: role.id, moduleKey })));
       await db.insert(userRoles).values([{ userId: identities[actor].id, role: "ventas" }, { userId: identities[actor].id, role: role.slug }]);
       await ok(await request("/api/admin/active-platform-role", "POST", { role: role.slug }, actor));
     }
@@ -107,7 +114,7 @@ test("real document API: authentication, company roles, private compatibility de
     assert.equal(original.status, "submitted", "Required uploads enter review rather than accepting a forged approval");
     const sessionResponse = await request("/api/partner/companies", "GET", undefined, "owner");
     await ok(sessionResponse);
-    const cookie = sessionResponse.headers.get("set-cookie")?.split(";")[0];
+    const cookie = sessionResponse.headers.get("set-cookie")?.split(";")[0] || actorCookies.owner;
     assert.ok(cookie, "company selection uses authenticated preference session");
     await ok(await request("/api/partner/companies/active", "PUT", { companyId: other.id }, "owner", cookie));
     assert.equal((await ok(await request("/api/mover/documents", "GET", undefined, "owner", cookie))).length, 0);

@@ -107,8 +107,8 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
     const [actor] = await db.select().from(users).where(eq(users.id, actorId)).for("share");
     const { roles, access } = await resolvePlatformContext(actorId, selectedRole, db);
     if (!actor?.isActive || quoteAuditContext.getStore()?.actorId !== actorId ||
-        !roles.some(role => role.isActive && ["admin", ...PLATFORM_ADMIN_ROLE_VALUES].includes(role.role as any)) ||
-        !hasPlatformPermission(access.effectivePermissions, "module:quotes"))
+        !(hasPlatformPermission(access.effectivePermissions, "module:quotes") &&
+          hasPlatformPermission(access.effectivePermissions, "capability:quotes:assisted")))
       throw new AssistedStartError("PLATFORM_ROLE_DENIED", 403);
     await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
     const [prior] = await priorStart(actorId, key);

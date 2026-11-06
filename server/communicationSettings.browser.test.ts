@@ -115,7 +115,7 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
         await page.goto(base + "/admin/dashboard/communications?tab=connection");
         if (actor === "root" || actor === "settings")
           await page.getByRole("heading", { name: "Communications settings", exact: true }).waitFor();
-        else await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+        else await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
         await context.close();
       }
     }

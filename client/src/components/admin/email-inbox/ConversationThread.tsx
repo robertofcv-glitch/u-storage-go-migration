@@ -234,9 +234,9 @@ export function ConversationThread(props: Props) {
     <div className="flex flex-wrap items-center gap-2 border-b p-3 sm:p-4">
       <Button className="lg:hidden" variant="ghost" size="icon" onClick={onBack} aria-label={es ? "Volver a la lista" : "Back to list"}><ArrowLeft className="h-4 w-4" /></Button>
       <div className="min-w-0 flex-1"><h3 className="truncate font-semibold">{detail.ticket.subject || (es ? "(Sin asunto)" : "(No subject)")}</h3><p className="truncate text-xs text-muted-foreground">{detail.ticket.participants.join(", ")}</p></div>
-      <Select disabled={capabilities?.status === false} value={detail.ticket.status} onValueChange={(value) => ticketPatch.mutate({ patch: { status: value } })}><SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">{statusLabel("open")}</SelectItem><SelectItem value="pending">{statusLabel("pending")}</SelectItem><SelectItem value="resolved">{statusLabel("resolved")}</SelectItem></SelectContent></Select>
-      <Select disabled={capabilities?.assignment === false} value={detail.ticket.assignedTo || "unassigned"} onValueChange={(value) => ticketPatch.mutate({ patch: { assignedTo: value === "unassigned" ? null : value } })}><SelectTrigger className="h-9 w-40"><SelectValue placeholder={es ? "Asignar personal" : "Assign staff"} /></SelectTrigger><SelectContent><SelectItem value="unassigned">{es ? "Sin asignar" : "Unassigned"}</SelectItem>{staff.map((member) => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent></Select>
-      <Button variant={detail.ticket.humanTakeover ? "default" : "outline"} size="sm" disabled={ticketPatch.isPending || capabilities?.status === false} onClick={() => ticketPatch.mutate({ patch: { humanTakeover: !detail.ticket.humanTakeover } })}>{detail.ticket.humanTakeover ? <CheckCircle2 className="mr-2 h-4 w-4" /> : <UserRound className="mr-2 h-4 w-4" />}{detail.ticket.humanTakeover ? (es ? "Control humano" : "Human takeover") : (es ? "Tomar control" : "Take over")}</Button>
+      <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.status === false} value={detail.ticket.status} onValueChange={(value) => ticketPatch.mutate({ patch: { status: value } })}><SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">{statusLabel("open")}</SelectItem><SelectItem value="pending">{statusLabel("pending")}</SelectItem><SelectItem value="resolved">{statusLabel("resolved")}</SelectItem></SelectContent></Select>
+      <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.assignment === false} value={detail.ticket.assignedTo || "unassigned"} onValueChange={(value) => ticketPatch.mutate({ patch: { assignedTo: value === "unassigned" ? null : value } })}><SelectTrigger className="h-9 w-40"><SelectValue placeholder={es ? "Asignar personal" : "Assign staff"} /></SelectTrigger><SelectContent><SelectItem value="unassigned">{es ? "Sin asignar" : "Unassigned"}</SelectItem>{staff.map((member) => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent></Select>
+      <Button platformAction="action:communications_inbox:manage" variant={detail.ticket.humanTakeover ? "default" : "outline"} size="sm" disabled={ticketPatch.isPending || capabilities?.status === false} onClick={() => ticketPatch.mutate({ patch: { humanTakeover: !detail.ticket.humanTakeover } })}>{detail.ticket.humanTakeover ? <CheckCircle2 className="mr-2 h-4 w-4" /> : <UserRound className="mr-2 h-4 w-4" />}{detail.ticket.humanTakeover ? (es ? "Control humano" : "Human takeover") : (es ? "Tomar control" : "Take over")}</Button>
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-card px-4 py-2 text-xs">
       {customerAssociation
@@ -255,9 +255,9 @@ export function ConversationThread(props: Props) {
         <p className="mt-0.5 text-amber-950/80">{es ? "La clasificación solo se aplica a mensajes desconocidos; los orígenes ya identificados no se modifican." : "Classification applies only to unknown messages; known message origins are never rewritten."}</p>
       </div>
       <div className="flex shrink-0 gap-2">
-        <Button size="sm" variant="outline" className="h-8 border-emerald-700/20 text-emerald-900" disabled={ticketPatch.isPending}
+        <Button platformAction="action:communications_inbox:manage" size="sm" variant="outline" className="h-8 border-emerald-700/20 text-emerald-900" disabled={ticketPatch.isPending}
           onClick={() => ticketPatch.mutate({ patch: { environment: "production" } })}>{es ? "Clasificar como producción" : "Classify as production"}</Button>
-        <Button size="sm" variant="outline" className="h-8 border-sky-700/20 text-sky-900" disabled={ticketPatch.isPending}
+        <Button platformAction="action:communications_inbox:manage" size="sm" variant="outline" className="h-8 border-sky-700/20 text-sky-900" disabled={ticketPatch.isPending}
           onClick={() => ticketPatch.mutate({ patch: { environment: "development" } })}>{es ? "Clasificar como desarrollo" : "Classify as development"}</Button>
       </div>
     </div>}
@@ -332,7 +332,7 @@ export function ConversationThread(props: Props) {
       {replyFiles.length > 0 && <div className="flex flex-wrap gap-2">{replyFiles.map((file, index) => <span key={`${file.filename}-${index}`} className="inline-flex max-w-full items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs"><FileText className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{file.filename}</span><button type="button" onClick={() => removeFile(index)} aria-label={es ? "Quitar archivo" : "Remove attachment"}><X className="h-3.5 w-3.5" /></button></span>)}</div>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {capabilities?.attachments !== false && fileControl}
-        <Button disabled={!replyBody.trim() || reply.isPending || !recipientQuery.data || !maySend || (retryReviewRequired && !retryReviewed)} onClick={() => reply.mutate()}>
+        <Button platformAction="action:communications_inbox:manage" disabled={!replyBody.trim() || reply.isPending || !recipientQuery.data || !maySend || (retryReviewRequired && !retryReviewed)} onClick={() => reply.mutate()}>
           <Send className="mr-2 h-4 w-4" />{reply.isPending ? (es ? "Procesando..." : "Processing...") : (es ? "Enviar respuesta" : "Send reply")}
         </Button>
       </div>
@@ -340,7 +340,7 @@ export function ConversationThread(props: Props) {
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-900"><LockKeyhole className="h-3.5 w-3.5" />{es ? "Nota privada · nunca se envía" : "Private note · never sent"}</div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Textarea disabled={capabilities?.privateNotes === false} value={noteBody} onChange={(event) => setNoteBody(event.target.value)} rows={2} placeholder={es ? "Añade contexto solo para el equipo" : "Add context for staff only"} />
-          <Button className="sm:self-end" variant="outline" disabled={!noteBody.trim() || addNote.isPending || capabilities?.privateNotes === false} onClick={() => addNote.mutate()}>{addNote.isPending ? (es ? "Guardando..." : "Saving...") : (es ? "Añadir nota" : "Add note")}</Button>
+          <Button platformAction="action:communications_inbox:manage" className="sm:self-end" variant="outline" disabled={!noteBody.trim() || addNote.isPending || capabilities?.privateNotes === false} onClick={() => addNote.mutate()}>{addNote.isPending ? (es ? "Guardando..." : "Saving...") : (es ? "Añadir nota" : "Add note")}</Button>
         </div>
       </div>
     </div>

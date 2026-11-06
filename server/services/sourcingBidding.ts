@@ -16,7 +16,7 @@ import { emailFrame } from "./emailPresentation";
 import { requireSpanish, SpanishContentError } from "./communicationLanguage";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { SourcingError, commandFields, directSelectionInput, sourcingHash as hash, lockedQuote,
-  versions, protect, replay, record, sourcingJob, currentSourcing } from "./quoteSourcing";
+  versions, protect, replay, record, sourcingJob, currentSourcing, requireSourcingStaffAuthority } from "./quoteSourcing";
 
 function fail(message: string): never { throw new SourcingError(message); }
 const zone = (v: string) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); } catch { fail("Valid IANA timezone required"); } };
@@ -105,6 +105,7 @@ export async function biddingPreview(quoteId: string) {
 export async function openRound(quoteId: string, input: unknown, actorId: string) {
   const b = roundInput.parse(input), payloadHash = hash({ b, actorId, kind: "open_round" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
@@ -173,6 +174,7 @@ export function invitationMessage(r: any) {
 export async function closeRound(quoteId: string, input: unknown, actorId: string) {
   const b = roundCommand.parse(input), payloadHash = hash({ b, actorId, kind: "close_round" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
@@ -260,6 +262,7 @@ export async function selectedBidIssue(tx: any, q: any, c: any) {
 export async function selectBid(quoteId: string, input: unknown, actorId: string) {
   const b = bidSelectionInput.parse(input), payloadHash = hash({ b, actorId, kind: "select_bid" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
@@ -293,6 +296,7 @@ export async function selectBid(quoteId: string, input: unknown, actorId: string
 export async function fallbackToDirect(quoteId: string, input: unknown, actorId: string) {
   const b = fallbackInput.parse(input), payloadHash = hash({ b, actorId, kind: "fallback" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     await requireBiddingCommand(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;

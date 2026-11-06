@@ -470,7 +470,7 @@ export default function AdminUserDetails() {
               <Button variant="outline" onClick={() => setIsEditing(false)} data-testid="button-cancel-edit">
                 {lang === 'es' ? 'Cancelar' : 'Cancel'}
               </Button>
-              <Button onClick={handleSave} disabled={updateMutation.isPending} data-testid="button-save-user">
+              <Button platformAction="action:users:manage" onClick={handleSave} disabled={updateMutation.isPending} data-testid="button-save-user">
                 {updateMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                 <Save className="h-4 w-4 mr-2" />
                 {lang === 'es' ? 'Guardar' : 'Save'}
@@ -810,7 +810,7 @@ export default function AdminUserDetails() {
                       </Select>
                     </div>
                     <Button
-                      onClick={() => updateAdminRoleMutation.mutate(adminRoleDraft)}
+                      platformAction="*" onClick={() => updateAdminRoleMutation.mutate(adminRoleDraft)}
                       disabled={!adminRoleDraft || adminRoleDraft === assignedPlatformRoles[0]?.slug || updateAdminRoleMutation.isPending}
                     >
                       {updateAdminRoleMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1154,7 +1154,7 @@ export default function AdminUserDetails() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={lifecycleMutation.isPending}>{lang === 'es' ? 'Cancelar' : 'Cancel'}</AlertDialogCancel>
-            <Button type="button" disabled={lifecycleImpactLoading || lifecycleImpactError || lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate(user.isActive === false)}>{user.isActive === false ? (lang === 'es' ? 'Confirmar reactivación' : 'Confirm reactivation') : (lang === 'es' ? 'Confirmar suspensión' : 'Confirm suspension')}</Button>
+            <Button type="button" platformAction="action:users:manage" disabled={lifecycleImpactLoading || lifecycleImpactError || lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate(user.isActive === false)}>{user.isActive === false ? (lang === 'es' ? 'Confirmar reactivación' : 'Confirm reactivation') : (lang === 'es' ? 'Confirmar suspensión' : 'Confirm suspension')}</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

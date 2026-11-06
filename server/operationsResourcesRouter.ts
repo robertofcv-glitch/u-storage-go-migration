@@ -39,9 +39,9 @@ export function operationsResourcesRouter() {
   r.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   r.get("/capabilities", handle(async (req, res) => {
     const grants = (req as any).platformAdminAccess?.effectivePermissions || [];
-    const legacy = await storage.getAdminPermissions(getCallerUserId(req)!);
+    const { hasPlatformManagement } = await import("@shared/platformAdmin");
     res.json({ canManage: !(isAdminImpersonating(req) || req.session?.impersonatedUser || req.session?.originalAdminUser)
-      && (grants.includes("*") || legacy?.canManageMovers === true) });
+      && hasPlatformManagement(grants, "action:companies:manage") });
   }));
   r.get("/personnel", handle(async (req, res) => {
     await assertFleetReadReady("personnel");

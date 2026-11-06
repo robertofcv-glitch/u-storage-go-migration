@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
-import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users, adminPermissions } from "@shared/schema";
+import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users } from "@shared/schema";
 import { companyPermission } from "../companyAuthorization";
 import { canonical } from "@shared/finalOffer";
 import { moneyMinor } from "@shared/quoteLifecycle";
@@ -46,12 +46,16 @@ export const internalConfirmationInput = z.object({
 }).strict();
 
 /** Existing commercial administration authority, not company impersonation. */
-export async function internalConfirmationAuthority(actorId: string, executor: any = db) {
-  const [user] = await executor.select({ active: users.isActive }).from(users).where(eq(users.id, actorId)).for("share");
+export async function internalConfirmationAuthority(actorId: string, executor?: any) {
+  const [user] = await (executor || db).select({ active: users.isActive }).from(users).where(eq(users.id, actorId));
   const context = await resolvePlatformContext(actorId, undefined, executor);
-  const [permission] = await executor.select().from(adminPermissions).where(eq(adminPermissions.userId, actorId)).for("share");
   return user?.active === true && (context.access.effectivePermissions.includes("*") ||
-    context.access.effectivePermissions.includes("module:quotes") && permission?.canManageQuotes === true);
+    context.access.effectivePermissions.includes("module:quotes") &&
+    context.access.effectivePermissions.includes("action:quotes:manage"));
+}
+export async function requireSourcingStaffAuthority(tx: any, actorId: string) {
+  if (!await internalConfirmationAuthority(actorId, tx))
+    throw new SourcingError("Active quote administration authority required", 403);
 }
 function requireReview(q: any) {
   if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
@@ -61,6 +65,7 @@ function requireReview(q: any) {
 export async function chooseSourcingRoute(quoteId: string, input: unknown, actorId: string) {
   const b = sourcingRouteInput.parse(input), payloadHash = hash({ b, actorId, kind: "route" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); requireReview(q); await protect(tx, q);
@@ -85,9 +90,9 @@ export async function confirmInternalAllocation(quoteId: string, input: unknown,
   const b = internalConfirmationInput.parse(input);
   const payloadHash = hash({ b, actorId, kind: "internal_confirm" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     const q = await lockedQuote(tx, quoteId);
     // A saved command never grants authority to an account which lost it.
-    if (!await internalConfirmationAuthority(actorId, tx)) throw new SourcingError("Active quote administration authority required", 403);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); requireReview(q); await protect(tx, q);
     if (!await directLaunchEnabled(tx)) fail("Direct allocation launch is disabled");
@@ -200,6 +205,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
   const b = directSelectionInput.parse(input);
   const payloadHash = hash({ b, actorId, kind: "select" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     const q = await lockedQuote(tx, quoteId);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b);
@@ -279,6 +285,7 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
 export async function cancelDirect(quoteId: string, input: unknown, actorId: string) {
   const b = sourcingCancelInput.parse(input), payloadHash = hash({ b, actorId, kind: "cancel" });
   return db.transaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId);
     const q = await lockedQuote(tx, quoteId);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b); await protect(tx, q);

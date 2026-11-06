@@ -17,7 +17,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
   const mocks: Record<string, string> = {
     "@/hooks/useAuth": `import {useSyncExternalStore} from "react";
       let role="operations";const listeners=new Set();
-      let state={sessionId:"synthetic-session",data:{user:{id:"synthetic-operator",activePlatformRole:role,effectivePermissions:["module:companies","module:quotes","capability:movers:lifecycle_manage"]},isImpersonated:false}};
+      let state={sessionId:"synthetic-session",data:{user:{id:"synthetic-operator",activePlatformRole:role,effectivePermissions:["module:companies","action:companies:manage","module:quotes","capability:movers:lifecycle_manage"]},isImpersonated:false}};
       window.setMoverTestScope=()=>{role=role==="operations"?"super_admin":"operations";state={...state,data:{...state.data,user:{...state.data.user,activePlatformRole:role}}};listeners.forEach(fn=>fn())};
       export function useCurrentIdentity(){return useSyncExternalStore(fn=>{listeners.add(fn);return()=>listeners.delete(fn)},()=>state)}`,
     "@/components/mover/PartnerFleetManager": `export const PartnerFleetManager=({operationsView})=><p>Scoped vehicles: {operationsView.company.companyName}</p>`,

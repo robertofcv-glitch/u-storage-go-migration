@@ -248,7 +248,7 @@ export default function AdminAIAgent() {
               </p>
             </div>
           </div>
-          <Button className="w-full sm:w-auto" onClick={handleSave} disabled={saveMutation.isPending} data-testid="button-save-config">
+          <Button className="w-full sm:w-auto" platformAction="action:ai_agent:manage" onClick={handleSave} disabled={saveMutation.isPending} data-testid="button-save-config">
             <Save className="h-4 w-4 mr-2" />
             {isSpanish ? "Guardar cambios" : "Save changes"}
           </Button>

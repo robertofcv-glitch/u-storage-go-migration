@@ -1,5 +1,9 @@
 # Platform role lifecycle and access matrix
 
+For the current-role action mapping, reconciliation procedure, live-update
+evidence and separately approved release prerequisites, see
+[Current role authority](current-platform-role-authority.md).
+
 ## Authority contract
 
 Stable role IDs/slugs identify policies; translated or duplicate display names
@@ -7,15 +11,17 @@ never identify an authorization target. `isSystem` records origin only.
 All role-management APIs require the effective selected Super Admin role,
 an active account, and no impersonation. Transactional writes recheck that
 authority under locks. Owning Super Admin while selecting another role is not
-enough. Legacy management flags cannot supply a missing selected-role section.
+enough. The current stored module **and explicit action** grants are the only
+staff policy. Legacy flags neither add authority nor veto a current role grant.
+The generic `admin` marker and display names are not staff authority.
 
 | Selection / grant | Navigation and page URLs | Section reads | Commands / role management |
 | --- | --- | --- | --- |
 | Selected Super Admin | All known pages | Wildcard, including new sections | Existing action/safety gates still apply; role management allowed |
-| Restricted role, section granted | Corresponding section | Corresponding module guard | Separate service capability or legacy management flag where defined |
+| Restricted role, section granted | Corresponding section | Corresponding module guard | Corresponding stored action / service capability; never per-user flags |
 | Same account, another assigned role grants the section | Hidden / denied for current selection | 403; no union | Denied |
 | Explicit inactive, revoked or retired selected role | No administrative section access | Denied immediately on next request | Denied; no automatic fallback |
-| No selected preference | Existing authorized default selection | Only that policy | Only that policy, never all assignments combined |
+| No selected preference | Only a sole retained role can be derived; otherwise explicit recovery choice | Only that policy | Never combine roles or silently choose another after revocation |
 | Customer / company / Mover membership only | Existing non-staff scope | No platform role authority | No platform role authority |
 | Super Admin owner selecting a restricted role | Restricted selected policy | Restricted selected policy | Role management denied |
 

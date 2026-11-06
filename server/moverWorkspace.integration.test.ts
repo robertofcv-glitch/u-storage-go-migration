@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { companies, moverProfiles, users, userRoles } from "@shared/schema";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test("unified Mover profile keeps canonical ownership, validation and optional reads isolated", { timeout: 90000 }, async () => {
   await db.execute(sql.raw(await readFile("migrations/0069_mover_lifecycle.sql", "utf8")));
@@ -21,6 +22,7 @@ test("unified Mover profile keeps canonical ownership, validation and optional r
     { userId: outsider.id, role: "mover", isActive: true },
     { userId: lifecycleAdmin.id, role: "super_admin", isActive: true },
   ]);
+  await grantFixtureRolePermissions("operations", ["action:companies:manage"]);
   const [profile, other] = await db.insert(moverProfiles).values([
     { userId: oldOwner.id, companyName: "Workspace original", partnerStatus: "pending" },
     { userId: outsider.id, companyName: "Other company" },

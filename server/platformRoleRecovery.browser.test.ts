@@ -43,7 +43,7 @@ test("observed stored Operations policy: stale selection recovers explicitly wit
       ? { user: { ...user, id: "synthetic-target", effectivePermissions: ["*"] }, isImpersonated: true, operatorAccess: access }
       : { user, isImpersonated: false });
   });
-  app.post("/api/admin/active-platform-role", requireAdmin, async (req, res) => {
+  app.post("/api/admin/active-platform-role", async (req, res) => {
     switches++;
     const result = await activateCallerPlatformRole(req, String(req.body.role));
     if (!result.ok) return res.status(result.status).json({ message: result.message });
@@ -101,7 +101,7 @@ test("observed stored Operations policy: stale selection recovers explicitly wit
       assert.equal((await context.request.post(`${origin}/api/admin/quote-command`)).status(), 403, "module reads never supply legacy action authority");
     }
     await page.goto(`${origin}/admin/dashboard/payments`);
-    await page.getByRole("alert").getByText("Access denied.", { exact: false }).waitFor();
+    await page.getByRole("alert").getByText("Access changed.", { exact: false }).waitFor();
     assert.equal(await page.getByText("Policy verified", { exact: true }).count(), 0);
     const [limited] = await db.insert(platformRoles).values({ slug: "limited_recovery", name: "Quote reader" }).returning();
     await db.insert(platformRoleModules).values({ roleId: limited.id, moduleKey: "module:quotes" });
@@ -109,7 +109,7 @@ test("observed stored Operations policy: stale selection recovers explicitly wit
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: limited.slug } })).status(), 200);
     await page.getByRole("button", { name: "Refresh identity" }).click();
     await page.goto(`${origin}/admin/dashboard`);
-    await page.getByRole("alert").getByText("Access denied.", { exact: false }).waitFor();
+    await page.getByRole("alert").getByText("Access changed.", { exact: false }).waitFor();
     assert.equal((await context.request.get(`${origin}/api/admin/overview`)).status(), 403, "another assigned role's grants are not unioned");
     await page.goto(`${origin}/admin/dashboard/quotes`);
     await page.getByText("Policy verified", { exact: true }).waitFor();
@@ -119,13 +119,13 @@ test("observed stored Operations policy: stale selection recovers explicitly wit
     await assignment(false);
     assert.equal((await context.request.get(`${origin}/api/admin/quotes`)).status(), 403, "revocation is immediate server-side");
     await page.getByRole("button", { name: "Refresh identity" }).click();
-    await page.getByRole("alert").getByText("Access denied.", { exact: false }).waitFor();
+    await page.getByRole("alert").getByText("Access changed.", { exact: false }).waitFor();
     assert.equal(await page.getByRole("combobox").count(), 0, "no role recovery without a remaining assignment");
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "operations" } })).status(), 403);
     await assignment(true);
     await db.update(platformRoles).set({ isActive: false }).where(eq(platformRoles.id, operations.id));
     await page.reload();
-    await page.getByRole("alert").getByText("Access denied.", { exact: false }).waitFor();
+    await page.getByRole("alert").getByText("Access changed.", { exact: false }).waitFor();
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "operations" } })).status(), 403);
     await db.update(platformRoles).set({ isActive: true, name: "Regional dispatch" }).where(eq(platformRoles.id, operations.id));
     preference.activePlatformRole = "operaciones";
@@ -139,7 +139,7 @@ test("observed stored Operations policy: stale selection recovers explicitly wit
     preference.activePlatformRole = "operations";
     await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, operations.id));
     await page.goto(`${origin}/admin/dashboard`);
-    await page.getByRole("alert").getByText("Access denied.", { exact: false }).waitFor();
+    await page.getByRole("alert").getByText("Access changed.", { exact: false }).waitFor();
     assert.equal(await page.getByRole("combobox").count(), 0, "a selected role without grants is not stale-selection recovery");
     assert.equal((await context.request.get(`${origin}/api/admin/overview`)).status(), 403);
     identityFailure = true;

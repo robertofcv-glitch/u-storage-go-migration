@@ -12,6 +12,7 @@ import { commercialEvidence, setAuditActor, closeQuoteFromPhysicalPerformanceTx 
 import { promotePaidReservations } from "./paidServiceReservations";
 import { lockCompany } from "./vehicleAvailability";
 import { ServiceOperationError } from "./serviceOperations";
+import { resolvePlatformContext } from "../platformAccessPolicy";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409): never => { throw new ServiceOperationError(message, status); };
@@ -21,23 +22,12 @@ const byId = (rows: any[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
 
 /** Fresh active-role policy, locked in this transaction; never assigned-role union. */
 export async function authorizeServiceCommand(tx: any, actorId: string, requestedRole: string | null | undefined, command: string) {
-  const [actor] = await tx.select().from(users).where(eq(users.id, actorId)).for("share");
-  const assignments = await tx.select().from(userRoles).where(eq(userRoles.userId, actorId)).for("share");
-  const [legacy] = await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, actorId)).for("share");
-  const slugs = assignments.filter((r: any) => r.isActive).map((r: any) => r.role);
-  const definitions = slugs.length ? await tx.select().from(platformRoles).where(and(inArray(platformRoles.slug, slugs), eq(platformRoles.isActive, true))).for("share") : [];
-  const superadmin = legacy?.isSuperAdmin === true && slugs.includes("admin");
-  const available = definitions.map((r: any) => r.slug).sort();
-  if (superadmin && !available.includes("super_admin")) available.push("super_admin");
-  const role = requestedRole === undefined || requestedRole === null
-    ? available.includes("super_admin") ? "super_admin" : available[0] : requestedRole;
-  if (!actor?.isActive || !slugs.includes("admin") || !available.includes(role)) fail("Active service role required", 403);
-  if (role === "super_admin" && superadmin) return role;
-  const definition = definitions.find((r: any) => r.slug === role);
-  const modules = definition ? await tx.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, definition.id)).for("share") : [];
-  if (!modules.some((r: any) => r.moduleKey === serviceCommandPermission(command) || (role === "super_admin" && r.moduleKey === "*")))
+  const { access } = await resolvePlatformContext(actorId, requestedRole, tx);
+  if (!access.activePlatformRole) fail("Active service role required", 403);
+  if (!access.effectivePermissions.includes("*") &&
+      !access.effectivePermissions.includes(serviceCommandPermission(command)))
     fail("The active role does not authorize this service command", 403);
-  return role;
+  return access.activePlatformRole;
 }
 
 /** Operational fingerprints exclude Finance notes, owners and checklist ticks. */

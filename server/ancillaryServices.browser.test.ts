@@ -16,7 +16,18 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
   const directory = await mkdtemp(path.join(tmpdir(), "ancillary-browser-"));
   const app = express(), server = createServer(app);
   const { createServer: createVite } = await import("vite");
-  const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [react(), tailwindcss()],
+  const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [{
+    name: "ancillary-current-policy-fixture", enforce: "pre",
+    resolveId(source) { if (source === "@/hooks/useAuth" || source.endsWith("/hooks/useAuth")) return "\0ancillary-policy.ts"; },
+    load(id) {
+      if (id !== "\0ancillary-policy.ts") return;
+      return `const user={id:"ancillary-fixture",activePlatformRole:"ancillary-manager",
+        effectivePermissions:["module:settings","action:settings:manage","module:quotes","action:quotes:manage"]};
+        const sessionData={user,isImpersonated:false};
+        export const useAuth=()=>({user,sessionData,identityError:null});
+        export const useCurrentIdentity=()=>({data:sessionData,error:null,sessionId:"ancillary-session"});`;
+    },
+  }, react(), tailwindcss()],
     css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets") } },
     cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });

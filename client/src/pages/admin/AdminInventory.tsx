@@ -262,7 +262,7 @@ function InventoryCategoriesManager() {
           </div>
           <Button
             size="sm"
-            onClick={() => addMutation.mutate({ 
+            platformAction="action:inventory:manage" onClick={() => addMutation.mutate({ 
               ...newCategory, 
               labelEn: newCategory.labelEs, 
               isActive: true,
@@ -292,7 +292,7 @@ function InventoryCategoriesManager() {
                   <td className="p-2">
                     <Switch
                       checked={cat.isActive ?? true}
-                      onCheckedChange={(v) => toggleMutation.mutate({ id: cat.id, isActive: v })}
+                      platformAction="action:inventory:manage" onCheckedChange={(v) => toggleMutation.mutate({ id: cat.id, isActive: v })}
                     />
                   </td>
                   <td className="p-2">
@@ -333,7 +333,7 @@ function InventoryCategoriesManager() {
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7 text-red-500 hover:text-red-700"
-                        onClick={() => deleteMutation.mutate(cat.id)}
+                        platformAction="action:inventory:manage" onClick={() => deleteMutation.mutate(cat.id)}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -443,7 +443,7 @@ function InventoryCategoriesManager() {
               <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
                 {isSpanish ? "Cancelar" : "Cancel"}
               </Button>
-              <Button onClick={saveSpecs} disabled={updateMutation.isPending}>
+              <Button platformAction="action:inventory:manage" onClick={saveSpecs} disabled={updateMutation.isPending}>
                 {updateMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 <Save className="h-4 w-4 mr-2" />
                 {isSpanish ? "Guardar" : "Save"}
@@ -562,7 +562,7 @@ function InventoryRoomsManager() {
           </div>
           <Button
             size="sm"
-            onClick={() => addMutation.mutate({ 
+            platformAction="action:inventory:manage" onClick={() => addMutation.mutate({ 
               ...newRoom, 
               isActive: true,
               sortOrder: rooms.length + 1
@@ -578,7 +578,7 @@ function InventoryRoomsManager() {
             <div key={room.id} className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg">
               <Switch
                 checked={room.isActive ?? true}
-                onCheckedChange={(v) => toggleMutation.mutate({ id: room.id, isActive: v })}
+                platformAction="action:inventory:manage" onCheckedChange={(v) => toggleMutation.mutate({ id: room.id, isActive: v })}
               />
               <Badge variant="outline" className="font-mono text-xs">{room.key}</Badge>
               <span className="font-medium flex-1">{room.labelEs}</span>
@@ -587,7 +587,7 @@ function InventoryRoomsManager() {
                 size="icon"
                 variant="ghost"
                 className="h-8 w-8 text-red-500 hover:text-red-700"
-                onClick={() => deleteMutation.mutate(room.id)}
+                platformAction="action:inventory:manage" onClick={() => deleteMutation.mutate(room.id)}
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
@@ -836,7 +836,7 @@ function PresetInventoriesManager() {
                     <TableCell className="text-center">
                       <Switch
                         checked={preset.isActive}
-                        onCheckedChange={(checked) => updatePresetMutation.mutate({ id: preset.id, updates: { isActive: checked } })}
+                        platformAction="action:inventory:manage" onCheckedChange={(checked) => updatePresetMutation.mutate({ id: preset.id, updates: { isActive: checked } })}
                         data-testid={`switch-active-${preset.key}`}
                       />
                     </TableCell>
@@ -855,7 +855,7 @@ function PresetInventoriesManager() {
                           variant="ghost"
                           size="sm"
                           className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                          onClick={() => {
+                          platformAction="action:inventory:manage" onClick={() => {
                             if (confirm(isSpanish ? "¿Eliminar este preset y todos sus artículos?" : "Delete this preset and all its items?")) {
                               deleteMutation.mutate(preset.id);
                             }
@@ -923,7 +923,7 @@ function PresetInventoriesManager() {
               {isSpanish ? "Cancelar" : "Cancel"}
             </Button>
             <Button 
-              onClick={() => createPresetMutation.mutate(newPreset)}
+              platformAction="action:inventory:manage" onClick={() => createPresetMutation.mutate(newPreset)}
               disabled={!newPreset.key || !newPreset.titleEs || !newPreset.titleEn}
             >
               {isSpanish ? "Crear Preset" : "Create Preset"}
@@ -1006,7 +1006,7 @@ function PresetInventoriesManager() {
                 size="sm"
                 className="h-8"
                 disabled={!newItem.itemNameEs || !newItem.roomKey || !newItem.categoryKey}
-                onClick={() => {
+                platformAction="action:inventory:manage" onClick={() => {
                   if (viewItemsPreset) {
                     addItemMutation.mutate({
                       presetSetId: viewItemsPreset.id,
@@ -1051,7 +1051,7 @@ function PresetInventoriesManager() {
                           type="number"
                           min={1}
                           value={item.defaultQuantity}
-                          onChange={(e) => updateItemMutation.mutate({
+                          platformAction="action:inventory:manage" onChange={(e) => updateItemMutation.mutate({
                             itemId: item.id,
                             updates: { defaultQuantity: parseInt(e.target.value) || 1 }
                           })}
@@ -1063,7 +1063,7 @@ function PresetInventoriesManager() {
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-red-500 hover:text-red-700"
-                          onClick={() => deleteItemMutation.mutate(item.id)}
+                          platformAction="action:inventory:manage" onClick={() => deleteItemMutation.mutate(item.id)}
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -1264,7 +1264,7 @@ function KeywordsManager() {
               </PlatformSelect>
             </div>
             <Button 
-              onClick={() => addCategoryKeywordMutation.mutate(newCategoryKeyword)}
+              platformAction="action:inventory:manage" onClick={() => addCategoryKeywordMutation.mutate(newCategoryKeyword)}
               disabled={!newCategoryKeyword.categoryKey || !newCategoryKeyword.keyword || addCategoryKeywordMutation.isPending}
             >
               <Plus className="h-4 w-4 mr-1" />
@@ -1293,12 +1293,12 @@ function KeywordsManager() {
                         <Badge key={kw.id} variant="outline" className="flex items-center gap-1">
                           <span className="text-xs text-slate-500">{kw.language.toUpperCase()}</span>
                           {kw.keyword}
-                          <button 
+                          <Button platformAction="action:inventory:manage" variant="ghost" size="icon"
                             onClick={() => deleteCategoryKeywordMutation.mutate(kw.id)}
-                            className="ml-1 text-slate-400 hover:text-red-500"
+                            className="ml-1 h-4 w-4 text-slate-400 hover:text-red-500"
                           >
                             <X className="h-3 w-3" />
-                          </button>
+                          </Button>
                         </Badge>
                       ))}
                       {keywords.length === 0 && (
@@ -1360,7 +1360,7 @@ function KeywordsManager() {
               </PlatformSelect>
             </div>
             <Button 
-              onClick={() => addRoomKeywordMutation.mutate(newRoomKeyword)}
+              platformAction="action:inventory:manage" onClick={() => addRoomKeywordMutation.mutate(newRoomKeyword)}
               disabled={!newRoomKeyword.roomKey || !newRoomKeyword.keyword || addRoomKeywordMutation.isPending}
             >
               <Plus className="h-4 w-4 mr-1" />
@@ -1389,12 +1389,12 @@ function KeywordsManager() {
                         <Badge key={kw.id} variant="outline" className="flex items-center gap-1">
                           <span className="text-xs text-slate-500">{kw.language.toUpperCase()}</span>
                           {kw.keyword}
-                          <button 
+                          <Button platformAction="action:inventory:manage" variant="ghost" size="icon"
                             onClick={() => deleteRoomKeywordMutation.mutate(kw.id)}
-                            className="ml-1 text-slate-400 hover:text-red-500"
+                            className="ml-1 h-4 w-4 text-slate-400 hover:text-red-500"
                           >
                             <X className="h-3 w-3" />
-                          </button>
+                          </Button>
                         </Badge>
                       ))}
                       {keywords.length === 0 && (

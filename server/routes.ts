@@ -8,6 +8,9 @@ import { emailConfig as emailConfiguration } from "@shared/schema";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
+import { platformPolicyStream } from "./platformPolicyStream";
+import { platformAuthorityReconciliationRouter } from "./platformAuthorityReconciliation";
+import { currentRoleActionPermissions } from "./authMiddleware";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
@@ -108,7 +111,7 @@ import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReserv
 import { reportedStorageSizes } from "./services/ustorageReportedSizesService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
-import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft, isContinuableSalesOrigin } from "./services/assistedDraftClosure";
+import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canContinueQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft, isContinuableSalesOrigin } from "./services/assistedDraftClosure";
 import { inspectAssistedDiscardCapability } from "./services/assistedDiscardReadiness";
 import { createUStorageReservationProvider, hashReservationReference, type ReservationConfirmation } from "./services/ustorageReservationProvider";
 import crypto from "crypto";
@@ -332,7 +335,12 @@ export async function registerRoutes(
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);
   app.use("/api", clientWorkspaceGuard);
-  app.use((req, _res, next) => quoteAuditContext.run({ actorId: getActiveUserId(req) || null }, next));
+  app.use((req, _res, next) => quoteAuditContext.run({
+    actorId: getCallerUserId(req) || null, platformRole: (req as any).session?.activePlatformRole,
+    platformRequirements: new Set(),
+  }, next));
+  app.get("/api/platform-policy/stream", isAuthenticated, platformPolicyStream);
+  app.use("/api/admin/platform-authority", platformAuthorityReconciliationRouter());
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
   app.post("/api/quotes/:id/link-user", isAuthenticated, lockQuoteDraft, finalizeQuote);
@@ -441,6 +449,15 @@ export async function registerRoutes(
   guardAdminModule("module:ustorage", ["ustorage"]);
   guardAdminModule("module:payments", ["stripe"]);
   guardAdminModule("module:database", ["db", "database"]);
+  app.use("/api/admin/db/tables/:tableName", (req, res, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+        ["users", "platform_roles", "platform_role_modules", "admin_permissions", "user_roles", "platform_invitations",
+          "activity_logs", "auth_identities", "initial_admin_claims", "sessions"].includes(req.params.tableName)) {
+      return res.status(409).json({ code: "ROLE_POLICY_REQUIRED",
+        message: "Security identity, role policy and audit history cannot be changed through the database browser. Use reviewed account and role management." });
+    }
+    next();
+  });
   guardAdminModule("module:marketing", ["seo", "blog", "website-analytics"]);
   app.get("/api/admin/website-analytics", isAuthenticated, requireAdmin, websiteAnalyticsReport);
   app.get("/api/admin/website-analytics/collection", isAuthenticated, requireAdmin, websiteAnalyticsCollection);
@@ -919,7 +936,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/admin/active-platform-role", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/active-platform-role", isAuthenticated, async (req: Request, res: Response) => {
     const role = String(req.body?.role || "");
     const result = await activateCallerPlatformRole(req, role);
     if (!result.ok) return res.status(result.status).json({ message: result.message });
@@ -1000,7 +1017,8 @@ export async function registerRoutes(
       // An admin with canManageUsers but limited permissions must not be able to
       // gain a higher-privileged admin's capabilities by impersonating them.
       const targetRoleNames = roles.map((r: any) => r.role);
-      if (targetRoleNames.includes('admin')) {
+      const targetPolicy = await getPlatformAdminAccess(userId);
+      if (targetRoleNames.includes('admin') || targetPolicy.platformRoles.length) {
         return res.status(403).json({ message: "Admin accounts cannot be impersonated" });
       }
       
@@ -3449,15 +3467,16 @@ export async function registerRoutes(
 
       // Caller may only fetch their own quotes unless they are an admin
       if (activeUserId !== userId) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        if (!access.effectivePermissions.includes("*") && !access.effectivePermissions.includes("module:quotes")) {
           return res.status(403).json({ message: "Access denied" });
         }
       }
 
       const quotes = await storage.getQuotesByUser(userId);
-      res.json({ quotes });
+      const actor = await assistedDiscardActor(activeUserId, (req as any).session?.activePlatformRole);
+      res.json({ quotes: quotes.filter(quote => !quote.isPartial || quote.userId === activeUserId ||
+        canAccessQuoteDraft(quote, actor)) });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -3481,9 +3500,8 @@ export async function registerRoutes(
       // Verify ownership or admin access
       const isOwner = quote.userId === activeUserId;
       if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        if (!access.effectivePermissions.includes("*") && !access.effectivePermissions.includes("module:quotes")) {
           return res.status(403).json({ message: "Access denied" });
         }
       }
@@ -3507,7 +3525,7 @@ export async function registerRoutes(
   });
 
   // Update quote (owner or admin only; admin-only fields are managed via /api/admin/quotes/*)
-  app.patch("/api/quotes/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/quotes/:id", isAuthenticated, requireQuoteOwnerOrManagement, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const activeUserId = getActiveUserId(req);
@@ -3525,9 +3543,8 @@ export async function registerRoutes(
       let isAdmin = false;
       if (!isOwner) {
         const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
-        const permissions = await storage.getAdminPermissions(activeUserId);
         isAdmin = access.effectivePermissions.includes("*") ||
-          (access.effectivePermissions.includes("module:quotes") && permissions?.canManageQuotes === true);
+          (access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage"));
         if (!isAdmin) {
           return res.status(403).json({ message: "Access denied" });
         }
@@ -3585,9 +3602,8 @@ export async function registerRoutes(
       // Verify ownership or admin access
       const isOwner = quote.userId === activeUserId;
       if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        if (!access.effectivePermissions.includes("*") && !access.effectivePermissions.includes("module:quotes")) {
           return res.status(403).json({ message: "Not authorized to generate PDF for this quote" });
         }
       }
@@ -3623,8 +3639,8 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Quote not found" });
       }
 
-      const userRoles = await storage.getUserRoles(userId!);
-      const isAdmin = userRoles.some(r => r.role === 'admin' && r.isActive);
+      const staffAccess = await getPlatformAdminAccess(userId!, (req as any).session?.activePlatformRole);
+      const isAdmin = staffAccess.effectivePermissions.includes("*") || staffAccess.effectivePermissions.includes("module:quotes");
       const isOwner = quote.userId === userId;
 
       if (!isAdmin && !isOwner) {
@@ -3662,9 +3678,8 @@ export async function registerRoutes(
       const isOwner = quote.userId === userId;
       let isAdmin = false;
       if (userId) {
-        const hasAdminRole = await storage.hasRole(userId, 'admin');
-        const user = await storage.getUser(userId);
-        isAdmin = hasAdminRole || user?.userType === 'admin';
+        const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+        isAdmin = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:quotes");
       }
       
       if (!isOwner && !isAdmin) {
@@ -3708,9 +3723,8 @@ export async function registerRoutes(
       const isOwner = quote.userId === userId;
       let isAdmin = false;
       if (userId) {
-        const hasAdminRole = await storage.hasRole(userId, 'admin');
-        const user = await storage.getUser(userId);
-        isAdmin = hasAdminRole || user?.userType === 'admin';
+        const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+        isAdmin = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:quotes");
       }
       
       if (!isOwner && !isAdmin) {
@@ -3758,9 +3772,8 @@ export async function registerRoutes(
       // Verify ownership or admin access
       const isOwner = quote.userId === activeUserId;
       if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        if (!access.effectivePermissions.includes("*") && !access.effectivePermissions.includes("module:quotes")) {
           return res.status(403).json({ message: "Not authorized to access this PDF" });
         }
       }
@@ -3794,9 +3807,8 @@ export async function registerRoutes(
       const isOwner = quote.userId === userId;
       let isAdmin = false;
       if (userId) {
-        const hasAdminRole = await storage.hasRole(userId, 'admin');
-        const user = await storage.getUser(userId);
-        isAdmin = hasAdminRole || user?.userType === 'admin';
+        const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+        isAdmin = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:quotes");
       }
       
       if (!isOwner && !isAdmin) {
@@ -3970,18 +3982,20 @@ export async function registerRoutes(
     }
   });
 
-  // All staff with access to the Sales workspace can use assisted sales.
+  // Viewing Sales does not grant the independent capture action.
   // Never creates an account for walk-in/phone-only leads.
   const assistedGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), assistedPersistenceAccess] as any;
-  app.get("/api/admin/assisted-quotes/create-access", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), (_req, res) => {
-    res.set("Cache-Control", "no-store").json({ canCreate: isAssistedQuoteCreationReady() });
+  app.get("/api/admin/assisted-quotes/create-access", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), (req, res) => {
+    const permissions = (req as any).platformAdminAccess?.effectivePermissions || [];
+    res.set("Cache-Control", "no-store").json({ canCreate: isAssistedQuoteCreationReady() &&
+      (permissions.includes("*") || permissions.includes("capability:quotes:assisted")) });
   });
   // Sales can collaborate on started public/assisted requests. Discard remains
   // a separate creator/superadmin-only operation with its original guard.
   const assistedDraftGuard = [isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
-        await assertAssistedDraftAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole, "access", true);
+        await assertAssistedDraftAccess(req.params.id, getCallerUserId(req)!, (req as any).session?.activePlatformRole, "write", true);
         next();
       } catch (error) {
         if (error instanceof AssistedDraftError) return res.status(error.status).json({ code: error.code, message: error.message });
@@ -4107,7 +4121,8 @@ export async function registerRoutes(
       assistedDiscardActor(actorId, (req as any).session?.activePlatformRole), inspectAssistedDiscardCapability(),
     ]);
     const drafts = quotes.filter(q => canAccessAssistedDraft(q, actor))
-      .map(q => ({ ...q, discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
+      .map(q => ({ ...q, continuation: { allowed: canContinueQuoteDraft(q, actor) },
+        discard: { allowed: canDiscardAssistedDraft(q, actor) } }));
     res.set("Cache-Control", "no-store").json({
       drafts, scope: "all",
       discard: { allowed: drafts.some(q => q.discard.allowed), available: readiness.available, reason: readiness.reason,
@@ -4358,8 +4373,8 @@ export async function registerRoutes(
   app.get("/api/admin/quotes/viewing-access", isAuthenticated, requireQuoteViewing, async (req, res) => {
     try {
       const access = (req as any).platformAdminAccess;
-      const permissions = await storage.getAdminPermissions(getCallerUserId(req)!);
-      res.json({ canManage: access.effectivePermissions.includes("*") || permissions?.canManageQuotes === true });
+      res.json({ canManage: access.effectivePermissions.includes("*") ||
+        access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage") });
     } catch {
       res.status(503).json({ message: "Action authority could not be verified" });
     }
@@ -4564,15 +4579,15 @@ export async function registerRoutes(
 
       // Check if target user is an admin - requires super admin
       const targetUserRoles = await storage.getUserRoles(userId);
-      const targetIsAdmin = targetUserRoles.some(r => r.role === 'admin');
+      const targetIsAdmin = targetUserRoles.some(r => r.role === 'admin') ||
+        (await getPlatformAdminAccess(userId)).platformRoles.length > 0;
       
       if (targetIsAdmin) {
         const currentUserId = getUserId(req);
         if (!currentUserId) {
           return res.status(401).json({ message: "Not authenticated" });
         }
-        const currentUserPermissions = await storage.getAdminPermissions(currentUserId);
-        if (!currentUserPermissions?.isSuperAdmin) {
+        if (!await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole)) {
           return res.status(403).json({ message: "Only super admins can update admin accounts" });
         }
       }
@@ -4584,12 +4599,17 @@ export async function registerRoutes(
       }
 
       const updatedUser = await getAccountDatabase().transaction(async tx => {
+        const { resolvePlatformContext } = await import("./platformAccessPolicy");
+        const { access } = await resolvePlatformContext(getCallerUserId(req)!, (req as any).session?.activePlatformRole, tx);
+        if (!access.effectivePermissions.includes("*") &&
+            !(access.effectivePermissions.includes("module:users") && access.effectivePermissions.includes("action:users:manage")))
+          throw new Error("Current user-management authority required");
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('account-superadmin-lifecycle'))`);
         if (isActive === false) {
           const privileged = await tx.execute(sql`SELECT u.id FROM users u WHERE u.is_active = true
-            AND EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin' AND r.is_active=true)
-            AND (EXISTS (SELECT 1 FROM admin_permissions a WHERE a.user_id=u.id AND a.is_super_admin=true)
-              OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='super_admin' AND r.is_active=true))`);
+            AND EXISTS (SELECT 1 FROM user_roles ur JOIN platform_roles r ON r.slug=ur.role
+              JOIN platform_role_modules m ON m.role_id=r.id WHERE ur.user_id=u.id
+                AND ur.role='super_admin' AND ur.is_active=true AND r.is_active=true AND m.module_key='*')`);
           if (privileged.rows.some(row => row.id === userId) && privileged.rows.length <= 1)
             throw new Error("The last active superadmin cannot be suspended");
         }
@@ -5984,14 +6004,16 @@ export async function registerRoutes(
     // Check if user owns the quote
     if (quote.userId === userId) return true;
     
-    // Check if user is admin
-    const hasAdminRole = await storage.hasRole(userId, 'admin');
-    if (hasAdminRole) return true;
-    
-    const user = await storage.getUser(userId);
-    if (user?.userType === 'admin') return true;
-    
-    return false;
+    const access = await getPlatformAdminAccess(userId);
+    const permissions = access.effectivePermissions;
+    if (!permissions.includes("*") && !permissions.includes("module:quotes")) return false;
+    const ownAssisted = record.isPartial && record.quoteOrigin === "assisted" &&
+      record.createdByAdminId === userId && record.actingEmployeeId === userId &&
+      (permissions.includes("*") || permissions.includes("capability:quotes:assisted"));
+    if (!ownAssisted && !permissions.includes("*") && !permissions.includes("action:quotes:manage")) return false;
+    quoteAuditContext.getStore()?.platformRequirements?.add("module:quotes");
+    quoteAuditContext.getStore()?.platformRequirements?.add(ownAssisted ? "capability:quotes:assisted" : "action:quotes:manage");
+    return true;
   };
 
   // Add inventory item
@@ -6028,7 +6050,7 @@ export async function registerRoutes(
   });
 
   // Get inventory for quote
-  app.get("/api/inventory/:quoteId", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/inventory/:quoteId", isAuthenticated, requireQuoteOwnerOrViewing, async (req: Request, res: Response) => {
     try {
       const { quoteId } = req.params;
       const activeUserId = getActiveUserId(req);
@@ -6045,9 +6067,8 @@ export async function registerRoutes(
       // Verify ownership or admin access
       const isOwner = quote.userId === activeUserId;
       if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
+        const access = await getPlatformAdminAccess(activeUserId, (req as any).session?.activePlatformRole);
+        if (!access.effectivePermissions.includes("*") && !access.effectivePermissions.includes("module:quotes")) {
           return res.status(403).json({ message: "Access denied" });
         }
       }
@@ -6143,9 +6164,8 @@ export async function registerRoutes(
       const isOwner = quote.userId === userId;
       let isAdmin = false;
       if (userId) {
-        const hasAdminRole = await storage.hasRole(userId, 'admin');
-        const user = await storage.getUser(userId);
-        isAdmin = hasAdminRole || user?.userType === 'admin';
+        const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+        isAdmin = access.effectivePermissions.includes("*") || access.effectivePermissions.includes("module:quotes");
       }
       
       if (!isOwner && !isAdmin) {
@@ -6306,8 +6326,6 @@ export async function registerRoutes(
     try {
       const ownerId = typeof req.body?.followUpOwnerId === "string" ? req.body.followUpOwnerId : null;
       if (!ownerId) return res.status(400).json({ message: "followUpOwnerId is required" });
-      const owner = await storage.getUser(ownerId);
-      if (!owner || owner.userType !== "admin") return res.status(400).json({ message: "Follow-up owner must be an admin team member" });
       await storage.updateQuoteServiceFollowUp(req.params.id, ownerId, getCallerUserId(req));
       res.json({ success: true });
     } catch (error: any) {
@@ -9965,14 +9983,8 @@ Return the response as JSON with this exact format:
         return res.status(404).json({ message: "Quote not found" });
       }
 
-      const isOwner = quote.userId === activeUserId;
-      if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
+      if (!await canEditQuoteInventory(activeUserId, quote))
+        return res.status(403).json({ message: "Quote ownership or current role action required" });
 
       await storage.addServiceToQuote(quoteId, serviceId);
       res.json({ message: "Service added to quote" });
@@ -9996,14 +10008,8 @@ Return the response as JSON with this exact format:
         return res.status(404).json({ message: "Quote not found" });
       }
 
-      const isOwner = quote.userId === activeUserId;
-      if (!isOwner) {
-        const hasAdminRole = await storage.hasRole(activeUserId, 'admin');
-        const callerUser = await storage.getUser(activeUserId);
-        if (!hasAdminRole && callerUser?.userType !== 'admin') {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
+      if (!await canEditQuoteInventory(activeUserId, quote))
+        return res.status(403).json({ message: "Quote ownership or current role action required" });
 
       await storage.addAddOnToQuote(quoteId, addOnId);
       res.json({ message: "Add-on added to quote" });
@@ -10313,7 +10319,8 @@ Return the response as JSON with this exact format:
       
       // Check if user has admin role
       const roles = await storage.getUserRoles(adminId);
-      const isAdmin = roles.some(r => r.role === 'admin' && r.isActive);
+      const targetPolicy = await getPlatformAdminAccess(adminId);
+      const isAdmin = roles.some(r => r.role === 'admin' && r.isActive) || targetPolicy.platformRoles.length > 0;
       if (!isAdmin) {
         return res.status(404).json({ message: "User is not an admin" });
       }
@@ -10426,9 +10433,8 @@ Return the response as JSON with this exact format:
       const { userId } = req.params;
 
       // Check if user is a super admin - cannot remove super admins
-      const perms = await storage.getAdminPermissions(userId);
       const targetAccess = await getPlatformAdminAccess(userId);
-      if (perms?.isSuperAdmin || targetAccess.platformRoles.includes("super_admin")) {
+      if (targetAccess.platformRoles.includes("super_admin")) {
         return res.status(403).json({ message: "Cannot remove super admin" });
       }
 
@@ -10438,8 +10444,7 @@ Return the response as JSON with this exact format:
         await storage.removeUserRole(userId, role);
       }
 
-      // Delete permissions
-      await storage.deleteAdminPermissions(userId);
+      // Historical compatibility flags remain evidence, never authority.
 
       // Update user type back to client if no other roles
       const remainingRoles = await storage.getUserRoles(userId);
@@ -10466,41 +10471,10 @@ Return the response as JSON with this exact format:
 
   // Update admin permissions
   app.put("/api/admin/admins/:userId/permissions", isAuthenticated, requireAdmin, requireAdminPermission('canManageAdmins'), async (req: Request, res: Response) => {
-    try {
-      const { userId } = req.params;
-      const { permissions } = req.body;
-      if (isAdminImpersonating(req) || !await storage.hasRole(userId, "admin")) {
-        return res.status(409).json({ code: "ADMIN_GRANT_REQUIRES_INVITATION_OR_APPROVAL" });
-      }
-
-      if (!permissions) {
-        return res.status(400).json({ message: "Permissions are required" });
-      }
-
-      // Only super admins can set or change the isSuperAdmin flag
-      if (permissions.isSuperAdmin !== undefined) {
-        const currentUserId = getCallerUserId(req);
-        if (!currentUserId) {
-          return res.status(401).json({ message: "Not authenticated" });
-        }
-        if (!(await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole))) {
-          return res.status(403).json({ message: "Only super admins can modify super admin status" });
-        }
-      }
-
-      // Strip isSuperAdmin from the payload for non-super-admin callers
-      const currentUserId = getCallerUserId(req);
-      const safePermissions = await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole)
-        ? permissions
-        : { ...permissions, isSuperAdmin: false };
-
-      const updated = await updateExistingAdminPermissions(userId, safePermissions, currentUserId!);
-
-      res.json({ permissions: updated });
-    } catch (error: any) {
-      console.error("Error updating permissions:", error);
-      res.status(500).json({ message: error.message });
-    }
+    return res.status(409).json({
+      code: "ROLE_POLICY_REQUIRED",
+      message: "Per-user legacy permissions are historical only. Edit the assigned platform role policy instead.",
+    });
   });
 
   // ---------- QUOTE WORKFLOW STATUSES ----------
@@ -11404,7 +11378,7 @@ ${customRules}
       // Inserting an admin role via the generic DB browser must require the same
       // canManageAdmins permission that the dedicated admin-management routes enforce.
       if (tableName === 'user_roles' && data.role === 'admin') {
-        const callerPerms = await storage.getAdminPermissions(getCallerUserId(req) ?? '');
+        const callerPerms = await currentRoleActionPermissions(req);
         if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
           return res.status(403).json({ message: "Granting the admin role requires canManageAdmins permission" });
         }
@@ -11454,7 +11428,7 @@ ${customRules}
         // Granting or revoking the admin role via the generic DB browser must require
         // the same canManageAdmins permission enforced by the dedicated admin routes.
         if (newRoles.includes('admin')) {
-          const callerPerms = await storage.getAdminPermissions(getCallerUserId(req) ?? '');
+          const callerPerms = await currentRoleActionPermissions(req);
           if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
             return res.status(403).json({ message: "Granting the admin role requires canManageAdmins permission" });
           }
@@ -11463,7 +11437,7 @@ ${customRules}
           const currentUserRoles = await storage.getUserRoles(id);
           const hasAdminNow = currentUserRoles.some((r: any) => r.role === 'admin' && r.isActive);
           if (hasAdminNow) {
-            const callerPerms = await storage.getAdminPermissions(getCallerUserId(req) ?? '');
+            const callerPerms = await currentRoleActionPermissions(req);
             if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
               return res.status(403).json({ message: "Revoking the admin role requires canManageAdmins permission" });
             }
@@ -11488,7 +11462,7 @@ ${customRules}
         }
         const isAdminRow = existingRow?.role === 'admin' || data.role === 'admin';
         if (isAdminRow) {
-          const callerPerms = await storage.getAdminPermissions(getCallerUserId(req) ?? '');
+          const callerPerms = await currentRoleActionPermissions(req);
           if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
             return res.status(403).json({ message: "Modifying an admin role entry requires canManageAdmins permission" });
           }
@@ -11546,7 +11520,7 @@ ${customRules}
           return res.status(400).json({ message: "Platform admin roles cannot be deleted through the database browser" });
         }
         if (existingRow?.role === 'admin') {
-          const callerPerms = await storage.getAdminPermissions(getCallerUserId(req) ?? '');
+          const callerPerms = await currentRoleActionPermissions(req);
           if (!callerPerms?.isSuperAdmin && !callerPerms?.canManageAdmins) {
             return res.status(403).json({ message: "Deleting an admin role entry requires canManageAdmins permission" });
           }
@@ -11908,8 +11882,8 @@ ${customRules}
       
       // Check user role and filter accordingly
       const user = await storage.getUser(userId!);
-      const userRoles = await storage.getUserRoles(userId!);
-      const isAdmin = userRoles.some(r => r.role === 'admin' && r.isActive);
+      const staffAccess = await getPlatformAdminAccess(userId!, (req as any).session?.activePlatformRole);
+      const isAdmin = staffAccess.effectivePermissions.includes("*") || staffAccess.effectivePermissions.includes("module:ratings");
       
       // Check if user is the assigned mover (need to get mover profile)
       const membership = await resolveActiveCompany(req);
@@ -11917,8 +11891,7 @@ ${customRules}
       const isClientOnQuote = quote.userId === userId;
       
       // Super admin can see everything
-      const perms = isAdmin ? await storage.getAdminPermissions(userId!) : null;
-      const isSuperAdmin = perms?.isSuperAdmin || false;
+      const isSuperAdmin = await isEffectiveSuperAdmin(userId, (req as any).session?.activePlatformRole);
       
       // Enforce access control — only the quote client, assigned mover, or admin may view ratings
       if (!isAdmin && !isPartnerOnQuote && !isClientOnQuote) {
@@ -12012,8 +11985,8 @@ ${customRules}
       const currentUserId = getUserId(req);
       
       // Users can only see their own summary, admins can see any
-      const userRoles = await storage.getUserRoles(currentUserId!);
-      const isAdmin = userRoles.some(r => r.role === 'admin' && r.isActive);
+      const staffAccess = await getPlatformAdminAccess(currentUserId!, (req as any).session?.activePlatformRole);
+      const isAdmin = staffAccess.effectivePermissions.includes("*") || staffAccess.effectivePermissions.includes("module:ratings");
       
       if (userId !== currentUserId && !isAdmin) {
         return res.status(403).json({ message: "Access denied" });
@@ -12074,8 +12047,7 @@ ${customRules}
       const { starRating, excellenceCategories, improvementCategories, publicComment, privateComment, editReason } = req.body;
       
       // Only super admins can edit ratings
-      const perms = await storage.getAdminPermissions(userId!);
-      if (!perms?.isSuperAdmin) {
+      if (!await isEffectiveSuperAdmin(userId, (req as any).session?.activePlatformRole)) {
         return res.status(403).json({ message: "Only super admins can edit ratings" });
       }
       
@@ -12139,8 +12111,7 @@ ${customRules}
       const { deleteReason } = req.body;
       
       // Only super admins can delete ratings
-      const perms = await storage.getAdminPermissions(userId!);
-      if (!perms?.isSuperAdmin) {
+      if (!await isEffectiveSuperAdmin(userId, (req as any).session?.activePlatformRole)) {
         return res.status(403).json({ message: "Only super admins can delete ratings" });
       }
       

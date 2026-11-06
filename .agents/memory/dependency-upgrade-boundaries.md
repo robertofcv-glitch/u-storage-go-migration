@@ -26,3 +26,12 @@ unsupplied settings.
 **How to apply:** Strip parsed defaults for keys not supplied by the caller,
 or use a no-default update schema. Test omitted fields as well as explicit
 changes after validation-library upgrades.
+
+Treat the selected session role, retained assignments and stored policy as
+independent authorization evidence when interpreting a denied request.
+
+**Why:** A valid grant does not establish that the failing request selected that
+role. Confusing those facts can lead to weakening correct authorization.
+
+**How to apply:** Establish the request's actual authorization scope before
+changing production policy checks; never add a fallback role to satisfy a test.

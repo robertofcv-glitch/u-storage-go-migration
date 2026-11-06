@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, getTableColumns, getTableName, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { getPlatformAdminAccess } from "../authMiddleware";
+import { resolvePlatformContext } from "../platformAccessPolicy";
+import { hasPlatformManagement } from "@shared/platformAdmin";
 import { incidentInput, incidentUpdate, type MoverQualityView, type QualityEvent, type QualityIncident } from "@shared/moverQuality";
 import { moverIncidentEvents, moverProfiles, users, userRoles, adminPermissions, platformRoles, platformRoleModules,
   moverLifecycleEvents, partnerStatusHistory, moverDocumentWaiverEvents, partnerDocuments, partnerDocumentEvents,
@@ -29,12 +31,11 @@ async function authority(tx: any, actor: MoverActor, write = false) {
     if (definitions.length) await tx.select().from(platformRoleModules)
       .where(inArray(platformRoleModules.roleId, definitions.map((d: any) => d.id))).for("share");
   }
-  const [legacy] = await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, actor.userId)).for("share");
-  const access = await getPlatformAdminAccess(actor.userId, actor.role);
+  const { access } = await resolvePlatformContext(actor.userId, actor.role, tx);
   const p = access.effectivePermissions;
   if (!access.activePlatformRole || !(p.includes("*") || p.includes("module:companies")))
     fail("Company staff permission required", 403);
-  const canWrite = p.includes("*") || legacy?.canManageMovers === true;
+  const canWrite = hasPlatformManagement(p, "action:companies:manage");
   if (write && !canWrite) fail("Mover management permission required", 403);
   return canWrite;
 }
@@ -96,17 +97,15 @@ async function eligibleAssignees(tx: any) {
   const candidates = await tx.select({ id: users.id, fullName: users.fullName }).from(users).where(eq(users.isActive, true));
   const eligible = [];
   for (const c of candidates) {
-    const [legacy] = await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, c.id));
-    if (await assigneeRole(c.id, legacy?.canManageMovers === true)) eligible.push(c);
+    if (await assigneeRole(c.id, tx)) eligible.push(c);
   }
   return eligible;
 }
-async function assigneeRole(userId: string, legacyManagement: boolean) {
-  const available = await getPlatformAdminAccess(userId);
+async function assigneeRole(userId: string, tx: any) {
+  const { access: available } = await resolvePlatformContext(userId, undefined, tx);
   for (const role of available.platformRoles) {
-    const access = await getPlatformAdminAccess(userId, role);
-    if (access.effectivePermissions.includes("*") ||
-      legacyManagement && access.effectivePermissions.includes("module:companies")) return role;
+    const { access } = await resolvePlatformContext(userId, role, tx);
+    if (hasPlatformManagement(access.effectivePermissions, "action:companies:manage")) return role;
   }
   return null;
 }
@@ -304,8 +303,7 @@ export async function saveMoverIncident(id: string, incidentId: string | null, r
     }
     if (body.assigneeId && previous?.snapshot?.assigneeId !== body.assigneeId) {
       // Validate and lock current staff authority, not a membership or retained user.
-      const [legacy] = await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, body.assigneeId)).for("share");
-      const role = await assigneeRole(body.assigneeId, legacy?.canManageMovers === true);
+      const role = await assigneeRole(body.assigneeId, tx);
       if (!role) fail("Eligible internal staff assignee required", 400);
       await authority(tx, { userId: body.assigneeId, role }, true);
     }

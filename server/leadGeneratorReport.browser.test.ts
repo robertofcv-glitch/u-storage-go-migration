@@ -147,7 +147,7 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
     }
     permissions = []; role = "restricted";
     await page.evaluate(() => (window as any).fixtureRefreshIdentity());
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
     assert.equal(await page.getByTestId("my-generator-row").count(), 0);
     assert.deepEqual(forbiddenReads, [], "overview never downloads raw quotes, colleague results or draft history");
     assert.deepEqual(errors, []);

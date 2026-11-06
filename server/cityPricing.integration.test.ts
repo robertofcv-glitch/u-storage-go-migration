@@ -94,7 +94,8 @@ test("pricing-only writes persist with attribution while general writes remain r
     assert.equal((await db.select().from(cities).where(eq(cities.id, city.id)))[0].extraMoverRate, "917.25");
     await setup.execute((await import("drizzle-orm")).sql.raw("DROP TRIGGER reject_pricing_fixture ON cities"));
     await setup.execute((await import("drizzle-orm")).sql.raw("ALTER TABLE activity_logs RENAME TO fixture_unavailable_audit"));
-    assert.equal((await request(`${url}/pricing`, "PUT", { extraMoverRate: "2" })).status, 500);
+    assert.equal((await request(`${url}/pricing`, "PUT", { extraMoverRate: "2" })).status, 503,
+      "missing policy audit history makes current role verification unavailable, not a legacy fallback");
     assert.equal((await db.select().from(cities).where(eq(cities.id, city.id)))[0].extraMoverRate, "917.25");
     await setup.execute((await import("drizzle-orm")).sql.raw("ALTER TABLE fixture_unavailable_audit RENAME TO activity_logs"));
     await assert.rejects(db.update(cities).set({ name: "Ambient write must fail" }).where(eq(cities.id, city.id)),

@@ -138,6 +138,9 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         if (slowChunk && url.pathname.includes(slowChunk) && url.pathname.endsWith(".js")) await new Promise(resolve => setTimeout(resolve, 800));
         if (failedChunk && url.pathname.includes(failedChunk) && url.pathname.endsWith(".js")) return route.fulfill({ status: 503, body: "Synthetic chunk unavailable" });
         if (!url.pathname.startsWith("/api/")) return route.continue();
+        if (url.pathname === "/api/platform-policy/stream") return route.fulfill({
+          contentType: "text/event-stream", body: ": synthetic navigation transport\n\n",
+        });
         const p = url.pathname;
         const requestStarted = performance.now();
         const requestCompany = route.request().headers()["x-partner-company"] || activeCompany;

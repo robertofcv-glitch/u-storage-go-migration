@@ -9,6 +9,8 @@ import { useLocation } from "wouter";
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
+import { canContinueAssistedQuote } from "@shared/platformAdmin";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -39,6 +41,7 @@ type Props = {
   quoteId: string;
   quote?: {
     id?: string;
+    createdByAdminId?: string | null;
     commercialStage?: string | null; isPartial?: boolean | null; quoteOrigin?: string | null;
     commercialClosedReason?: string | null;
     workflowMode?: string | null; workflowStatus?: string | null; priceProposalAmount?: string | null;
@@ -159,6 +162,10 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
 }
 
 export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate }: Props) {
+  const { user, sessionData } = useAuth();
+  const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
+  const canContinue = canContinueAssistedQuote(principal?.effectivePermissions || [],
+    sessionData?.isImpersonated ? undefined : user?.id, quote || {});
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
@@ -660,7 +667,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
             {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}
             <div className="flex flex-wrap gap-2">
-              {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button onClick={() => {
+              {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button disabled={commercialStage === "draft" && !canContinue} onClick={() => {
                 if (commercialStage === "sent") {
                   document.getElementById("sent-quote-followup")?.scrollIntoView({ behavior: "smooth", block: "start" });
                   return;

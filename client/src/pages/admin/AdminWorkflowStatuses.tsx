@@ -518,7 +518,7 @@ export function WorkflowStatusesContent() {
               {lang === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button 
-              onClick={handleSubmit} 
+              platformAction="action:settings:manage" onClick={handleSubmit} 
               disabled={createMutation.isPending || updateMutation.isPending}
               data-testid="button-save-status"
             >

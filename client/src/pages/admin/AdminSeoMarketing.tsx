@@ -428,7 +428,7 @@ export default function AdminSeoMarketing() {
 
         <div className="flex justify-end gap-2">
           <Button 
-            onClick={handleSave} 
+            platformAction="action:marketing:manage" onClick={handleSave} 
             disabled={updateSettings.isPending}
             className="bg-primary hover:bg-primary/90"
             data-testid="button-save-seo"

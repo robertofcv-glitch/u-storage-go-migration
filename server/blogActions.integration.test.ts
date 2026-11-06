@@ -47,7 +47,9 @@ test("blog action failure classification through real authentication, Marketing 
       ids[actor] = identity.user.id;
       if (actor === "root") continue;
       const [role] = await setup.insert(platformRoles).values({ slug: `blog_${actor}`, name: actor }).returning();
-      await setup.insert(platformRoleModules).values({ roleId: role.id, moduleKey: actor === "marketing" ? "module:marketing" : "module:analytics" });
+      await setup.insert(platformRoleModules).values((actor === "marketing"
+        ? ["module:marketing", "action:marketing:manage"] : ["module:analytics"])
+        .map(moduleKey => ({ roleId: role.id, moduleKey })));
       await setup.insert(userRoles).values(["admin", role.slug].map(role => ({ userId: ids[actor], role })));
       assert.equal((await request("/api/admin/active-platform-role", "POST", actor, { role: role.slug })).status, 200);
     }

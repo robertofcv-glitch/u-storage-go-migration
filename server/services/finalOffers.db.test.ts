@@ -49,7 +49,8 @@ async function fixture() {
   const [actor] = await db.insert(users).values({ email: `final-admin-${crypto.randomUUID()}@example.test`, userType: "admin" }).returning();
   const [customer] = await db.insert(users).values({ email: `final-customer-${crypto.randomUUID()}@example.test`, userType: "client" }).returning();
   await db.insert(adminPermissions).values({ userId: actor.id, isSuperAdmin: true, canManageQuotes: true });
-  await db.insert(userRoles).values({ userId: actor.id, role: "admin" });
+  await db.insert(userRoles).values([{ userId: actor.id, role: "admin" }, { userId: actor.id, role: "super_admin" },
+    { userId: actor.id, role: "client" }]);
   await db.insert(userRoles).values({ userId: customer.id, role: "client" });
   const [inserted] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Origin synthetic address",
     toAddress: "Destination synthetic address", homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
@@ -587,7 +588,8 @@ test("quote-only operators request managed payment without Payments authority; a
   const [operator] = await db.insert(users).values({ email: `operator-${crypto.randomUUID()}@example.test`, userType: "admin" }).returning();
   const slug = "commercial_" + crypto.randomUUID().replaceAll("-", "");
   const [role] = await db.insert(platformRoles).values({ slug, name: "Synthetic Commercial" }).returning();
-  await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:quotes" });
+  await db.insert(platformRoleModules).values([{ roleId: role.id, moduleKey: "module:quotes" },
+    { roleId: role.id, moduleKey: "action:quotes:manage" }]);
   await db.insert(userRoles).values([{ userId: operator.id, role: "admin" }, { userId: operator.id, role: slug }]);
   await db.insert(adminPermissions).values({ userId: operator.id, canManageQuotes: true, isSuperAdmin: false });
   const app = express();

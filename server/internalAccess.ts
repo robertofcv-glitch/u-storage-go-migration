@@ -33,11 +33,10 @@ async function accessState(database: any, user: typeof users.$inferSelect) {
     if (!definition || await isRetiredPlatformRole(database, definition.id)) { staff = false; break; }
     const modules = (await database.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, definition.id)))
       .map((row: any) => row.moduleKey);
-    const validation = validatePlatformRoleModules(slug === "ventas" ? modules.filter((key: string) => key !== PLATFORM_CAPABILITIES.ASSISTED_QUOTES) : modules,
+    const validation = validatePlatformRoleModules(modules,
       { superAdmin: slug === "super_admin", existingRole: { slug, modules } });
     if (!modules.length || !validation.valid) { staff = false; break; }
   }
-  if (policy?.isSuperAdmin && roles.some((r: any) => r.role === "admin")) staff = true;
   return { state: staff ? "staff" : assignedRoles.length || policy || user.userType === "admin" || roles.some((r: any) => r.role === "admin") ? "legacy" : "nonstaff",
     assignedRoles };
 }

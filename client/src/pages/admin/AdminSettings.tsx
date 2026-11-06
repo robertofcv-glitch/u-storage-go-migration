@@ -428,7 +428,7 @@ export default function AdminSettings() {
                 </div>
                 
                 <Button 
-                  onClick={() => backfillMutation.mutate()} 
+                  platformAction="*" onClick={() => backfillMutation.mutate()}
                   disabled={backfillMutation.isPending}
                   variant="outline"
                   className="border-primary text-primary hover:bg-primary/10"
@@ -589,7 +589,7 @@ export default function AdminSettings() {
                         {lang === 'es' ? 'Cancelar' : 'Cancel'}
                       </Button>
                       <Button 
-                        onClick={() => createModelMutation.mutate(newModel)}
+                        platformAction="action:ai_agent:manage" onClick={() => createModelMutation.mutate(newModel)}
                         disabled={!newModel.modelId || !newModel.name || createModelMutation.isPending}
                       >
                         {createModelMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
@@ -641,7 +641,7 @@ export default function AdminSettings() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => toggleModelActiveMutation.mutate({ id: model.id, isActive: !model.isActive })}
+                              platformAction="action:ai_agent:manage" onClick={() => toggleModelActiveMutation.mutate({ id: model.id, isActive: !model.isActive })}
                             >
                               {model.isActive ? (
                                 <Eye className="h-4 w-4 text-green-600" />
@@ -654,7 +654,7 @@ export default function AdminSettings() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => deleteModelMutation.mutate(model.id)}
+                              platformAction="action:ai_agent:manage" onClick={() => deleteModelMutation.mutate(model.id)}
                               disabled={aiConfig?.model === model.modelId}
                               title={aiConfig?.model === model.modelId ? (lang === 'es' ? 'No puedes eliminar el modelo activo' : 'Cannot delete active model') : ''}
                             >

@@ -16,7 +16,7 @@ import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 test("rendered editor manages builtin/custom roles, partial grants, stale saves and confirmed retirement through real APIs", { timeout: 180_000 }, async () => {
   await db.insert(users).values([{ id: "role-browser-root" }, { id: "role-browser-reader" }]);
-  await db.insert(userRoles).values([{ userId: "role-browser-root", role: "admin" }]);
+  await db.insert(userRoles).values([{ userId: "role-browser-root", role: "admin" }, { userId: "role-browser-root", role: "super_admin" }]);
   await db.insert(adminPermissions).values({ userId: "role-browser-root", isSuperAdmin: true });
   const directory = await mkdtemp(path.join(tmpdir(), "role-browser-"));
   const app = express(), server = createServer(app);

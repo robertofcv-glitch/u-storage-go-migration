@@ -5,8 +5,12 @@ import * as SelectPrimitive from "@radix-ui/react-select"
 import { Check, ChevronDown, ChevronUp } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { PlatformActionAuthorization } from "@/components/PlatformActionAuthorization"
 
-const Select = SelectPrimitive.Root
+const Select = ({ platformAction, ...props }: React.ComponentProps<typeof SelectPrimitive.Root> & { platformAction?: string }) =>
+  platformAction ? <PlatformActionAuthorization action={platformAction} render={allowed =>
+    <SelectPrimitive.Root {...props} disabled={props.disabled || !allowed} />
+  } /> : <SelectPrimitive.Root {...props} />
 
 const SelectGroup = SelectPrimitive.Group
 

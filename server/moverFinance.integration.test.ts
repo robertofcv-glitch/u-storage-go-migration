@@ -151,7 +151,8 @@ test("Mover finance preserves evidence boundaries, independent authority, filter
       assert.equal((await fetch(base + `/admin/operations/partners/${other.id}/finance/sources/${encodeURIComponent("sourcing_commitment:" + accepted.id)}`)).status, 404);
       for (const invalid of ["?from=2026-02-30", "?from=2026-10-02&to=2026-10-01", "?currency=usd", "?paid=true"])
         assert.equal((await fetch(base + path + invalid)).status, 400);
-      assert.equal((await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ settled: "1000" }) })).status, 405);
+      assert.equal((await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ settled: "1000" }) })).status, 403,
+        "read-only financial inspection cannot authorize an unsafe command");
     });
     await t.test("internal accounting and empty records stay explicit, source ledgers remain unchanged", async () => {
       const view = await readMoverFinance(internal.id, {});

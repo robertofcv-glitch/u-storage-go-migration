@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StaffApplicationStatus } from "@shared/staffAccess";
 import { roleDashboard } from "@/lib/authRedirect";
+import { PlatformAuthorityReview } from "@/components/admin/PlatformAuthorityReview";
 
 function errorMessage(error: unknown, fallback: string) {
   if (!(error instanceof Error) || !error.message) return fallback;
@@ -158,6 +159,7 @@ export default function StaffAccess() {
             <CardDescription>{auth.clerkSignedIn ? copy.workspace : copy.reserve}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 p-6">
+            {auth.clerkSignedIn && <PlatformAuthorityReview self />}
             {!auth.clerkSignedIn ? <>
               <p className="text-sm leading-6 text-muted-foreground">{copy.eligibility}</p>
               <Button className="w-full" onClick={() => { setStaffReturn(); window.location.assign("/sign-in"); }}>

@@ -17,6 +17,7 @@ import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { companyInvitationTransport } from "./services/companyInvitationDelivery";
 import { authIdentities, companies, companyMemberships, moverProfiles, partnerCompanyMemberships, users, userRoles } from "@shared/schema";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test("owner completes missing and stale profiles, explicitly retries admin invitation, and keeps company scope in both languages", { timeout: 240_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "false";
@@ -27,6 +28,7 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
   const administrator = randomUUID();
   await db.insert(users).values({ id: administrator, email: "activation-browser@example.test", isActive: true });
   await db.insert(userRoles).values({ userId: administrator, role: "operations" });
+  await grantFixtureRolePermissions("operations", ["action:companies:manage", "capability:movers:lifecycle_manage"]);
   for (const id of [owner, recipient, viewer]) {
     await db.insert(users).values({ id, email: `${id}@example.test`, isActive: true });
     await db.insert(authIdentities).values({ userId: id, subject: `fixture-${id}`, initialVerifiedEmail: `${id}@example.test` });

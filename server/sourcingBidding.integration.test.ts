@@ -11,7 +11,7 @@ import { REVIEW_KEYS } from "@shared/finalOffer";
 import { finalReviewContext, prepareFinalOffer, sendFinalOffer, assertFinalOfferCurrent, saveFinalReview } from "./services/finalOffers";
 import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 import { localInput } from "@shared/cityTime";
-import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer, confirmInternalAllocation } from "./services/quoteSourcing";
+import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer, confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
 import { openRound, closeRound, selectBid, respondBid, fallbackToDirect, biddingPreview, biddingSummary,
   partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation } from "./services/sourcingBidding";
 import { DefinitiveRejection } from "./services/durableDelivery";
@@ -28,7 +28,10 @@ import { operationalServices, quotePaymentReceipts, partnerVehicles, partnerCrew
 before(async () => {
   await seedCityTimeFixture(pool);
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
-    "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
+    "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql", "0029_sent_quote_followup.sql",
+    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql",
+    "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql",
+    "0076_current_platform_role_authority.sql", "0077_current_platform_role_guards.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
 after(() => pool.end());
@@ -83,10 +86,30 @@ test("unified work separates invitations, bids, selection, acceptance and retain
   assert.equal(retired.items[0].resolution, "read_only");
   assert.equal((await moverWork(g.partners[1].id)).items.length, 0);
 });
+
+test("direct service commands and replay cannot use historical root flags after role revocation", async () => {
+  const f = await fixture(1);
+  await db.update(partnerParticipation).set({ directAllocation: true })
+    .where(eq(partnerParticipation.moverProfileId, f.partners[0].id));
+  const input = { ...await f.versions(), key: randomUUID(), moverProfileId: f.partners[0].id,
+    reason: "Explicit synthetic selection", compensation: "700", currency: "MXN",
+    terms: "Reviewed synthetic partner terms", startsAt: f.start, endsAt: f.end,
+    timezone: "America/Mexico_City", validUntil: f.valid, validityEvidence: "Synthetic validity" };
+  const selected = await selectDirect(f.q.id, input, f.admin.id);
+  await db.update(userRoles).set({ isActive: false }).where(eq(userRoles.userId, f.admin.id));
+  // The fixture's historical isSuperAdmin/canManageQuotes remain true.
+  await assert.rejects(selectDirect(f.q.id, input, f.admin.id), /authority/);
+  const versions = await f.versions();
+  await assert.rejects(chooseSourcingRoute(f.q.id, { ...versions, key: randomUUID(), route: "direct", reason: "No current authority" }, f.admin.id), /authority/);
+  await assert.rejects(cancelDirect(f.q.id, { ...versions, key: randomUUID(), commitmentId: selected.id, reason: "No current authority" }, f.admin.id), /authority/);
+  await assert.rejects(confirmInternalAllocation(f.q.id, { ...versions, key: randomUUID(), commitmentId: selected.id, note: "No current authority remains" }, f.admin.id), /authority/);
+  await assert.rejects(openRound(f.q.id, { ...versions, key: randomUUID(), expectedJobHash: "synthetic",
+    partnerIds: [f.partners[0].id], deadline: f.valid, timezone: "America/Mexico_City" }, f.admin.id), /authority/);
+});
 async function fixture(count = 2) {
   const [admin, owner, other, viewer] = await db.insert(users).values(["admin", "owner", "other", "viewer"].map(name =>
     ({ email: `${name}-${randomUUID()}@example.test`, fullName: name }))).returning();
-  await db.insert(userRoles).values({ userId: admin.id, role: "admin" });
+  await db.insert(userRoles).values({ userId: admin.id, role: "super_admin" });
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true, canManageQuotes: true });
   const partners = await db.insert(moverProfiles).values([owner, other].map((u, n) => ({
     userId: u.id, companyName: `Mover ${n}`, businessEmail: u.email, onboardingComplete: true, partnerStatus: "active",

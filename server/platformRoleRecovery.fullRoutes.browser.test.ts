@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import { clerkClient } from "@clerk/express";
 import { and, eq } from "drizzle-orm";
-import { db } from "./db";
+import { db, pool, closeAccountDatabase, closeQuoteDatabase } from "./db";
 import { adminPermissions, freshLaunchState, platformRoles, platformRoleModules, userRoles, users } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
@@ -128,16 +128,16 @@ test("full application and real preference cookies recover after actual duplicat
     assert.deepEqual(failedAdminReads, [], "the actual dashboard dependencies must all accept the stored policy");
     await page.goto(`${origin}/admin/dashboard/quotes`);
     await page.locator("aside").waitFor();
-    assert.equal(await page.getByRole("alert").filter({ hasText: "Access denied" }).count(), 0);
+    assert.equal(await page.getByRole("alert").filter({ hasText: "Access changed" }).count(), 0);
     await page.goto(`${origin}/admin/dashboard/payments`);
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "Access changed" }).waitFor();
     assert.equal((await context.request.get(`${origin}/api/admin/platform-roles`)).status(), 403);
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "super_admin" } })).status(), 403);
     await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, id), eq(userRoles.role, "operations")));
     assert.equal((await context.request.get(`${origin}/api/admin/quotes`)).status(), 403);
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "operations" } })).status(), 403);
     await page.goto(`${origin}/admin/dashboard`);
-    await page.getByRole("alert").filter({ hasText: "Access denied" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "Access changed" }).waitFor();
     assert.equal(await page.getByRole("combobox").count(), 0);
     assert.deepEqual(errors, []);
   } catch (error) {
@@ -148,5 +148,8 @@ test("full application and real preference cookies recover after actual duplicat
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
     mock.restoreAll();
+    await closeQuoteDatabase();
+    await closeAccountDatabase();
+    await pool.end();
   }
 });

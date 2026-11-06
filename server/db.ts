@@ -44,24 +44,49 @@ function attachQuoteAuditContext(targetPool: Pool) {
 targetPool.on("connect", client => {
   const query = client.query.bind(client) as any;
   let inTransaction = false;
+  let transactionAuthorizationPending = false;
+  let transactionAudit: ReturnType<typeof quoteAuditContext.getStore>;
   (client as any).query = (config: any, ...args: any[]) => {
     const text = typeof config === "string" ? config : config?.text;
     const context = quoteAuditContext.getStore();
     const callback = typeof args.at(-1) === "function" ? args.pop() : null;
     const run = async () => {
+      const authorize = async (audit = context) => {
+        if (audit?.actorId && audit.platformRequirements?.size) {
+          // Installed guard resolves and locks the current account, selected
+          // assignment and stored role until commit. Gate-time reads are not a
+          // permission lease. Missing installation fails closed.
+          await query("select platform_lock_authority($1, $2, $3::text[])",
+            [audit.actorId, audit.platformRole ?? null, [...audit.platformRequirements]]);
+        }
+      };
       if (/^begin\b/i.test(text || "")) {
         const result = await query(config, ...args);
         inTransaction = true;
-        if (context) await query("select set_config('app.quote_actor', $1, true)", [context.actorId || ""]);
+        transactionAudit = context;
+        transactionAuthorizationPending = true;
         return result;
       }
       if (/^(commit|rollback)\b/i.test(text || "")) {
-        try { return await query(config, ...args); } finally { inTransaction = false; }
+        try { return await query(config, ...args); } finally {
+          inTransaction = false; transactionAuthorizationPending = false; transactionAudit = undefined;
+        }
+      }
+      if (inTransaction && transactionAuthorizationPending) {
+        transactionAuthorizationPending = false;
+        if (transactionAudit) {
+          await query("select set_config('app.quote_actor', $1, true), set_config('app.platform_role', $2, true)",
+            [transactionAudit.actorId || "", transactionAudit.platformRole || ""]);
+          const mode = await query("select current_setting('transaction_read_only') AS read_only");
+          if (mode.rows[0]?.read_only === "off") await authorize(transactionAudit);
+        }
       }
       if (context && !inTransaction && /^\s*(insert|update|delete)\b/i.test(text || "")) {
         await query("begin");
         try {
           await query("select set_config('app.quote_actor', $1, true)", [context.actorId || ""]);
+          await query("select set_config('app.platform_role', $1, true)", [context.platformRole || ""]);
+          await authorize();
           const result = await query(config, ...args);
           await query("commit");
           return result;
@@ -78,7 +103,26 @@ targetPool.on("connect", client => {
 });
 }
 attachQuoteAuditContext(pool);
-const readOnlyDb = drizzle({ client: pool, schema });
+/** Drizzle's BEGIN runs before its release/finally block. Policy rejection must
+ * happen inside that block, but still before any command callback or side effect. */
+function auditedDatabase(client: Pool) {
+  const database = drizzle({ client, schema });
+  return new Proxy(database, {
+    get(target, property, receiver) {
+      if (property === "transaction") {
+        return (work: Parameters<typeof database.transaction>[0],
+          options?: Parameters<typeof database.transaction>[1]) =>
+          target.transaction(async tx => {
+            if (quoteAuditContext.getStore()) await tx.execute(sql`SELECT 1`);
+            return work(tx);
+          }, options);
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+const readOnlyDb = auditedDatabase(pool);
 const transactionContext = new AsyncLocalStorage<{ database: typeof readOnlyDb; active: boolean }>();
 /** Reuse the current request's transaction in storage helpers, without granting
  * any additional write capability or selecting a different connection pool. */
@@ -100,7 +144,7 @@ function getQuoteDatabase(): typeof readOnlyDb {
       ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
     });
     attachQuoteAuditContext(quotePool);
-    quoteDb = drizzle({ client: quotePool, schema });
+    quoteDb = auditedDatabase(quotePool);
   }
   return quoteDb;
 }
@@ -126,7 +170,7 @@ export function inQuoteCommercialTransaction<T>(
       ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
     });
     attachQuoteAuditContext(reviewPool);
-    reviewDb = drizzle({ client: reviewPool, schema });
+    reviewDb = auditedDatabase(reviewPool);
   }
   return reviewDb.transaction(work);
 }
@@ -181,7 +225,8 @@ export async function persistCityPricing(req: Request, cityId: string,
   if (!actorId) throw Object.assign(new Error("Authentication required"), { status: 401 });
   const access = await getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole);
   // Preserve the existing city-route Settings authorization, including selected role.
-  if (!access.effectivePermissions.some(permission => permission === "*" || permission === "module:settings"))
+  if (!access.effectivePermissions.includes("*") &&
+      !(access.effectivePermissions.includes("module:settings") && access.effectivePermissions.includes("action:settings:manage")))
     throw Object.assign(new Error("This workspace role cannot edit city pricing"), { status: 403 });
   const general = command === "general" ? cityGeneralPricingSchema.parse(payload) : undefined;
   const truck = command === "truck" ? cityTruckPricingSchema.parse(payload) : undefined;
@@ -191,6 +236,8 @@ export async function persistCityPricing(req: Request, cityId: string,
   // No general writer handle escapes, even if code retains the returned result.
   const writer = drizzle({ client: pricingPool, schema });
   return writer.transaction(async tx => {
+    await tx.execute(sql`select platform_lock_authority(${actorId},
+      ${(req as any).session?.activePlatformRole || null}, ARRAY['module:settings','action:settings:manage']::text[])`);
     await tx.execute(sql`select set_config('app.quote_actor', ${actorId}, true)`);
     const [city] = await tx.select({ id: schema.cities.id }).from(schema.cities)
       .where(eq(schema.cities.id, cityId)).for("update");
@@ -242,10 +289,9 @@ export async function persistBlogRemoval(req: Request, id: string, command: "unp
   return writer.transaction(async tx => {
     const [actor] = await tx.select({ isActive: schema.users.isActive }).from(schema.users)
       .where(eq(schema.users.id, actorId)).for("share");
-    const { roles, access } = await resolvePlatformContext(actorId, (req as any).session?.activePlatformRole, tx);
-    if (!actor?.isActive || !roles.some(role => role.isActive &&
-      (role.role === "admin" || (PLATFORM_ADMIN_ROLE_VALUES as readonly string[]).includes(role.role))) ||
-      !access.effectivePermissions.some(permission => permission === "*" || permission === "module:marketing"))
+    const { access } = await resolvePlatformContext(actorId, (req as any).session?.activePlatformRole, tx);
+    if (!actor?.isActive || !(access.effectivePermissions.includes("*") ||
+      access.effectivePermissions.includes("module:marketing") && access.effectivePermissions.includes("action:marketing:manage")))
       throw Object.assign(new Error("Marketing access required"), { status: 403 });
     const [existing] = await tx.select().from(schema.blogPosts).where(eq(schema.blogPosts.id, id)).for("update");
     if (!existing) throw Object.assign(new Error("Blog post not found"), { status: 404 });

@@ -107,7 +107,7 @@ import {
   type AiModel,
   type InsertAiModel,
 } from "@shared/schema";
-import { db } from "./db";
+import { db, inDatabaseTransaction } from "./db";
 import { captureQuoteProspect, registerProspectReturn } from "./services/clientProspects";
 import { assertProspectWriteReady } from "./services/quoteProspectReadiness";
 import { quoteReadStage } from "./quoteReadDiagnostics";
@@ -1386,6 +1386,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateQuoteServiceFollowUp(id: string, followUpOwnerId: string, actorId?: string): Promise<void> {
+    return inDatabaseTransaction(async () => {
+    const { quoteAuditContext } = await import("./quoteAuditContext");
+    const context = quoteAuditContext.getStore();
+    if (!actorId || context?.actorId !== actorId) throw new Error("Verified staff actor required");
+    const { resolvePlatformContext } = await import("./platformAccessPolicy");
+    const { access } = await resolvePlatformContext(actorId, context.platformRole, db);
+    if (!access.effectivePermissions.includes("*") &&
+        !["module:quotes", "action:quotes:manage"].every(key => access.effectivePermissions.includes(key)))
+      throw new Error("Current quote-management authority required");
+    const eligible = await db.execute(sql`SELECT platform_quote_owner_eligible(${followUpOwnerId}) AS allowed`);
+    if (eligible.rows[0]?.allowed !== true) throw new Error("Follow-up owner must have an active assigned quote-management policy");
     const [before] = await db.select().from(quoteServices).where(eq(quoteServices.id, id));
     if (!before) throw new Error("Quote service not found");
     await db.update(quoteServices).set({ followUpOwnerId }).where(eq(quoteServices.id, id));
@@ -1395,6 +1406,7 @@ export class DatabaseStorage implements IStorage {
       actorType: "admin",
       actorId,
       metadata: { from: before.followUpOwnerId, to: followUpOwnerId, quoteId: before.quoteId },
+    });
     });
   }
 

@@ -164,7 +164,8 @@ test("Mover lifecycle: audited transitions, independent readiness, permissions, 
   });
   await t.test("missing role definitions fail closed, narrow lifecycle permission never grants waivers", async () => {
     const [definition] = await db.select().from(platformRoles).where(eq(platformRoles.slug, "operations"));
-    await db.insert(platformRoleModules).values({ roleId: definition.id, moduleKey: PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE });
+    await db.insert(platformRoleModules).values([PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE, "action:companies:manage"]
+      .map(moduleKey => ({ roleId: definition.id, moduleKey })));
     await transitionMover(id, operatorActor, command("reactivate", 9));
     await assert.rejects(changeDocumentWaiver(id, operatorActor, { documentTypeId: typeId, action: "grant", expectedVersion: 2, reason: "No authority" }), /superadmin/);
     await db.update(platformRoles).set({ isActive: false }).where(eq(platformRoles.slug, "super_admin"));

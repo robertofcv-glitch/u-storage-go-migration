@@ -2,19 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { readFile } from "node:fs/promises";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { users, userRoles, adminPermissions, moverProfiles, companies, partnerCompanyMemberships,
   partnerCrews, partnerVehicles, truckTypes, assignmentCrews, assignmentVehicles, dispatchAssignments,
-  quotes, personnelAllocations, personnelEvents, documentTypes, partnerDocuments, authIdentities } from "@shared/schema";
+  quotes, personnelAllocations, personnelEvents, documentTypes, partnerDocuments, authIdentities, platformRoleModules } from "@shared/schema";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
 import { registerDispatchRouter } from "./dispatchRouter";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test("Operations manages shared Mover resources without identity, approval or access grants", { timeout: 120000 }, async () => {
   for (const path of ["migrations/0058_vehicle_availability.sql", "migrations/0060_operational_personnel.sql", "migrations/0061_partner_team_access.sql"])
     await pool.query(await readFile(path, "utf8"));
   const actors: Record<string, string> = {};
-  for (const [name, role] of Object.entries({ operator: "operations", reader: "operations", root: "super_admin", owner: "mover", foreign: "mover", sales: "commercial" })) {
+  const manager = await grantFixtureRolePermissions("resource_manager", ["module:companies", "action:companies:manage"]);
+  for (const [name, role] of Object.entries({ operator: manager.slug, reader: "operations", root: "super_admin", owner: "mover", foreign: "mover", sales: "commercial" })) {
     const [user] = await db.insert(users).values({ email: `${name}@resources.test`, fullName: `${name} account`, isActive: true }).returning();
     actors[name] = user.id;
     await db.insert(userRoles).values({ userId: user.id, role, isActive: true });
@@ -116,8 +118,10 @@ test("Operations manages shared Mover resources without identity, approval or ac
     assert.equal(context.history.allocations[0].vehicleId, vehicle.id);
     assert.ok(!JSON.stringify(context).includes("Synthetic origin"), "history does not expose quote payload");
     await db.update(adminPermissions).set({ canManageMovers: false }).where(eq(adminPermissions.userId, actors.operator));
+    assert.equal((await json(await request(`${base}/capabilities`))).canManage, true, "historical false cannot veto current management");
+    await db.delete(platformRoleModules).where(and(eq(platformRoleModules.roleId, manager.id), eq(platformRoleModules.moduleKey, "action:companies:manage")));
     assert.equal((await request(`${base}/personnel`, "POST", personBody)).status, 403, "permission loss takes effect on the next command");
-    await db.update(adminPermissions).set({ canManageMovers: true }).where(eq(adminPermissions.userId, actors.operator));
+    await grantFixtureRolePermissions(manager.slug, ["action:companies:manage"]);
     await pool.query("ALTER TABLE personnel_allocations RENAME TO unavailable_allocations");
     assert.equal((await json(await request(`${base}/fleet/${vehicle.id}/context`))).history.available, false);
     await pool.query("ALTER TABLE unavailable_allocations RENAME TO personnel_allocations");

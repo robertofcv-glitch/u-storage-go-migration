@@ -5,6 +5,8 @@ import type { Quote } from "@shared/schema";
 import { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { isAssistedDiscardApproved } from "../quotePersistenceContext";
+import { canCaptureAssistedQuotes, hasPlatformManagement } from "@shared/platformAdmin";
+import { quoteAuditContext } from "../quoteAuditContext";
 export { inspectAssistedDiscardReadiness } from "./assistedDiscardReadiness";
 
 export async function assistedDiscardActor(actorId: string, activeRole?: string | null) {
@@ -12,10 +14,12 @@ export async function assistedDiscardActor(actorId: string, activeRole?: string 
   return {
     actorId, superadmin: access.effectivePermissions.includes("*"),
     sales: access.effectivePermissions.includes("module:quotes"),
+    capture: canCaptureAssistedQuotes(access.effectivePermissions),
+    manage: hasPlatformManagement(access.effectivePermissions, "action:quotes:manage"),
   };
 }
 export function canAccessQuoteDraft(_quote: Pick<Quote, "createdByAdminId"> & { quoteOrigin?: string | null },
-  actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
+  actor: Pick<Awaited<ReturnType<typeof assistedDiscardActor>>, "actorId" | "sales" | "superadmin">) {
   // All starts belong in the authorized Commercial worklist. Unresolved
   // origins remain visible for review, without acquiring submission/discard
   // authority by being listed.
@@ -24,19 +28,29 @@ export function canAccessQuoteDraft(_quote: Pick<Quote, "createdByAdminId"> & { 
 export function isContinuableSalesOrigin(origin: string | null | undefined) {
   return origin === "public" || origin === "assisted";
 }
+/** Viewing the shared worklist never transfers another person's capture rights.
+ * Follow-up assignment, company membership and acting-employee aliases are not
+ * creator evidence. Cross-creator work requires current quote management. */
+export function canContinueQuoteDraft(
+  quote: Pick<Quote, "createdByAdminId" | "quoteOrigin">,
+  actor: Awaited<ReturnType<typeof assistedDiscardActor>>,
+) {
+  return actor.superadmin || actor.manage || (actor.capture && quote.quoteOrigin === "assisted" &&
+    !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId);
+}
 export function canAccessAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "createdByAdminId">,
-  actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
+  actor: Pick<Awaited<ReturnType<typeof assistedDiscardActor>>, "actorId" | "sales" | "superadmin">) {
   return quote.quoteOrigin === "assisted" && canAccessQuoteDraft(quote, actor);
 }
 // Team collaboration never transfers the separate creator-only discard right.
 export function canDiscardAssistedDraft(quote: Pick<Quote, "quoteOrigin" | "createdByAdminId">,
   actor: Awaited<ReturnType<typeof assistedDiscardActor>>) {
   return quote.quoteOrigin === "assisted" && (actor.superadmin ||
-    (actor.sales && !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId));
+    (actor.capture && !!quote.createdByAdminId && quote.createdByAdminId === actor.actorId));
 }
 
 export async function assertAssistedDraftAccess(id: string, actorId: string, activeRole?: string | null,
-  operation: "access" | "discard" = "access", allowPublic = false) {
+  operation: "access" | "write" | "discard" = "access", allowPublic = false) {
   // Authorization must not depend on inventory, pricing or other intake fields.
   // Missing ownership evidence must still fail closed.
   const [quote] = await db.select({
@@ -49,9 +63,16 @@ export async function assertAssistedDraftAccess(id: string, actorId: string, act
   // Submitted quotes keep their existing review/follow-up authority. The
   // ownership restriction here is for drafts, not the shared sales pipeline.
   if (operation === "access" && !quote.isPartial) return;
-  if (!(operation === "discard" ? canDiscardAssistedDraft(quote, actor) : canAccessQuoteDraft(quote, actor)))
+  if (!(operation === "discard" ? canDiscardAssistedDraft(quote, actor)
+    : operation === "write" ? canContinueQuoteDraft(quote, actor) : canAccessQuoteDraft(quote, actor)))
     throw new AssistedDraftError(operation === "discard" ? "ASSISTED_DISCARD_FORBIDDEN" : "ASSISTED_DRAFT_FORBIDDEN",
-      403, operation === "discard" ? "Only the original creator or a superadmin may discard this draft." : "Sales workspace access is required.");
+      403, operation === "discard" ? "Only the original creator or a superadmin may discard this draft."
+        : "Capture is limited to leads you created. Working on another creator's lead requires quote-management authority.");
+  if (operation === "write") {
+    quoteAuditContext.getStore()?.platformRequirements?.add("module:quotes");
+    quoteAuditContext.getStore()?.platformRequirements?.add(actor.manage
+      ? "action:quotes:manage" : "capability:quotes:assisted");
+  }
 }
 
 export async function assertAssistedDiscardAccess(id: string, actorId: string, activeRole?: string | null, allOrigins = false) {
@@ -94,6 +115,14 @@ export async function withActiveAssistedDraft<T>(id: string, work: (quote: Quote
     const [quote] = await db.select().from(quotes).where(eq(quotes.id, id)).for("update");
     if (!quote || (quote.quoteOrigin !== "assisted" && !(options.allowPublic && quote.quoteOrigin === "public")))
       throw new AssistedDraftError("DRAFT_NOT_FOUND", 404, "Started quote not found");
+    const context = quoteAuditContext.getStore();
+    if (!context?.actorId)
+      throw new AssistedDraftError("ASSISTED_ACTOR_REQUIRED", 403, "Verified staff authority required");
+    // Recheck against the locked row, not a previously fetched creator or form.
+    const actor = await assistedDiscardActor(context.actorId, context.platformRole);
+    if (!canContinueQuoteDraft(quote, actor))
+      throw new AssistedDraftError("ASSISTED_DRAFT_FORBIDDEN", 403,
+        "Capture is limited to leads you created. Quote-management authority is required for other leads.");
     await assertDraftOpen(id);
     if (quote.isPartial && quote.commercialStage && quote.commercialStage !== "draft")
       throw new AssistedDraftError("DRAFT_ALREADY_SUBMITTED", 409, "A formal commercial stage already exists. Return to Quotes.");

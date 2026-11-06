@@ -4,6 +4,7 @@ import { supportMailboxes } from "@shared/emailInboxSchema";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { InboxError, type Mailbox } from "./supportGmailProvider";
+import { withCurrentPlatformPolicyLease } from "../platformAccessPolicy";
 
 export const inboxEnvironment = () => process.env.NODE_ENV === "production" ? "production" : "development";
 export const mailboxKey = () => `email:${inboxEnvironment()}`;
@@ -36,6 +37,9 @@ export async function ensureSharedMailbox(client: PoolClient, mailbox: Mailbox) 
 /** All switch/pause/activation, sync and dispatch paths share this lock.
  * Locks span provider calls; never release early on a raced timeout. */
 export async function mailboxTransaction<T>(fn: (client: PoolClient, mailbox: Mailbox | null) => Promise<T>): Promise<T> {
+  return withCurrentPlatformPolicyLease(() => mailboxTransactionWithPolicy(fn));
+}
+async function mailboxTransactionWithPolicy<T>(fn: (client: PoolClient, mailbox: Mailbox | null) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

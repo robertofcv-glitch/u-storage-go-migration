@@ -13,7 +13,17 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({
     configFile: false, root: process.cwd(), cacheDir: path.join(directory, "vite-cache"),
-    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    plugins: [{ name: "review-current-policy-fixture", enforce: "pre",
+      resolveId(source) { if (source === "@/hooks/useAuth" || source.endsWith("/hooks/useAuth")) return "\0review-policy.ts"; },
+      load(id) {
+        if (id !== "\0review-policy.ts") return;
+        return `const user={id:"review-fixture",activePlatformRole:"review-manager",
+          effectivePermissions:["module:quotes","action:quotes:manage"]};
+          const sessionData={user,isImpersonated:false};
+          export const useAuth=()=>({user,sessionData,identityError:null});
+          export const useCurrentIdentity=()=>({data:sessionData,error:null,sessionId:"review-session"});`;
+      },
+    }, (await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
     css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom",

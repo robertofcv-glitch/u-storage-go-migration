@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { platformRoleLabel } from "@shared/platformAdmin";
 import { RoleRetirementDialog } from "@/components/admin/RoleRetirementDialog";
 import { OperationsRoleReview } from "@/components/admin/OperationsRoleReview";
+import { PlatformAuthorityReview } from "@/components/admin/PlatformAuthorityReview";
 import {
   CheckCircle2,
   ChevronDown,
@@ -70,7 +71,7 @@ const roleDraft = (role: Role): RoleDraft => ({
   name: role.name,
   slug: role.slug,
   description: role.description || "",
-  modules: [...role.modules],
+  modules: role.slug === "super_admin" && role.modules.includes("*") ? ["*"] : [...role.modules],
   isActive: role.isActive,
 });
 const comparableDraft = (draft: RoleDraft) => JSON.stringify({
@@ -79,7 +80,17 @@ const comparableDraft = (draft: RoleDraft) => JSON.stringify({
 });
 const labels: Record<string, [string, string]> = {
   "capability:movers:lifecycle_manage": ["Movers · Manage lifecycle", "Movers · Gestionar ciclo de vida"],
-  "capability:quotes:assisted": ["Legacy assisted grant", "Permiso histórico de captura asistida"],
+  "capability:quotes:assisted": ["Quotes · Capture own requests", "Cotizaciones · Capturar solicitudes propias"],
+  "action:quotes:manage": ["Quotes · Continue any lead and manage quotes", "Cotizaciones · Continuar cualquier solicitud y gestionar cotizaciones"],
+  "capability:quotes:finance": ["Quotes · Verify payments", "Cotizaciones · Verificar pagos"],
+  "capability:quotes:supervise": ["Quotes · Supervise closure", "Cotizaciones · Supervisar cierre"],
+  "action:users:manage": ["Users · Manage", "Usuarios · Gestionar"],
+  "action:companies:manage": ["Movers · Manage", "Movers · Gestionar"],
+  "action:settings:manage": ["Settings · Manage", "Configuración · Gestionar"],
+  "action:database:manage": ["Database · Modify", "Base de datos · Modificar"],
+  "action:payments:manage": ["Payments · Manage", "Pagos · Gestionar"],
+  "action:communications:manage": ["Communications · Manage", "Comunicaciones · Gestionar"],
+  "action:staff:manage": ["Staff · Manage", "Personal · Gestionar"],
   "module:role_management": ["Historical role marker (does not grant role management)", "Marcador histórico (no concede gestión de roles)"],
   "capability:services:read": ["Shared services · Read", "Servicios compartidos · Consultar"],
   "capability:services:operations_prepare": ["Services · Operations preparation", "Servicios · Preparación de Operaciones"],
@@ -439,6 +450,7 @@ export default function AdminPlatformRoles() {
     return (
       <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
         <div className="mx-auto max-w-6xl space-y-6">
+          <PlatformAuthorityReview />
           <header className="workspace-hero">
             <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div className="max-w-2xl">
@@ -875,12 +887,13 @@ export default function AdminPlatformRoles() {
 
               <section aria-label={es ? "Permisos de acciones" : "Action permissions"} className="space-y-3 border-t pt-6">
                 <h2 className="text-sm font-semibold">{es ? "Acciones y permisos históricos (independientes del acceso a secciones)" : "Actions and historical grants (independent of section access)"}</h2>
-                {[...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE,
+                {[...modules.filter(key => key.startsWith("action:") || key === PLATFORM_CAPABILITIES.QUOTE_FINANCE || key === PLATFORM_CAPABILITIES.QUOTE_SUPERVISE || key === PLATFORM_CAPABILITIES.ASSISTED_QUOTES),
+                  ...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE,
                   ...(selected?.slug === "legacy_admin" && selected.modules.includes("module:role_management") ? ["module:role_management"] : []),
-                  ...(selected?.modules.includes(PLATFORM_CAPABILITIES.ASSISTED_QUOTES) ? [PLATFORM_CAPABILITIES.ASSISTED_QUOTES] : [])]
+                  ]
                   .filter(key => modules.includes(key) || selected?.modules.includes(key)).map(key =>
                   <label key={key} className="flex items-center gap-3 text-sm">
-                    <Checkbox checked={selectedModules.includes(key)} disabled={isSuperAdminRole} onCheckedChange={() => toggle(key)} />
+                    <Checkbox checked={isSuperAdminRole || selectedModules.includes(key)} disabled={isSuperAdminRole || key === "action:staff:manage"} onCheckedChange={() => toggle(key)} />
                     {labels[key]?.[es ? 1 : 0] || key}
                   </label>)}
               </section>

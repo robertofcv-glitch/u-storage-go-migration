@@ -10,6 +10,8 @@ import { chromium } from "playwright";
 import { aggregateWebsite, websiteRange } from "@shared/websiteAnalytics";
 import { reconcileAdminWorkspaceLayout } from "@shared/adminWorkspaces";
 import { selectPlatformOption } from "./testSupport/platformSelect";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 const provider = `
 import React from "react";
@@ -24,7 +26,10 @@ export function publishableKeyFromHost(){return "pk_test_c3ludGhldGljLmNsZXJrLmF
 test("actual dashboard report renders bilingually at desktop/mobile, navigates, refreshes and never hides failures with zeros", { timeout: 180000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "website-browser-"));
   const app = express(), server = createServer(app);
-  const vite = await (await import("vite")).createServer({ cacheDir: path.join(directory, "vite"),
+  const vite = await (await import("vite")).createServer({ configFile: false, root: path.resolve("client"),
+    cacheDir: path.join(directory, "vite"),
+    resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared"), "@assets": path.resolve("attached_assets") } },
+    css: { postcss: { plugins: [] } },
     define: { "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify("pk_test_c3ludGhldGljLmNsZXJrLmFjY291bnRzLmRldiQ") },
     optimizeDeps: { entries: [path.resolve("server/testSupport/websiteAnalyticsBrowser.tsx")] },
     server: { middlewareMode: true, hmr: false }, appType: "custom",
@@ -35,7 +40,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
         if (id.endsWith("/components/ClaraFloatingChat.tsx")) return "export function ClaraFloatingChat(){return null}";
         if (id.endsWith("/components/AnalyticsScripts.tsx")) return "export function AnalyticsScripts(){return null}";
       },
-    }],
+    }, react(), tailwindcss()],
   });
   app.use(vite.middlewares);
   app.use(async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,

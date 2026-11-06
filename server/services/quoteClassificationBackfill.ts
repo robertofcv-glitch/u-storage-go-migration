@@ -5,6 +5,7 @@ import { quotes } from "@shared/schema";
 import { classifyHistoricalQuote } from "@shared/quoteLifecycle";
 import { commercialEvidence } from "./quoteLifecycle";
 import { commercialGuardTriggers, commercialGuardFunctions } from "../commercialEvidenceContract";
+import { resolvePlatformContext } from "../platformAccessPolicy";
 
 const rowSchema = z.object({ id: z.string().min(1).max(150), version: z.number().int().nonnegative(),
   fingerprint: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
@@ -21,6 +22,17 @@ export const classificationBackfillDigest = (plan: ClassificationBackfillPlan) =
 const targetSql = `md5(current_database()||':'||(SELECT oid::text FROM pg_database WHERE datname=current_database())||
   ':'||coalesce(inet_server_addr()::text,'local')||':'||coalesce(inet_server_port()::text,'local'))`;
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+// Historical batch repair is deliberately narrower than interactive review
+// entry, which may retain obligations. Recheck this same boundary at apply time.
+const noHistoricalObligationsSql = `NOT quote_has_funds(q.id)
+  AND NOT EXISTS(SELECT 1 FROM operational_services WHERE quote_id=q.id)
+  AND NOT EXISTS(SELECT 1 FROM quote_customer_decisions WHERE quote_id=q.id AND decision IN ('offer_sent','offer_resent'))
+  AND NOT EXISTS(SELECT 1 FROM quote_offer_revisions WHERE quote_id=q.id AND snapshot IS NOT NULL)
+  AND NOT EXISTS(SELECT 1 FROM quote_payment_receipts WHERE quote_id=q.id)
+  AND NOT EXISTS(SELECT 1 FROM quote_additional_charge_receipts WHERE quote_id=q.id)
+  AND NOT EXISTS(SELECT 1 FROM quote_finance_events WHERE quote_id=q.id AND type IN ('toku.refunded','toku.chargeback','toku.chargeback_reversed'))
+  AND NOT EXISTS(SELECT 1 FROM quote_service_completions WHERE quote_id=q.id)
+  AND NOT EXISTS(SELECT 1 FROM quote_cancellations WHERE quote_id=q.id)`;
 const guardsSql = `SELECT md5(string_agg(signature||':'||pg_get_functiondef(to_regprocedure('public.'||signature)),
   E'\\n' ORDER BY signature)) AS fingerprint FROM (VALUES
   ${commercialGuardFunctions.map(name => `(${literal(name)})`).join(",")}) f(signature)`;
@@ -30,12 +42,14 @@ const guardsSql = `SELECT md5(string_agg(signature||':'||pg_get_functiondef(to_r
 export async function prepareClassificationBackfill(tx: any, actorId: string, quoteIds: string[]) {
   const ids = z.array(z.string().min(1).max(150)).min(1).max(100).parse(quoteIds);
   if (new Set(ids).size !== ids.length) throw new Error("Duplicate quote IDs are not allowed");
-  await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
-  const authority = await tx.execute(sql`SELECT EXISTS (
-    SELECT 1 FROM users u JOIN admin_permissions p ON p.user_id=u.id
-    JOIN user_roles r ON r.user_id=u.id WHERE u.id=${actorId} AND u.is_active
-    AND p.is_super_admin AND r.role='admin' AND r.is_active) AS allowed`);
-  if (authority.rows[0]?.allowed !== true) throw new Error("Active superadmin authority is required for a backfill");
+  // Read-only preview uses fresh request-selected policy. Applying the generated
+  // command separately locks and reauthorizes its explicit canonical role.
+  const { access } = await resolvePlatformContext(actorId);
+  if (!access.effectivePermissions.includes("*")) throw new Error("Active selected superadmin authority is required for a backfill");
+  const mode = (await tx.execute(sql`SELECT current_setting('transaction_isolation') AS isolation,
+    current_setting('transaction_read_only') AS access`)).rows[0];
+  if (mode?.isolation !== "repeatable read" || mode?.access !== "on")
+    throw new Error("Backfill preview requires a read-only repeatable-read transaction configured at BEGIN");
   for (const [table, trigger] of commercialGuardTriggers) {
     const installed = await tx.execute(sql`SELECT EXISTS (
       SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -57,7 +71,8 @@ export async function prepareClassificationBackfill(tx: any, actorId: string, qu
     const evidence = await commercialEvidence(tx, q);
     const classification = classifyHistoricalQuote(q, evidence);
     await tx.execute(sql`SELECT set_config('app.quote_initialize_unresolved',${q.id},true)`);
-    const allowed = await tx.execute(sql`SELECT quote_unresolved_initialization_allowed(q) AS allowed,
+    const allowed = await tx.execute(sql`SELECT (quote_unresolved_initialization_allowed(q)
+      AND ${sql.raw(noHistoricalObligationsSql)}) AS allowed,
       md5(to_jsonb(q)::text) AS fingerprint FROM quotes q WHERE id=${q.id}`);
     if (!classification.fallback || !allowed.rows[0]?.allowed) {
       excluded.push({ id: q.id, reason: classification.fallback ? "existing_obligations" : "draft_or_verified_stage" });
@@ -106,12 +121,10 @@ BEGIN
   END IF;
   -- Locks prevent late evidence/authority writes, including legacy paths that
   -- do not take the quote advisory lock. Never disable any trigger.
+  LOCK TABLE public.users, public.user_roles, public.admin_permissions, public.platform_roles,
+    public.platform_role_modules, public.platform_invitations, public.sessions, public.activity_logs IN SHARE ROW EXCLUSIVE MODE;
+  PERFORM public.platform_lock_authority(${literal(plan.actorId)},'super_admin',ARRAY['*']::text[]);
   LOCK TABLE ${lockTables} IN SHARE ROW EXCLUSIVE MODE;
-  IF NOT EXISTS(SELECT 1 FROM public.users u JOIN public.admin_permissions p ON p.user_id=u.id
-    JOIN public.user_roles r ON r.user_id=u.id WHERE u.id=${literal(plan.actorId)}
-    AND u.is_active AND p.is_super_admin AND r.role='admin' AND r.is_active) THEN
-    RAISE EXCEPTION 'Active superadmin authority is required';
-  END IF;
   ${commercialGuardTriggers.map(([table, trigger]) => `IF NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=${literal(table)}
     AND t.tgname=${literal(trigger)} AND t.tgenabled='O') THEN RAISE EXCEPTION 'Required guard unavailable'; END IF;`).join("\n  ")}
@@ -132,7 +145,7 @@ BEGIN
       RAISE EXCEPTION 'Candidate changed; prepare and review again';
     END IF;
     PERFORM set_config('app.quote_initialize_unresolved',q.id,true);
-    IF NOT public.quote_unresolved_initialization_allowed(q) THEN
+    IF NOT public.quote_unresolved_initialization_allowed(q) OR NOT (${noHistoricalObligationsSql}) THEN
       RAISE EXCEPTION 'Candidate no longer eligible; no quotes were changed';
     END IF;
     UPDATE public.quotes SET commercial_stage='submitted_new'

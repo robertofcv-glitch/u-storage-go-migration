@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
+import { quoteAuditContext } from "./quoteAuditContext";
 import { activityLogs, adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
 import type { InsertAdminPermissions } from "@shared/schema";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
@@ -29,20 +30,8 @@ export async function syncAccountProfiles(userId: string, requested: string[], a
 
 /** Existing-policy edits do not create new staff; preserve mandatory client access atomically. */
 export async function updateExistingAdminPermissions(userId: string, permissions: Partial<InsertAdminPermissions>, actorId: string) {
-  return getAccountDatabase().transaction(async tx => {
-    await tx.select().from(users).where(eq(users.id, userId)).for("update");
-    const [admin] = await tx.select().from(userRoles).where(and(eq(userRoles.userId, userId),
-      eq(userRoles.role, "admin"), eq(userRoles.isActive, true)));
-    if (!admin) throw new Error("Administrator approval or invitation is required");
-    const [client] = await tx.select().from(userRoles).where(and(eq(userRoles.userId, userId), eq(userRoles.role, "client")));
-    if (client) await tx.update(userRoles).set({ isActive: true }).where(eq(userRoles.id, client.id));
-    else await tx.insert(userRoles).values({ userId, role: "client", grantedBy: actorId });
-    const [result] = await tx.insert(adminPermissions).values({ ...permissions, userId, updatedBy: actorId })
-      .onConflictDoUpdate({ target: adminPermissions.userId, set: { ...permissions, updatedBy: actorId, updatedAt: new Date() } }).returning();
-    await tx.insert(activityLogs).values({ userId: actorId, actorRole: "admin", action: "admin.permissions_updated",
-      entityType: "user", entityId: userId, details: { permissions } });
-    return result;
-  });
+  throw Object.assign(new Error("Edit the assigned platform role policy; per-user legacy grants are historical only"),
+    { code: "ROLE_POLICY_REQUIRED", status: 409 });
 }
 
 export async function assignPlatformAdminRole(input: {
@@ -58,7 +47,9 @@ export async function assignPlatformAdminRole(input: {
     // changes. Two separate demotions must not each see the other recovery user.
     await tx.execute(sql`lock table users, user_roles, admin_permissions, platform_roles,
       platform_role_modules in share row exclusive mode`);
-    if (input.reviewer) await lockReviewer(tx, input.reviewer);
+    const reviewer = input.reviewer || { id: input.actorId, activeRole: quoteAuditContext.getStore()?.platformRole ?? undefined };
+    if (reviewer.id !== input.actorId) throw new Error("Role reviewer must match the authenticated actor");
+    await lockReviewer(tx, reviewer);
     const [definition] = await tx.select().from(platformRoles)
       .where(and(eq(platformRoles.slug, input.newRole), eq(platformRoles.isActive, true))).for("share");
     if (!definition) throw new Error("An active platform role definition is required");
@@ -69,22 +60,16 @@ export async function assignPlatformAdminRole(input: {
       .from(userRoles)
       .innerJoin(platformRoles, eq(userRoles.role, platformRoles.slug))
       .where(and(eq(userRoles.userId, input.targetUserId), eq(userRoles.isActive, true)));
-    const [legacyPermissions] = await tx.select()
-      .from(adminPermissions)
-      .where(eq(adminPermissions.userId, input.targetUserId));
     const previousRoles = assignedDefinitions.map(({ role }) => role);
-    if (legacyPermissions?.isSuperAdmin && !previousRoles.includes("super_admin")) {
-      previousRoles.push("super_admin");
-    }
     if (input.newRole !== "super_admin" && previousRoles.includes("super_admin")) {
       const recovery = await tx.execute(sql`select u.id from users u where u.id <> ${input.targetUserId}
         and u.is_active = true and (
-          exists (select 1 from user_roles ur join admin_permissions ap on ap.user_id = ur.user_id
-            where ur.user_id=u.id and ur.role='admin' and ur.is_active=true and ap.is_super_admin=true)
-          or exists (select 1 from user_roles ur join platform_roles pr on pr.slug=ur.role
+          exists (select 1 from user_roles ur join platform_roles pr on pr.slug=ur.role
             join platform_role_modules pm on pm.role_id=pr.id
             where ur.user_id=u.id and ur.is_active=true and pr.slug='super_admin'
-              and pr.is_active=true and pm.module_key='*')) limit 1`);
+               and pr.is_active=true and pm.module_key='*'
+               and not exists (select 1 from activity_logs a where a.entity_id=pr.id
+                 and a.action in ('platform_role.retired','platform_role.operations_consolidated')))) limit 1`);
       if (!recovery.rows.length) throw Object.assign(new Error("The last active Super Admin must retain recovery access"), { code: "LAST_SUPERADMIN" });
     }
 
@@ -119,19 +104,12 @@ export async function assignPlatformAdminRole(input: {
     await tx.insert(adminPermissions).values({
       userId: input.targetUserId,
       // Missing legacy policy is not evidence of broad compatibility grants.
-      // Existing reviewed flags are preserved by the conflict update below.
+      // Historical values are retained, not synchronized into authority.
       canManageUsers: false, canManageMovers: false, canManageQuotes: false,
       canManageSettings: false, canAccessDatabase: false, canManageAdmins: false,
-      isSuperAdmin: input.newRole === "super_admin",
+      isSuperAdmin: false,
       updatedBy: input.actorId,
-    }).onConflictDoUpdate({
-      target: adminPermissions.userId,
-      set: {
-        isSuperAdmin: input.newRole === "super_admin",
-        updatedBy: input.actorId,
-        updatedAt: new Date(),
-      },
-    });
+    }).onConflictDoNothing({ target: adminPermissions.userId });
     await tx.update(users)
       .set({ userType: "admin", updatedAt: new Date() })
       .where(eq(users.id, input.targetUserId));

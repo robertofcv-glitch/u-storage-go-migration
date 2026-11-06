@@ -491,6 +491,9 @@ test("all content, attachment, reply, assignment and notes routes deny customers
     await pool.query("INSERT INTO users(id,email,password,is_active,full_name) VALUES($1,$2,'fixture',true,'Fixture')", [uid, `${uid}@example.test`]);
     await pool.query("INSERT INTO user_roles(user_id,role,is_active) VALUES($1,$2,true)", [uid, role]);
   }
+  await pool.query(`INSERT INTO platform_role_modules(role_id,module_key)
+    SELECT id,'action:communications:manage' FROM platform_roles WHERE slug='customer_service'
+    ON CONFLICT DO NOTHING`);
   const p = new FakeGmail(); p.add("permission"); const ticket = await importedTicket(p);
   const app = express();
   // This is an isolated test server, not a route or bypass installed in the app.

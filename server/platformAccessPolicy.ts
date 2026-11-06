@@ -1,21 +1,27 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { db } from "./db";
-import { storage } from "./storage";
-import { users, userRoles, adminPermissions, platformRoles, platformRoleModules } from "@shared/schema";
-import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, isAssistedQuotesRole } from "@shared/platformAdmin";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { db, getAccountDatabase } from "./db";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { users, userRoles, platformRoles, platformRoleModules } from "@shared/schema";
+import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, isAssistedQuotesRole, hasPlatformManagement } from "@shared/platformAdmin";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
+import { quoteAuditContext } from "./quoteAuditContext";
 
 /** One role-selection and permission contract. Locked callers must supply their
  * transaction; no middleware result is accepted as command authority. */
 export async function resolvePlatformContext(userId: string, requestedRole?: string | null, tx?: any) {
+  const request = quoteAuditContext.getStore();
+  if (requestedRole === undefined && request?.actorId === userId) requestedRole = request.platformRole;
   const executor = tx || db;
-  const roles: (typeof userRoles.$inferSelect)[] = tx
-    ? await tx.select().from(userRoles).where(eq(userRoles.userId, userId)).for("share")
-    : await storage.getUserRoles(userId);
-  const legacy = tx
-    ? (await tx.select().from(adminPermissions).where(eq(adminPermissions.userId, userId)).for("share"))[0]
-    : await storage.getAdminPermissions(userId);
-  const activeRoles = roles.filter((role: any) => role.isActive === true).map((role: any) => role.role);
+  if (tx) await tx.execute(sql`lock table users, user_roles, admin_permissions, platform_roles,
+    platform_role_modules, platform_invitations, sessions, activity_logs in row exclusive mode`);
+  const userQuery = executor.select({ active: users.isActive }).from(users).where(eq(users.id, userId));
+  const [user] = await (tx ? userQuery.for("share") : userQuery);
+  // Retained inactive choices still prevent a silent default to another role.
+  // The active-only storage helper loses that evidence for ordinary reads.
+  const roleQuery = executor.select().from(userRoles).where(eq(userRoles.userId, userId));
+  const roles: (typeof userRoles.$inferSelect)[] = await (tx ? roleQuery.for("share") : roleQuery);
+  const activeRoles = user?.active === true
+    ? roles.filter((role: any) => role.isActive === true).map((role: any) => role.role) : [];
   const candidates = activeRoles.filter((role: string) => !["client", "mover", "admin"].includes(role));
   const query = candidates.length ? executor.select().from(platformRoles).where(and(
     inArray(platformRoles.slug, candidates), eq(platformRoles.isActive, true))) : null;
@@ -27,27 +33,39 @@ export async function resolvePlatformContext(userId: string, requestedRole?: str
   definitions.sort((a, b) => a.slug.localeCompare(b.slug));
   const available = definitions.map(({ slug, name }) => ({ slug, name }));
   const slugs = definitions.map(role => role.slug);
-  const legacySuperAdmin = legacy?.isSuperAdmin === true && activeRoles.includes("admin");
-  if (legacySuperAdmin && !slugs.includes("super_admin")) {
-    slugs.push("super_admin");
-    available.unshift({ slug: "super_admin", name: "Super Admin" });
-  }
+  const retainedChoices = new Set(roles.filter(role => !["client", "mover", "admin"].includes(role.role)).map(role => role.role));
   const selected = requestedRole != null ? slugs.includes(requestedRole) ? requestedRole : null
-    : slugs.includes("super_admin") ? "super_admin" : slugs[0] || null;
+    : slugs.length === 1 && retainedChoices.size === 1 ? slugs[0] : null;
   const definition = definitions.find(role => role.slug === selected);
   const moduleQuery = definition ? executor.select().from(platformRoleModules)
     .where(eq(platformRoleModules.roleId, definition.id)) : null;
   const modules: string[] = moduleQuery
     ? (await (tx ? moduleQuery.for("share") : moduleQuery)).map((row: any) => row.moduleKey) : [];
-  const valid = modules.every(module => PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) ||
-    (module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES && isAssistedQuotesRole(selected)));
+  const valid = !modules.includes("action:staff:manage") &&
+    modules.every(module => PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module) ||
+      module === PLATFORM_CAPABILITIES.ASSISTED_QUOTES);
   const permissions = selected === "super_admin"
-    ? legacySuperAdmin || (modules.length === 1 && modules[0] === "*") ? ["*"] : []
+    ? modules.includes("*") ? ["*"] : []
     : valid && (selected === "legacy_admin" || !modules.includes("module:role_management")) ? modules : [];
-  return { roles, modules, definedSuperadmin: selected === "super_admin" && !!definition &&
-      modules.length === 1 && modules[0] === "*",
+  return { roles: roles.filter(role => role.isActive === true), modules, definedSuperadmin: selected === "super_admin" && !!definition &&
+      modules.includes("*"),
     access: { platformRoles: slugs, availablePlatformRoles: available,
     activePlatformRole: selected, effectivePermissions: permissions } };
+}
+
+const policyLease = new AsyncLocalStorage<boolean>();
+/** A separate, narrowly scoped writer (including a remote inbox) cannot join
+ * the business transaction. Hold its source-policy locks until its own commit.
+ * No business writes or remote policy copies are performed by this lease. */
+export async function withCurrentPlatformPolicyLease<T>(command: () => Promise<T>): Promise<T> {
+  const context = quoteAuditContext.getStore();
+  if (policyLease.getStore() || !context?.actorId || !context.platformRequirements?.size) return command();
+  const requirements = [...context.platformRequirements];
+  return getAccountDatabase().transaction(async tx => {
+    await tx.execute(sql`select platform_lock_authority(${context.actorId},
+      ${context.platformRole ?? null}, ${requirements}::text[])`);
+    return policyLease.run(true, command);
+  });
 }
 
 export type MoverAuthorityActor = { userId: string; role?: string | null; impersonating?: boolean };
@@ -56,12 +74,7 @@ export async function moverAuthority(tx: any, actor: MoverAuthorityActor, action
   if (actor.impersonating) return { allowed: false, code: "ACTIVATION_IMPERSONATION_DENIED" };
   const [user] = await tx.select().from(users).where(eq(users.id, actor.userId)).for("share");
   if (!user?.isActive) return { allowed: false, code: "ADMIN_ACCOUNT_INACTIVE" };
-  const { roles, access, modules, definedSuperadmin } = await resolvePlatformContext(actor.userId, actor.role, tx);
-  // Match the route's administrator-membership guard as well as its selected
-  // policy. A custom company role alone never manufactures platform identity.
-  if (!roles.some(role => role.isActive === true && (role.role === "admin" ||
-      (PLATFORM_ADMIN_ROLE_VALUES as string[]).includes(role.role))))
-    return { allowed: false, code: "PLATFORM_ROLE_DENIED" };
+  const { access, modules, definedSuperadmin } = await resolvePlatformContext(actor.userId, actor.role, tx);
   const permissions = access.effectivePermissions;
   // Activation shares module compatibility. Other lifecycle/waiver commands
   // retain their stricter defined-superadmin boundary; activation is not a waiver.
@@ -69,6 +82,7 @@ export async function moverAuthority(tx: any, actor: MoverAuthorityActor, action
   const permitted = root || (action !== "document_waiver" && !permissions.includes("*") &&
     (action === "activation" || (modules.every(module => PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module)) &&
       !modules.includes("module:role_management"))) &&
-    permissions.includes(action === "activation" ? "module:companies" : PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE));
+    hasPlatformManagement(permissions, "action:companies:manage") &&
+    (action === "activation" || permissions.includes(PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE)));
   return { allowed: permitted, code: permitted ? "ALLOWED" : "PLATFORM_ROLE_DENIED" };
 }

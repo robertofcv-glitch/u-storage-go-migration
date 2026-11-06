@@ -114,7 +114,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     for (const deniedRole of ["excluded", "stale-selected-role"]) {
       role = deniedRole; permission = []; status = 403; await page.reload();
       // The outer AdminRoute can reject the module before the quote boundary mounts.
-      await page.getByText(/^(Your active role cannot view this quote\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor();
+      await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)/ }).waitFor();
       assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);
     }
     role = "operaciones_custom"; permission = ["module:quotes"]; status = 503; await page.reload();
@@ -123,7 +123,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     role = "excluded"; permission = []; status = 403;
     await page.reload();
-    await page.getByText(/^(Your active role cannot view quotes\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Your active role cannot view quotes|Access (?:denied|changed)/ }).waitFor();
     role = "operaciones_custom"; permission = ["module:quotes"]; status = 200;
     await page.goto(`${base}/admin/dashboard/quotes/view-fixture?lang=en`);
     await page.getByRole("heading", { name: "VIEW-001" }).waitFor();
@@ -137,7 +137,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     // may be needed to retire the previous role's visible quote.
     role = "excluded"; permission = []; status = 403;
     await page.evaluate(() => (window as any).fixtureRefreshIdentity());
-    await page.getByText(/^(Your active role cannot view this quote\.|Access denied\. Your workspace role cannot access this module\.)$/).waitFor({ timeout: 25_000 });
+    await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)/ }).waitFor({ timeout: 25_000 });
     await page.waitForTimeout(1100);
     assert.equal(staleDownloads, 0, "workspace change retires the in-flight download");
     assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);

@@ -1,3 +1,4 @@
+- [Bounded validation batches](validation-batch-budget.md) — serialized browser checks can exceed completion's polling window; finish named batches without dropping checks.
 - [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Clerk proxy latency evidence](clerk-proxy-latency-evidence.md) — distinguish route localization from upstream causation; transport tests do not prove an aggregate latency reduction.
 - [Provider transport evidence](provider-transport-evidence.md) — unknown failures are not expiry; reused sockets require request-bound diagnostic attribution.
@@ -16,7 +17,8 @@
 - [Model upgrade validation](model-upgrade-validation.md) — validate real saved request parameters before changing the working model; an accessible model can reject legacy parameters.
 - [Clara recovery policy](clara-recovery-policy.md) — empty additions can be valid; metered recovery needs evidence, and recovered replies must be applied as whole transactions.
 - [Restricted admin compatibility](restricted-admin-compatibility.md) — preserve superadmin wildcard for future sections; missing definitions are not legacy grants; preserve custom policies.
-- [Sales read and legacy actions](sales-view-authorization.md) — selected-role quote viewing is independent of legacy management; customer-shaped staff actions require both.
+- [Sales authority and ownership](sales-view-authorization.md) — current role-owned modules/actions rule; historical flags cannot veto them, and customer ownership stays separate.
+- [Authoritative role policy](authoritative-role-policy.md) — owner superseded dual legacy gates; audit every enforcement surface, not only navigation.
 - [Private log boundary](private-log-boundary.md) — deny arbitrary console payloads; extend safe structured events rather than re-enabling free-text diagnostics.
 - [Workflow contract verification](workflow-contract-testing.md) — test intended reads/writes; check stale backend processes after merges before assuming a database rollout is needed.
 - [Task approval boundary](task-approval-boundary.md) — chat plan approval is not background-task acceptance; do not claim launch controls appeared without evidence.

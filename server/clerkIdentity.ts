@@ -1,8 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getAccountDatabase } from "./db";
-import { authIdentities, initialAdminClaims, users, userRoles, adminPermissions, platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships, clientProspects } from "@shared/schema";
+import { authIdentities, initialAdminClaims, users, userRoles, platformRoles, platformRoleModules, moverProfiles, companies, companyMemberships, clientProspects } from "@shared/schema";
 import { eligibleUnclaimedProspect, lockProspectEmail } from "./services/clientProspects";
-import { PLATFORM_ADMIN_ALL_MODULES } from "@shared/platformAdmin";
 import { suppliedAccountName } from "@shared/accountNames";
 import { isSupportedAccountEmail } from "@shared/accountEmail";
 import { isAccountEmailConflict, accountEmailCandidates } from "./accountEmail";
@@ -96,27 +95,19 @@ export async function provisionVerifiedIdentity(identity: VerifiedIdentity) {
         const [definition] = await tx.select().from(platformRoles)
           .where(and(eq(platformRoles.slug, "super_admin"), eq(platformRoles.isActive, true)));
         const modules = definition ? await tx.select().from(platformRoleModules).where(eq(platformRoleModules.roleId, definition.id)) : [];
-        if (!definition || !modules.some(m => m.moduleKey === "*") ||
-            modules.some(m => m.moduleKey !== "*" && !PLATFORM_ADMIN_ALL_MODULES.includes(m.moduleKey as any))) {
+        if (!definition || !modules.some(module => module.moduleKey === "*")) {
           throw new Error("Reviewed super-admin definition required");
         }
         await tx.insert(initialAdminClaims).values({ key: "initial-super-admin", subject: identity.subject, userId: user.id });
         // This one-time grant also covers an already provisioned development
-        // account. Existing grants are activated without creating duplicates.
+        // account. Retained assignments, including explicit revocations, are
+        // preserved; first-claim bookkeeping must not reactivate them.
         const existingRoles = await tx.select().from(userRoles).where(eq(userRoles.userId, user.id));
         for (const role of ["client", "admin", "super_admin"]) {
-          if (existingRoles.some(r => r.role === role)) {
-            await tx.update(userRoles).set({ isActive: true }).where(and(eq(userRoles.userId, user.id), eq(userRoles.role, role)));
-          } else {
+          if (!existingRoles.some(r => r.role === role)) {
             await tx.insert(userRoles).values({ userId: user.id, role });
           }
         }
-        const permissions = {
-          userId: user.id, isSuperAdmin: true, canManageUsers: true, canManageMovers: true,
-          canManageQuotes: true, canManageSettings: true, canAccessDatabase: true, canManageAdmins: true,
-        };
-        await tx.insert(adminPermissions).values(permissions)
-          .onConflictDoUpdate({ target: adminPermissions.userId, set: permissions });
         // Partner navigation needs company ownership, not just a role label.
         // This is a new pending company: no historical operations or automatic
         // approval/onboarding bypass is granted.

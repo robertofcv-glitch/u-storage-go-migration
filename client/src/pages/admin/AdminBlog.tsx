@@ -948,7 +948,7 @@ export default function AdminBlog() {
               {lang === 'es' ? 'Cancelar' : 'Cancel'}
             </Button>
             <Button
-              onClick={handleSubmit}
+              platformAction="action:marketing:manage" onClick={handleSubmit}
               disabled={createPost.isPending || updatePost.isPending}
               className="bg-primary hover:bg-primary/90"
               data-testid="button-save-post"

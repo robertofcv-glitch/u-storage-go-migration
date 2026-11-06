@@ -14,7 +14,8 @@ export function DocumentCompanyFixture({ children }: { children: React.ReactNode
 export const usePartnerCompany = () => useContext(Context);
 export function DashboardLayout({ children }: { children: React.ReactNode }) { return <>{children}</>; }
 const identityFixture = { sessionId: "synthetic-document-session", data: {
-  user: { id: "synthetic-document-operator", activePlatformRole: "operations", effectivePermissions: ["module:companies"] },
+  user: { id: "synthetic-document-operator", activePlatformRole: "operations", effectivePermissions: ["module:companies", "action:companies:manage"] },
   isImpersonated: false,
 } };
 export const useCurrentIdentity = () => identityFixture;
+export const useAuth = () => ({ sessionData: identityFixture.data, identityError: null });

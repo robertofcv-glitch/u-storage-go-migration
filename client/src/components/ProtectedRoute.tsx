@@ -66,7 +66,7 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
     ...(data.user.platformRoles || []),
   ];
 
-  const hasAccess = allowedRoles.some(role =>
+  const hasAccess = (isAdminPage && !!operatorAccess?.availablePlatformRoles?.length) || allowedRoles.some(role =>
     userRoles.includes(role)
   ) || (allowCompanyMembership && !!company.active)
     || (allowClientCompanyMembership && !!clientCompanies.data?.activeCompanyId);
@@ -85,7 +85,7 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
     ? COMMUNICATION_SETTINGS_ROUTE : location;
   if (isAdminPage && !canAccessAdminPage(accessLocation, modulePermissions)) {
     // Do not redirect back to a dashboard the role may also be unable to see.
-    return <div role="alert" className="p-8">Access denied. Your workspace role cannot access this module.</div>;
+    return <div role="alert" className="p-8">Access changed. Your current workspace role cannot access this module. Choose another permitted section from the menu.</div>;
   }
 
   return <>{children}</>;

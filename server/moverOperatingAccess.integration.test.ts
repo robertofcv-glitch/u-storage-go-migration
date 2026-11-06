@@ -10,6 +10,7 @@ import { companies, moverProfiles, users, userRoles, partnerCompanyMemberships, 
 import { setMoverOperatingAccess } from "./services/moverOperatingAccess";
 import { moverReadiness, requireMoverAuthority } from "./services/moverLifecycle";
 import { requireSameOrigin } from "./sameOrigin";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test("Partner lifecycle activation bypasses business prerequisites, not memberships or safety, and is reversible and audited", async () => {
   // Production's older schema has status/activity history, but not this table.
@@ -22,6 +23,7 @@ test("Partner lifecycle activation bypasses business prerequisites, not membersh
     { userId: operator.id, role: "operations", isActive: true },
     ...[manager, viewer, foreignUser].map(user => ({ userId: user.id, role: "mover", isActive: true })),
   ]);
+  await grantFixtureRolePermissions("operations", ["action:companies:manage"]);
   const [profile, other] = await db.insert(moverProfiles).values([
     { userId: manager.id, companyName: "Activation target", partnerStatus: "pending", onboardingComplete: false },
     { userId: foreignUser.id, companyName: "Other company", partnerStatus: "active", onboardingComplete: true },
@@ -158,8 +160,8 @@ test("Partner lifecycle activation bypasses business prerequisites, not membersh
       (error: any) => error.status === 403 && error.code === "PLATFORM_ROLE_DENIED");
     await db.update(userRoles).set({ isActive: true }).where(eq(userRoles.userId, operator.id));
 
-    // Legacy policy may contain role-management. It remains activation
-    // authority, never document-waiver authority.
+    // Explicit company management permits activation, not document waivers.
+    // A retained legacy root flag without a role allocation permits neither.
     const [legacy, root, compatibilityRoot] = await db.insert(users).values([
       { email: "legacy-activation@example.test" }, { email: "root-activation@example.test" },
       { email: "compatibility-root-activation@example.test" },
@@ -174,7 +176,10 @@ test("Partner lifecycle activation bypasses business prerequisites, not membersh
     await db.insert(platformRoleModules).values([
       { roleId: definition.id, moduleKey: "module:companies" }, { roleId: definition.id, moduleKey: "module:role_management" },
     ]).onConflictDoNothing();
-    for (const [user, role] of [[legacy, "legacy_admin"], [root, "super_admin"], [compatibilityRoot, "unset"]] as const) {
+    await grantFixtureRolePermissions("legacy_admin", ["action:companies:manage"]);
+    assert.equal((await request(url, "GET", undefined, compatibilityRoot.id, { "x-fixture-role": "unset" })).status, 403);
+    assert.equal((await request(url, "POST", command(reloaded.body), compatibilityRoot.id, { "x-fixture-role": "unset" })).status, 403);
+    for (const [user, role] of [[legacy, "legacy_admin"], [root, "super_admin"]] as const) {
       const headers = { "x-fixture-role": role };
       const state = await request(url, "GET", undefined, user.id, headers);
       assert.equal(state.status, 200, JSON.stringify({ role, body: state.body }));
@@ -187,6 +192,10 @@ test("Partner lifecycle activation bypasses business prerequisites, not membersh
     const [custom] = await db.insert(platformRoles).values({ slug: "custom_activation", name: "Custom activation" }).returning();
     await db.insert(platformRoleModules).values({ roleId: custom.id, moduleKey: "module:companies" });
     await db.insert(userRoles).values({ userId: operator.id, role: custom.slug });
+    const readonlyCustom = await request(url, "GET", undefined, operator.id, { "x-fixture-role": custom.slug });
+    assert.equal(readonlyCustom.body.capabilities.canActivate, false);
+    assert.equal((await request(url, "POST", command(readonlyCustom.body), operator.id, { "x-fixture-role": custom.slug })).status, 403);
+    await grantFixtureRolePermissions(custom.slug, ["action:companies:manage"]);
     const customState = await request(url, "GET", undefined, operator.id, { "x-fixture-role": custom.slug });
     assert.equal(customState.body.capabilities.canActivate, true);
     assert.equal((await request(url, "POST", command(customState.body), operator.id, { "x-fixture-role": custom.slug })).status, 200);

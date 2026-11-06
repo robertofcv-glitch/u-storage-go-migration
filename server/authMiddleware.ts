@@ -1,8 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { storage } from "./storage";
-import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission, hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
 import { partnerProfileAccessRevoked } from "@shared/partnerAccess";
 import { resolvePlatformContext } from "./platformAccessPolicy";
+import { quoteAuditContext } from "./quoteAuditContext";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -86,7 +87,21 @@ function requireCallerRole(...allowedRoles: string[]) {
   };
 }
 
-export const requireAdmin = requireCallerRole('admin', ...PLATFORM_ADMIN_ROLE_VALUES);
+export const requireAdmin = async (req: Request, res: Response, next: NextFunction) => {
+  const userId = getCallerUserId(req);
+  if (!userId) return res.status(401).json({ message: "Authentication required" });
+  try {
+    const { roles, access } = await getPlatformAdminContext(userId, (req as any).session?.activePlatformRole);
+    if (!access.activePlatformRole)
+      return res.status(403).json({ code: "PLATFORM_ROLE_DENIED", message: "Select a currently assigned active platform role" });
+    (req as any).userId = userId;
+    (req as any).userRoles = roles.filter(role => role.isActive).map(role => role.role);
+    (req as any).platformAdminAccess = access;
+    next();
+  } catch {
+    res.status(503).json({ code: "PLATFORM_ACCESS_UNAVAILABLE", message: "Staff access could not be verified" });
+  }
+};
 export const requireMover = async (req: Request, res: Response, next: NextFunction) => {
   const userId = getActiveUserId(req);
   if (!userId) return res.status(401).json({ message: "Authentication required" });
@@ -103,6 +118,8 @@ export const requireMover = async (req: Request, res: Response, next: NextFuncti
     res.status(500).json({ message: "Could not verify Mover access" });
   }
 };
+// Preserve the existing personal-client persona for legacy staff accounts.
+// This is not staff authorization: private-resource ownership remains required.
 export const requireClient = requireRole('client', 'admin');
 
 export function verifyResourceOwnership(getResourceUserId: (req: Request) => Promise<string | null>) {
@@ -119,11 +136,6 @@ export function verifyResourceOwnership(getResourceUserId: (req: Request) => Pro
       ]);
       
       const userRoleNames = userRolesData.filter(r => r.isActive).map(r => r.role);
-      const isAdmin = userRoleNames.includes('admin');
-      if (isAdmin) {
-        (req as any).userId = userId;
-        return next();
-      }
       
       if (!resourceOwnerId) {
         return res.status(404).json({ message: "Resource not found" });
@@ -184,18 +196,9 @@ export function getCallerUserId(req: Request): string | undefined {
   return (req as any).clerkLocalUserId;
 }
 
-/**
- * Middleware that enforces a fine-grained admin permission flag.
- * Super admins always pass. All other admins must have the specified
- * permission explicitly set to true in their admin_permissions record.
- *
- * Permission checks always use the real caller's identity. When an admin is
- * impersonating another account the check is performed against the original
- * admin's permissions, not the impersonated account's permissions.
- *
- * Usage: place AFTER requireAdmin in the middleware chain.
- *   app.get("/api/admin/...", isAuthenticated, requireAdmin, requireAdminPermission('canAccessDatabase'), handler)
- */
+/** Compatibility route vocabulary only: authority is the current selected role,
+ * never the historical admin_permissions record. Commands must also recheck in
+ * their transaction; middleware is not durable command authorization. */
 export function requireAdminPermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const userId = getCallerUserId(req);
@@ -204,20 +207,19 @@ export function requireAdminPermission(permission: string) {
     }
 
     try {
-      const perms = await storage.getAdminPermissions(userId);
-      const platformAccess = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
-      if (platformAccess.effectivePermissions.includes("*")) {
-        return next();
+      if (permission === "canManageSettings" &&
+          /^\/api\/admin\/(?:email-senders|whatsapp-(?:config|status))(?:\/|\?|$)/.test(req.originalUrl)) {
+        const { requireCommunicationAccess } = await import("./communicationAuthorization");
+        return requireCommunicationAccess("settings")(req, res, next);
       }
-      const requiredModule: Record<string, string> = {
-        canManageUsers: "module:users", canManageMovers: "module:companies",
-        canManageQuotes: "module:quotes", canAccessDatabase: "module:database",
-        canManageSettings: req.originalUrl.startsWith("/api/admin/stripe") ? "module:payments"
-          : /^\/api\/admin\/email-(?:senders|config)(?:\/|$)/.test(req.originalUrl) ? "module:communications" : "module:settings",
-        canManageAdmins: "*",
-      };
-      if (perms && (perms as any)[permission] === true &&
-          platformAccess.effectivePermissions.includes(requiredModule[permission])) {
+      const platformAccess = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+      const action = permission === "canManageSettings" && req.originalUrl.startsWith("/api/admin/stripe")
+        ? PLATFORM_MANAGEMENT_PERMISSIONS.canManagePayments
+        : permission === "canManageSettings" && req.originalUrl.split("?")[0] === "/api/admin/whatsapp/send"
+          ? "action:whatsapp:manage"
+          : PLATFORM_MANAGEMENT_PERMISSIONS[permission as keyof typeof PLATFORM_MANAGEMENT_PERMISSIONS];
+      if (action && hasPlatformManagement(platformAccess.effectivePermissions, action)) {
+        quoteAuditContext.getStore()?.platformRequirements?.add(action);
         return next();
       }
       return res.status(403).json({ message: "Insufficient admin permissions" });
@@ -230,6 +232,19 @@ export function requireAdminPermission(permission: string) {
 
 export async function getPlatformAdminAccess(userId: string, requestedRole?: string | null) {
   return (await getPlatformAdminContext(userId, requestedRole)).access;
+}
+
+/** Transitional response shape for old callers. These values are projections
+ * of ONE current role, not reads of admin_permissions or account markers. */
+export async function currentRoleActionPermissions(req: Request) {
+  const id = getCallerUserId(req);
+  const access = id ? await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole) : null;
+  const permissions = access?.effectivePermissions || [];
+  return {
+    isSuperAdmin: permissions.includes("*"),
+    ...Object.fromEntries(Object.entries(PLATFORM_MANAGEMENT_PERMISSIONS)
+      .map(([key, action]) => [key, hasPlatformManagement(permissions, action)])),
+  } as Record<string, boolean>;
 }
 
 /** Fresh per-call database context. Never cache this across requests, identities
@@ -261,7 +276,27 @@ export function requirePlatformPermission(permission: string) {
       if (!hasPlatformPermission(access.effectivePermissions, permission)) {
         return res.status(403).json({ code: "PLATFORM_ROLE_DENIED", message: "This workspace role cannot access this module" });
       }
+      // Bounded assisted capture is the prerequisite incident repair, not
+      // downstream management. Its own ownership/provenance guards still run.
+      const capture = permission === "module:quotes" &&
+        /^\/api\/admin\/(?:assisted-quotes|quotes\/assisted)(?:\/|$)/.test(req.originalUrl) &&
+        !/\/follow-up-owner(?:\?|$)/.test(req.originalUrl);
+      if (capture && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+        const creating = req.method === "POST" &&
+          /\/(?:assisted-quotes\/drafts|quotes\/assisted\/drafts)$/.test(req.originalUrl.split("?")[0]);
+        const management = !creating && hasPlatformManagement(access.effectivePermissions, "action:quotes:manage");
+        if (!management && !hasPlatformPermission(access.effectivePermissions, "capability:quotes:assisted"))
+          return res.status(403).json({ code: "PLATFORM_CAPTURE_DENIED", message: "This workspace role cannot capture requests" });
+        quoteAuditContext.getStore()?.platformRequirements?.add(management ? "action:quotes:manage" : "capability:quotes:assisted");
+      }
+      const action = permission.startsWith("module:") ? `action:${permission.slice(7)}:manage` : undefined;
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !capture && action) {
+        if (!hasPlatformManagement(access.effectivePermissions, action))
+          return res.status(403).json({ code: "PLATFORM_ACTION_DENIED", message: "This workspace role has read-only access" });
+        quoteAuditContext.getStore()?.platformRequirements?.add(action);
+      }
       (req as any).platformAdminAccess = access;
+      quoteAuditContext.getStore()?.platformRequirements?.add(permission);
       next();
     } catch (error) {
       console.error("Platform permission check error:", error);

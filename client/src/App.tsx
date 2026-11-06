@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { usePlatformPolicyStream } from "@/hooks/usePlatformPolicyStream";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { ClerkShell } from "@/components/ClerkShell";
 import { SessionRecoveryBoundary } from "@/components/SessionRecoveryBoundary";
-import { SessionQueries } from "@/components/SessionQueries";
+import { SessionQueries, useRetireAuthorizationCache } from "@/components/SessionQueries";
 import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import ManagedSignIn from "@/pages/ManagedSignIn";
 import { AuthenticateWithRedirectCallback } from "@clerk/react";
@@ -14,6 +15,7 @@ import { ClientWorkspaceProvider, ClientWorkspaceContent } from "@/components/cl
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
 import { DashboardSection, SectionLoading } from "@/components/DashboardSection";
+import { IdentityGate } from "@/components/AuthorizationBoundary";
 import { getClientSidebarLinks } from "@/lib/clientSidebar";
 import { getPartnerSidebarLinks } from "@/lib/partnerSidebar";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
@@ -309,28 +311,6 @@ function ActivePageTracker() {
 function PageTracker() {
   const [location] = useLocation();
   return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") || location === "/admin-invitation" || location.startsWith("/sign-in") || location.startsWith("/sign-up") || location.startsWith("/auth/continue") ? null : <ActivePageTracker />;
-}
-
-function IdentityGate({ children }: { children: ReactNode }) {
-  const [location] = useLocation();
-  const { clerkSignedIn, identityError, sessionData } = useAuth();
-  const client = useQueryClient();
-  const access = sessionData?.isImpersonated ? sessionData.operatorAccess : sessionData?.user;
-  const scope = JSON.stringify([sessionData?.user?.id, sessionData?.isImpersonated, access?.activePlatformRole,
-    [...(access?.effectivePermissions || [])].sort(), [...(access?.platformRoles || [])].sort(),
-    (sessionData?.user?.roles || []).map(role => `${role.role}:${role.isActive !== false}`).sort()]);
-  const [readyScope, setReadyScope] = useState(scope);
-  useLayoutEffect(() => {
-    if (scope === readyScope) return;
-    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "/api/impersonate/current" };
-    void client.cancelQueries(filter);
-    client.removeQueries(filter);
-    setReadyScope(scope);
-  }, [scope, readyScope, client]);
-  const isAccountManagement = location === "/account" || location.startsWith("/account/") || location === "/admin-invitation";
-  if (clerkSignedIn && identityError && !isAccountManagement && location !== "/") return <IdentityAccessStatus />;
-  if (scope !== readyScope) return <RouteFallback />;
-  return <>{children}</>;
 }
 
 function ConditionalAnalytics() {
