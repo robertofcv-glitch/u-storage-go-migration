@@ -60,6 +60,9 @@ test("startup installs current-role guards and the one-time Vendedor U-Storage g
     await setup.insert(authIdentities).values({ subject, userId: user.id, initialVerifiedEmail: user.email! });
     await setup.insert(userRoles).values([{ userId: user.id, role: "admin" },
       { userId: user.id, role: subject === "commercial" ? "commercial" : "ventas_us" }]);
+    // Like the live Commercial account: retained, inactive legacy allocations.
+    if (subject === "commercial") await setup.insert(userRoles).values([
+      { userId: user.id, role: "ventas", isActive: false }, { userId: user.id, role: "customer_service", isActive: false }]);
     await setup.insert(adminPermissions).values({ userId: user.id }); // every legacy flag false
   }
   await setup.execute(sql`UPDATE ustorage_settings SET general_moves_enabled=true`);
@@ -186,7 +189,8 @@ test("startup installs current-role guards and the one-time Vendedor U-Storage g
     });
 
     await t.test("Commercial captures its own requests and finishes another creator's draft", async () => {
-      await expect(await call("/api/admin/active-platform-role", "POST", { role: "commercial" }, "commercial"), 200);
+      // No explicit choice: the sole active role is authoritative despite retained legacy roles.
+      // (No POST to /api/admin/active-platform-role here.)
       assert.equal((await expect(await call("/api/admin/assisted-quotes/create-access", "GET", undefined, "commercial"), 200)).canCreate, true);
       const own = await expect(await call("/api/admin/assisted-quotes/drafts", "POST", lead(), "commercial"), 201);
       assert.equal(own.quote.createdByAdminId, identities.commercial.id);

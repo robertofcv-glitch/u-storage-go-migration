@@ -53,6 +53,34 @@ export async function resolvePlatformContext(userId: string, requestedRole?: str
     activePlatformRole: selected, effectivePermissions: permissions } };
 }
 
+/**
+ * A session with NO selected role adopts the account's single active, current
+ * platform role (e.g. Commercial), so retained inactive/legacy allocations
+ * cannot block the authoritative role (owner request, 2026-11-06). The choice
+ * is stored in the session, so the application and the installed SQL guards
+ * (which receive the selected role) evaluate the same role.
+ * - A session that already selected a role keeps it, including a revoked one:
+ *   a live revocation is never silently replaced by a different role.
+ * - Several active roles still require an explicit choice (no union).
+ * Negative results are briefly cached per account to keep requests cheap.
+ */
+const noDefaultRole = new Map<string, number>();
+const NO_DEFAULT_ROLE_TTL_MS = 30_000;
+export async function adoptSoleActivePlatformRole(req: any, userId: string | undefined) {
+  const session = req.session;
+  if (!userId || !session || session.impersonatedUser || (session.activePlatformRole ?? "") !== "") return;
+  const missed = noDefaultRole.get(userId);
+  if (missed && Date.now() - missed < NO_DEFAULT_ROLE_TTL_MS) return;
+  const { access } = await resolvePlatformContext(userId, null);
+  if (access.platformRoles.length === 1) {
+    noDefaultRole.delete(userId);
+    session.activePlatformRole = access.platformRoles[0];
+    return;
+  }
+  if (noDefaultRole.size > 5_000) noDefaultRole.clear();
+  noDefaultRole.set(userId, Date.now());
+}
+
 const policyLease = new AsyncLocalStorage<boolean>();
 /** A separate, narrowly scoped writer (including a remote inbox) cannot join
  * the business transaction. Hold its source-policy locks until its own commit.

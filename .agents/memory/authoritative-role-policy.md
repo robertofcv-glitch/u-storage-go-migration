@@ -48,3 +48,16 @@ to resurrect a revoked assignment.
 **How to apply:** Preserve inactive retained allocations during first-time
 bootstrap as well as repeat sign-ins; recovery must remain an explicit,
 authorized operation rather than an inferred grant.
+
+A session with no selected role adopts the account's single active platform
+role; retained inactive/legacy allocations no longer block it (owner,
+2026-11-06: "Commercial ... supersedes any legacy role"). Existing selections,
+including revoked ones, are never replaced, and several active roles still
+require an explicit choice.
+
+**Why:** The live Commercial account kept inactive Ventas/Customer Service rows,
+so the old "single retained choice" rule left it with no role and no access.
+
+**How to apply:** Persist the adopted role in the session so the app and the
+installed SQL guards (which only see the selected role) agree; do not change
+the reviewed SQL default rule to achieve this.

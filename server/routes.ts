@@ -148,6 +148,7 @@ import { initializePreQuoteNotifications } from "./services/preQuoteNotification
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
+import { adoptSoleActivePlatformRole } from "./platformAccessPolicy";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
 import { registerInternalAccessRouter } from "./internalAccess";
@@ -344,10 +345,19 @@ export async function registerRoutes(
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);
   app.use("/api", clientWorkspaceGuard);
-  app.use((req, _res, next) => quoteAuditContext.run({
-    actorId: getCallerUserId(req) || null, platformRole: (req as any).session?.activePlatformRole,
-    platformRequirements: new Set(),
-  }, next));
+  app.use(async (req, _res, next) => {
+    const actorId = getCallerUserId(req) || null;
+    // No selected role: adopt the single active platform role (never replaces
+    // an existing, even revoked, selection). Failure leaves no selection.
+    if (actorId && req.path.startsWith("/api/")) {
+      try { await adoptSoleActivePlatformRole(req, actorId); }
+      catch (error) { logEvent("staff.access_failed", { error }, "warn"); }
+    }
+    quoteAuditContext.run({
+      actorId, platformRole: (req as any).session?.activePlatformRole,
+      platformRequirements: new Set(),
+    }, next);
+  });
   app.get("/api/platform-policy/stream", isAuthenticated, platformPolicyStream);
   app.use("/api/admin/platform-authority", platformAuthorityReconciliationRouter());
   app.use("/api", quoteAccessRouter());
