@@ -7,7 +7,9 @@ The owner prefers that Publish alone makes the live site work; they will not run
 queries and do not want to keep reapplying roles. On 2026-11-06 they approved
 installing the reviewed current-role guard chain at startup (same pattern as the
 earlier quote-history safeguard) plus a one-time Capture requests grant for
-Vendedor U-Storage.
+Vendedor U-Storage. Same day the owner asked that Commercial capture assisted
+sales, finish any draft and continue any quote (capture + Quotes management),
+granted once the same way; the Ventas roles were fixed and must not be touched.
 
 **Why:** Publish never copies functions/triggers, so manual-console plans kept
 leaving production behind the code ("we can't keep going in circles").

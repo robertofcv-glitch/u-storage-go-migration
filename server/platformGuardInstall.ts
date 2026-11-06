@@ -48,12 +48,23 @@ async function installGuards(client: PoolClient): Promise<"ready" | "installed">
   }
 }
 
+/** Durable marker: the owner-approved Commercial grant is applied once. Commercial
+ * sellers capture assisted requests and, with Quotes management, finish any
+ * draft and continue any quote (cross-creator), as the owner requested. */
+export const OWNER_COMMERCIAL_GRANT_ACTION = "platform_role.owner_approved_commercial_quote_grant";
+export const OWNER_COMMERCIAL_GRANT_ROLE = "commercial";
+export const OWNER_COMMERCIAL_GRANT_PERMISSIONS = ["capability:quotes:assisted", "action:quotes:manage"] as const;
+
+type OwnerRoleGrant = { role: string; marker: string; permissions: readonly string[] };
+
 /**
- * Owner-approved (2026-11-06): Vendedor U-Storage gets the same creator-only
- * capture as built-in Ventas — create, continue own drafts and submit. Applied
- * exactly once; a later removal in the role editor is never re-added.
+ * Owner-approved role grants, each applied exactly once per role; a later
+ * removal in the role editor is never re-added.
+ * - 2026-11-06: Vendedor U-Storage gets the same creator-only capture as
+ *   built-in Ventas — create, continue own drafts and submit.
+ * - 2026-11-06: Commercial gets capture plus Quotes management.
  */
-async function applyOwnerCaptureGrant(client: PoolClient): Promise<string> {
+async function applyOwnerRoleGrant(client: PoolClient, grant: OwnerRoleGrant): Promise<string> {
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL lock_timeout = '5s'");
@@ -64,7 +75,7 @@ async function applyOwnerCaptureGrant(client: PoolClient): Promise<string> {
         EXISTS(SELECT 1 FROM activity_logs a WHERE a.entity_id=r.id
           AND a.action IN ('platform_role.retired','platform_role.operations_consolidated')) AS retired,
         EXISTS(SELECT 1 FROM activity_logs a WHERE a.entity_id=r.id AND a.action=$2) AS applied
-      FROM platform_roles r WHERE r.slug=$1 FOR UPDATE`, [OWNER_CAPTURE_GRANT_ROLE, OWNER_CAPTURE_GRANT_ACTION])).rows[0];
+      FROM platform_roles r WHERE r.slug=$1 FOR UPDATE`, [grant.role, grant.marker])).rows[0];
     let result: string;
     if (!role) result = "role-absent";
     else if (role.applied) result = "already-applied";
@@ -74,14 +85,15 @@ async function applyOwnerCaptureGrant(client: PoolClient): Promise<string> {
         "SELECT coalesce(array_agg(module_key ORDER BY module_key), '{}') AS m FROM platform_role_modules WHERE role_id=$1",
         [role.id])).rows[0].m as string[];
       const before = await modules();
-      await client.query(`INSERT INTO platform_role_modules(role_id, module_key) VALUES ($1, $2)
-        ON CONFLICT (role_id, module_key) DO NOTHING`, [role.id, OWNER_CAPTURE_GRANT_PERMISSION]);
+      for (const permission of grant.permissions)
+        await client.query(`INSERT INTO platform_role_modules(role_id, module_key) VALUES ($1, $2)
+          ON CONFLICT (role_id, module_key) DO NOTHING`, [role.id, permission]);
       await client.query("UPDATE platform_roles SET updated_at=now() WHERE id=$1", [role.id]);
       const after = await modules();
       await client.query(`INSERT INTO activity_logs(user_id, actor_role, action, entity_type, entity_id, details)
-        VALUES (NULL, 'system', $1, 'platform_role', $2, $3)`, [OWNER_CAPTURE_GRANT_ACTION, role.id,
-        JSON.stringify({ approval: "owner-approved 2026-11-06", added: [OWNER_CAPTURE_GRANT_PERMISSION], before, after })]);
-      result = before.includes(OWNER_CAPTURE_GRANT_PERMISSION) ? "already-present" : "granted";
+        VALUES (NULL, 'system', $1, 'platform_role', $2, $3)`, [grant.marker, role.id,
+        JSON.stringify({ approval: "owner-approved 2026-11-06", added: grant.permissions, before, after })]);
+      result = grant.permissions.every(permission => before.includes(permission)) ? "already-present" : "granted";
     }
     await client.query("COMMIT");
     return result;
@@ -100,7 +112,8 @@ async function applyOwnerCaptureGrant(client: PoolClient): Promise<string> {
 export async function ensureCurrentRoleAuthority(connectionString = process.env.DATABASE_URL) {
   const writer = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10_000 });
   writer.on("error", error => logEvent("platform.role_guard_install", { result: "failed", error }, "warn"));
-  const outcome: { guards: string; captureGrant: string } = { guards: "failed", captureGrant: "failed" };
+  const outcome: { guards: string; captureGrant: string; commercialGrant: string } =
+    { guards: "failed", captureGrant: "failed", commercialGrant: "failed" };
   let client: PoolClient | undefined;
   try {
     client = await writer.connect();
@@ -113,8 +126,14 @@ export async function ensureCurrentRoleAuthority(connectionString = process.env.
           if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1_000 * attempt));
         }
       }
-      try { outcome.captureGrant = await applyOwnerCaptureGrant(client); }
-      catch (error) { logEvent("platform.capture_grant", { result: "failed", error }, "warn"); }
+      try {
+        outcome.captureGrant = await applyOwnerRoleGrant(client, { role: OWNER_CAPTURE_GRANT_ROLE,
+          marker: OWNER_CAPTURE_GRANT_ACTION, permissions: [OWNER_CAPTURE_GRANT_PERMISSION] });
+      } catch (error) { logEvent("platform.capture_grant", { result: "failed", error }, "warn"); }
+      try {
+        outcome.commercialGrant = await applyOwnerRoleGrant(client, { role: OWNER_COMMERCIAL_GRANT_ROLE,
+          marker: OWNER_COMMERCIAL_GRANT_ACTION, permissions: OWNER_COMMERCIAL_GRANT_PERMISSIONS });
+      } catch (error) { logEvent("platform.commercial_grant", { result: "failed", error }, "warn"); }
     } finally {
       await client.query("SELECT pg_advisory_unlock(hashtext($1))", [LOCK]).catch(() => undefined);
     }
@@ -126,5 +145,6 @@ export async function ensureCurrentRoleAuthority(connectionString = process.env.
   }
   logEvent("platform.role_guard_install", { result: outcome.guards }, outcome.guards === "failed" ? "warn" : "info");
   logEvent("platform.capture_grant", { result: outcome.captureGrant }, outcome.captureGrant === "failed" ? "warn" : "info");
+  logEvent("platform.commercial_grant", { result: outcome.commercialGrant }, outcome.commercialGrant === "failed" ? "warn" : "info");
   return outcome;
 }
