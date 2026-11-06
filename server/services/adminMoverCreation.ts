@@ -39,8 +39,8 @@ export async function createAdminMover(name: string, ownerUserId: string, actorI
   name = name.trim();
   let stage = "mover-owner-check";
   // Both authorized admin assignment and self-service onboarding provision an
-  // account relationship. Use the scoped account writer, not the general pool
-  // which intentionally remains read-only during the existing-platform launch.
+  // account relationship through the same scoped account writer, so both paths
+  // share one provisioning boundary.
   return getAccountDatabase().transaction(async tx => {
     // Serializes against the deletion workflow's user UPDATE / final DELETE.
     const [owner] = await tx.select({ id: users.id }).from(users)

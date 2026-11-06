@@ -119,8 +119,8 @@ export async function enqueuePreQuoteReceipts(
   }
 }
 
-// A private writer is limited to this outbox's service. It does not release the
-// application's read-only pool or inherit a public request's write scope.
+// A private writer is limited to this outbox's service. It does not inherit a
+// public request's write scope.
 let writerPool: Pool | undefined;
 function writer() {
   if (!preQuoteNotificationSchemaReady()) throw new Error("Notification schema unavailable");

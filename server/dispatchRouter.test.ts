@@ -14,8 +14,10 @@ test("dispatch failures preserve nested SQL classifications without leaking data
       dispatchErrors(res, new Error("private-customer@example.invalid", {
         cause: { code, message: "private SQL", query: "private SQL", parameters: ["private"] },
       }));
-      assert.equal(res.statusCode, code === "25006" ? 500 : 503);
-      assert.equal(res.body.code, code === "25006" ? undefined : "DISPATCH_SCHEMA_UNAVAILABLE");
+      // A genuine read-only database outage keeps its own explained mapping.
+      assert.equal(res.statusCode, code === "25006" ? 423 : 503);
+      assert.equal(res.body.code, code === "25006" ? "DISPATCH_READ_ONLY" : "DISPATCH_SCHEMA_UNAVAILABLE");
+      if (code === "25006") assert.match(res.body.message, /temporarily not accepting changes/);
       const record = JSON.parse(lines.at(-1)!);
       assert.equal(record.event, "dispatch.operation_failed");
       assert.equal(record.code, code);

@@ -1,7 +1,7 @@
 import { logEvent } from "./privateLogging";
 
-/** Viewing data must remain possible while the source database is read-only.
- * Only that specific write rejection is tolerated; never retry using a writer. */
+/** Viewing data must remain possible during a genuine database read-only
+ * outage. Only that specific write rejection is tolerated; never retry using a writer. */
 export async function recordDatabaseView(writeAudit: () => Promise<unknown>): Promise<void> {
   try {
     await writeAudit();

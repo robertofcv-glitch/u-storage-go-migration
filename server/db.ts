@@ -29,11 +29,12 @@ const connectionString = process.env.DATABASE_URL;
 // Opaque process-local reference for this startup-selected database. It is not
 // derived from the URL, credentials, host, database name or business data.
 export const databaseTargetReference = randomUUID();
+// The general pool saves normally on the existing platform. Who may change what
+// is decided by app roles, permissions, ownership checks and database guards,
+// not by forcing this connection read-only. MIGRATION_MODE only pauses outbound
+// services (email, WhatsApp, payments, CRM, background delivery).
 export const pool = new Pool({
   connectionString,
-  // The restored source remains read-only even for incidental public telemetry.
-  ...(process.env.FRESH_LAUNCH_MODE !== "true" &&
-      process.env.NODE_ENV !== "test" ? { options: "-c default_transaction_read_only=on" } : {}),
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
@@ -122,21 +123,21 @@ function auditedDatabase(client: Pool) {
     },
   });
 }
-const readOnlyDb = auditedDatabase(pool);
-const transactionContext = new AsyncLocalStorage<{ database: typeof readOnlyDb; active: boolean }>();
+const generalDb = auditedDatabase(pool);
+const transactionContext = new AsyncLocalStorage<{ database: typeof generalDb; active: boolean }>();
 /** Reuse the current request's transaction in storage helpers, without granting
  * any additional write capability or selecting a different connection pool. */
 export function inDatabaseTransaction<T>(work: () => Promise<T>): Promise<T> {
   return db.transaction(tx => {
-    const scope = { database: tx as unknown as typeof readOnlyDb, active: true };
+    const scope = { database: tx as unknown as typeof generalDb, active: true };
     return transactionContext.run(scope, work).finally(() => { scope.active = false; });
   });
 }
 let quotePool: Pool | undefined;
-let quoteDb: typeof readOnlyDb | undefined;
+let quoteDb: typeof generalDb | undefined;
 let reviewPool: Pool | undefined;
-let reviewDb: typeof readOnlyDb | undefined;
-function getQuoteDatabase(): typeof readOnlyDb {
+let reviewDb: typeof generalDb | undefined;
+function getQuoteDatabase(): typeof generalDb {
   if (!quoteDb) {
     quotePool = new Pool({
       connectionString, max: 4,
@@ -155,13 +156,13 @@ export async function inspectQuoteWriterReadiness() {
   return result.rows[0]?.writable === true;
 }
 /** Inspect the selected writer without entering or granting a request write scope. */
-export async function inspectQuoteWriter<T>(inspect: (database: typeof readOnlyDb) => Promise<T>): Promise<T> {
+export async function inspectQuoteWriter<T>(inspect: (database: typeof generalDb) => Promise<T>): Promise<T> {
   return inspect(getQuoteDatabase());
 }
 /** Only authenticated lifecycle and version-bound review/preparation commands use this transaction. It never
  * grants ambient access to the capture writer or changes the general pool. */
 export function inQuoteCommercialTransaction<T>(
-  work: (tx: Parameters<Parameters<typeof readOnlyDb.transaction>[0]>[0]) => Promise<T>,
+  work: (tx: Parameters<Parameters<typeof generalDb.transaction>[0]>[0]) => Promise<T>,
 ): Promise<T> {
   if (!reviewDb) {
     reviewPool = new Pool({
@@ -175,8 +176,8 @@ export function inQuoteCommercialTransaction<T>(
   return reviewDb.transaction(work);
 }
 // Existing services continue to use db; only an approved, active quote request
-// can select the dedicated writer. General application writes stay read-only.
-export const db: typeof readOnlyDb = new Proxy(readOnlyDb, {
+// selects the dedicated quote writer (with its own readiness checks).
+export const db: typeof generalDb = new Proxy(generalDb, {
   get(target, property) {
     const transaction = transactionContext.getStore();
     const selected = transaction?.active ? transaction.database : (hasQuoteWriteScope() ? getQuoteDatabase() : target);
@@ -193,8 +194,8 @@ export async function closeQuoteDatabase() {
   reviewDb = undefined;
 }
 
-// In-place Clerk provisioning gets its own narrowly used connection pool.
-// The general application pool above remains read-only during migration.
+// In-place Clerk provisioning keeps its own narrowly used connection pool. It
+// predates the writable general pool and is retained for account operations.
 let accountPool: Pool | undefined;
 let accountDb: typeof db | undefined;
 export function getAccountDatabase(): typeof db {
@@ -313,8 +314,8 @@ export async function closeBlogActionDatabase() {
   blogActionPool = undefined;
 }
 
-// The page-view command is the ONLY exception to the read-only default: it can
-// insert validated telemetry rows and nothing else. No writer, SQL callback or
+// The page-view writer keeps its own read-only-by-default pool: each command
+// opts into a transaction-local READ WRITE and inserts validated telemetry rows only. No writer, SQL callback or
 // ambient scope escapes this module. Never install schema here.
 // Collection is on unless explicitly switched off. The retired
 // WEBSITE_TELEMETRY_APPROVAL fingerprint is intentionally ignored.

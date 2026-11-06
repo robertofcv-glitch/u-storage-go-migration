@@ -75,7 +75,8 @@ export function AdminServiceReadiness() {
         ) : (
           <div className="space-y-3">
             {data.migrationBlocked && <Alert className="border-amber-300 bg-amber-50"><AlertTriangle className="h-4 w-4" /><AlertDescription>
-              {isEs ? "Migración en curso: los servicios pueden estar pausados." : "Migration in progress: services may be paused."}
+              {isEs ? "Modo de migración activo: el envío de correos, WhatsApp, pagos y CRM está pausado. Guardar cambios en la plataforma funciona con normalidad."
+                : "Migration mode is on: outgoing email, WhatsApp, payments and CRM are paused. Saving changes on the platform works normally."}
             </AlertDescription></Alert>}
             <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {(Object.keys(labels) as ServiceKey[]).map(key => {

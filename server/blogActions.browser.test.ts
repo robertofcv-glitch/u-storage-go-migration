@@ -117,7 +117,7 @@ test("real blog controls protect pending/cancelled operations, show retryable bi
     failure = "423";
     await unpublish().click();
     await page.getByText("No se pudo despublicar", { exact: true }).first().waitFor();
-    await page.getByText("El blog está temporalmente en modo de solo lectura. Inténtalo de nuevo más tarde.", { exact: true }).first().waitFor();
+    await page.getByText("La base de datos no acepta cambios en este momento. No se guardó nada; inténtalo de nuevo en unos minutos.", { exact: true }).first().waitFor();
     await row().getByText("Publicado", { exact: true }).waitFor();
     await unpublish().waitFor({ state: "visible" });
     assert.equal(await unpublish().isEnabled(), true);

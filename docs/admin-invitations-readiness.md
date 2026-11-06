@@ -301,7 +301,7 @@ WHERE conrelid = to_regclass('public.platform_invitations');
 1. Establish the actual target, principal, failed stage and safe PostgreSQL code.
    Compare the metadata above with `migrations/0023_platform_invitations.sql`.
    Check the account writer's transaction read-only setting separately from the
-   intentionally read-only general pool. Never disable the general safeguard.
+   general pool (which saves normally on the existing platform).
 2. If the table is confirmed absent, the exact additive schema remedy is the
    reviewed contents of `migrations/0023_platform_invitations.sql`: one invitation
    table with its status/delivery checks and nullable user references, plus the

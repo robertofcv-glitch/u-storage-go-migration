@@ -44,7 +44,7 @@ export function dispatchErrors(res: any, e: any) {
   if (code === "25006") {
     logEvent("dispatch.operation_failed", { error: e, status: 423 }, "error");
     return res.status(423).json({ code: "DISPATCH_READ_ONLY",
-      message: "Vehicle and operational changes are paused because this database connection is read-only. Ask the platform operator to authorize the write configuration for this environment. Saving the company profile does not enable these writes. / Los cambios están pausados: la conexión es de solo lectura. Solicita al responsable de la plataforma revisar la autorización de escritura de este entorno." });
+      message: "The database is temporarily not accepting changes. Nothing was saved; please retry in a few minutes. / La base de datos no acepta cambios temporalmente. No se guardó nada; inténtalo de nuevo en unos minutos." });
   }
   const schemaUnavailable = code === "42703" || code === "42P01";
   const status = schemaUnavailable ? 503 : 500;

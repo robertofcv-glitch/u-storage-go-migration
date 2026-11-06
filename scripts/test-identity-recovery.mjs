@@ -12,7 +12,7 @@ const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] }
 try {
   for (const fixture of [
     { name: "missing local identity", status: 200, body: { user: null } },
-    { name: "source inspection paused", status: 503, body: { code: "SOURCE_READ_ONLY" } },
+    { name: "account mode disabled", status: 503, body: { code: "ACCOUNT_MODE_DISABLED" } },
     { name: "email verification required", status: 403, body: { code: "EMAIL_VERIFICATION_REQUIRED" } },
   ]) {
     const context = await browser.newContext();

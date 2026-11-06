@@ -13,7 +13,7 @@ export function cityPricingFailure(res: Response, error: unknown, route: string)
   const status = readOnly ? 423 : 500;
   logEvent("pricing.configuration_write_failed", { error, route, status }, readOnly ? "warn" : "error");
   return res.status(status).json(readOnly
-    ? { code: "CONFIGURATION_READ_ONLY", message: "La configuración está en modo de solo lectura. Esta solicitud no guardó cambios." }
+    ? { code: "CONFIGURATION_READ_ONLY", message: "La base de datos no acepta cambios en este momento. Esta solicitud no guardó cambios; inténtalo de nuevo en unos minutos." }
     : { code: "CONFIGURATION_SAVE_FAILED", message: "No se pudo guardar la configuración." });
 }
 

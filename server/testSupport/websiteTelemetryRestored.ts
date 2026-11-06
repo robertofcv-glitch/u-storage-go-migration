@@ -11,7 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 assertIsolatedTestTarget(process.env);
-// Exercise the REAL production pool branch, not a writable NODE_ENV=test pool.
+// Exercise production-like settings (existing platform, not fresh launch).
 delete process.env.NODE_TEST_CONTEXT;
 process.env.NODE_ENV = "development";
 process.env.FRESH_LAUNCH_MODE = "false";
@@ -43,13 +43,20 @@ const base = `http://127.0.0.1:${(server.address() as any).port}`;
 const send = (payload: object, alias = "/api/track/pageview", headers = {}) =>
   fetch(base + alias, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(payload) });
 const report = async (environment = "preview") => (await fetch(base + `/report?environment=${environment}`)).json();
-async function denied() {
-  assert.equal((await pool.query("show default_transaction_read_only")).rows[0].default_transaction_read_only, "on");
-  await assert.rejects(db.insert(marketingPageViews).values({ pagePath: "/" }), (error: any) => error.cause?.code === "25006");
-  await assert.rejects(pool.query("create table unrelated_write(id int)"), (error: any) => error.code === "25006");
+// The general pool saves normally; telemetry keeps its own separate writer.
+async function generalPoolWritable() {
+  assert.equal((await pool.query("show default_transaction_read_only")).rows[0].default_transaction_read_only, "off");
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    assert.equal((await client.query("show transaction_read_only")).rows[0].transaction_read_only, "off");
+    await client.query("create temporary table general_write_probe(id int) on commit drop");
+    await client.query("insert into general_write_probe values (1)");
+    await client.query("rollback");
+  } finally { client.release(); }
 }
 try {
-  await denied();
+  await generalPoolWritable();
   let r = await report();
   assert.equal(r.totalViews, 0);
   // Enabled by default: no approval setting is needed and none is reported.
@@ -63,7 +70,7 @@ try {
   assert.equal("approvalReference" in r.collection.diagnostics, false);
   assert.equal("approvalMatches" in r.collection.diagnostics, false);
   await inspectWebsiteTelemetryStorage();
-  await denied();
+  await generalPoolWritable();
   assert.equal((await db.select().from(marketingPageViews)).length, 0);
   // The explicit off switch is the only thing that stops collection.
   process.env.WEBSITE_TELEMETRY_DISABLED = "true";
@@ -99,7 +106,7 @@ try {
   assert.equal(r.totalViews, rows.length); assert.equal(r.recordedSessions, 1);
   assert.equal(r.sources[0].views, 5); assert.equal(r.collection.state, "recording");
   assert.ok(r.collection.lastCommittedAt); assert.equal(r.collection.historicalCompleteness, "unknown");
-  await denied();
+  await generalPoolWritable();
   for (const alias of ["/api/track/pageview", "/api/analytics/page-view"]) {
     for (const headers of [{ DNT: "1" }, { "Sec-GPC": "1" }]) {
       assert.equal((await (await send({ pagePath: "/" }, alias, headers)).json()).excluded, true);
@@ -155,7 +162,7 @@ try {
     assert.ok(r.collection.lastFailureAt);
   } finally { fixture.release(); }
   // Real Chromium → browser sanitizer/session → collector → committed rows
-  // → the environment-filtered report, with the general pool still read-only.
+  // → the environment-filtered report, with the general pool writable.
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -195,7 +202,7 @@ try {
   assert.equal(lines.some(line => line.includes('"reason":"disabled"')), false);
   for (const value of [id, "secret@example.test", "private fixture write text", "insert into", "DATABASE_URL", "marketing_page_views"])
     assert.equal(lines.join("").includes(value), false, value);
-  await denied();
+  await generalPoolWritable();
 } finally {
   await new Promise<void>(resolve => server.close(() => resolve()));
   await vite.close(); await rm(directory, { recursive: true, force: true });

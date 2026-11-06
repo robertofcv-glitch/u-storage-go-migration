@@ -34,7 +34,8 @@ schema-readiness refusal.
 
 Client-company administration now uses the same narrowly invoked account
 writer as Mover provisioning. Its owner check, company, membership and audit
-remain one transaction; the general application pool stays read-only.
+remain one transaction. (The general application pool now also saves normally;
+roles and permissions, not a read-only connection, control changes.)
 
 Read-only development and loopback preview catalog inspection found:
 - Required profile fields: `id`, `user_id`, `company_name`, `is_internal`,

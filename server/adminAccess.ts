@@ -40,8 +40,8 @@ export async function assignPlatformAdminRole(input: {
   actorId: string;
   reviewer?: StaffActor;
 }) {
-  // Role changes are account management, like Clerk provisioning. In existing-
-  // platform mode the general application pool intentionally remains read-only.
+  // Role changes are account management, like Clerk provisioning, and keep
+  // using the scoped account writer in existing-platform mode.
   return getAccountDatabase().transaction(async (tx) => {
     // Serialize recovery checks with role retirement and concurrent assignment
     // changes. Two separate demotions must not each see the other recovery user.

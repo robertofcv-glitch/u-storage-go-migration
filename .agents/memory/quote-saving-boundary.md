@@ -4,8 +4,8 @@ description: Why restoring quote capture must not globally release migration wri
 ---
 
 Repair quote capture separately from authentication and full commercial launch.
-Do not remove the application's general read-only protection or disable migration
-mode merely to restore the quote builder.
+Do not disable migration mode merely to restore the quote builder. (The general
+read-only protection was later retired by owner decision; see live-saving-policy.md.)
 
 **Why:** The owner approved preparing a quote-saving repair after successful
 authentication repair exposed a separate contact-step blocker. That approval
@@ -18,8 +18,9 @@ Treat next-publish preparation, production execution and real-provider verificat
 as separate evidence. Inspect live schema rather than assuming a publish applied
 all previously prepared migrations.
 
-Validate saving repairs against existing-platform mode with a read-only general
-connection, not just a writable fresh-launch preview.
+Validate saving repairs against existing-platform mode, not just a fresh-launch
+preview. Narrow-writer tests that force a read-only general pool remain useful as
+isolation/outage robustness checks.
 
 **Why:** Preview and production deliberately have different write policies.
 The existence of a database object does not prove that a request's connection

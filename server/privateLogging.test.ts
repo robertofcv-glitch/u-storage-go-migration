@@ -233,15 +233,15 @@ test("sales results log the original classification and never substitute zero to
   } finally { restore(); }
 });
 
-test("branch activation preserves protected writes, validates eligibility and avoids raw error responses", async () => {
+test("branch activation saves normally, validates eligibility and explains genuine database outages without raw errors", async () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));
   try {
-    let writable = false, updated = 0, audited = 0, fail = false;
+    let updated = 0, audited = 0, fail = false;
     const branch = { id: "synthetic-branch", catalogStatus: "official", address: "Synthetic",
       googlePlaceId: "synthetic-place", lat: "1", lng: "1", isActive: false };
     const handler = routeHandler("patch", "/api/admin/ustorage/branches/:id", {
-      db: { execute: async () => ({ rows: [{ writable }] }) }, sql: () => ({}), logEvent,
+      db: { execute: async () => { throw new Error("no general-connection capability probe"); } }, sql: () => ({}), logEvent,
       getUserId: () => "synthetic-staff",
       storage: {
         getUstorageBranch: async () => branch,
@@ -253,11 +253,6 @@ test("branch activation preserves protected writes, validates eligibility and av
     const res = { statusCode: 200, body: null as any,
       status(value: number) { this.statusCode = value; return this; },
       json(value: unknown) { this.body = value; return this; } };
-    await handler(req, res);
-    assert.equal(res.statusCode, 503);
-    assert.equal(res.body.code, "BRANCH_UPDATE_UNAVAILABLE");
-    assert.equal(updated, 0); assert.equal(audited, 0);
-    writable = true; res.statusCode = 200;
     await handler(req, res);
     assert.equal(res.statusCode, 200);
     assert.equal(updated, 1); assert.equal(audited, 1);
@@ -271,6 +266,9 @@ test("branch activation preserves protected writes, validates eligibility and av
     req.body.isActive = true; branch.catalogStatus = "official"; fail = true;
     await handler(req, res);
     assert.equal(res.statusCode, 503);
+    assert.equal(res.body.code, "BRANCH_UPDATE_UNAVAILABLE");
+    assert.match(res.body.message, /not accepting changes/);
+    assert.equal(updated, 1); assert.equal(audited, 1);
     assert.equal(JSON.parse(lines.at(-1)!).code, "25006");
     assertPrivate([...lines, JSON.stringify(res.body)]);
   } finally { restore(); }

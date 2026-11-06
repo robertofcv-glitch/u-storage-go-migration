@@ -92,3 +92,4 @@
 - [Website traffic evidence](website-traffic-evidence.md) — sessions are not people; page views use an on-by-default switch, not fingerprint approval.
 - [Communication settings boundary](communication-settings-boundary.md) — moving technical administration does not approve provider changes or activation, and does not broaden content/inbox authority.
 - [Communication editorial authority](communication-editorial-boundary.md) — inventory-backed content edits cannot install automations, authorize sending or rewrite prepared commercial evidence.
+- [Live saving policy](live-saving-policy.md) — owner decision: general DB connection saves normally; roles govern changes; migration mode is outbound-only.

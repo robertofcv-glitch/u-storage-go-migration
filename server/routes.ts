@@ -2060,16 +2060,6 @@ export async function registerRoutes(
           code: "BRANCH_DATA_INCOMPLETE",
         });
       }
-      // Catalog activation is not part of the approved account/quote writer
-      // scopes. Do not borrow those writers or release the migration safeguard.
-      const capability = await db.execute(sql`SELECT current_setting('transaction_read_only')='off' AS writable`);
-      if (capability.rows[0]?.writable !== true) {
-        logEvent("catalog.branch_update_blocked", { result: "blocked", status: 503 }, "warn");
-        return res.status(503).json({
-          code: "BRANCH_UPDATE_UNAVAILABLE",
-          message: "Branch changes are unavailable while catalog writes are protected. Nothing changed.",
-        });
-      }
       const updated = await storage.updateUstorageBranch(branch.id, { isActive });
       await storage.logActivity({
         userId: getUserId(req),
@@ -2083,6 +2073,15 @@ export async function registerRoutes(
       });
       res.json({ branch: updated });
     } catch (error: any) {
+      // A genuine database outage (for example a read-only failover) is still
+      // explained without exposing driver text; nothing is retried elsewhere.
+      let cause: any = error;
+      for (let depth = 0; cause && depth < 4 && cause.code !== "25006"; depth++) cause = cause.cause;
+      if (cause?.code === "25006") {
+        logEvent("catalog.branch_update_blocked", { error, result: "blocked", status: 503 }, "warn");
+        return res.status(503).json({ code: "BRANCH_UPDATE_UNAVAILABLE",
+          message: "The database is temporarily not accepting changes. Nothing changed. Please retry shortly." });
+      }
       logEvent("catalog.branch_update_failed", { error, status: 503 }, "error");
       res.status(503).json({ code: "BRANCH_UPDATE_UNAVAILABLE", message: "Branch changes could not be saved. Please retry." });
     }
@@ -12242,12 +12241,9 @@ ${customRules}
         return res.status(404).json({ message: "Blog post not found" });
       }
       
-      // Preserve legacy counters only where general writes are already enabled.
-      // Telemetry is not publication authority and cannot make a read fail.
-      if (process.env.FRESH_LAUNCH_MODE === "true" || process.env.NODE_ENV === "test") {
-        try { await storage.incrementBlogViewCount(post.id); }
-        catch (error) { logEvent("blog.view_count_failed", { error }, "warn"); }
-      }
+      // Counting a view is best-effort and must never make the read fail.
+      try { await storage.incrementBlogViewCount(post.id); }
+      catch (error) { logEvent("blog.view_count_failed", { error }, "warn"); }
       res.json({ post });
     } catch (error: any) {
       res.status(503).json({ code: "BLOG_UNAVAILABLE", message: "Blog temporarily unavailable" });

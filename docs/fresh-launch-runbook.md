@@ -58,10 +58,13 @@ is authorized by this repair.
    validates the exact active local user and absence of a competing subject
    mapping before binding. Never change the binding as a convenience recovery
    step or point a different provider account at that user.
-4. General application database connections stay read-only during migration.
-   Only the Clerk provisioning path, its personal client-company creation and
-   provider-bound preference sessions use explicitly writable connections.
-   Existing provider keys and public/site/domain configuration are unchanged.
+4. The general application database connection saves normally on the existing
+   platform (owner decision: the original site is retired). Roles, permissions,
+   ownership checks, audit history and offer/payment guards control changes.
+   The Clerk provisioning path and the other narrow writers remain in place.
+   `MIGRATION_MODE` only pauses outgoing services. Existing provider keys and
+   public/site/domain configuration are unchanged. After republishing, use the
+   browser checklist in `START_HERE.md` → "Live platform saving".
 5. The owner clicks Publish to apply the managed production schema and new
    code/settings. **Do not select development-data overwrite.** Do not run DDL
    in production, change the build to migrate, or add startup table creation.
@@ -103,8 +106,7 @@ receive new destination/data approval before import.
    source just to satisfy publishing and do not silently replace its connection.
 4. Keep `MIGRATION_MODE=true`; `FRESH_LAUNCH_MODE` is enabled only on the approved
    clean launch target. App auth startup requires an imported setup marker.
-   Without it, the app fails closed. Nonlaunch DB application connections are
-   read-only even if someone accidentally disables migration mode.
+   Without it, the app fails closed.
 5. Secret reconciliation is secure and independent of data export. Replit manages
    development/production Clerk keys/proxy automatically. Do not manually replace
    native keys, copy identities or enable unapproved social providers/MFA/domains.

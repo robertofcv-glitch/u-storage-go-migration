@@ -15,8 +15,8 @@ The original production backup is staged in destination development, but the cur
 
 **How to apply:** Verify preserved setup in a separate clean dataset before production initialization. Later publishes are not continuous data synchronization; never overwrite a production database that has received new records without reviewing and explicitly approving the data-loss risk.
 
-Verify existing-platform account workflows with the general pool genuinely
-read-only, not only with writable fresh-launch fixtures.
+(Superseded in part: the general pool now saves normally — see live-saving-policy.md.)
+Verify existing-platform account workflows in existing-platform mode, not only with fresh-launch fixtures.
 
 **Why:** A fresh-launch transport fixture hid a durable-email write through the
 read-only general pool, so approved account invitation sends could not complete
@@ -24,7 +24,7 @@ in the existing-platform deployment.
 
 **How to apply:** Exercise the real persistence/transport chain with an injected
 provider and read-only general connections. Scope approved account-operation
-writes narrowly; never relax migration or outbound safeguards to make tests pass.
+writes narrowly; never relax outbound safeguards to make tests pass.
 
 Prefer an isolated test database for database-writing integration tests; the restored dataset must never be copied wholesale at first Publish.
 
@@ -69,8 +69,8 @@ mode, and require separate approval for publication, data copying, outbound
 activation and domain cutover. Migration mode blocks delivery, not all writes
 or public access; protected staging also needs an approved access policy.
 
-Exercise approved account/company creation with the general database pool
-explicitly read-only, not only with the ordinary writable test database.
+Historical: account/company creation was exercised with the general pool
+explicitly read-only (still valid as a scoped-writer robustness check).
 
 **Why:** Administrative Mover creation passed synthetic tests but failed in
 production at its owner-row lock because test mode omitted the launch pool's
@@ -78,6 +78,5 @@ read-only restriction. Self-service and administrative creation must honor the
 same scoped provisioning boundary.
 
 **How to apply:** Verify the authorized operation succeeds through its scoped
-writer, a new owner's membership enables Socio without a prior role, and the
-general pool still rejects writes afterward. Do not release global safeguards
-or change production data to make the test pass.
+writer and a new owner's membership enables Socio without a prior role. Do not
+change production data to make the test pass.

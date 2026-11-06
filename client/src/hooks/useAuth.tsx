@@ -66,7 +66,8 @@ async function fetchCurrentIdentity({ signal }: { signal: AbortSignal }): Promis
     if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) error.requestId = requestId;
     const code = payload.code || payload.errorCode || (typeof payload.error === "string" ? payload.error : payload.error?.code);
     error.code = typeof code === "string" && [
-      "SOURCE_READ_ONLY", "ACCOUNT_SCHEMA_NOT_READY", "ACCOUNT_UNAVAILABLE", "ACCOUNT_RESTRICTED",
+      // SOURCE_READ_ONLY is the retired name of ACCOUNT_MODE_DISABLED (older servers).
+      "ACCOUNT_MODE_DISABLED", "SOURCE_READ_ONLY", "ACCOUNT_SCHEMA_NOT_READY", "ACCOUNT_UNAVAILABLE", "ACCOUNT_RESTRICTED",
       "ACCOUNT_LINK_REVIEW_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "STAFF_SIGNUP_REQUIRED",
       "IDENTITY_UNAVAILABLE_provider-session", "IDENTITY_UNAVAILABLE_provider-user",
       "IDENTITY_UNAVAILABLE_local-identity", "IDENTITY_UNAVAILABLE_preferences", "IDENTITY_UNAVAILABLE_account-response",

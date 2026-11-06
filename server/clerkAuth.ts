@@ -110,7 +110,7 @@ export async function setupAuth(app: Express) {
           reason: existingPlatformMode ? "schema-not-ready" : "account-mode-disabled",
         }, "error");
         return res.status(503).json({
-        code: existingPlatformMode ? "ACCOUNT_SCHEMA_NOT_READY" : "SOURCE_READ_ONLY",
+        code: existingPlatformMode ? "ACCOUNT_SCHEMA_NOT_READY" : "ACCOUNT_MODE_DISABLED",
         message: existingPlatformMode ? "Account access is paused until the reviewed authentication schema is published." :
           "Account access is paused pending approved authentication setup.",
         });

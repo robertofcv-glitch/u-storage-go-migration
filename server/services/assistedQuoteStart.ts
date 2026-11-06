@@ -29,7 +29,7 @@ const priorStart = (actorId: string, key: string) => db.select({
   sql`${quoteActivityLog.metadata}->>'startKey' = ${key}`)).limit(1);
 
 /** Key-only recovery: identity comes from authentication, never from the caller.
- * Uses the normal read-only pool and never starts or modifies a quote. */
+ * Uses the general pool for reads only and never starts or modifies a quote. */
 export async function recoverAssistedQuoteStart(actorId: string, startKey: string) {
   const key = startKeyHash(actorId, startKey);
   return inDatabaseTransaction(async () => {

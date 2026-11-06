@@ -117,7 +117,7 @@ partnerDocumentRouter.use((error: any, req: Request, res: Response, next: NextFu
   const code = safeErrorMetadata(error).code;
   if (code === "23505") return void res.status(409).json({ message: "Document type key already exists / Clave existente" });
   if (code === "25006") return void res.status(423).json({ code: "DOCUMENT_READ_ONLY",
-    message: "Document changes are paused on this read-only database connection. Ask the platform operator to review write authorization for this environment; saving the profile does not enable uploads. / Los cambios de documentos están pausados en esta conexión de solo lectura. Solicita revisar la autorización de escritura de este entorno; guardar el perfil no habilita las cargas." });
+    message: "The database is temporarily not accepting document changes. Nothing was saved; please retry in a few minutes. / La base de datos no acepta cambios de documentos temporalmente. No se guardó nada; inténtalo de nuevo en unos minutos." });
   // The matched route is authored by this router; never log URL parameters,
   // query strings, filenames, document IDs or user-supplied operation names.
   const stage = req.method === "GET" && req.route?.path === "/api/admin/document-types"

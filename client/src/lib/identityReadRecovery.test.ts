@@ -14,6 +14,7 @@ test("identity-only retry policy excludes denials, schema, malformed identity an
   for (const error of [
     { status: 401 }, { status: 403 }, { status: 409 },
     { status: 503, code: "ACCOUNT_SCHEMA_NOT_READY" },
+    { status: 503, code: "ACCOUNT_MODE_DISABLED" },
     { status: 503, code: "SOURCE_READ_ONLY" },
     { status: 503, code: "IDENTITY_BRIDGE_UNAVAILABLE" },
     { status: 503, code: "IDENTITY_UNAVAILABLE_local-identity" },

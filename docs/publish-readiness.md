@@ -2,6 +2,12 @@
 
 **Prepared for isolated rehearsal; not authorized or declared ready for publication.**
 
+> Current live platform (existing-platform mode): the main database connection
+> saves normally; roles and permissions control changes, and `MIGRATION_MODE`
+> only pauses outgoing services. After republishing, follow the browser
+> checklist in [`START_HERE.md`](../START_HERE.md#live-platform-saving-existing-platform).
+> The clean-launch notes below are historical/optional.
+
 Administrator invitation schema, safety controls and separately authorized
 real-provider checks: [`admin-invitations-readiness.md`](admin-invitations-readiness.md).
 These features do not enable email or authorize production schema/data changes.
