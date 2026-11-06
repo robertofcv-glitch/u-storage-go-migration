@@ -147,6 +147,7 @@ import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { initializePreQuoteNotifications } from "./services/preQuoteNotificationSchema";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
+import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
 import { registerInternalAccessRouter } from "./internalAccess";
@@ -336,6 +337,9 @@ export async function registerRoutes(
   await initializeAdminDeletion();
   // Owner-approved automatic install; failure only keeps quote deletion blocked.
   if (process.env.NODE_ENV !== "test") await ensureQuoteHistoryRetention();
+  // Owner-approved (2026-11-06): Publish alone installs the reviewed role guards
+  // and the one-time Vendedor U-Storage capture grant. Failure stays fail-closed.
+  if (process.env.NODE_ENV !== "test") await ensureCurrentRoleAuthority();
   whenOutboundReleased(() => startPreQuoteNotificationWorker());
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);

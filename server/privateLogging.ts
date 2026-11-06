@@ -25,7 +25,8 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "admin.history_retention_install" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
-  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed" | "outbound.retired";
+  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed" | "outbound.retired" |
+  "platform.role_guard_install" | "platform.capture_grant";
 const context = new AsyncLocalStorage<{ requestId: string }>();
 const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
@@ -143,6 +144,9 @@ export function logEvent(event: Event, metadata: {
     record.reportDependencies = [...new Set(metadata.reportDependencies)].filter(value => allowed.has(value));
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
+  if (metadata.result && ((event === "platform.role_guard_install" && metadata.result === "installed") ||
+      (event === "platform.capture_grant" && ["granted", "already-applied", "already-present", "role-absent", "role-inactive"].includes(metadata.result))))
+    record.result = metadata.result;
    if (metadata.reason && (authReasons.has(metadata.reason) || (event.startsWith("quote.budget") && budgetReasons.has(metadata.reason))
       || (event === "quote.persistence_failed" && metadata.reason === "storage-measurements-unavailable")
       || (event === "website.collection_failed" && ["storage-unavailable", "read-only",

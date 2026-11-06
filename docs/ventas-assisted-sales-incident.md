@@ -158,6 +158,39 @@ file is a reviewed SQL definition, not a publish/startup migration script.
 Do not represent republishing alone as installing PostgreSQL function changes.
 The old capability-grant procedure remains obsolete.
 
+## Owner decision 2026-11-06: install on Publish
+
+The owner asked that the active role alone let people do what the role intends,
+without manual database work or reapplying roles, and chose **Fix both on
+Publish**. This supersedes the manual SQL-console step above for this guard
+chain only:
+
+- At startup (`server/platformGuardInstall.ts`, called from `registerRoutes`)
+  the live site checks `platform_role_guard_contract()`. If missing, it runs
+  0075 → 0076 → 0077 in **one transaction** under an advisory lock with a 5s
+  lock wait, verifies the contract before COMMIT, and otherwise rolls back
+  everything. The reviewed files still stop on unexpected guard bodies
+  (0075 requires prerequisite digest `c1a7439b…`). Failure leaves quote
+  commands fail-closed and retries on the next start. Logged as
+  `platform.role_guard_install` (`ready` / `installed` / `failed`).
+- One-time grant: `capability:quotes:assisted` (Capture requests) is added to
+  the active `ventas_us` role only, under the role editor's lock set, with an
+  `activity_logs` marker `platform_role.owner_approved_capture_grant`. It is
+  never re-applied, so a later removal in the role editor sticks. Logged as
+  `platform.capture_grant`. No other role, user, flag or `action:quotes:manage`
+  changes. Built-in `ventas` already has Capture requests.
+
+Evidence before release: a production-shaped isolated rehearsal
+(`server/currentRoleAuthorityInstall.integration.test.ts`) starts the real app
+on a database with the old guard and no current-role functions, then a
+Vendedor U-Storage seller (Quotes only before startup) starts, saves, reopens,
+estimates and submits through both assisted URL prefixes and sees the request
+in Sales; other creators' drafts are refused; drift rolls back completely; an
+owner removal is not re-added. The full chain also applied cleanly (and was
+rolled back) in a transaction on the workspace development database, whose
+guard digest matches production. The isolated launch-preview snapshot has an
+older commercial guard, so the installer correctly refuses there.
+
 ## Remaining acceptance and release checklist
 
 Local verification: `npm run check`, `npm run build`, guarded assisted-start

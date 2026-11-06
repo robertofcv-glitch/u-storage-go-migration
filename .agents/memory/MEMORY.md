@@ -45,6 +45,7 @@
 - [Authentication schema isolation](auth-schema-isolation.md) — optional feature metadata must not block unrelated logins; readiness and actual account SQL must agree.
 - [Staff application policy](staff-access-policy.md) — internal applications require the two corporate domains; sign-in alone never grants staff permissions.
 - [Invitation verification scope](invitation-verification-scope.md) — admin allocation activates through matching verified auth without separate acceptance; keep delivery and live-provider evidence distinct.
+- [Startup guard installation](startup-guard-install.md) — owner-approved Publish-time guard installs; atomic, drift-stopping; one-time grants use a never-reapply marker.
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.
 - [Quote funnel semantics](quote-funnel-semantics.md) — submission cohorts retain paid cancellation revenue and historical employee credit; legacy evidence gaps stay explicit.
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
