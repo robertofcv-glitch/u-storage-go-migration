@@ -3010,7 +3010,7 @@ export const crmOutbox = pgTable("crm_outbox", {
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: 'cascade' }),
   eventType: text("event_type").default('lead.created').notNull(), // 'lead.created' | 'lead.updated'
   payload: jsonb("payload").notNull(), // Mapped CRM lead payload (exactly what will be / was sent)
-  status: text("status").default('pending').notNull(), // pending | dry_run | sent | failed
+  status: text("status").default('pending').notNull(), // pending | dry_run | sent | failed | retired (pre-go-live, never sent)
   attempts: integer("attempts").default(0).notNull(),
   lastError: text("last_error"),
   nextAttemptAt: timestamp("next_attempt_at").defaultNow(),

@@ -65,8 +65,8 @@ const mailbox = {
   transactionalPolicy: "allow", reason: "configured_unverified_delivery",
   connectionId: "PRIVATE-CONNECTION", labelId: "PRIVATE-LABEL",
 } as MailboxStatus;
-const readiness = (m: MailboxStatus | undefined, environment = "development", migrationBlocked = false) =>
-  emailDeliveryReadiness({ mailbox: m, environment, migrationBlocked, providerActivationAllowed: true,
+const readiness = (m: MailboxStatus | undefined, environment = "development", outboundPaused = false) =>
+  emailDeliveryReadiness({ mailbox: m, environment, outboundPaused, providerActivationAllowed: true,
     binding: environment === "production" ? "production-local" : "development-local", invitationOnlyConfigured: true });
 
 test("readiness cannot infer production, binding health, worker eligibility, receipt or rendering from local controls", () => {

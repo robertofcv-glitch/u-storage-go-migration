@@ -6,10 +6,11 @@ import { migrationFilesInOrder } from "./migration-order";
 
 neonConfig.webSocketConstructor = ws;
 
-// Never apply custom DDL to staged customer data or managed production.
+// Never apply custom DDL to staged customer data or managed production. Turning
+// outgoing services on (MIGRATION_MODE off) is not approval to run custom DDL.
 if (process.env.MIGRATION_MODE === "true" || process.env.NODE_ENV === "production" ||
-    process.env.REPLIT_DEPLOYMENT === "1") {
-  throw new Error("Custom migrations are disabled during migration isolation and in production. Use the approved development review / Publish flow.");
+    process.env.REPLIT_DEPLOYMENT === "1" || process.env.ALLOW_CUSTOM_MIGRATIONS !== "true") {
+  throw new Error("Custom migrations are disabled during isolation, in production and without ALLOW_CUSTOM_MIGRATIONS=true. Use the approved development review / Publish flow.");
 }
 
 if (!process.env.DATABASE_URL) {

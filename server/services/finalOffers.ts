@@ -468,8 +468,10 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
   language = deliveryLanguage(language);
   if (transport === sendAutomatedSupportEmail) {
     const mailbox = await mailboxStatus();
-    if (!mailbox.sendReady || mailbox.transactionalPolicy !== "allow")
-      fail("Email is not enabled; no provider dispatch was attempted");
+    if (!mailbox.sendReady)
+      fail("Email needs setup or is turned off (see Service status in Communication settings); no provider dispatch was attempted");
+    if (mailbox.transactionalPolicy !== "allow")
+      fail("Customer emails are turned off in Communication settings; no provider dispatch was attempted");
   }
   // Persist an unresolved claim before networking. Crash/timeout remains blocked,
   // not an invitation to generate a new operation identity.

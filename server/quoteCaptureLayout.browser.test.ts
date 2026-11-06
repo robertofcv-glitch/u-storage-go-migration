@@ -76,7 +76,7 @@ test("full assisted shell and public quote: responsive Clara and catalog states"
           } : null, isImpersonated: false };
           else if (p === "/api/admin/workspace-layout") data = { layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT };
           else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
-          else if (p === "/api/features") data = { features: {}, migrationBlocked: true };
+          else if (p === "/api/features") data = { features: {}, outboundPaused: true };
           else if (p.endsWith("/completion")) data = { submitted, id: draft.id, reference: draft.quoteNumber };
           else if (p.endsWith("/resume")) data = { quote: draft };
           else if (p.endsWith("/finalize")) { submitted = true; data = { quote: draft }; }

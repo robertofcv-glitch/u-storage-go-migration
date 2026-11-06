@@ -71,7 +71,7 @@ test("real assisted guards, navigation, reload, saved draft, identity revocation
     else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };
     else if (p === "/api/admin/assisted-quotes/metrics") data = {};
     else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
-    else if (p === "/api/features") data = { migrationBlocked: true, features: {} };
+    else if (p === "/api/features") data = { outboundPaused: true, features: {} };
     return route.fulfill({ json: data });
   });
   const page = await context.newPage();

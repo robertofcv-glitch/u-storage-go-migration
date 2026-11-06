@@ -1,5 +1,6 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { presentationNumberFormatter } from "@shared/numberPresentation";
+import { serviceReasonText } from "@shared/serviceReadiness";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -149,6 +150,13 @@ const words = {
 
 const txKey = ["/api/admin/toku/transactions"];
 function text(lang: Lang, key: keyof typeof words.en) { return words[lang][key]; }
+const tokuGateReasons: Record<string, string> = {
+  migration: "outbound_paused", missing_key: "toku_not_configured",
+  activation_required: "toku_approval_required", account_setup: "toku_account_setup",
+};
+function tokuBlockedText(reason: string, lang: Lang) {
+  return tokuGateReasons[reason] ? serviceReasonText(tokuGateReasons[reason], lang === "es").replace(/\.$/, "") : reason.replace(/[_-]+/g, " ");
+}
 function money(value: string | number | undefined, currency = "MXN", lang: Lang = "es") {
   return presentationNumberFormatter(lang, { style: "currency", currency, minimumFractionDigits: 2 }).format(value);
 }
@@ -574,7 +582,7 @@ export function TokuPayments({ lang }: { lang: Lang }) {
           </div>
         </div>
         {config.data?.dryRun && <div className="relative mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-3 py-2.5 text-sm text-amber-950">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0"/><span>{config.data.blockedReason || w("liveBlocked")}. {w("createdDry")}</span>
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0"/><span>{config.data.blockedReason ? tokuBlockedText(config.data.blockedReason, lang) : w("liveBlocked")}. {w("createdDry")}</span>
         </div>}
         <div className="relative mt-3 text-xs text-[#6d6075]">{w("timezone")}</div>
       </div>

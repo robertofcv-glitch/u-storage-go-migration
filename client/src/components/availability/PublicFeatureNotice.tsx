@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { serviceReasonText, serviceStateLabel, type ServiceId, type ServiceState } from "@shared/serviceReadiness";
 
-type FeatureName = "payments" | "email" | "whatsapp" | "crm" | "audio";
+type FeatureName = ServiceId;
 interface PublicFeatures {
-  migrationBlocked: boolean;
-  features: Record<FeatureName, { available: boolean; reason: string }>;
+  outboundPaused?: boolean;
+  features: Partial<Record<FeatureName, { available: boolean; state?: ServiceState; reason: string }>>;
 }
 
 export function usePublicFeatures() {
@@ -22,7 +23,14 @@ export function usePublicFeatures() {
   });
 }
 
-export function PublicFeatureNotice({ feature }: { feature: FeatureName }) {
+/** True only when the server reports the service as ready. */
+export function featureReady(data: PublicFeatures | undefined, feature: FeatureName): boolean {
+  const item = data?.features?.[feature];
+  return item?.available === true && (item.state === undefined || item.state === "ready");
+}
+
+/** Customers see a neutral notice; staff pages pass `staff` to see the state and plain reason. */
+export function PublicFeatureNotice({ feature, staff = false }: { feature: FeatureName; staff?: boolean }) {
   const { i18n } = useTranslation();
   const isEs = i18n.language.startsWith("es");
   const { data, isLoading, isError } = usePublicFeatures();
@@ -40,33 +48,23 @@ export function PublicFeatureNotice({ feature }: { feature: FeatureName }) {
       <AlertDescription>{isEs ? "No se pudo confirmar la disponibilidad del servicio." : "Service availability could not be confirmed."}</AlertDescription>
     </Alert>
   );
-  if (item.available && !data?.migrationBlocked && item.reason !== "configured_unverified") return null;
-  const copy = {
-    payments: isEs ? "Los pagos están pausados temporalmente. Puedes continuar y volver a intentarlo más tarde." : "Payments are temporarily paused. You can continue and try again later.",
-    email: isEs ? "El correo electrónico está pausado temporalmente. Las solicitudes no se enviarán hasta que el servicio esté disponible." : "Email is temporarily paused. Requests will not be sent until the service is available.",
-    whatsapp: isEs ? "WhatsApp está pausado temporalmente." : "WhatsApp is temporarily paused.",
-    crm: isEs ? "El servicio CRM no está disponible temporalmente." : "The CRM service is temporarily unavailable.",
-    audio: isEs ? "El procesamiento de audio no está disponible temporalmente." : "Audio processing is temporarily unavailable.",
-  }[feature];
-  const reasonCopy: Record<string, string> = {
-    migration_paused: isEs ? "El servicio está pausado mientras se completa una actualización." : "The service is paused while an update is completed.",
-    not_configured: isEs ? "Este servicio aún no está configurado." : "This service is not configured yet.",
-    configuration_unknown: isEs ? "No se pudo confirmar la configuración del servicio." : "Service configuration could not be confirmed.",
-    approval_required: isEs ? "El servicio está pendiente de aprobación." : "This service is awaiting approval.",
-    disabled: isEs ? "Este servicio está desactivado temporalmente." : "This service is temporarily disabled.",
-    configured_unverified: isEs
-      ? "La configuración está presente, pero el funcionamiento en vivo aún no está verificado."
-      : "Configuration is present, but live operation has not been verified.",
+  if (featureReady(data, feature)) return null;
+  const customerCopy: Record<FeatureName, string> = {
+    payments: isEs ? "Los pagos en línea no están disponibles por ahora. Puedes continuar y volver a intentarlo más tarde." : "Online payments are not available right now. You can continue and try again later.",
+    toku: isEs ? "Los pagos en línea no están disponibles por ahora. Puedes continuar y volver a intentarlo más tarde." : "Online payments are not available right now. You can continue and try again later.",
+    email: isEs ? "El envío de correos no está disponible por ahora." : "Email sending is not available right now.",
+    notifications: isEs ? "Las notificaciones automáticas no están disponibles por ahora." : "Automatic notifications are not available right now.",
+    whatsapp: isEs ? "WhatsApp no está disponible por ahora." : "WhatsApp is not available right now.",
+    crm: isEs ? "El servicio CRM no está disponible por ahora." : "The CRM service is not available right now.",
+    audio: isEs ? "El procesamiento de audio no está disponible por ahora." : "Audio processing is not available right now.",
   };
-  const customerMessage = item.reason ? reasonCopy[item.reason] || copy : copy;
   return (
-    <Alert className="border-amber-300 bg-amber-50 text-amber-950" role="status">
+    <Alert className="border-amber-300 bg-amber-50 text-amber-950" role="status" data-testid={`feature-notice-${feature}`}>
       <AlertTriangle className="h-4 w-4" />
       <AlertDescription>
-        {customerMessage}
-        {data?.migrationBlocked && (
-          <span className="block mt-1">{isEs ? "Los cambios de servicio están pausados durante una actualización." : "Service changes are paused during an update."}</span>
-        )}
+        {staff
+          ? <><strong>{serviceStateLabel(item.state, isEs)}:</strong> {serviceReasonText(item.reason, isEs)}</>
+          : customerCopy[feature]}
       </AlertDescription>
     </Alert>
   );

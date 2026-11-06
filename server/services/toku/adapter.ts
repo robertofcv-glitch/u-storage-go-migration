@@ -1,10 +1,12 @@
 import { TOKU_API_VERSION } from "@shared/toku";
+import { migrationModeEnabled } from "../../migrationSafety";
 
 export class TokuError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
 }
 export function runtimeGate(env = process.env) {
-  if (env.MIGRATION_MODE === "true") return "migration";
+  // Includes the go-live hold while pre-switch items are being retired.
+  if (migrationModeEnabled(env)) return "migration";
   if (!env.TOKU_API_KEY) return "missing_key";
   if (env.TOKU_OUTBOUND_APPROVED !== "true" || !env.TOKU_ACTIVATION_EVIDENCE) return "activation_required";
   if (!env.TOKU_ACCOUNT_ID || !env.TOKU_ORGANIZATION_ID || !env.TOKU_FLOW_NAME || !env.TOKU_ENABLED_METHODS) return "account_setup";

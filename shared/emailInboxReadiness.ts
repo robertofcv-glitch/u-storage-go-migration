@@ -10,7 +10,7 @@ const explanations: Record<string, [string, string]> = {
   identity_verification_required: ["Falta verificar la identidad del vínculo aprobado.", "The approved binding needs identity verification."],
   intake_approval_required: ["La lectura está pausada hasta su aprobación explícita.", "Reading is paused pending explicit approval."],
   sending_approval_required: ["El envío sigue pausado hasta su aprobación independiente.", "Sending remains paused pending separate approval."],
-  migration_outbound_paused: ["La protección de migración mantiene el envío pausado; no bloquea una lectura aprobada.", "The migration safeguard pauses sending, not separately approved reading."],
+  outbound_paused: ["Los envíos salientes están pausados en este entorno; la lectura aprobada sigue disponible.", "Outgoing services are paused in this environment; approved reading still works."],
   configured_unverified_delivery: ["La preparación no demuestra recepción externa del correo.", "Readiness is not proof of external email receipt."],
   prelaunch_paused: ["Almacén de desarrollo; Gmail permanece inactivo.", "Development store; Gmail remains inactive."],
 };

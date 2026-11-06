@@ -19,7 +19,7 @@ process.env.SESSION_SECRET = "synthetic_general_writes_session";
 test("existing-platform admin actions save through the general connection, within role and permission checks", { timeout: 120000 }, async t => {
   const { db, pool, closeAccountDatabase, closeQuoteDatabase, closeBlogActionDatabase } = await import("./db");
   const { registerRoutes } = await import("./routes");
-  const { isMigrationBlockedAction, migrationMode } = await import("./migrationSafety");
+  const { isMigrationBlockedAction, migrationModeEnabled } = await import("./migrationSafety");
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
   mock.method(clerkClient.users, "getUser", async (subject: string) => ({
     id: subject, primaryEmailAddressId: "primary", passwordEnabled: true,
@@ -40,7 +40,7 @@ test("existing-platform admin actions save through the general connection, withi
       assert.equal((await pool.query("SHOW default_transaction_read_only")).rows[0].default_transaction_read_only, "off");
       assert.equal((await pool.query("SHOW transaction_read_only")).rows[0].transaction_read_only, "off");
       // Migration mode still pauses outbound actions; it no longer blocks saving.
-      assert.equal(migrationMode, true);
+      assert.equal(migrationModeEnabled(), true);
       assert.equal(isMigrationBlockedAction("POST", "/api/admin/email-templates/send-manual"), true);
       assert.equal(isMigrationBlockedAction("POST", "/api/admin/whatsapp/send"), true);
       assert.equal(isMigrationBlockedAction("POST", "/api/stripe/checkout"), true);

@@ -18,8 +18,8 @@ import type { PreQuoteAutomationStatus } from "../../../../shared/preQuoteCommun
 
 const statusQueryKey = ["/api/admin/pre-quote-communications"];
 const pauseReasons: Record<string, [string, string]> = {
-  migration_safeguards: ["Envío pausado por las protecciones de lanzamiento.", "Sending paused by launch safeguards."],
-  mailbox_activation_required: ["Falta aprobar la activación del buzón.", "Mailbox activation approval is required."],
+  outbound_paused: ["Los envíos salientes están pausados en este entorno (vista previa o pruebas).", "Outgoing services are paused in this environment (preview or tests)."],
+  mailbox_activation_required: ["El buzón de soporte necesita activarse y registrar la liberación general en Configuración de comunicaciones.", "The support mailbox needs activation and the general release in Communication settings."],
   transactional_policy_paused: ["Los correos transaccionales están pausados.", "Transactional emails are paused."],
   mailbox_not_ready: ["El buzón aún no está listo para enviar.", "The mailbox is not yet ready to send."],
   schema_not_ready: ["Falta preparar la cola de confirmaciones.", "The confirmation queue is not yet ready."],
@@ -33,6 +33,7 @@ function humanizeCountKey(key: string, isEs: boolean) {
     held: ["Retenidos", "Held"],
     review: ["Revisión requerida", "Review required"],
     expired: ["Vencidos", "Expired"],
+    retired: ["Retirados al salir en vivo (no enviados)", "Retired at go-live (not sent)"],
     skipped: ["Sin correo de contacto", "No contact email"],
     not_configured: ["WhatsApp sin configurar", "WhatsApp not configured"],
     sending: ["En proceso", "Processing"],

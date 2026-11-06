@@ -25,7 +25,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "admin.history_retention_install" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
-  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed";
+  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed" | "outbound.retired";
 const context = new AsyncLocalStorage<{ requestId: string }>();
 const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
@@ -146,6 +146,8 @@ export function logEvent(event: Event, metadata: {
       || (event === "website.collection_failed" && ["storage-unavailable", "read-only",
         "permission-denied", "connection-unavailable", "write-failed"].includes(metadata.reason)))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
+  if (event === "outbound.retired" && metadata.component && ["crm_outbox", "pre_quote_notifications", "service_confirmations"].includes(metadata.component))
+    record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;
   if (event === "admin.deletion_failed" && metadata.deletionGuard && deletionGuardNames.has(metadata.deletionGuard))
     record.deletionGuard = metadata.deletionGuard;

@@ -55,7 +55,7 @@ export function CommunicationReadiness() {
           <p className="text-sm font-medium">{preview
             ? (es ? "Siguiente paso: abre la aplicación publicada y revisa allí la preparación con el propietario. No reconectes Gmail para corregir esta vista previa." : "Next step: open the published app and review readiness there with the owner. Do not reconnect Gmail to fix this preview.")
             : (es ? "Siguiente paso: revisa identidad, lectura y envío con el propietario en los controles de aprobación. Cada aprobación es independiente." : "Next step: review identity, intake and sending with the owner in approval controls. Each approval is independent.")}</p>
-          {data.safeguards.migrationBlocked && <p className="text-sm">{inboxReadinessExplanation("migration_outbound_paused", es)}</p>}
+          {data.safeguards.outboundPaused && <p className="text-sm">{inboxReadinessExplanation("outbound_paused", es)}</p>}
           <p className="text-xs text-muted-foreground">{es ? "Guardar configuración no libera ni reproduce mensajes retenidos. La aceptación del proveedor no confirma recepción externa." : "Saving configuration does not release or replay held messages. Provider acceptance does not prove external receipt."}</p>
         </>}
       <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>{es ? "Actualizar preparación" : "Refresh readiness"}</Button>

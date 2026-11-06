@@ -6,7 +6,7 @@ import { preQuoteNotifications, quotes } from "@shared/schema";
 import { PRE_QUOTE_EVENT, preQuoteTemplates, type PreQuoteAutomationStatus, type PreQuoteReceiptDetails } from "@shared/preQuoteCommunications";
 import { quoteContactEmailSchema } from "@shared/quoteSubmission";
 import { SUPPORT_MAILBOX } from "@shared/emailInbox";
-import { migrationMode } from "../migrationSafety";
+import { migrationModeEnabled } from "../migrationSafety";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { preQuoteNotificationSchemaReady } from "./preQuoteNotificationSchema";
@@ -68,7 +68,7 @@ export function renderPreQuoteReceiptPreview(quote: Quote, channel: "email" | "w
 }
 
 export async function preQuoteEmailAvailability(): Promise<PreQuoteAutomationStatus["email"]> {
-  if (migrationMode) return { state: "paused", reason: "migration_safeguards" };
+  if (migrationModeEnabled()) return { state: "paused", reason: "outbound_paused" };
   try {
     const mailbox = await mailboxStatus();
     if (!mailbox.sendReady || !mailbox.generalReleaseApproved || mailbox.controlledRecipient)
@@ -210,14 +210,14 @@ export async function processPreQuoteNotifications(
 let running = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 export function wakePreQuoteNotificationWorker() {
-  if (running || migrationMode || !preQuoteNotificationSchemaReady()) return;
+  if (running || migrationModeEnabled() || !preQuoteNotificationSchemaReady()) return;
   running = true;
   void trackWorker(() => processPreQuoteNotifications())
     .catch(error => logEvent("quote.notification_failed", { error }, "error"))
     .finally(() => { running = false; });
 }
 export function startPreQuoteNotificationWorker() {
-  if (timer || migrationMode || !preQuoteNotificationSchemaReady()) return;
+  if (timer || migrationModeEnabled() || !preQuoteNotificationSchemaReady()) return;
   timer = setInterval(wakePreQuoteNotificationWorker, 30_000);
   timer.unref();
   wakePreQuoteNotificationWorker();

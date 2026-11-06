@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { cn } from "@/lib/utils";
-import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
+import { PublicFeatureNotice, featureReady, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 import { useAuth } from "@/hooks/useAuth";
 
 interface Conversation {
@@ -93,10 +93,7 @@ export default function AdminWhatsAppInbox() {
   const queryClient = useQueryClient();
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
-  const whatsappReady = !featureLoading && !featureError
-    && publicFeatures?.features?.whatsapp?.available === true
-    && publicFeatures?.features?.whatsapp?.reason !== "configured_unverified"
-    && publicFeatures?.migrationBlocked === false;
+  const whatsappReady = !featureLoading && !featureError && featureReady(publicFeatures, "whatsapp");
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState("all");
@@ -340,7 +337,7 @@ export default function AdminWhatsAppInbox() {
             </Button>
           </div>
         </div>
-        <PublicFeatureNotice feature="whatsapp" />
+        <PublicFeatureNotice feature="whatsapp" staff />
 
         <div className="flex flex-1 gap-4 min-h-0">
           {/* Conversation List */}

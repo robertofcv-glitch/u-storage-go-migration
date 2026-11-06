@@ -535,9 +535,10 @@ test("signed-in launch journeys on desktop and mobile with controlled providers"
       assert.ok(providerCalls >= 3, "controlled multimodal provider exercised");
       const features = await customer.request.get("/api/features");
       const readiness = await features.json();
-      assert.equal(readiness.migrationBlocked, true);
+      assert.equal(readiness.outboundPaused, true);
       for (const feature of ["payments", "email", "whatsapp", "crm"]) {
         assert.equal(readiness.features[feature].available, false);
+        assert.equal(readiness.features[feature].state, "turned_off");
       }
       assert.equal((await customer.request.post("/api/auth/email-logout")).status(),410);
       await customer.request.post("/__fixture/sign-out");

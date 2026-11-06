@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { migrationModeEnabled } from "../migrationSafety";
 import { db, pool } from "../db";
 import { quoteFinalOfferStates, tokuLinks, tokuOperations, sourcingCommitments } from "@shared/schema";
 import { minor } from "@shared/toku";
@@ -92,7 +93,7 @@ export async function paymentReadiness(tx: any, o: any, s: any) {
       return { state: "payment_link_required", ready: false };
   }
   if (!["toku_pending", "toku_bound"].includes(o.paymentRequest?.method))
-    return o.paymentRequest?.hostedUrl && process.env.MIGRATION_MODE === "true" ?
+    return o.paymentRequest?.hostedUrl && migrationModeEnabled() ?
       { state: "simulation_blocked", ready: false } : { state: "existing", ready: true };
   const link = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
   const op = link && await tx.query.tokuOperations.findFirst({ where: and(eq(tokuOperations.linkId, link.id), eq(tokuOperations.kind, "create")) });

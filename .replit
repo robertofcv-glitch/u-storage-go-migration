@@ -343,12 +343,12 @@ isValidation = true
 name = "communication-settings"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/communicationAccess.test.ts server/communicationSettings.integration.test.ts server/communicationSettings.browser.test.ts server/supportInboxSettings.browser.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/communicationAccess.test.ts server/services/serviceReadiness.test.ts server/services/crmReadiness.test.ts server/communicationSettings.integration.test.ts server/communicationSettings.browser.test.ts server/supportInboxSettings.browser.test.ts"
 
 [[workflows.workflow]]
 name = "unified-inbox"
@@ -372,7 +372,6 @@ timeoutMs = 180000
 [userenv]
 
 [userenv.shared]
-MIGRATION_MODE = "true"
 PUBLIC_QUOTE_LIMITS_ENABLED = "false"
 
 [userenv.production]

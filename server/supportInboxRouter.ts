@@ -11,7 +11,7 @@ import { activeMailbox, mailboxTransaction, mailboxRead, ticketTransaction, shar
 import { reconcileTicketEnvironments } from "./services/supportInboxEnvironments";
 import { syncSupportInbox, invokeSupportSync } from "./services/supportInboxSync";
 import { sendStaffEmail, replyRecipients, intentIdentity } from "./services/supportInboxSend";
-import { migrationMode } from "./migrationSafety";
+import { migrationModeEnabled } from "./migrationSafety";
 import { resolveInboxScope, inboxScopeSql, assertTicketInboxScope, scopedInbox, validateInboxLinks, scopedTicketDto, canReadInboxQuote, canReadInboxCustomer } from "./services/supportInboxScope";
 
 function errors(res: Response, error: unknown) {
@@ -288,7 +288,7 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
     try {
       const p = z.object({ generation: z.number().int().positive(), evidence: z.string().trim().min(30).max(2000),
         releaseApproved: z.literal(true) }).strict().parse(req.body);
-      if (migrationMode) throw new InboxError("MIGRATION_PAUSED", "Outbound migration guard remains enabled", 423);
+      if (migrationModeEnabled()) throw new InboxError("MIGRATION_PAUSED", "Outgoing services are paused in this environment", 423);
       await mailboxTransaction(async (client, mailbox) => {
         requireMailbox(mailbox);
         if (mailbox.generation !== p.generation || !mailbox.sendEnabled || !mailbox.verifiedAt)

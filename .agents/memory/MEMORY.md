@@ -2,7 +2,7 @@
 - [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Clerk proxy latency evidence](clerk-proxy-latency-evidence.md) — distinguish route localization from upstream causation; transport tests do not prove an aggregate latency reduction.
 - [Provider transport evidence](provider-transport-evidence.md) — unknown failures are not expiry; reused sockets require request-bound diagnostic attribution.
-- [Safe migration testing](migration-testing.md) — development startup is not a cutover; keep outbound services disabled until final synchronization and service checks.
+- [Safe migration testing](migration-testing.md) — preview/tests stay isolated with outbound paused; production outbound is now live (see outbound-go-live).
 - [PostgreSQL backup targets](postgres-backup-targets.md) — verify the target and use explicit connection-string handling for libpq backups; Node connectivity alone is insufficient.
 - [Launch and authentication scope](fresh-launch-policy.md) — repair Clerk on the existing platform without a separate workspace; clean-data launch remains separately approved.
 - [Google API compatibility](google-api-compatibility.md) — Places permissions don't prove routing access; avoid reintroducing a Legacy distance dependency.
@@ -92,4 +92,5 @@
 - [Website traffic evidence](website-traffic-evidence.md) — sessions are not people; page views use an on-by-default switch, not fingerprint approval.
 - [Communication settings boundary](communication-settings-boundary.md) — moving technical administration does not approve provider changes or activation, and does not broaden content/inbox authority.
 - [Communication editorial authority](communication-editorial-boundary.md) — inventory-backed content edits cannot install automations, authorize sending or rewrite prepared commercial evidence.
-- [Live saving policy](live-saving-policy.md) — owner decision: general DB connection saves normally; roles govern changes; migration mode is outbound-only.
+- [Live saving policy](live-saving-policy.md) — owner decision: general DB connection saves normally; roles govern changes.
+- [Outbound go-live](outbound-go-live.md) — production outbound is live; global pause is preview/test-only; pre-switch work is retired fail-closed and terminal.

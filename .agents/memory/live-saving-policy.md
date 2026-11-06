@@ -15,8 +15,8 @@ earlier memory rules to "keep the general connection read-only" and "never
 relax migration safeguards".
 
 **How to apply:** Keep `FRESH_LAUNCH_MODE` off and existing-platform account mode
-on; do not enable fresh launch to get writes. `MIGRATION_MODE` still pauses
-outgoing email/WhatsApp/payments/CRM/workers — lifting it is separately approved.
+on; do not enable fresh launch to get writes. `MIGRATION_MODE` was lifted on
+2026-11-06 (see outbound-go-live.md); outgoing services are live.
 Startup must still not seed, reimport or migrate. Keep genuine 25006 error
 mappings so real database outages are explained. Owner verifies by republishing
 and clicking through the START_HERE checklist, never by queries.

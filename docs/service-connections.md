@@ -1,6 +1,6 @@
 # Service connections and credentials
 
-Review date: 2026-10-08 UTC. Credential values are deliberately excluded.
+Review date: 2026-10-08 UTC; outgoing-services update 2026-11-06. Credential values are deliberately excluded.
 
 See [Safe service activation](service-activation-checklist.md) for the readiness
 contract, isolated fixture results and required external approvals.
@@ -16,15 +16,16 @@ contract, isolated fixture results and required external approvals.
 | Browser coverage maps | Separate `VITE_GOOGLE_MAPS_API_KEY` | Owner entered the browser key through Secrets, preview was restarted, and the owner added the preview website restriction. Live preview check on 2026-10-26 verified real Google base-map tiles and server-proxied city autocomplete/details, with no provider authorization errors. Signed-in editor/private saved layers and production remain unverified. |
 | Claude primary provider | Working direct `ANTHROPIC_API_KEY`; a complete managed Anthropic pair takes precedence if present | Preserve direct Claude Sonnet 5.5 and compatible parameters (no legacy custom temperature). Missing managed Anthropic variables do not disable the existing direct connection. |
 | GPT-5 fallback and audio transcription | Managed `AI_INTEGRATIONS_OPENAI_API_KEY` plus `AI_INTEGRATIONS_OPENAI_BASE_URL` | Both missing. Enable Replit-managed OpenAI; it is required for fallback and `gpt-4o-transcribe`. |
-| Gmail | Replit `google-mail` connection | Authorization attached is not proof of the sender alias or sending. Earlier token-only checks overstated connectivity. Routine status is now metadata-only, unverified, and does not fabricate aliases. Sender-alias verification and approved send tests remain outstanding. |
-| Salesforce | Replit `salesforce` connection, preferred | Available but not connected. Alternative env configuration is `SALESFORCE_INSTANCE_URL`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET`; all are missing. Prefer connection setup rather than requesting duplicate secrets. |
-| WhatsApp | Twilio credentials in the app's platform-secret store | The restored platform-secret store is empty. Current code reads `twilio_account_sid` and `twilio_auth_token` from app settings, not hypothetical `TWILIO_*` environment variables. Configure securely through the authenticated settings workflow or explicitly add secure env support; do not request unused variables. |
-| Payments | Restored Stripe profile, or optional `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` env fallback | One restored profile has both sandbox and live credential fields. Presence only was checked; validity was not tested. Do not replace credentials blindly. Stripe API routes remain blocked in migration mode. |
+| Gmail | Replit `google-mail` connection | Live sending is no longer paused platform-wide. Sends still require the support mailbox's own verification and release in Communication settings; until then email shows **Needs setup** with the missing step. Owner verifies with one test email to themselves (checklist below). |
+| Salesforce | Replit `salesforce` connection, preferred | **Needs setup**: not connected. Alternative env configuration is `SALESFORCE_INSTANCE_URL`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET`; all are missing. The CRM worker also still needs `CRM_WORKER_APPROVED` / `CRM_TIMER_APPROVED`. Prefer connection setup rather than requesting duplicate secrets. |
+| WhatsApp | Twilio credentials in the app's platform-secret store | **Needs setup**: the restored platform-secret store is empty; sends refuse with a clear message (HTTP 423). Current code reads `twilio_account_sid` and `twilio_auth_token` from app settings, not hypothetical `TWILIO_*` environment variables. Configure securely through the authenticated settings workflow or explicitly add secure env support; do not request unused variables. |
+| Payments (Stripe) | Restored Stripe profile, or optional `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` env fallback | The active profile's keys are checked read-only (a cached product-list read; no charge, no customer or payment object created). Invalid keys, a key whose mode doesn't match the profile, or sandbox keys in production show **Needs setup** and payment actions refuse. The app creates no charges itself; financial-rule approvals still gate payment flows. Do not replace credentials blindly. |
+| Payments (Toku) | Toku approval/config flags | **Needs setup** until its own approval settings are present; requests refuse with the specific missing gate. |
 | U-Storage availability | Optional `U_STORAGE_AVAILABILITY_URL` | Missing override is not automatically a failure: current code has a default public availability source. Verify returned real availability separately. |
 | U-Storage reservation redemption | `U_STORAGE_RESERVATION_REDEEM_URL`, `U_STORAGE_RESERVATION_CREDENTIAL`, optional `U_STORAGE_RESERVATION_AUDIENCE` | Endpoint/credential absent. Obtain official partner configuration if this flow is required. The code has an audience default; do not invent partner URLs or credentials. |
 | Canonical app URL | `APP_URL` | Not set. After a deployment exists, obtain its actual URL through deployment metadata and configure the appropriate trusted base URL. Do not use the development URL as the production URL. |
 | Partner embedding | Optional `EMBED_FRAME_ANCESTORS` | Confirm the intended embedding origins before live release. This is policy configuration, not a credential. |
-| Migration isolation | `MIGRATION_MODE=true` | Remains enabled. Do not disable as part of attaching credentials. |
+| Outgoing pause | `MIGRATION_MODE` | **Removed from shared/production config on 2026-11-06** — outgoing services are live. Preview and the isolated test runner still force it on as a test-only pause. Never re-add it to deployed config as a way to "turn off" one service; use that service's own setting. |
 
 Platform-provided identity, connector-host, domain, port, and runtime environment
 variables are not user-supplied service secrets. Do not request replacements for
@@ -187,10 +188,47 @@ configuration rather than re-seeding the restored database.
 
 ## Safety and remaining publication checks
 
-Connection setup does not approve live sending, payment processing, CRM backlog
-delivery, reservation redemption, or original-site cutover. Keep migration mode
-enabled and use separate approval for write/send tests with identified recipients
-or targets.
+Outgoing services are live, but connection setup alone still does not approve
+CRM backlog delivery, catch-up sends, reservation redemption or domain changes.
+Each service keeps its own credential, approval and release checks.
+
+### Go-live retirement of old queued items
+
+On startup with outgoing services live, a repeat-safe step marks queued items
+created before **2026-11-06T04:30Z** as `retired` with the reason "Retired at
+go-live: created before outgoing services were turned on; never sent". Rows are
+kept, never deleted, and counts are logged per category (`outbound.retired`).
+
+- **Fail-closed prerequisite.** Until the retirement transaction commits, every
+  outgoing path stays on hold exactly as if paused, and the workers (CRM,
+  pre-quote receipts, Toku, collection expiry) do not start. If it fails, the
+  status card shows "Sending is on hold until items queued before go-live are
+  retired" and it retries automatically every 5 minutes.
+- **Reasons.** CRM and paid-confirmation rows keep the reason in their error
+  field. Pre-quote receipts keep a frozen message snapshot, so their reason is
+  recorded as an `outbound.retired` entry in the activity log instead.
+- **Terminal.** A quote whose CRM entry was retired never gets a new deliverable
+  CRM entry from later edits or storage acceptance.
+
+| Store | Retired | Already protected by existing safeguards |
+| --- | --- | --- |
+| CRM outbox | everything not sent/retired | — |
+| Pre-quote receipts | `pending` | 24-hour expiry; held/review excluded |
+| Paid-service confirmations | `pending` / `failed` | frozen generation/cutoff; suppressed/review/accepted are immutable |
+| Support email operations | not touched | current-generation scope, human takeover, uncertain = review |
+| Toku / collection records | not touched | Toku approval flags; no provider calls without them |
+| WhatsApp records | not touched | Twilio not configured; uncertain sends stay in review |
+
+### Owner checklist (no queries)
+
+1. Republish.
+2. Open **System → Communication settings**; the service status card shows each
+   service as Ready / Needs setup / Turned off with a plain reason.
+3. In the **Support inbox**, send one new email to your own address.
+4. Confirm it arrives.
+
+Still needs credentials or approvals: Twilio (WhatsApp), Salesforce (CRM),
+Toku settings, and valid live Stripe keys if the current profile fails the check.
 
 See `docs/publish-readiness.md` for the remaining startup, permission, logging,
 type-check, and production-data-copy blockers.

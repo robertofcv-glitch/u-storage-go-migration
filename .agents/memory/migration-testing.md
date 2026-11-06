@@ -3,6 +3,8 @@ name: Safe migration testing
 description: Why the imported site's development setup must stay isolated from live operations.
 ---
 
+(Superseded 2026-11-06: outgoing services went live; migration mode is off in deployed config — see outbound-go-live.md. The isolation rules below still apply to preview and tests.)
+
 Keep the destination in safe migration-testing mode until a coordinated production cutover is explicitly approved. Restoring a snapshot and starting Preview does not authorize reconnecting outbound services or moving the live domain.
 
 **Why:** The original site can continue receiving records after the export, and restored configuration can contain live service credentials. Running both sites' workers or outbound services can duplicate messages and processing.
@@ -64,8 +66,7 @@ or its production data is approved for copying.
 state from the main project. Starting current-schema synthetic fixtures cannot
 settle differences in restored customer data.
 
-**How to apply:** Reconcile main-project settings after merge, retain migration
-mode, and require separate approval for publication, data copying, outbound
+**How to apply:** Reconcile main-project settings after merge (migration mode is now off in deployed config), and require separate approval for publication, data copying, outbound
 activation and domain cutover. Migration mode blocks delivery, not all writes
 or public access; protected staging also needs an approved access policy.
 

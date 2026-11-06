@@ -44,7 +44,7 @@ test("Plantillas shows real system renderers, Spanish defaults under English UI,
     if (p === "/api/admin/communication-workspace") return route.fulfill({ json: {
       paths: EMAIL_DELIVERY_PATHS, templates, editorial,
       triggers: [{ id: "legacy", eventKey: "made.up", isEnabled: true, executable: false }],
-      availability: { ready: false, reason: "migration_safeguards" },
+      availability: { ready: false, reason: "outbound_paused" },
     } });
     if (p === "/api/admin/communication-previews") {
       const input = route.request().method() === "POST" ? route.request().postDataJSON() : Object.fromEntries(url.searchParams);
@@ -86,10 +86,10 @@ test("Plantillas shows real system renderers, Spanish defaults under English UI,
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "synthetic-staff", fullName: "Staff fixture", userType: "admin",
       email: "staff@example.test", roles: [{ role: "admin" }], activePlatformRole: "super_admin", platformRoles: ["super_admin"], effectivePermissions: ["*"] } } });
     if (p === "/api/admin/email-templates") return route.fulfill({ json: [template] });
-    if (p === "/api/features") return route.fulfill({ json: { migrationBlocked: true, features: {
+    if (p === "/api/features") return route.fulfill({ json: { outboundPaused: true, features: {
       payments: { available: false }, email: { available: false }, whatsapp: { available: false }, crm: { available: false }, audio: { available: false },
     } } });
-    if (p === "/api/admin/service-readiness") return route.fulfill({ json: { migrationBlocked: true, services: {} } });
+    if (p === "/api/admin/service-readiness") return route.fulfill({ json: { outboundPaused: true, services: {} } });
     if (p === "/api/admin/pre-quote-communications") return route.fulfill({ status: 503, json: { message: "Synthetic unavailable" } });
     if (p === "/api/admin/email-config") return route.fulfill({ json: { isConfigured: false, provider: "gmail", functionalEmailsEnabled: false } });
     if (p.endsWith("/gmail-status")) return route.fulfill({ json: { isConnected: false, sendAsAddresses: [] } });

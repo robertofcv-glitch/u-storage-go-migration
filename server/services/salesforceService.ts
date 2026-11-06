@@ -22,7 +22,8 @@
 import { storage } from '../storage';
 import type { Quote, InventoryItem, CrmOutbox } from '@shared/schema';
 import { getStorageMoveContext } from '@shared/storageMoveContext';
-import { assertOutboundAllowed } from '../migrationSafety';
+import { assertOutboundAllowed, migrationModeEnabled } from '../migrationSafety';
+import { RETIRED_STATUS } from './outboundRetirement';
 import { durableDelivery, fingerprint } from './durableDelivery';
 import { exclusiveWorker } from './workerExecution';
 
@@ -289,6 +290,10 @@ export async function enqueueCrmLead(quote: Quote, eventType: 'lead.created' | '
 
     const existingEntries = await storage.getCrmOutboxByQuote(quote.id);
 
+    // A quote whose CRM work was retired at go-live is historical: later edits
+    // or storage acceptance must never re-create a deliverable entry for it.
+    if (existingEntries.some(e => e.status === RETIRED_STATUS)) return;
+
     if (eventType === 'storage.accepted') {
       // Storage acceptance must be mirrored even after the original lead was
       // delivered: it updates the existing Salesforce Lead instead of creating
@@ -485,7 +490,7 @@ export function createCrmOutboxProcessor(deps: {
  let workerRunning = false;
  return async function process(): Promise<{ processed: number; sent: number; dryRun: number; failed: number }> {
   if (deps.blocked()) {
-    throw new Error("CRM delivery is disabled while MIGRATION_MODE=true");
+    throw new Error("CRM delivery is paused in this environment (outgoing services are paused)");
   }
   const result = { processed: 0, sent: 0, dryRun: 0, failed: 0 };
   if (workerRunning) return result;
@@ -579,7 +584,7 @@ const approvedProcessor = createCrmOutboxProcessor({
       return rejection || { success: false, retryable: true, error: "Durable upsert requires retry or reconciliation" };
     }
   }, update: deliverLeadUpdate,
-  blocked: () => process.env.MIGRATION_MODE === "true",
+  blocked: () => migrationModeEnabled(),
 });
 
 export async function processCrmOutbox() {
@@ -594,16 +599,18 @@ export async function processCrmOutbox() {
 /**
  * Reset a failed/stuck entry so the worker retries it (admin action).
  */
-export async function retryCrmOutboxEntry(id: string): Promise<CrmOutbox | { alreadySent: true } | undefined> {
-  if (process.env.MIGRATION_MODE === "true") {
-    throw new Error("CRM retries are disabled while MIGRATION_MODE=true");
-  }
+export async function retryCrmOutboxEntry(id: string): Promise<CrmOutbox | { alreadySent: true } | { retired: true } | undefined> {
+  assertOutboundAllowed("CRM retries");
   const entry = await storage.getCrmOutboxEntry(id);
   if (!entry) return undefined;
 
   // Never re-send an already delivered lead (would duplicate the Salesforce record)
   if (entry.status === 'sent') {
     return { alreadySent: true };
+  }
+  // Items retired when outgoing services went live are history, never a send.
+  if (entry.status === RETIRED_STATUS) {
+    return { retired: true };
   }
 
   const updated = await storage.updateCrmOutboxEntry(id, {
@@ -627,7 +634,7 @@ let workerInterval: NodeJS.Timeout | null = null;
  */
 export function startCrmOutboxWorker(intervalMs: number = 60_000): void {
   // Scheduling must use the separately approved invocation, not a web timer.
-  if (process.env.CRM_TIMER_APPROVED !== "true" || process.env.MIGRATION_MODE === "true") return;
+  if (process.env.CRM_TIMER_APPROVED !== "true" || migrationModeEnabled()) return;
   if (workerInterval) return;
   workerInterval = setInterval(() => {
     processCrmOutbox().catch(err =>

@@ -223,8 +223,8 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         else if (p === "/api/admin/toku/config") data = { dryRun: true, blockedReason: "migration_paused", methods: [], deliveryChannels: [], cfdiEnabled: false };
         else if (p === "/api/admin/toku/overview") data = { gross: "0", refunds: "0", chargebacks: "0", net: "0", averageTicket: "0", paidLinks: 0, pendingLinks: 0, expiredLinks: 0, approvalRate: 0, failureRate: 0, attempts: 0, series: [], methods: [], failures: [] };
         else if (p.startsWith("/api/admin/toku/")) data = { items: [], total: 0, reconciliation: [], operations: [] };
-        else if (p === "/api/features") data = { migrationBlocked: true, features: Object.fromEntries(["payments", "email", "whatsapp", "crm", "audio"].map(key => [key, { available: false, reason: "migration_paused" }])) };
-        else if (p === "/api/admin/service-readiness") data = { migrationBlocked: true, services: {} };
+        else if (p === "/api/features") data = { outboundPaused: true, features: Object.fromEntries(["payments", "email", "whatsapp", "crm", "audio"].map(key => [key, { available: false, state: "turned_off", reason: "outbound_paused" }])) };
+        else if (p === "/api/admin/service-readiness") data = { outboundPaused: true, services: {} };
         else if (p === "/api/partner/dispatch/personnel") {
           if (holdOldCompany && requestCompany === "a") await new Promise<void>(resolve => { releaseOldCompany = resolve; });
           data = [{ id: `crew-${requestCompany}`, name: `Crew ${requestCompany}`, role: "driver", identityKind: "individual", isActive: true }];

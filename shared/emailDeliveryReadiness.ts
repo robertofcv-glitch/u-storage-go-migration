@@ -6,18 +6,18 @@ const unknown = (reason: string): EmailGate => ({ state: "unknown", reason });
 
 /** Stored control metadata, not a provider probe or per-message send permission. */
 export function emailDeliveryReadiness(input: {
-  environment: string; migrationBlocked: boolean; providerActivationAllowed: boolean;
+  environment: string; outboundPaused: boolean; providerActivationAllowed: boolean;
   mailbox?: MailboxStatus; binding: string;
   invitationOnlyConfigured: boolean;
 }) {
   const m = input.mailbox;
   const controls = m?.storeReady ? m : undefined;
   const scoped = !!m?.sendReady && !!m.generalReleaseApproved && !m.controlledRecipient &&
-    m.transactionalPolicy === "allow" && !input.migrationBlocked && input.providerActivationAllowed;
+    m.transactionalPolicy === "allow" && !input.outboundPaused && input.providerActivationAllowed;
   return {
     version: 1 as const, observedEnvironment: input.environment, binding: input.binding,
     observedAt: new Date().toISOString(), authority: "diagnostic-only" as const,
-    safeguards: { migrationBlocked: input.migrationBlocked, providerActivationAllowed: input.providerActivationAllowed },
+    safeguards: { outboundPaused: input.outboundPaused, providerActivationAllowed: input.providerActivationAllowed },
     gates: {
       storage: m ? m.storeReady ? gate(true, "metadata_and_privileges_only_not_commit_proof")
         : ["production_only_paused", "prelaunch_paused", "shared_store_required", "shared_store_schema_required", "shared_store_permission_required"].includes(m.reason)
@@ -25,7 +25,7 @@ export function emailDeliveryReadiness(input: {
       mailboxIdentity: controls ? gate(controls.identityVerified, "stored_identity_verification_not_live_provider_probe") : unknown("metadata_unavailable"),
       binding: unknown("current_provider_binding_not_probed"),
       intake: controls ? gate(controls.readReady, "stored_intake_gates_not_mailbox_sync_proof") : unknown("metadata_unavailable"),
-      sendAuthorization: controls ? gate(controls.sendReady && input.providerActivationAllowed && !input.migrationBlocked,
+      sendAuthorization: controls ? gate(controls.sendReady && input.providerActivationAllowed && !input.outboundPaused,
         "stored_send_gates_not_provider_acceptance") : unknown("metadata_unavailable"),
       transactionalRelease: controls ? gate(scoped, "general_release_and_transactional_policy_required") : unknown("metadata_unavailable"),
       workerEligibility: unknown("per_intent_state_cutoff_generation_financial_and_expiry_checks_required"),

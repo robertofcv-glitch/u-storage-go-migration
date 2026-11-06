@@ -36,7 +36,7 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
     controlledRecipient: null, roundTripVerified: false, generalReleaseApproved: false, reason: "production_only_paused",
     ownerCanConfigure: false, shared: false, storeReady: false,
   };
-  const readiness = emailDeliveryReadiness({ environment: "development", migrationBlocked: true,
+  const readiness = emailDeliveryReadiness({ environment: "development", outboundPaused: true,
     providerActivationAllowed: false, mailbox: status, binding: "production-only-paused", invitationOnlyConfigured: false });
   try {
     for (const actor of ["root", "content", "inbox", "settings"]) {
@@ -59,11 +59,11 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
           if (p === "/api/admin/communication-workspace") return route.fulfill({ json: {
             paths: EMAIL_DELIVERY_PATHS, templates: [], triggers: [],
             editorial: Object.fromEntries(editorialKeys.map(key => [key, defaultEditorial])),
-            availability: { ready: false, reason: "migration_safeguards" },
+            availability: { ready: false, reason: "outbound_paused" },
           } });
           if (p === "/api/admin/email-config") return route.fulfill({ json: { functionalEmailsEnabled: true, transactionalEmailsEnabled: false, marketingEmailsEnabled: false } });
-          if (p === "/api/admin/service-readiness") return route.fulfill({ json: { migrationBlocked: true, services: {} } });
-          if (p === "/api/features") return route.fulfill({ json: { migrationBlocked: true, features: {} } });
+          if (p === "/api/admin/service-readiness") return route.fulfill({ json: { outboundPaused: true, services: {} } });
+          if (p === "/api/features") return route.fulfill({ json: { outboundPaused: true, features: {} } });
           if (p === "/api/admin/workspace-layout") return route.fulfill({ json: { layout: [] } });
           if (p === "/api/admin/email-stats") return route.fulfill({ json: { total: 0, sent: 0, pending: 0, failed: 0, delivered: 0, read: 0 } });
           if (p === "/api/admin/email-delivery-inventory") return route.fulfill({ status: 503, json: { message: "Synthetic unavailable" } });

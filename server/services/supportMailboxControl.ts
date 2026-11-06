@@ -4,7 +4,7 @@ import { pool as businessPool } from "../db";
 import { inboxPool as pool, sharedMailboxKey, inspectSupportStore, supportStoreError, inboxProviderActivationAllowed, assertInboxProviderActivationAllowed } from "./supportInboxStore";
 import type { PoolClient } from "pg";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, emailAddress, type MailboxStatus, type SwitchPreview } from "@shared/emailInbox";
-import { migrationMode } from "../migrationSafety";
+import { migrationModeEnabled } from "../migrationSafety";
 import { fingerprint } from "./durableDelivery";
 import { activeMailbox, sharedContentMailbox, auditInbox, inboxEnvironment, mailboxKey, mailboxTransaction, requireMailbox, ensureSharedMailbox } from "./supportInboxRepository";
 import { gmailProvider, InboxError, verifyBoundProvider, type GmailProvider } from "./supportGmailProvider";
@@ -52,7 +52,7 @@ export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxS
     shared: process.env.SUPPORT_INBOX_STORE_MODE !== "replit-production-only", storeReady: store.ready && !storeReason,
     readReady: inboxProviderActivationAllowed() && !!m?.readEnabled && !!m.verifiedAt && scopeMatches,
     // Provider acceptance is unverified until the approved round-trip.
-    sendReady: inboxProviderActivationAllowed() && !!m?.sendEnabled && !!m.verifiedAt && !migrationMode && scopeMatches,
+    sendReady: inboxProviderActivationAllowed() && !!m?.sendEnabled && !!m.verifiedAt && !migrationModeEnabled() && scopeMatches,
     identityVerified: !!m?.verifiedAt, readEnabled: m?.readEnabled ?? false, sendEnabled: m?.sendEnabled ?? false,
     cutoff: m?.cutoff.toISOString() ?? content?.cutoff.toISOString() ?? null, labelId: m?.labelId ?? content?.labelId ?? null,
     lastSyncedAt: m?.lastSyncedAt?.toISOString() ?? null, syncError: m?.syncError ?? null,
@@ -63,7 +63,7 @@ export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxS
     generalReleaseApproved: !!m?.roundTripEvidence && !m.activationRecipient,
     reason: storeReason || (!inboxProviderActivationAllowed() ? "prelaunch_paused" : !m ? "owner_authorization_required" :
       !scopeMatches ? "shared_scope_conflict" : !m.verifiedAt ? "identity_verification_required" :
-      !m.readEnabled ? "intake_approval_required" : migrationMode ? "migration_outbound_paused" :
+      !m.readEnabled ? "intake_approval_required" : migrationModeEnabled() ? "outbound_paused" :
       !m.sendEnabled ? "sending_approval_required" : "configured_unverified_delivery"),
     ownerCanConfigure,
   };
@@ -149,7 +149,7 @@ export async function activateMailbox(input: unknown, actorId: string, provider:
   await mailboxTransaction(async (client, m) => {
     requireMailbox(m);
     if (m.generation !== p.generation || !m.verifiedAt) throw new InboxError("STALE_APPROVAL", "Verify the current mailbox generation before activation.");
-    if (p.sendEnabled && migrationMode) throw new InboxError("MIGRATION_PAUSED", "Outbound migration guard remains enabled.", 423);
+    if (p.sendEnabled && migrationModeEnabled()) throw new InboxError("MIGRATION_PAUSED", "Outgoing services are paused in this environment.", 423);
     if (p.sendEnabled && !p.controlledRecipient && !m.roundTripEvidence) throw new InboxError("CONTROLLED_RECIPIENT_REQUIRED", "An owner-approved controlled-test recipient is required.", 400);
     await ensureSharedMailbox(client, m);
     await verifyBoundProvider(m, provider);

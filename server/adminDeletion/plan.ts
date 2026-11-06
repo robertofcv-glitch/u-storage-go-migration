@@ -267,7 +267,7 @@ export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, 
       const approved = columns.has("crm_release_approvals.outbox_id")
         ? "(t.status IN ('pending','dry_run') AND EXISTS(SELECT 1 FROM public.crm_release_approvals a WHERE a.outbox_id=t.id AND NOT a.revoked))"
         : "false";
-      const n = await stats("public", "crm_outbox", `quote_id=$1 AND (t.status IS NULL OR t.status NOT IN ('pending','held','dry_run','sent','failed') OR ${retrying} OR ${approved})`);
+      const n = await stats("public", "crm_outbox", `quote_id=$1 AND (t.status IS NULL OR t.status NOT IN ('pending','held','dry_run','sent','failed','retired') OR ${retrying} OR ${approved})`);
       if (n) blockers.unshift({ code: "DELIVERY_REQUIRES_REVIEW", table: "crm_outbox", count: n });
     } else if (columns.has("crm_outbox.quote_id")) {
       const n = await stats("public", "crm_outbox", "quote_id=$1");

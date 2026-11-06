@@ -1,5 +1,6 @@
 import Twilio from 'twilio';
 import { assertOutboundAllowed } from '../migrationSafety';
+import { serviceReasonText } from '@shared/serviceReadiness';
 import { storage } from '../storage';
 import { getServiceReadiness } from './serviceReadiness';
 import { deliverTwilioMessage } from './providerTransports';
@@ -213,10 +214,9 @@ export async function checkConnectionStatus(): Promise<WhatsappConnectionStatus>
   const readiness = (await getServiceReadiness()).services.whatsapp;
   const config = await storage.getWhatsappConfig();
   return {
-    isConnected: false, whatsappNumber: config?.whatsappNumber || null,
+    isConnected: readiness.available, whatsappNumber: config?.whatsappNumber || null,
     accountSid: null, connectionStatus: readiness.reason, lastChecked: null,
-    error: readiness.migrationBlocked ? "WhatsApp sending is paused during migration; provider approval is unverified."
-      : "WhatsApp credentials, sender and template approvals require verification.",
+    error: readiness.available ? undefined : serviceReasonText(readiness.reason, false),
   };
 }
 

@@ -46,10 +46,10 @@ function fixture(options: { blocked?: boolean; configured?: boolean; failure?: b
   return { process, entries, counts: () => ({ deliveries, updates, reads }) };
 }
 
-test("CRM migration block does not read or mutate even restored/synthetic queues", async () => {
+test("CRM outbound pause does not read or mutate even restored/synthetic queues", async () => {
   const f = fixture({ blocked: true });
-  await assert.rejects(f.process(), /disabled/);
-  await assert.rejects(f.process(), /disabled/);
+  await assert.rejects(f.process(), /paused/);
+  await assert.rejects(f.process(), /paused/);
   assert.deepEqual(f.counts(), { deliveries: 0, updates: 0, reads: 0 });
 });
 

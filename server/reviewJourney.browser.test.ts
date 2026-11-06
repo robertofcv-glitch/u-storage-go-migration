@@ -80,7 +80,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
     if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [] } });
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
-    if (p === "/api/features") return route.fulfill({ json: { features: {}, migrationBlocked: true } });
+    if (p === "/api/features") return route.fulfill({ json: { features: {}, outboundPaused: true } });
     return route.fulfill({ json: [] });
   });
   try {

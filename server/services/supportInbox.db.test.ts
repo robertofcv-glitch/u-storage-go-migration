@@ -325,6 +325,34 @@ test("automated send, customer reply and human reply share provider identity; na
   assert.equal(status.generalReleaseApproved, false);
   assert.equal(status.controlledRecipient, customer);
 });
+test("outgoing services live: verified mailbox reports email ready and a new email to the test recipient sends through the injected provider", async () => {
+  const { emailService, notificationsService } = await import("./serviceReadiness");
+  const { migrationModeEnabled } = await import("../migrationSafety");
+  assert.equal(migrationModeEnabled(), false);
+  const status = await mailboxStatus();
+  const email = emailService(status, "present");
+  assert.equal(email.state, "ready");
+  assert.equal(email.reason, "email_controlled_recipient");
+  // Notifications stay behind the separate general release while test-only.
+  assert.equal(notificationsService(email, status).state, "needs_setup");
+  const p = new FakeGmail();
+  const input = { body: "Owner self-test", to: [customer], subject: "Prueba de envío", attachments: [] };
+  const sent = await sendStaffEmail(input, "fixture-owner-self-test", staffId, undefined, p);
+  assert.equal(sent.state, "accepted");
+  assert.equal(p.sends.length, 1);
+  const parsed = await simpleParser(Buffer.from(p.sends[0].raw, "base64url"));
+  assert.equal(parsed.from?.value[0].address, SUPPORT_MAILBOX);
+  assert.equal((parsed.to as any)?.value[0].address, customer);
+  // Duplicate protection still holds with outgoing services live.
+  const repeat = await sendStaffEmail(input, "fixture-owner-self-test", staffId, undefined, p);
+  assert.equal(repeat.id, sent.id); assert.equal(p.sends.length, 1);
+  // Turning sending off is reported plainly as turned off, not as a failure.
+  await pool.query("UPDATE support_mailboxes SET send_enabled=false");
+  const off = emailService(await mailboxStatus(), "present");
+  assert.equal(off.state, "turned_off");
+  assert.equal(off.reason, "sending_approval_required");
+});
+
 test("recipient preview uses customer Reply-To, excludes self and checks changes; private notes never enter raw MIME", async () => {
   const p = new FakeGmail(); p.add("replyto", { replyTo: customer });
   const ticket = await importedTicket(p);

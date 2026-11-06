@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pool } from "../db";
-import { migrationMode } from "../migrationSafety";
+import { migrationModeEnabled } from "../migrationSafety";
 import { logEvent } from "../privateLogging";
 
 const activeRuns = new Set<Promise<unknown>>();
@@ -70,7 +70,7 @@ async function runExclusiveWorker<T>(name: string, run: () => Promise<T>) {
 export async function invokeWorker(header: string | undefined) {
   if (!workerAuthorized(header)) return { status: 401, state: "unauthorized" };
   if (shuttingDown) return { status: 503, state: "shutting_down" };
-  if (migrationMode || process.env.CRM_WORKER_APPROVED !== "true") return { status: 423, state: "approval_required" };
+  if (migrationModeEnabled() || process.env.CRM_WORKER_APPROVED !== "true") return { status: 423, state: "approval_required" };
   const { processCrmOutbox } = await import("./salesforceService");
   return { status: 200, ...(await processCrmOutbox()) };
 }

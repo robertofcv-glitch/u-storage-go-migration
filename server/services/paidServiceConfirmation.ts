@@ -3,7 +3,7 @@ import { requireSpanish, SpanishContentError } from "./communicationLanguage";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { operationalServices, quotes, quotePaymentReceipts, serviceConfirmations, quoteCancellations } from "@shared/schema";
-import { migrationMode } from "../migrationSafety";
+import { migrationModeEnabled } from "../migrationSafety";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { DefinitiveRejection } from "./durableDelivery";
@@ -16,7 +16,7 @@ import { loadEditorial, editorialText } from "./communicationEditorial";
 
 type Release = { ready: boolean; generation?: number | null; cutoff?: string | null; environment?: string };
 export async function confirmationRelease(): Promise<Release> {
-  if (migrationMode) return { ready: false };
+  if (migrationModeEnabled()) return { ready: false };
   try {
     const m = await mailboxStatus();
     return { ready: m.sendReady && m.generalReleaseApproved && !m.controlledRecipient && m.transactionalPolicy === "allow",
@@ -186,7 +186,7 @@ export async function processServiceConfirmations(send: Sender = sender,
   // Existing-platform deployments can send newly approved intents too. Migration
   // stays inert; release/pause checks precede even recovery writes. Each dispatch
   // still verifies the intent's frozen release scope and current paid service.
-  if (migrationMode || !(await availability()).ready) return;
+  if (migrationModeEnabled() || !(await availability()).ready) return;
   await recoverInterruptedServiceConfirmationClaims();
   const rows = await db.select().from(serviceConfirmations).where(inArray(serviceConfirmations.status, ["pending"])).limit(10);
   for (const row of rows) await dispatchServiceConfirmation(row.quoteId, send, availability);

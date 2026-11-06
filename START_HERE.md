@@ -14,13 +14,15 @@ guards on sent offers and payment evidence — not by forcing the connection
 read-only. `FRESH_LAUNCH_MODE` stays off in production and
 `CLERK_ACCOUNT_MODE=existing-platform` stays on.
 
-`MIGRATION_MODE=true` now only pauses **outgoing** services: email, WhatsApp,
-payments (Stripe/Toku), CRM and background delivery workers. It does not block
-saving. Turning it off is a separate, owner-approved step.
+**Outgoing services are live** (since 2026-11-06). Migration mode is no longer
+set for the published site, so email, payments and messaging are not blocked
+platform-wide. Each service still needs its own setup and approvals, and anything
+queued before the switch was marked retired (kept, never sent). See
+[Live outgoing services](#live-outgoing-services-owner-check) below.
 
 Startup still does not seed, reimport or run migrations. Background workers
-(CRM outbox, Toku, collection expiry, pre-quote notifications, worker runs) stay
-behind migration mode and their own approval settings.
+(CRM outbox, Toku, collection expiry, pre-quote notifications, worker runs) still
+need their own approval settings.
 
 The separate quote, account, city-pricing, blog-removal and page-view writers
 are unchanged and keep working.
@@ -45,6 +47,25 @@ Republish, sign in as an administrator and try, in the browser:
 
 If a save shows "the database is temporarily not accepting changes", that is a
 genuine database outage, not a platform setting; retry later.
+
+## Live outgoing services (owner check)
+
+No queries needed:
+
+1. **Republish** the site.
+2. Sign in as an administrator and open **System → Communication settings**
+   (`/admin/dashboard/communication-settings`). The service status card lists
+   Email (Gmail), automatic notifications, WhatsApp, Payments (Stripe),
+   Payments (Toku), CRM (Salesforce) and Audio, each as **Ready**, **Needs setup** or
+   **Turned off**, with a plain reason. There is no "migration mode" banner.
+3. Open the **Support inbox** (`/admin/dashboard/inbox`), start a **new email**
+   to your own address and send it.
+4. Confirm it arrives in your mailbox. If the inbox says sending needs setup,
+   the status card explains which step (mailbox verification or release) is missing.
+
+Expected "Needs setup" until you configure them: WhatsApp (Twilio), Salesforce,
+Toku, and Stripe if the saved profile's keys fail the read-only check or are
+sandbox keys. Those actions refuse with a clear message; nothing is charged or sent.
 
 ## Start here
 

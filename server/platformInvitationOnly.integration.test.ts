@@ -127,7 +127,7 @@ test("approved production invitation delivery works while every general outbound
       assert.equal(sends, 1);
     });
     await t.test("general email, other providers, database writes and old queues remain paused", async () => {
-      for (const service of ["Email", "CRM", "Payments", "WhatsApp"]) assert.throws(() => assertOutboundAllowed(service), /disabled/);
+      for (const service of ["Email", "CRM", "Payments", "WhatsApp"]) assert.throws(() => assertOutboundAllowed(service), /paused/);
       await assert.rejects(pool.query("UPDATE users SET full_name=full_name"), { code: "25006" });
       await assert.rejects(sendAutomatedSupportEmail("someone@example.test", "Not an invitation", "<p>Blocked</p>",
         undefined, "unrelated-automation", { policy: "transactional" }, provider));

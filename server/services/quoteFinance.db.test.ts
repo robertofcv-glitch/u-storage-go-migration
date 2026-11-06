@@ -867,3 +867,83 @@ test("interrupted claims need review and cancellation before dispatch suppresses
   assert.equal(calls, 0);
   assert.equal((await getPaidHandoff(cancelled.q.id)).confirmation?.status, "suppressed");
 });
+test("go-live retirement marks pre-switch queued outbound work retired; it never sends, duplicates stay protected and reruns change nothing", async () => {
+  const { retirePreSwitchOutbound, RETIREMENT_REASON } = await import("./outboundRetirement");
+  const { retryCrmOutboxEntry } = await import("./salesforceService");
+  const { storage } = await import("../storage");
+  const { initializePreQuoteNotifications } = await import("./preQuoteNotificationSchema");
+  const { processPreQuoteNotifications } = await import("./preQuoteNotifications");
+  await initializePreQuoteNotifications();
+  const pending = await pendingConfirmationFixture();
+  const failed = await pendingConfirmationFixture();
+  await dispatchServiceConfirmation(failed.q.id, async () => { throw new DefinitiveRejection(); }, async () => syntheticRelease);
+  const accepted = await pendingConfirmationFixture();
+  await dispatchServiceConfirmation(accepted.q.id, async () => ({ id: "accepted-before-switch", state: "accepted" }), async () => syntheticRelease);
+  const crm = async (status: string) => (await pool.query(`INSERT INTO crm_outbox(partner,quote_id,payload,status)
+    VALUES('u-storage',$1,'{}'::jsonb,$2) RETURNING id`, [pending.q.id, status])).rows[0].id as string;
+  const crmPending = await crm("pending"), crmDryRun = await crm("dry_run"), crmSent = await crm("sent");
+  // A quote whose only CRM entry is unsent: retirement must make it terminal.
+  await pool.query(`INSERT INTO crm_outbox(partner,quote_id,payload,status) VALUES('u-storage',$1,'{}'::jsonb,'pending')`, [failed.q.id]);
+  const notice = async (quoteId: string, state: string) => pool.query(`INSERT INTO pre_quote_notifications(id,quote_id,channel,state,payload,expires_at)
+    VALUES($1,$2,'email',$3,'{}'::jsonb,now()+interval '1 day')`, [`retire-${state}-${quoteId}`, quoteId, state]);
+  await notice(pending.q.id, "pending"); await notice(failed.q.id, "review");
+
+  // Everything above was created before this synthetic switch moment.
+  const switchAt = new Date(Date.now() + 60_000);
+  const first = await retirePreSwitchOutbound({ switchAt });
+  assert.ok(first.service_confirmations >= 2 && first.crm_outbox >= 2 && first.pre_quote_notifications >= 1);
+  const confirmation = async (quoteId: string) => (await pool.query("SELECT status,safe_error FROM service_confirmations WHERE quote_id=$1", [quoteId])).rows[0];
+  assert.equal((await confirmation(pending.q.id)).status, "retired");
+  assert.equal((await confirmation(failed.q.id)).safe_error, `${RETIREMENT_REASON} (was failed)`);
+  assert.equal((await confirmation(accepted.q.id)).status, "provider_accepted");
+  const crmRow = async (id: string) => (await pool.query("SELECT status,last_error FROM crm_outbox WHERE id=$1", [id])).rows[0];
+  assert.deepEqual(await crmRow(crmPending), { status: "retired", last_error: `${RETIREMENT_REASON} (was pending)` });
+  assert.equal((await crmRow(crmDryRun)).status, "retired");
+  assert.equal((await crmRow(crmSent)).status, "sent");
+  const noticeState = async (quoteId: string) => (await pool.query("SELECT state FROM pre_quote_notifications WHERE quote_id=$1", [quoteId])).rows[0].state;
+  assert.equal(await noticeState(pending.q.id), "retired");
+  assert.equal(await noticeState(failed.q.id), "review", "uncertain sends stay in review");
+  const noticeAudit = (await pool.query(`SELECT action, actor_role, details FROM activity_logs
+    WHERE entity_type='pre_quote_notification' AND entity_id=$1`, [`retire-pending-${pending.q.id}`])).rows;
+  assert.equal(noticeAudit.length, 1, "the retirement reason is recorded once");
+  assert.equal(noticeAudit[0].action, "outbound.retired");
+  assert.equal(noticeAudit[0].details.reason, RETIREMENT_REASON);
+  assert.equal(noticeAudit[0].details.previousState, "pending");
+  assert.deepEqual((await pool.query("SELECT payload FROM pre_quote_notifications WHERE quote_id=$1", [pending.q.id])).rows[0].payload, {},
+    "the frozen message snapshot is unchanged");
+
+  const prior = process.env.MIGRATION_MODE;
+  process.env.MIGRATION_MODE = "false";
+  try {
+    const neverSend = async () => { throw new Error("retired work must never send"); };
+    await processServiceConfirmations(neverSend, async () => syntheticRelease);
+    await dispatchServiceConfirmation(pending.q.id, neverSend, async () => syntheticRelease);
+    await assert.rejects(retryServiceConfirmation(failed.q.id), /Only an explicitly failed/);
+    assert.equal((await confirmation(pending.q.id)).status, "retired");
+    assert.deepEqual(await retryCrmOutboxEntry(crmPending), { retired: true });
+    assert.deepEqual(await retryCrmOutboxEntry(crmSent), { alreadySent: true });
+    assert.ok(!(await storage.getDeliverableCrmOutboxEntries(100, true)).some(row => [crmPending, crmDryRun].includes(row.id)));
+    const output = await processPreQuoteNotifications(neverSend, async () => ({ state: "ready" as const, reason: "synthetic" }));
+    assert.equal(output.processed, 0);
+    // Duplicate protection survives the switch: an accepted confirmation is not resent.
+    await dispatchServiceConfirmation(accepted.q.id, neverSend, async () => syntheticRelease);
+    // Later edits or storage acceptance of a retired historical lead never re-create deliverable CRM work.
+    const { enqueueCrmLead } = await import("./salesforceService");
+    for (const quoteId of [failed.q.id, pending.q.id]) {
+      const crmRowsBefore = (await pool.query("SELECT id,status FROM crm_outbox WHERE quote_id=$1 ORDER BY id", [quoteId])).rows;
+      assert.ok(crmRowsBefore.some(row => row.status === "retired"));
+      const historicalLead = { ...(await storage.getQuote(quoteId))!, partner: "u-storage" };
+      await enqueueCrmLead(historicalLead as any, "lead.updated");
+      await enqueueCrmLead(historicalLead as any, "storage.accepted");
+      assert.deepEqual((await pool.query("SELECT id,status FROM crm_outbox WHERE quote_id=$1 ORDER BY id", [quoteId])).rows, crmRowsBefore,
+        "no new deliverable CRM entry for a retired historical lead");
+    }
+  } finally { process.env.MIGRATION_MODE = prior; }
+
+  assert.deepEqual(await retirePreSwitchOutbound({ switchAt }), { crm_outbox: 0, pre_quote_notifications: 0, service_confirmations: 0 });
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM activity_logs WHERE entity_type='pre_quote_notification'
+    AND entity_id=$1`, [`retire-pending-${pending.q.id}`])).rows[0].n, 1, "reruns add no duplicate audit entries");
+  const after = await pendingConfirmationFixture();
+  await retirePreSwitchOutbound({ switchAt: new Date(Date.now() - 24 * 60 * 60_000) });
+  assert.equal((await confirmation(after.q.id)).status, "pending", "work created after the switch is untouched");
+});

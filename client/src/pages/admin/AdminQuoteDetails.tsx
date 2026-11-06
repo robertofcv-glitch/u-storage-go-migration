@@ -29,7 +29,7 @@ import { es, enUS } from "date-fns/locale";
 import { useLocation, useRoute } from "wouter";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { PublicFeatureNotice, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
+import { PublicFeatureNotice, featureReady, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 import {
   Dialog,
   DialogContent,
@@ -321,10 +321,7 @@ function ManagedQuoteDetails() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { data: publicFeatures, isLoading: crmFeatureLoading, isError: crmFeatureError } = usePublicFeatures();
-  const crmReady = !crmFeatureLoading && !crmFeatureError
-    && publicFeatures?.features?.crm?.available === true
-    && publicFeatures?.features?.crm?.reason !== "configured_unverified"
-    && publicFeatures?.migrationBlocked === false;
+  const crmReady = !crmFeatureLoading && !crmFeatureError && featureReady(publicFeatures, "crm");
   const [selectedClient, setSelectedClient] = useState<string>('');
   const [reassignDialogOpen, setReassignDialogOpen] = useState(false);
   const [sendingPdf, setSendingPdf] = useState(false);
@@ -2065,7 +2062,7 @@ function ManagedQuoteDetails() {
             </CardHeader>
             <CardContent>
               <div className="mb-4">
-                <PublicFeatureNotice feature="crm" />
+                <PublicFeatureNotice feature="crm" staff />
               </div>
               <div className="space-y-3">
                 {crmOutboxData!.entries.map((entry) => {
@@ -2074,6 +2071,7 @@ function ManagedQuoteDetails() {
                     pending: { label: 'Pending', labelEs: 'Pendiente', className: 'bg-amber-100 text-amber-800 border-amber-200' },
                     dry_run: { label: 'Dry run (awaiting credentials)', labelEs: 'Simulación (esperando credenciales)', className: 'bg-blue-100 text-blue-800 border-blue-200' },
                     failed: { label: 'Failed', labelEs: 'Fallido', className: 'bg-red-100 text-red-800 border-red-200' },
+                    retired: { label: 'Retired at go-live (not sent)', labelEs: 'Retirado al salir en vivo (no enviado)', className: 'bg-gray-100 text-gray-700 border-gray-200' },
                   };
                   const cfg = statusConfig[entry.status] || statusConfig.pending;
                   return (
@@ -2102,7 +2100,7 @@ function ManagedQuoteDetails() {
                             </p>
                           )}
                           {entry.lastError && (
-                            <p className="text-xs text-red-600" data-testid={`text-crm-error-${entry.id}`}>
+                            <p className={`text-xs ${entry.status === 'retired' ? 'text-muted-foreground' : 'text-red-600'}`} data-testid={`text-crm-error-${entry.id}`}>
                               {entry.lastError}
                             </p>
                           )}

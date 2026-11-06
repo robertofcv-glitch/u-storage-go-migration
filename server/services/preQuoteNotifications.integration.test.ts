@@ -81,7 +81,7 @@ test("durable pre-quote receipts: immutable snapshots, safe dispatch, pauses and
     await t.test("paused receipts remain held and have one immutable snapshot per quote/channel", async () => {
       const row = await quote();
       const details = { inventory: [{ itemName: "Original chair", quantity: 3 }], services: [{ name: "Original service", nameEs: "Servicio original" }] };
-      await db.transaction(tx => enqueuePreQuoteReceipts(tx, { ...row, clientNotes: "Original customer notes" }, "es", { state: "paused", reason: "migration_safeguards" }, details));
+      await db.transaction(tx => enqueuePreQuoteReceipts(tx, { ...row, clientNotes: "Original customer notes" }, "es", { state: "paused", reason: "outbound_paused" }, details));
       await db.transaction(async tx => enqueuePreQuoteReceipts(tx, { ...row, contactEmail: "changed@example.test" }, "en", await ready()));
       const result = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.quoteId, row.id));
       assert.equal(result.length, 2);

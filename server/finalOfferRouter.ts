@@ -93,7 +93,7 @@ export function registerFinalOfferRouter() {
   }
   r.get("/admin/quotes/:quoteId/final-offers/:offerId/share", ...admin, async (req, res) => {
     try {
-      if (runtimeGate()) throw new FinalOfferError("Sharing live references is disabled in simulation/migration mode");
+      if (runtimeGate()) throw new FinalOfferError("Toku payments need setup (or outgoing services are paused); live payment links cannot be shared yet. Nothing was sent.", 423);
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new FinalOfferError("Quote not found", 404);
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);

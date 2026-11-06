@@ -58,7 +58,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
       };
       else if (p === "/api/admin/workspace-layout") data = { layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT };
       else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
-      else if (p === "/api/features") data = { migrationBlocked: true, features: {} };
+      else if (p === "/api/features") data = { outboundPaused: true, features: {} };
       else if (p === "/api/admin/quotes") data = { quotes: [] };
       else if (p === "/api/admin/quotes/my-sales-results") return route.fulfill({ status: 503, json: { message: "Synthetic results unavailable" } });
       else if (p === "/api/admin/quotes/eligible-owners") data = { teamMembers: [] };

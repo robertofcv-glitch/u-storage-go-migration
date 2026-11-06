@@ -70,7 +70,6 @@ export default function AdminPayments() {
   const queryClient = useQueryClient();
   const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
   const featureMetadataReady = !featureLoading && !featureError
-    && publicFeatures?.migrationBlocked === false
     && typeof publicFeatures?.features?.payments?.available === "boolean";
   const requireFeatureMetadata = () => {
     if (!featureMetadataReady) {
@@ -210,7 +209,8 @@ export default function AdminPayments() {
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
       <div className="flex flex-col gap-6">
-        <PublicFeatureNotice feature="payments" />
+        <PublicFeatureNotice feature="payments" staff />
+        <PublicFeatureNotice feature="toku" staff />
         <MoverFinanceAccess />
         <TokuPayments lang={lang} />
         <Card className="border-2 border-primary/20 bg-gradient-to-r from-primary/5 to-transparent">

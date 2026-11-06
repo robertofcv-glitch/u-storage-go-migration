@@ -1,5 +1,25 @@
 # Email delivery inventory and V1 handoff
 
+## Live outgoing update (2026-11-06)
+
+Outgoing services are now live: `MIGRATION_MODE` was removed from shared and
+production configuration (the original site is retired). Email sending is no
+longer paused platform-wide, but every path below still needs the support
+mailbox's own verification and release, plus its per-message authorization.
+The readiness field formerly named `migrationBlocked` is now `outboundPaused`
+(and the inbox reason `outbound_paused`); it is only true in preview/tests.
+
+Queued email work created before **2026-11-06T04:30Z** is not sent after the
+switch: pending pre-quote receipts and pending/failed paid confirmations are
+marked `retired` with a reason (kept, not deleted); support email operations,
+held, review and uncertain records stay protected by their existing scope,
+generation and review rules. No catch-up sends are made. Owner check: republish,
+open Communication settings, send one email to yourself from the Support inbox,
+confirm it arrives (see `docs/service-connections.md`).
+
+The audit sections below are retained as the historical record of the
+pre-switch review; references to migration pauses describe that period.
+
 ## Audit boundary and observed evidence
 
 This is a delivery-path audit, not an activation. The owner reports the platform
@@ -111,7 +131,7 @@ renderers. Custom keys are preserved and discovered at read time.
 | Storage | Current binding/schema/privilege metadata | A production support write/commit; existing production inbox verification owns this |
 | Mailbox identity | Stored current verification flag | Fresh provider profile and current connector binding; not probed here |
 | Intake | Stored read enablement and scope gates | Actual sync/receipt and routing; no mailbox fetch performed |
-| Sending | Stored send gates, migration and provider-activation gates | Controlled recipient approval, current-generation scope, actual send |
+| Sending | Stored send gates, outbound pause (preview/tests only) and provider-activation gates | Controlled recipient approval, current-generation scope, actual send |
 | Transactional release | General release, no controlled recipient, allow policy | Per-message authority, frozen release/cutoff and current facts |
 | Workers | An implemented path is documented | Actual published scheduler activity and per-intent eligibility are unknown here |
 | Invitation-only | Presence of capability configuration | Valid trusted origin, matching binding and specific approved invitation; never infer it from general mailbox status |

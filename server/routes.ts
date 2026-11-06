@@ -31,8 +31,9 @@ import { spanishAncillaryContent, translateAncillaryContent } from "./services/a
 import { reorderAncillaryConfigurations } from "./services/ancillaryServices";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
-import { migrationMode, isMigrationBlockedAction } from "./migrationSafety";
-import { audioConfigured, getServiceReadiness } from "./services/serviceReadiness";
+import { migrationModeEnabled, isMigrationBlockedAction, outboundPausedMessage, whenOutboundReleased } from "./migrationSafety";
+import { audioConfigured, getServiceReadiness, requireServiceReady } from "./services/serviceReadiness";
+import { retirePreSwitchOutboundOnStartup } from "./services/outboundRetirement";
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
 import { initializeQuotePersistence } from "./quotePersistenceRepair";
@@ -312,13 +313,17 @@ export async function registerRoutes(
   // Seed database on startup
   // Launch configuration is imported once; startup must never reseed it.
 
+  // Retire anything queued before outgoing services went live, before any worker
+  // starts. Fail-closed: outbound stays held until retirement commits.
+  await retirePreSwitchOutboundOnStartup();
   // Start CRM outbox worker (Salesforce lead mirroring for partner leads)
-  if (!migrationMode) startCrmOutboxWorker();
+  whenOutboundReleased(() => { if (!migrationModeEnabled()) startCrmOutboxWorker(); });
 
-  // Restored payment profiles must not contact Stripe during migration testing.
+  // Test/emergency outbound pause only. Live production runs with it off and
+  // relies on each service's own credential, approval and release checks.
   app.use("/api", (req, res, next) => {
-    if (migrationMode && isMigrationBlockedAction(req.method, `/api${req.path}`)) {
-      return res.status(503).json({ code: "MIGRATION_PAUSED", message: "This service is paused during migration. Nothing was sent, charged or processed." });
+    if (migrationModeEnabled() && isMigrationBlockedAction(req.method, `/api${req.path}`)) {
+      return res.status(503).json({ code: "MIGRATION_PAUSED", message: outboundPausedMessage() });
     }
     next();
   });
@@ -331,7 +336,7 @@ export async function registerRoutes(
   await initializeAdminDeletion();
   // Owner-approved automatic install; failure only keeps quote deletion blocked.
   if (process.env.NODE_ENV !== "test") await ensureQuoteHistoryRetention();
-  startPreQuoteNotificationWorker();
+  whenOutboundReleased(() => startPreQuoteNotificationWorker());
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);
   app.use("/api", clientWorkspaceGuard);
@@ -365,9 +370,9 @@ export async function registerRoutes(
     try {
       const readiness = await getServiceReadiness();
       res.json({
-        migrationBlocked: readiness.migrationBlocked,
-        features: Object.fromEntries(Object.entries(readiness.services).map(([id, state]) =>
-          [id, { available: state.available, reason: state.reason }])),
+        outboundPaused: readiness.outboundPaused,
+        features: Object.fromEntries(Object.entries(readiness.services).map(([id, item]) =>
+          [id, { available: item.available, state: item.state, reason: item.reason }])),
       });
     } catch {
       res.status(503).json({ code: "READINESS_UNAVAILABLE", message: "Feature availability could not be checked" });
@@ -417,10 +422,10 @@ export async function registerRoutes(
   app.use("/api", registerPartnerJobsRouter());
   app.use("/api", registerServiceOperationsRouter());
   app.use("/api", registerTokuRouter());
-  startTokuWorker();
+  whenOutboundReleased(() => startTokuWorker());
   app.use("/api", registerFinalOfferRouter());
   app.use("/api", reservationSummaryRouter());
-  if (!migrationMode) startCollectionExpiryWorker();
+  whenOutboundReleased(() => { if (!migrationModeEnabled()) startCollectionExpiryWorker(); });
   const guardAdminModule = (permission: string, prefixes: string[]) => {
     for (const prefix of prefixes) {
       // Keep the guard vocabulary tied to the shared capability contract. A
@@ -1930,7 +1935,7 @@ export async function registerRoutes(
       res.json({
         provider: 'salesforce',
         configured: state.credentials === "present",
-        mode: state.migrationBlocked ? 'migration_paused' : 'unverified',
+        mode: state.state,
         readiness: state,
         stats,
       });
@@ -1964,7 +1969,7 @@ export async function registerRoutes(
   });
 
   // Manually retry a failed/stuck outbox entry
-  app.post("/api/admin/crm/outbox/:id/retry", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/crm/outbox/:id/retry", isAuthenticated, requireAdmin, requireServiceReady("crm"), async (req: Request, res: Response) => {
     try {
       const entry = await retryCrmOutboxEntry(req.params.id);
       if (!entry) {
@@ -1972,6 +1977,9 @@ export async function registerRoutes(
       }
       if ('alreadySent' in entry) {
         return res.status(409).json({ message: "This lead was already delivered to Salesforce; retrying would create a duplicate record" });
+      }
+      if ('retired' in entry) {
+        return res.status(409).json({ code: "OUTBOUND_RETIRED", message: "This entry was created before outgoing services went live and was retired; it is kept as history and will not be sent" });
       }
       res.json({ entry });
     } catch (error: any) {
@@ -1981,7 +1989,7 @@ export async function registerRoutes(
   });
 
   // Manually trigger the outbox worker (process everything deliverable now)
-  app.post("/api/admin/crm/outbox/process", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/crm/outbox/process", isAuthenticated, requireAdmin, requireServiceReady("crm"), async (req: Request, res: Response) => {
     try {
       const result = await processCrmOutbox();
       res.json(result);
@@ -9689,7 +9697,7 @@ Return the response as JSON with this exact format:
   });
 
   // Manual send email template to audience
-  app.post("/api/admin/email-templates/send-manual", requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/email-templates/send-manual", requireAdmin, requireServiceReady("email"), async (req: Request, res: Response) => {
     try {
       const { templateId, audience } = req.body;
       
@@ -12595,7 +12603,7 @@ Respond in JSON format:
     }
   });
 
-  app.post("/api/admin/whatsapp/send", requireAdmin, requireAdminPermission('canManageSettings'), async (req: Request, res: Response) => {
+  app.post("/api/admin/whatsapp/send", requireAdmin, requireAdminPermission('canManageSettings'), requireServiceReady("whatsapp"), async (req: Request, res: Response) => {
     try {
       const { to, body, templateName, templateParams } = req.body;
 
@@ -12827,7 +12835,7 @@ Respond in JSON format:
   });
 
   // Send a reply message
-  app.post("/api/admin/whatsapp/conversations/:id/reply", requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/whatsapp/conversations/:id/reply", requireAdmin, requireServiceReady("whatsapp"), async (req: Request, res: Response) => {
     try {
       const { body: messageBody } = req.body;
       if (!messageBody || !messageBody.trim()) {

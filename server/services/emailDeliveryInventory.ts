@@ -5,7 +5,7 @@ import { emailDeliveryInventory } from "@shared/emailDeliveryInventory";
 import { emailDeliveryReadiness } from "@shared/emailDeliveryReadiness";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sharedStoreBinding, inboxProviderActivationAllowed } from "./supportInboxStore";
-import { migrationMode } from "../migrationSafety";
+import { migrationModeEnabled } from "../migrationSafety";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 
 /** Explicit projections: no bodies, recipients, tokens, provider calls or writes.
@@ -46,7 +46,7 @@ export async function getCommunicationReadiness() {
   try { mailbox = await mailboxStatus(); } catch { /* Unknown, not healthy. */ }
   return emailDeliveryReadiness({
       environment: process.env.NODE_ENV === "production" ? "production" : "development",
-      binding: sharedStoreBinding(), migrationBlocked: migrationMode,
+      binding: sharedStoreBinding(), outboundPaused: migrationModeEnabled(),
       providerActivationAllowed: inboxProviderActivationAllowed(), mailbox,
       invitationOnlyConfigured: process.env.NODE_ENV === "production" &&
         process.env.ADMIN_INVITATION_EMAIL_ENABLED === "true" &&

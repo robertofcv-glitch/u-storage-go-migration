@@ -28,6 +28,7 @@ import { isValidTimezone } from "@shared/timezone";
 import { createHash, randomUUID } from "node:crypto";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { configuredAppointmentCity } from "./cityAppointments";
+import { migrationModeEnabled } from "../migrationSafety";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -747,7 +748,7 @@ export async function expireCollections(now = new Date(), actorId = "system") {
 let expiryWorkerStarted = false;
 let expiryWorkerRunning = false;
 export function startCollectionExpiryWorker(intervalMs = 60_000) {
-  if (process.env.MIGRATION_MODE === "true" || process.env.COLLECTION_EXPIRY_APPROVED !== "true") return;
+  if (migrationModeEnabled() || process.env.COLLECTION_EXPIRY_APPROVED !== "true") return;
   if (expiryWorkerStarted) return;
   expiryWorkerStarted = true;
   const tick = async () => {

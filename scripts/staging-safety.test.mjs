@@ -26,7 +26,8 @@ test("post-merge never invokes custom DDL during migration isolation or producti
 });
 
 test("direct migration command fails before any database access in guarded modes", () => {
-  for (const guarded of [{ MIGRATION_MODE: "true" }, { NODE_ENV: "production" }, { REPLIT_DEPLOYMENT: "1" }]) {
+  // An empty environment (outgoing services live, no explicit DDL approval) is guarded too.
+  for (const guarded of [{ MIGRATION_MODE: "true" }, { NODE_ENV: "production" }, { REPLIT_DEPLOYMENT: "1" }, {}]) {
     const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/run-migrations.ts"], {
       env: { ...baseEnv, ...guarded }, encoding: "utf8",
     });
@@ -36,13 +37,14 @@ test("direct migration command fails before any database access in guarded modes
   }
 });
 
-test("deployment contract preserves autoscale, migration mode and independent recovery gate", () => {
+test("deployment contract preserves autoscale, live outgoing services and independent recovery gate", () => {
   const config = readFileSync(".replit", "utf8");
   const deployment = config.match(/\[deployment\]([\s\S]*?)(?=\n\[)/)?.[1];
   assert.match(deployment, /deploymentTarget = "autoscale"/);
   assert.match(deployment, /build = \["npm", "run", "build"\]/);
   assert.match(deployment, /run = \["npm", "run", "start"\]/);
-  assert.match(config, /\[userenv\.shared\]\s+MIGRATION_MODE = "true"/);
+  // Outgoing services are live: the outbound pause is preview/test-only, never a deployed setting.
+  assert.doesNotMatch(config, /^MIGRATION_MODE\s*=/m);
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
   assert.equal(pkg.scripts.start, "NODE_ENV=production node dist/index.cjs");
   assert.equal(pkg.scripts["start:safety-gate"], "node scripts/migration-gate.mjs");
