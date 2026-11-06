@@ -94,3 +94,4 @@
 - [Communication editorial authority](communication-editorial-boundary.md) — inventory-backed content edits cannot install automations, authorize sending or rewrite prepared commercial evidence.
 - [Live saving policy](live-saving-policy.md) — owner decision: general DB connection saves normally; roles govern changes.
 - [Outbound go-live](outbound-go-live.md) — production outbound is live; global pause is preview/test-only; pre-switch work is retired fail-closed and terminal.
+- [SQL helper production parity](sql-helper-production-parity.md) — fixtures install SQL functions the live DB lacks; Publish never installs functions; guard with to_regprocedure.

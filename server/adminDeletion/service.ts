@@ -75,7 +75,18 @@ export class AdminDeletionService {
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL lock_timeout='3s'");
-      await client.query("SELECT platform_lock_authority($1,$2,$3)", [actor.id, actor.activeRole || null, ["*"]]);
+      // The SQL role-authority helper is optional on the live database: Publish
+      // does not install functions, and calling a missing one fails every
+      // deletion with SQLSTATE 42883. Use it when installed; otherwise the
+      // superadmin check below runs under the share locks on the actor's
+      // account, roles and role definitions taken here.
+      const { rows: [authority] } = await client.query(
+        "SELECT to_regprocedure('public.platform_lock_authority(text,text,text[])') IS NOT NULL AS installed");
+      if (authority?.installed) {
+        await client.query("SELECT platform_lock_authority($1,$2,$3::text[])", [actor.id, actor.activeRole || null, ["*"]]);
+      } else {
+        await client.query("SELECT set_config('app.platform_role',$1,true)", [actor.activeRole || ""]);
+      }
       await client.query("SELECT id FROM users WHERE id=$1 FOR SHARE", [actor.id]);
       await client.query("SELECT id FROM admin_permissions WHERE user_id=$1 FOR SHARE", [actor.id]);
       await client.query("SELECT id FROM user_roles WHERE user_id=$1 FOR SHARE", [actor.id]);

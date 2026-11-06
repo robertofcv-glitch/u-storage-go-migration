@@ -67,7 +67,7 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
     await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
     await db.execute(sql.raw(await readFile("migrations/0076_retained_quote_references.sql", "utf8")));
     for (const id of ["sa", "other-sa", "ordinary-admin", "client", "inactive-sa", "target"]) await newUser(id);
-    await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('sa','admin'),('other-sa','super_admin'),('ordinary-admin','admin'),('client','client'),('inactive-sa','admin'),('target','client')`);
+    await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('sa','super_admin'),('other-sa','super_admin'),('ordinary-admin','admin'),('client','client'),('inactive-sa','super_admin'),('target','client')`);
     await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin,can_manage_admins)
       VALUES ('sa',true,true),('ordinary-admin',false,true),('inactive-sa',true,true)`);
     await db.execute(sql`UPDATE users SET is_active=false WHERE id='inactive-sa'`);
@@ -557,6 +557,25 @@ test("superadmin production-test deletion is confirmed, scoped, recoverable and 
       assert.equal((await remove(p)).status, 200);
       await newUser("target-again", "target@example.test");
       assert.equal(providerCalls.length, calls);
+    });
+    await t.test("live database without the SQL role-authority helper still deletes eligible quotes for the superadmin only", async () => {
+      // Publish does not install functions; the live database lacked this helper
+      // and every confirmation failed with SQLSTATE 42883 (HTTP 503).
+      await db.execute(sql`ALTER FUNCTION platform_lock_authority(text,text,text[]) RENAME TO synthetic_absent_lock_authority`);
+      try {
+        await newQuote("helper-absent");
+        await db.execute(sql`INSERT INTO quote_activity_log(id,quote_id,action_type,description,actor_id)
+          VALUES('helper-absent-activity','helper-absent','quote_submitted','Synthetic submission','sa')`);
+        const p = await preview("quotes", "helper-absent");
+        assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+        assert.equal((await remove(p, "ordinary-admin")).status, 403);
+        assert.equal((await remove(p, "inactive-sa")).status, 403);
+        const deleted = await remove(p);
+        assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+        assert.equal(Number((await db.execute(sql`SELECT count(*) n FROM quotes WHERE id='helper-absent'`)).rows[0].n), 0);
+      } finally {
+        await db.execute(sql`ALTER FUNCTION synthetic_absent_lock_authority(text,text,text[]) RENAME TO platform_lock_authority`);
+      }
     });
     await t.test("commercial schema drift does not require activating finance or general writes", async () => {
       await db.execute(sql`ALTER TABLE quote_offer_revisions DROP COLUMN snapshot`);

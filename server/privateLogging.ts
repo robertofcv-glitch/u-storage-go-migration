@@ -47,7 +47,9 @@ export function safeErrorMetadata(error: unknown, depth = 0): Record<string, str
     const value = error as Record<string, unknown>;
     const result: Record<string, string | number> = {};
     if (typeof value.name === "string" && errorTypes.has(value.name)) result.errorType = value.name;
-    if (typeof value.code === "string" && codes.has(value.code)) result.code = value.code;
+    // PostgreSQL SQLSTATE values are fixed classifications, never customer data.
+    if (typeof value.code === "string" && (codes.has(value.code) || /^(?:[0-9]{2}|P0|XX|HV|F0)[0-9A-Z]{3}$/.test(value.code)))
+      result.code = value.code;
     const status = value.status ?? value.statusCode ?? (value.response as any)?.status;
     if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) result.providerStatus = status;
     // Drizzle wraps PostgreSQL errors in cause. Inspect only bounded, allowlisted
