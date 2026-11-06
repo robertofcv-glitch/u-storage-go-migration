@@ -121,7 +121,7 @@ export function AddressAutocomplete({
     }
   };
 
-  const fetchSuggestions = useCallback(async (input: string) => {
+  const fetchSuggestions = useCallback(async (input: string, attempt = 0): Promise<void> => {
     const trimmedInput = input.trim();
     // Opening an empty branch-enabled field must show the catalog even when
     // origin geocoding is pending/unavailable. Coordinates only affect sorting.
@@ -140,6 +140,15 @@ export function AddressAutocomplete({
     setBranchSearchFailed(false);
     setAddressSearchFailed(false);
     setHasSearched(false);
+    // A momentary connection drop makes every source fail at once. Retry the
+    // same search once, quietly, before showing the unavailable message.
+    const retryOnce = async () => {
+      if (attempt > 0) return false;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      if (requestId !== requestIdRef.current) return true;
+      await fetchSuggestions(input, attempt + 1);
+      return true;
+    };
     try {
       const params = new URLSearchParams({
         input: trimmedInput,
@@ -169,6 +178,16 @@ export function AddressAutocomplete({
       const branchResponse = branchResult.status === "fulfilled" ? branchResult.value : null;
       const addressFailed = addressResult.status === "rejected" || Boolean(addressResponse && !addressResponse.ok);
       const branchFailed = branchResult.status === "rejected" || Boolean(branchResponse && !branchResponse.ok);
+      const everySourceFailed = (browsingBranches || addressFailed) && (!allowBranchSelection || branchFailed);
+      if (everySourceFailed) {
+        // Status only: never record the typed address.
+        console.warn("Location search failed", {
+          attempt,
+          address: addressResult.status === "rejected" ? "network" : addressResponse?.status ?? "skipped",
+          branches: branchResult.status === "rejected" ? "network" : branchResponse?.status ?? "skipped",
+        });
+        if (await retryOnce()) return;
+      }
       const nextSuggestions = addressResponse?.ok
         ? (await addressResponse.json()).suggestions || []
         : [];
@@ -185,6 +204,7 @@ export function AddressAutocomplete({
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
       console.error("Error fetching address suggestions:", error);
+      if (await retryOnce()) return;
       setAddressSearchFailed(true);
       setBranchSearchFailed(allowBranchSelection);
       setSuggestions([]);
@@ -492,6 +512,17 @@ export function AddressAutocomplete({
             : (isSpanish
               ? "No encontramos sucursales oficiales ni direcciones."
               : "No official branches or addresses found.")}
+          {(branchSearchFailed || addressSearchFailed) && (
+            <button
+              type="button"
+              className="ml-2 font-medium text-primary underline underline-offset-2"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void fetchSuggestions(value)}
+              data-testid={testId ? `${testId}-retry` : undefined}
+            >
+              {isSpanish ? "Reintentar" : "Retry"}
+            </button>
+          )}
         </div>
       )}
       {selectedBranch && (
