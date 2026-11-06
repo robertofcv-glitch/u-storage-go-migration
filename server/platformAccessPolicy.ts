@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db, getAccountDatabase } from "./db";
+import { db, getAccountDatabase, PLATFORM_AUTHORITY_INSTALLED_SQL } from "./db";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { users, userRoles, platformRoles, platformRoleModules } from "@shared/schema";
 import { PLATFORM_ADMIN_ALL_PERMISSIONS, PLATFORM_ADMIN_ROLE_VALUES, PLATFORM_CAPABILITIES, isAssistedQuotesRole, hasPlatformManagement } from "@shared/platformAdmin";
@@ -62,7 +62,9 @@ export async function withCurrentPlatformPolicyLease<T>(command: () => Promise<T
   if (policyLease.getStore() || !context?.actorId || !context.platformRequirements?.size) return command();
   const requirements = [...context.platformRequirements];
   return getAccountDatabase().transaction(async tx => {
-    await tx.execute(sql`select platform_lock_authority(${context.actorId},
+    // Without the installed helper the application's route check stands alone.
+    const installed = await tx.execute(sql.raw(PLATFORM_AUTHORITY_INSTALLED_SQL));
+    if (installed.rows[0]?.installed === true) await tx.execute(sql`select platform_lock_authority(${context.actorId},
       ${context.platformRole ?? null}, ${requirements}::text[])`);
     return policyLease.run(true, command);
   });

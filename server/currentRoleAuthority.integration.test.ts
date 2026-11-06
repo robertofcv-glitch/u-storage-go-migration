@@ -203,6 +203,21 @@ test("current role is authoritative across requests, streams, transactional lock
       assert.equal((await resolvePlatformContext(recipient, custom.slug)).access.activePlatformRole, null);
       assert.deepEqual((await resolvePlatformContext(recipient, custom.slug)).access.effectivePermissions, []);
     });
+    await t.test("a live database without the SQL helper keeps staff saves working under the route's current-role check", async () => {
+      // Publish never installs functions; the live database lacked this helper,
+      // so every staff transaction failed with SQLSTATE 42883.
+      await pool.query("ALTER FUNCTION platform_lock_authority(text,text,text[]) RENAME TO synthetic_absent_lock_authority");
+      try {
+        const before = (await db.select().from(activityLogs).where(eq(activityLogs.action, "authority.synthetic_command"))).length;
+        assert.equal((await request("/command", "POST", { "x-actor": root, "x-role": "super_admin" })).status, 204);
+        assert.equal((await db.select().from(activityLogs).where(eq(activityLogs.action, "authority.synthetic_command"))).length, before + 1);
+        // Historical flags alone still grant nothing; the application check denies.
+        assert.equal((await request("/command", "POST", { "x-actor": legacyOnly, "x-role": "admin" })).status, 403);
+        assert.equal((await db.select().from(activityLogs).where(eq(activityLogs.action, "authority.synthetic_command"))).length, before + 1);
+      } finally {
+        await pool.query("ALTER FUNCTION synthetic_absent_lock_authority(text,text,text[]) RENAME TO platform_lock_authority");
+      }
+    });
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

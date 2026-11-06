@@ -6,8 +6,10 @@ description: Test fixtures install SQL functions that the live database may lack
 Do not make a request path depend unconditionally on a SQL function or trigger
 that only a migration file installs. The isolated test fixture installs the
 current role-authority helper on every run, but the live database did not have
-it, so superadmin quote deletion failed in production with SQLSTATE 42883
-(HTTP 503) while every test passed.
+it, so superadmin quote deletion and every staff save on the general pool
+failed in production with SQLSTATE 42883 while every test passed. The owner
+asked to restore saves; the route's current-role check now authorizes alone
+when the helper is absent (as before the helper existed).
 
 **Why:** Publish diffs tables/columns only; functions, triggers and procedures
 are never installed by it, and startup DDL is limited to separately approved

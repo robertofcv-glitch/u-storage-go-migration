@@ -166,7 +166,11 @@ per-allocation flag comparisons for review without storing account PII here.
 
 Production's installed commercial guard still reads historical permissions and
 lacks the initial-capture exception. The current-role lock and guard-contract
-functions are absent. The complete installed-function scan found legacy flag
+functions are absent. Because the application unconditionally called the lock
+function, every staff save and superadmin deletion failed with SQLSTATE 42883
+after publishing. The application now calls it only when installed; otherwise
+the route's current-role check is the authorization, as before the helper.
+The complete installed-function scan found legacy flag
 references in `commercial_outcome_actor_allowed`, `guard_additional_charge`,
 `guard_quote_closure_action`, `guard_quote_commercial_write`,
 `guard_quote_receipt`, `guard_quote_refund` and

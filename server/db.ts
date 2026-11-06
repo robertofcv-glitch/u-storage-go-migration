@@ -29,6 +29,14 @@ const connectionString = process.env.DATABASE_URL;
 // Opaque process-local reference for this startup-selected database. It is not
 // derived from the URL, credentials, host, database name or business data.
 export const databaseTargetReference = randomUUID();
+
+// The SQL role-authority helper is installed by a separately approved migration;
+// Publish never installs functions. Where it is missing, the request has already
+// passed the application's current-role check (authMiddleware) and writes proceed
+// under that check, as they did before the helper existed. Calling a missing
+// helper would fail every staff save with SQLSTATE 42883.
+export const PLATFORM_AUTHORITY_INSTALLED_SQL =
+  "select to_regprocedure('public.platform_lock_authority(text,text,text[])') is not null as installed";
 // The general pool saves normally on the existing platform. Who may change what
 // is decided by app roles, permissions, ownership checks and database guards,
 // not by forcing this connection read-only. MIGRATION_MODE only pauses outbound
@@ -56,8 +64,10 @@ targetPool.on("connect", client => {
         if (audit?.actorId && audit.platformRequirements?.size) {
           // Installed guard resolves and locks the current account, selected
           // assignment and stored role until commit. Gate-time reads are not a
-          // permission lease. Missing installation fails closed.
-          await query("select platform_lock_authority($1, $2, $3::text[])",
+          // permission lease. Without it, the application check stands alone.
+          // Checked per transaction so a later approved installation applies.
+          const installed = await query(PLATFORM_AUTHORITY_INSTALLED_SQL);
+          if (installed.rows[0]?.installed === true) await query("select platform_lock_authority($1, $2, $3::text[])",
             [audit.actorId, audit.platformRole ?? null, [...audit.platformRequirements]]);
         }
       };
@@ -237,7 +247,8 @@ export async function persistCityPricing(req: Request, cityId: string,
   // No general writer handle escapes, even if code retains the returned result.
   const writer = drizzle({ client: pricingPool, schema });
   return writer.transaction(async tx => {
-    await tx.execute(sql`select platform_lock_authority(${actorId},
+    const installed = await tx.execute(sql.raw(PLATFORM_AUTHORITY_INSTALLED_SQL));
+    if (installed.rows[0]?.installed === true) await tx.execute(sql`select platform_lock_authority(${actorId},
       ${(req as any).session?.activePlatformRole || null}, ARRAY['module:settings','action:settings:manage']::text[])`);
     await tx.execute(sql`select set_config('app.quote_actor', ${actorId}, true)`);
     const [city] = await tx.select({ id: schema.cities.id }).from(schema.cities)
